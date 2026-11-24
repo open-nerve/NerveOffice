@@ -129,9 +129,9 @@ def context(repo):
     workflow = os.environ.get("GITHUB_WORKFLOW_REF")
     main_workflow = workflow == repository + "/.github/workflows/ci.yml@refs/heads/main"
     # 2026-11-18: approved for M6 (M6 overall design section 2.1 item 6, ADR-026 M6-P1 appendix): each M6 Phase
-    # points this at its own single branch. M6-P1 replaces the retired M5-P9 branch (P8, P7 and P6 before it).
+    # points this at its own single branch. M6-P2 replaces the retired M6-P1 branch (M5-P9, P8, P7 and P6 before it).
     # This is not a general branch allowlist or permission to delete hosted roots.
-    phase_ref = "refs/heads/m6-p1-doc-foundation"
+    phase_ref = "refs/heads/m6-p2-doc-editor"
     phase_dispatch = (repository == "open-nerve/NerveOffice"
                       and os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
                       and os.environ.get("GITHUB_REF") == phase_ref
