@@ -1,6 +1,6 @@
 // macOS Playwright 的持久上下文未隔离 OPFS 根。只重定向到真实根下的独占子目录，
 // 不替换文件、句柄、事务或清理结果。页面和 Worker 必须使用相同目录。
-import type { BrowserContext, TestInfo } from '@playwright/test'
+import type { BrowserContext, Page, TestInfo } from '@playwright/test'
 import { Buffer } from 'node:buffer'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, writeFile } from 'node:fs/promises'
@@ -29,14 +29,57 @@ function installNamespace(namespace: string): void {
   }
 }
 
+/** 归档之前打开同源一页的那次导航的时限（DEF-093）：托管 Mac #11 的 WebKit 片里这次导航一直没有回应，等满了用例的 240 秒 */
+export const ARCHIVE_NAVIGATION_TIMEOUT_MS = 30_000
+/** 导航没完成时，从测试进程请求同一地址、看服务端是否回应的时限 */
+export const ARCHIVE_SERVER_PROBE_TIMEOUT_MS = 5_000
+
+export type ArchivePageContext = Pick<BrowserContext, 'newPage' | 'pages'>
+
+export interface ArchivePageOptions {
+  /** 测试替身用；默认用测试进程的 fetch，只取状态码、丢弃正文 */
+  readonly fetch?: (url: string, init: { readonly signal: AbortSignal }) => Promise<{ readonly status: number }>
+}
+
+function firstLine(error: unknown): string {
+  return error instanceof Error ? (error.message.split('\n')[0] ?? error.name) : String(error)
+}
+
+/**
+ * 归档之前打开同源一页（其余页面已关掉，OPFS 才能单独读取）。导航限时；超时或失败时附上服务端是否回应与上下文里的页面数再抛出，
+ * 照样判失败、不重试（DEF-093：根因未知，下次出现时据此判断是页面一侧还是服务端一侧）
+ */
+export async function openArchivePage(context: ArchivePageContext, origin: string, options: ArchivePageOptions = {}): Promise<Page> {
+  const url = `${origin}/api/health/ready`
+  const page = await context.newPage()
+  try {
+    await page.goto(url, { timeout: ARCHIVE_NAVIGATION_TIMEOUT_MS })
+    return page
+  }
+  catch (error) {
+    const request = options.fetch ?? (async (target: string, init: { readonly signal: AbortSignal }) => {
+      const response = await fetch(target, init)
+      await response.body?.cancel()
+      return { status: response.status }
+    })
+    let server: string
+    try {
+      server = `测试进程请求同一地址得到 ${(await request(url, { signal: AbortSignal.timeout(ARCHIVE_SERVER_PROBE_TIMEOUT_MS) })).status}`
+    }
+    catch (probeError) {
+      server = `测试进程请求同一地址也没有回应（${firstLine(probeError)}）`
+    }
+    throw new Error(`归档本例的 OPFS 目录之前打开 ${url} 没有完成（${firstLine(error)}）；${server}；上下文里有 ${context.pages().length} 个页面`, { cause: error })
+  }
+}
+
 /** 关闭浏览器前保存本例的原始文件，再只删除本例目录；失败时不删除未归档数据。 */
 async function archiveNamespace(context: BrowserContext, profile: string, namespace: string, origin: string): Promise<void> {
   await context.setOffline(false)
   await context.unrouteAll({ behavior: 'ignoreErrors' })
   for (const page of context.pages())
     await page.close()
-  const page = await context.newPage()
-  await page.goto(`${origin}/api/health/ready`)
+  const page = await openArchivePage(context, origin)
   const snapshot = await page.evaluate(async (namespace) => {
     const nativeRoot = Reflect.get(globalThis, Symbol.for('nerve-office/e2e/native-opfs-root')) as () => Promise<FileSystemDirectoryHandle>
     const root = await nativeRoot()
