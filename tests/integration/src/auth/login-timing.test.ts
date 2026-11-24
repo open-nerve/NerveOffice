@@ -7,7 +7,11 @@
 // 测法也要经得起负载的起落（复验：只看墙上的耗时，整套集成测试并行跑再加负载时，同样的计算八次里五次越界）：
 // - 主判定是计算量：CPU 时间按轮次取样，每轮"旧、不存在、当前、当前、不存在、旧"（回文，三者的平均位置相同），各轮比值取中位数。
 //   负载一阵一阵地把一两个请求拉长几倍，墙上的耗时跟着变，CPU 时间不变；
-// - 辅判定是墙上耗时的下四分位之比：守只在墙上出现的差别（多出的等待、数据库的往返），负载只会把耗时拉长，下四分位受的影响最小；
+// - 辅判定是墙上耗时，守只在墙上出现的差别（多出的等待、数据库的往返）：这类账户的每一次都与紧挨着的那次"不存在"相比（回文里
+//   旧参数的两次在两头、当前参数的两次在中间，各自紧挨着一次"不存在"），九轮十八个比值取中位数。紧挨着的两次处在同一段负载里，
+//   负载的起落对两边的影响相同；不到一半的比值碰上一阵负载，中位数不变。多出固定的等待时，每个比值都照样偏离 1，灵敏度不变。
+//   原来是两侧各自汇总之后的下四分位之比：负载重、空闲的时刻少时，两侧的下四分位取自不同的负载水平，托管 Mac #11（3 核）的 no-e2e
+//   一片里是 0.784，低于下限，同组的 CPU 判定在界内（DEF-091）。四种构造负载下的对比见 M6 的 P2 实施记录；
 // - 前提：量得到哈希的 CPU 时间——应用在测试进程里（support/api-app.ts），哈希在这个进程的 libuv 线程池里算，测试文件各在一个进程里
 //   （vitest.config.ts 的 forks）。量不到时（只量主线程、应用挪到子进程）两边都只剩几毫秒、比值约等于 1，判定会悄悄失效，所以核对一次
 //   失败的 CPU 时间远多于主线程那一点（复验 R9）。
@@ -53,11 +57,6 @@ function median(values: readonly number[]): number {
   return sorted[Math.floor(sorted.length / 2)] ?? Number.NaN
 }
 
-function lowerQuartile(values: readonly number[]): number {
-  const sorted = [...values].sort((a, b) => a - b)
-  return sorted[Math.floor((sorted.length - 1) / 4)] ?? Number.NaN
-}
-
 function cpuOf(samples: readonly Sample[]): number {
   return samples.reduce((total, sample) => total + sample.cpu, 0)
 }
@@ -66,7 +65,7 @@ function cpuOf(samples: readonly Sample[]): number {
 interface Comparison {
   /** CPU 时间：各轮（这类账户两次之和 ÷ 不存在两次之和）的中位数 */
   readonly cpu: number
-  /** 墙上耗时：这类账户与不存在各自的下四分位之比 */
+  /** 墙上耗时：这类账户的每一次与紧挨着的那次"不存在"之比（每轮两个，九轮十八个）的中位数 */
   readonly wall: number
   /** 这类账户一次失败的 CPU 时间的中位数（前提核对） */
   readonly accountCpu: number
@@ -74,7 +73,7 @@ interface Comparison {
 
 /** 按回文的轮次取样旧参数的账户（veteran）、当前参数的账户（regular）与不存在的用户名，返回两类账户各自与"不存在"的比较 */
 async function compareFailures(baseUrl: string): Promise<{ readonly stale: Comparison, readonly current: Comparison }> {
-  const rounds: { readonly stale: Sample[], readonly current: Sample[], readonly missing: Sample[] }[] = []
+  const rounds: { readonly stale: readonly [Sample, Sample], readonly current: readonly [Sample, Sample], readonly missing: readonly [Sample, Sample] }[] = []
   for (let round = 0; round < WARMUP + ROUNDS; round++) {
     const staleFirst = await failedLogin(baseUrl, 'veteran')
     const missingFirst = await failedLogin(baseUrl, 'nobody')
@@ -85,10 +84,10 @@ async function compareFailures(baseUrl: string): Promise<{ readonly stale: Compa
     if (round >= WARMUP)
       rounds.push({ stale: [staleFirst, staleSecond], current: [currentFirst, currentSecond], missing: [missingFirst, missingSecond] })
   }
-  const missingWalls = rounds.flatMap(round => round.missing.map(sample => sample.wall))
   const compare = (side: 'stale' | 'current'): Comparison => ({
     cpu: median(rounds.map(round => cpuOf(round[side]) / cpuOf(round.missing))),
-    wall: lowerQuartile(rounds.flatMap(round => round[side].map(sample => sample.wall))) / lowerQuartile(missingWalls),
+    // 紧挨着的两次：旧的第一次与不存在的第一次、不存在的第二次与旧的第二次；当前的第一次与不存在的第一次、当前的第二次与不存在的第二次
+    wall: median(rounds.flatMap(round => [round[side][0].wall / round.missing[0].wall, round[side][1].wall / round.missing[1].wall])),
     accountCpu: median(rounds.flatMap(round => round[side].map(sample => sample.cpu))),
   })
   return { stale: compare('stale'), current: compare('current') }
@@ -124,8 +123,8 @@ describe.each([
       expect(comparison.accountCpu, `${label}一次失败的 CPU 时间 ${comparison.accountCpu.toFixed(1)} 毫秒（量到了哈希）`).toBeGreaterThan(MIN_HASH_CPU_MS)
       expect(comparison.cpu, `${label}：CPU 时间之比 ${comparison.cpu.toFixed(2)}`).toBeGreaterThan(0.8)
       expect(comparison.cpu, `${label}：CPU 时间之比 ${comparison.cpu.toFixed(2)}`).toBeLessThan(1.25)
-      expect(comparison.wall, `${label}：墙上耗时的下四分位之比 ${comparison.wall.toFixed(2)}`).toBeGreaterThan(0.8)
-      expect(comparison.wall, `${label}：墙上耗时的下四分位之比 ${comparison.wall.toFixed(2)}`).toBeLessThan(1.25)
+      expect(comparison.wall, `${label}：墙上耗时与紧挨着的那次相比的中位数 ${comparison.wall.toFixed(2)}`).toBeGreaterThan(0.8)
+      expect(comparison.wall, `${label}：墙上耗时与紧挨着的那次相比的中位数 ${comparison.wall.toFixed(2)}`).toBeLessThan(1.25)
     }
   // 时限：本机最慢的一种（256 MiB 调到 19 MiB，66 次请求）约 12 秒；CI 上测试一步约慢 3.2 倍（M2-P6 第 6 片的实测），
   // 覆盖率那一轮的争用再算 1.5 倍，约 60 秒，留 2 倍
