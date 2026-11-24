@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test'
+import type { Page, Response } from '@playwright/test'
 import type { ImageInputFormula } from './image-snapshot-urls.ts'
 import sharp from 'sharp'
 import { saveAssetSnapshot, uploadAsset } from './asset-protocol.ts'
@@ -89,6 +89,26 @@ export async function expectImagePixels(page: Page, a1: string, present = true):
     const pixels = await imagePixels(page, a1)
     return present ? pixels.red > 10 && pixels.blue > 10 : pixels.red === 0 && pixels.blue === 0
   }, { message: `${a1} 的真实图片像素应${present ? '可见' : '被清除'}` }).toBe(true)
+}
+
+/** 明确重试图片时，等“重新加载图片”可用与点击各自的时限（DEF-092）：原来没有单独的时限，按钮一直不可用时会等满整条用例 */
+export const IMAGE_RETRY_TIMEOUT_MS = 30_000
+
+/**
+ * 撤掉图片故障（lift），再点“重新加载图片”（DEF-092）。给了 read 时，交回撤掉故障之后第一条符合它的响应，即明确重试的那次读取。
+ * 先等按钮可用（在线、会话正常、不在重新加载中）才撤故障：离线时按钮不可用；浏览器回到在线时，页面照 P2-S2 规格新建一代、自动重读一次，
+ * 故障还在，这次重读照旧失败，提示与按钮随之回来。先撤故障的话，这次重读成功，提示与按钮随之消失，点击等不到按钮（托管 Mac #11 的
+ * Chromium 片）。撤故障与点击之间只隔这一次调用，其间浏览器再断网又恢复的情形不能完全排除
+ */
+export async function liftFaultAndRetryImages(page: Page, lift: () => Promise<void>): Promise<undefined>
+export async function liftFaultAndRetryImages(page: Page, lift: () => Promise<void>, read: (response: Response) => boolean): Promise<Response>
+export async function liftFaultAndRetryImages(page: Page, lift: () => Promise<void>, read?: (response: Response) => boolean): Promise<Response | undefined> {
+  const retry = page.getByRole('button', { name: '重新加载图片', exact: true })
+  await expect(retry).toBeEnabled({ timeout: IMAGE_RETRY_TIMEOUT_MS })
+  await lift()
+  const response = read === undefined ? undefined : page.waitForResponse(read)
+  await retry.click({ timeout: IMAGE_RETRY_TIMEOUT_MS })
+  return response
 }
 
 /** 故障之后继续走真正的编辑、绘制和保存捕获，不只看页面没有报错。 */
