@@ -1,7 +1,7 @@
-import type { BuildOutput, EntryBudget, ViteManifest, WorkerBudget } from './budgets.ts'
+import type { BuildOutput, EntryBudget, LazyPageBudget, ViteManifest, WorkerBudget } from './budgets.ts'
 import { describe, expect, it } from 'vitest'
-import { checkBudgets, entryWorkers, initialFiles, reachableFiles, workerClosure } from './budgets.ts'
-import { ENTRY_BUDGETS } from './policy.ts'
+import { checkBudgets, checkLazyPageBudgets, entryWorkers, initialFiles, lazyPageFiles, reachableFiles, workerClosure } from './budgets.ts'
+import { ENTRY_BUDGETS, LAZY_PAGE_BUDGETS } from './policy.ts'
 
 const MANIFEST: ViteManifest = {
   'index.html': { file: 'assets/index.js', isEntry: true, imports: ['_shared.js'], css: ['assets/index.css'] },
@@ -83,9 +83,9 @@ describe('US-M1-11 首屏 JS 的体积预算', () => {
     expect(checkBudgets(MANIFEST, [budget('index.html', 35_000), editorBudget], [formulaBudget], OUTPUT).violations).toEqual([])
   })
 
-  it('平台首屏保留 180 KiB，三入口共享关系限为 3 个文件；历史首屏与完整闭包分别计量', () => {
+  it('平台首屏保留 180 KiB，三入口共享关系限为 3 个文件；编辑器页的入口只算类型未知时的首屏（M6-P2 S4）；历史首屏与完整闭包分别计量', () => {
     expect(ENTRY_BUDGETS.find(entry => entry.entry === 'index.html')).toMatchObject({ maxInitialFiles: 3, maxGzipBytes: 180 * 1024 })
-    expect(ENTRY_BUDGETS.find(entry => entry.entry === 'editor.html')?.maxGzipBytes).toBe(2350 * 1024)
+    expect(ENTRY_BUDGETS.find(entry => entry.entry === 'editor.html')).toMatchObject({ label: '编辑器页（类型未知时）', maxGzipBytes: 300 * 1024 })
     expect(ENTRY_BUDGETS.find(entry => entry.entry === 'history-preview.html')).toMatchObject({ maxGzipBytes: 2350 * 1024, maxReachableGzipBytes: 3300 * 1024 })
   })
 
@@ -173,5 +173,74 @@ describe('US-M1-11 入口创建的 Worker 的体积预算（P4 设计 §3.9）',
       expect.objectContaining({ rule: 'budgets/unbudgeted-worker', subject: 'assets/lazy.worker-K2.js' }),
       expect.objectContaining({ rule: 'budgets/unbudgeted-worker', subject: 'assets/sync.worker-Z9.js' }),
     ])
+  })
+})
+
+// M6-P2 S4（spec §10）：编辑器页取到文档信息之后才引入那一类的分块，新建表格页先引入它的分块。这样的页面的首屏是入口的静态闭包加上分块根的
+// 静态闭包（共用的块只算一次）；分块的根要是入口能加载到的块；文字文档编辑器页的首屏里不能有表格与公式插件的标识
+describe('入口之后按需引入的页面的预算（M6-P2 S4 spec §10）', () => {
+  const LAZY_MANIFEST: ViteManifest = {
+    'editor.html': { file: 'assets/editor.js', isEntry: true, imports: ['_session.js'], dynamicImports: ['src/sheet/assembly.ts', 'src/doc/assembly.ts'] },
+    '_session.js': { file: 'assets/session.js' },
+    'src/sheet/assembly.ts': { file: 'assets/sheet.js', isDynamicEntry: true, imports: ['_univer.js', '_session.js'] },
+    'src/doc/assembly.ts': { file: 'assets/doc.js', isDynamicEntry: true, imports: ['_univer.js'], dynamicImports: ['src/doc/probe.ts'] },
+    'src/doc/probe.ts': { file: 'assets/doc-probe.js', isDynamicEntry: true },
+    '_univer.js': { file: 'assets/univer.js' },
+    // 别的入口才引入的块：编辑器页加载不到
+    'src/other.ts': { file: 'assets/other.js', isDynamicEntry: true },
+  }
+  const LAZY_SIZES: Record<string, number> = {
+    'assets/editor.js': 1_000,
+    'assets/session.js': 2_000,
+    'assets/sheet.js': 30_000,
+    'assets/doc.js': 10_000,
+    'assets/doc-probe.js': 500,
+    'assets/univer.js': 50_000,
+    'assets/other.js': 7,
+  }
+  const LAZY_TEXTS: Record<string, string> = {
+    'assets/sheet.js': 'const n="SHEET_PLUGIN";',
+    'assets/doc.js': 'const n="DOCS_PLUGIN";',
+    'assets/doc-probe.js': 'const n="SHEET_PLUGIN";',
+  }
+  const LAZY_OUTPUT: BuildOutput = { files: Object.keys(LAZY_SIZES), gzipSize: file => LAZY_SIZES[file] ?? 0, readText: file => LAZY_TEXTS[file] ?? '' }
+  const page = (root: string, maxGzipBytes: number, forbiddenMarkers?: readonly string[]): LazyPageBudget => ({ entry: 'editor.html', root, label: '某类编辑器页', maxGzipBytes, reason: '测试', ...(forbiddenMarkers === undefined ? {} : { forbiddenMarkers }) })
+
+  it('这一页的首屏：入口的静态闭包加上分块根的静态闭包，共用的块只算一次；根动态加载的块不算', () => {
+    expect(lazyPageFiles(LAZY_MANIFEST, page('src/sheet/assembly.ts', 1))).toEqual(['assets/editor.js', 'assets/session.js', 'assets/sheet.js', 'assets/univer.js'])
+    expect(lazyPageFiles(LAZY_MANIFEST, page('src/doc/assembly.ts', 1))).toEqual(['assets/doc.js', 'assets/editor.js', 'assets/session.js', 'assets/univer.js'])
+  })
+
+  it('不超过预算：通过，并给出实测值；超过：违规', () => {
+    const fits = checkLazyPageBudgets(LAZY_MANIFEST, [page('src/sheet/assembly.ts', 83_000)], LAZY_OUTPUT)
+    expect(fits.violations).toEqual([])
+    expect(fits.notes).toEqual([expect.stringContaining('81.1 KiB')])
+    const exceeded = checkLazyPageBudgets(LAZY_MANIFEST, [page('src/sheet/assembly.ts', 82_999)], LAZY_OUTPUT)
+    expect(exceeded.violations).toEqual([expect.objectContaining({ rule: 'budgets/exceeded', subject: 'src/sheet/assembly.ts' })])
+  })
+
+  it('分块的根不在入口能加载到的块里（别的入口的、清单里没有的）或者入口不在：违规，预算挂错了地方', () => {
+    const result = checkLazyPageBudgets(LAZY_MANIFEST, [page('src/other.ts', 1_000_000), page('src/gone.ts', 1_000_000), { ...page('src/sheet/assembly.ts', 1_000_000), entry: 'missing.html' }], LAZY_OUTPUT)
+    expect(result.violations).toEqual([
+      expect.objectContaining({ rule: 'budgets/unreachable-root', subject: 'src/other.ts' }),
+      expect.objectContaining({ rule: 'budgets/unreachable-root', subject: 'src/gone.ts' }),
+      expect.objectContaining({ rule: 'budgets/missing-entry', subject: 'missing.html' }),
+    ])
+  })
+
+  it('首屏里不能有的标识：这一页首屏的文件里出现就违规、列出文件与标识；只在别的块里（另一类的分块、动态加载的探针）不算', () => {
+    const markers = ['"SHEET_PLUGIN"', '"UNIVER_ENGINE_FORMULA_PLUGIN"']
+    expect(checkLazyPageBudgets(LAZY_MANIFEST, [page('src/doc/assembly.ts', 1_000_000, markers)], LAZY_OUTPUT).violations).toEqual([])
+    const leaked = checkLazyPageBudgets(LAZY_MANIFEST, [page('src/doc/assembly.ts', 1_000_000, markers)], { ...LAZY_OUTPUT, readText: file => file === 'assets/univer.js' ? 'x="SHEET_PLUGIN"' : LAZY_TEXTS[file] ?? '' })
+    expect(leaked.violations).toEqual([expect.objectContaining({ rule: 'budgets/foreign-code', subject: 'src/doc/assembly.ts' })])
+    expect(leaked.violations[0]?.detail).toContain('assets/univer.js')
+    expect(leaked.violations[0]?.detail).toContain('"SHEET_PLUGIN"')
+  })
+
+  it('预算表：表格编辑器页与从 CSV 新建表格页的首屏各 2350 KiB，根是各自的分块', () => {
+    expect(LAZY_PAGE_BUDGETS).toEqual(expect.arrayContaining([
+      expect.objectContaining({ entry: 'editor.html', root: 'src/features/sheet-editor/assembly.ts', maxGzipBytes: 2350 * 1024 }),
+      expect.objectContaining({ entry: 'editor.html', root: 'src/features/sheet-editor/csv-create-start.tsx', maxGzipBytes: 2350 * 1024 }),
+    ]))
   })
 })

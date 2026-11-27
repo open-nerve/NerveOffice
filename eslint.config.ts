@@ -1530,6 +1530,12 @@ export default antfu(
             ],
             allow: { to: { element: { type: 'web-editor', fileInternalPath: PUBLIC_ENTRY } } },
           },
+          // 适配层按类型的公开入口（M6-P2 S4 spec §3）：load-errors.ts 只转出两类编辑器的加载失败（不连带编辑器），编辑器页在知道类型之前就要
+          // 认出它们——表格的轻 kit（start.tsx）引用它，编辑器页的入口静态引入 kit 也不带进表格编辑器
+          {
+            from: { element: { type: 'web-feature', captured: { feature: 'sheet-editor' }, fileInternalPath: 'start.tsx' } },
+            allow: { to: { element: { type: 'web-editor', fileInternalPath: 'load-errors.ts' } } },
+          },
           // 真实 Safari 的页面自检（M3-P2 设计 §3.5）：编辑器的 testing/ 只在测试构建里，这里只开三个口子——
           // E2E 引用与自检共用的文件（SELFTEST_SHARED_FILES：清单、比较口径、结果的格式，都不引用别的模块）；
           // 自检的入口页（entries/selftest）引用结果的格式（登录失败时同样交出结果）；

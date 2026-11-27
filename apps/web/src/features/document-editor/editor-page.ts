@@ -19,6 +19,8 @@
 // 按类型装配（M6-P1 S8b，S8 spec §2）：从表格编辑器搬进共用编辑会话层，与文档类型无关。页面收一张装配表（类型 → EditorPageAssembly），
 // 载入详情之后按详情里的类型选：类型有装配、档案等于装配的档案、格式版本在平台的列表里，三条都成立才选中，否则照旧“格式不受支持”。
 // 选中时调用装配的 assemble：交回页面扩展与编辑模式的工厂（两者共用装配的闭包，扩展经它拿到有类型的编辑模式，这里只看到通用的 EditMode）。
+// M6-P2 S4（spec §2）：组装按需引入——详情一到就选装配、调用它的 load 引入这一类的分块，与读内容并行；详情与内容都到了、引入完成才组装。
+// 没引入成时包成 EditorAssemblyLoadError 上报，进入“编辑器加载失败”（不给历史的入口）；引入期间卸载了什么也不做。
 // 页面扩展的挂点都在原来调用表格代码的位置，先后不变（spec §2.4、§2.9）：环境变了（写资格变了、update 里算视图之前、四个会话钩子里身份代次
 // 加一之后）、7 个入口的第一句（挡住动作）、屏障的条件、pagehide 与卸载的第一件；选中之前（以及格式不受支持时）都不调，挡住按假算。
 // 页面交给扩展的一面（EditorPageHost）是动作目标里页面的那一半与写的门槛（表格的 CSV 用它）。视图照抄编辑模式视图里扩展的部分（表格是
@@ -58,6 +60,7 @@ import { createRecoveryReader } from '../../shared/local-drafts/recovery-reader.
 import { draftSessionPermitOf } from '../../shared/local-drafts/session-activation.ts'
 import { subscribeLocalSession } from '../../shared/local-drafts/session-events.ts'
 import { DEFAULT_AUTOSAVE_LIMITS, retryDelay } from './autosave.ts'
+import { EditorAssemblyLoadError } from './editor-assembly-error.ts'
 import { createEditorImageAccess } from './image-access.ts'
 import { blockInteractions } from './interaction-barrier.ts'
 
@@ -259,14 +262,18 @@ export interface AssembledEditorPage<Extension extends object, Extra extends obj
   readonly createMode: (options: EditorPageModeOptions<ImageState>) => EditMode<string, Extra>
 }
 
+/** 选中装配时的组装（调用一次）：交回页面扩展与编辑模式的工厂 */
+export type AssembleEditorPage<Extension extends object, Extra extends object, ImageState extends ImageOperationState> = (host: EditorPageHost) => AssembledEditorPage<Extension, Extra, ImageState>
+
 /**
  * 一类文档的装配（S8 spec §2.3）：这类文档的页面档案（clientFormatOf）与选中时的组装。编辑器的工厂在装配之内（表格的由组装处给出），
- * 编辑器、视图状态与创建选项的类型都不出装配：页面看到的类型参数只有交给使用方的成员、编辑模式视图里扩展的部分与图片操作的状态
+ * 编辑器、视图状态与创建选项的类型都不出装配：页面看到的类型参数只有交给使用方的成员、编辑模式视图里扩展的部分与图片操作的状态。
+ * M6-P2 S4（spec §2.1）：组装按需引入。档案随表给出（404 之后的可读判定与选装配只用档案）；load 在详情一到、选中时调用，引入这一类的分块
  */
 export interface EditorPageAssembly<Extension extends object, Extra extends object, ImageState extends ImageOperationState> {
   readonly format: PageClientFormat
-  /** 选中时调用（只调一次）：交回页面扩展与编辑模式的工厂 */
-  readonly assemble: (host: EditorPageHost) => AssembledEditorPage<Extension, Extra, ImageState>
+  /** 选中时调用（只调一次）：引入这一类的分块，交回组装 */
+  readonly load: () => Promise<AssembleEditorPage<Extension, Extra, ImageState>>
 }
 
 /** 装配表：本页能打开的类型各一项（组装处写成 satisfies Record<OpenableDocumentType, …>） */
@@ -392,6 +399,32 @@ function assemblyFor<Assembly extends { readonly format: PageClientFormat }>(doc
   if (assembly === undefined || document.profile !== assembly.format.profile || !KNOWN_FORMAT_VERSIONS.includes(document.formatVersion))
     return undefined
   return assembly
+}
+
+/** 引入的结果（M6-P2 S4 spec §2.2）：先收成成功或失败的值，内容先失败时引入的失败不成为未处理的拒绝 */
+type AssemblyLoad<Extension extends object, Extra extends object, ImageState extends ImageOperationState>
+  = | { readonly ok: true, readonly assemble: AssembleEditorPage<Extension, Extra, ImageState> }
+    | { readonly ok: false, readonly error: unknown }
+
+/** 选中的装配与它的引入：type 是选中它的那一类（没引入成时上报用） */
+interface SelectedAssembly<Extension extends object, Extra extends object, ImageState extends ImageOperationState> {
+  readonly type: DocumentType
+  readonly assembly: EditorPageAssembly<Extension, Extra, ImageState>
+  readonly loading: Promise<AssemblyLoad<Extension, Extra, ImageState>>
+}
+
+/**
+ * 详情一到就选装配、开始引入这一类的分块（M6-P2 S4 spec §2.2）：不合格（assemblyFor）时不引入；load 同步抛出的也收成失败的值
+ */
+function selectAssembly<Extension extends object, Extra extends object, ImageState extends ImageOperationState>(document: DocumentDetail, assemblies: EditorPageAssemblies<Extension, Extra, ImageState>): SelectedAssembly<Extension, Extra, ImageState> | undefined {
+  const assembly = assemblyFor(document, assemblies)
+  if (assembly === undefined || document.type === UNKNOWN_DOCUMENT_TYPE)
+    return undefined
+  const loading = (async () => assembly.load())().then(
+    (assemble): AssemblyLoad<Extension, Extra, ImageState> => ({ ok: true, assemble }),
+    (error: unknown): AssemblyLoad<Extension, Extra, ImageState> => ({ ok: false, error }),
+  )
+  return { type: document.type, assembly, loading }
 }
 
 /** 装配表里全部的档案（404 之后的可读判定，S8 spec §2.7）：表是空的时为 undefined */
@@ -1181,6 +1214,7 @@ export function createEditorPage<Extension extends object, Extra extends object,
       let signedIn: SessionResponse
       let document: DocumentDetail
       let content: LoadedContent
+      let selected: SelectedAssembly<Extension, Extra, ImageState> | undefined
       let readRound: number | undefined
       try {
         // 先确认会话（拿到 CSRF 令牌），再并行读取元数据与内容（P4 设计 §3.7.1）
@@ -1197,7 +1231,9 @@ export function createEditorPage<Extension extends object, Extra extends object,
         if (checkWhenLoaded)
           void recheckSession()
         readRound = checksStarted
-        ;[document, content] = await Promise.all([api.document(documentId), api.content(documentId)])
+        // 详情一到就选装配、引入这一类的分块，与读内容并行（M6-P2 S4 spec §2.2）；已经卸载了就不再引入
+        const detail = api.document(documentId)
+        ;[document, content, selected] = await Promise.all([detail, api.content(documentId), detail.then(found => disposed ? undefined : selectAssembly(found, options.assemblies))])
       }
       catch (error) {
         if (!disposed) {
@@ -1221,13 +1257,24 @@ export function createEditorPage<Extension extends object, Extra extends object,
       }
       if (disposed)
         return
-      const assembly = assemblyFor(document, options.assemblies)
-      if (assembly === undefined) {
+      if (selected === undefined) {
         finish({ kind: 'unsupported' })
         return
       }
+      // 选中之后等引入完成（M6-P2 S4 spec §2.2、§2.3）：期间卸载了什么也不做；没引入成（分块没下载下来，多半是整页跳转取消了加载）
+      // 上报，进入“编辑器加载失败”——问题不在内容，不给历史的入口
+      const loaded = await selected.loading
+      if (disposed)
+        return
+      if (!loaded.ok) {
+        const failure = new EditorAssemblyLoadError(selected.type, loaded.error)
+        options.reportError(failure)
+        finish({ kind: 'editor-failed', error: failure })
+        return
+      }
+      const { assembly } = selected
       // 选中装配，建页面扩展（S8 spec §2.2）。载入期间页面已经隐藏（那时还没有扩展）：建好之后立即 hide，与原来 pagehide 时就销毁的结果相同
-      const assembled = assembly.assemble(host)
+      const assembled = loaded.assemble(host)
       extension = assembled.extension
       if (pageHidden)
         extension.hide()

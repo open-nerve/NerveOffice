@@ -35,6 +35,7 @@ import { openSessionChannel } from '../../shared/lib/session-channel.ts'
 import { LocalDataNotice } from '../local-data/notice.ts'
 import { browserLeaseClock, trackActivity } from './edit-lease.ts'
 import * as editorApi from './editor-api.ts'
+import { EditorAssemblyLoadError } from './editor-assembly-error.ts'
 import { EditorChrome } from './editor-chrome.tsx'
 import { createEditorPage } from './editor-page.ts'
 import { issuedRequestMarker } from './issued-request.ts'
@@ -42,6 +43,9 @@ import { installPageGuards, isApplePlatform } from './page-guards.ts'
 import { pendingSaveMarker } from './pending-save-marker.ts'
 import { clearInheritedReloadMarkers } from './recovery/reload-marker.ts'
 import { sameBrowserFor } from './same-browser.ts'
+
+// 组合处（编辑器页的入口）把两份 kit 合成一份（M6-P2 S4 spec §2.4）：经这个窄入口转出
+export { mergeEditorPageKits } from './page-kits.ts'
 
 export interface EditorPageElements {
   /** 页头与提示（React） */
@@ -131,9 +135,9 @@ const LEAVING_GRACE_MS = 10_000
  * 三个浏览器在整页跳转（含 Playwright 的 page.goto）时都先派发它、之后才取消加载（探针核对）；页面自己派发的（E2E 的 wouldPromptOnLeave）
  * 不可信，不算。要在加载开始之前就听着：编辑器在载入之后才建，这里在入口一执行就开始听，来得及；入口执行之前就开始的跳转听不到，所以一开始就
  * 引入的测试钩子不经这里上报（见 startEditorPage）。只用在加载失败上：编辑器的加载失败（kit 的 isLoadFailure）另有可见的说明（"编辑器加载失败"），上报只用于诊断；
- * 别的意外错误照常立即上报
+ * 别的意外错误照常立即上报。M6-P2 S4：装配没能引入（EditorAssemblyLoadError）同样经这里；转出给组合处，新建表格页的分块没引入成时也经它上报
  */
-function loadFailureReporter(target: Window) {
+export function loadFailureReporter(target: Window) {
   let leavingSince: number | undefined
   const onLeave = (event: BeforeUnloadEvent): void => {
     if (event.isTrusted)
@@ -278,8 +282,8 @@ function assemble<Extension extends EditorChromeMembers<Extra, ImageState>, Extr
     currentPath: () => `${window.location.pathname}${window.location.search}`,
     newId: () => crypto.randomUUID(),
     now: () => new Date(),
-    // 编辑器的加载失败（kit 判别）可能是页面正在离开、加载被取消（loadFailureReporter）；别的意外错误立即上报
-    reportError: error => kit.isLoadFailure(error) ? reportLoadFailure(error) : reportError(error),
+    // 编辑器的加载失败（kit 判别）与装配没能引入（M6-P2 S4 spec §2.3）可能是页面正在离开、加载被取消（loadFailureReporter）；别的意外错误立即上报
+    reportError: error => kit.isLoadFailure(error) || error instanceof EditorAssemblyLoadError ? reportLoadFailure(error) : reportError(error),
   })
   // navigator.platform 已不推荐使用，但各浏览器都还给出真实的平台；userAgentData 只有 Chromium 有
   const apple = isApplePlatform(navigator.platform)

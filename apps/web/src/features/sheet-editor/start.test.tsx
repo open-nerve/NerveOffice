@@ -73,6 +73,17 @@ describe('表格的启动装配（kit）', () => {
     expect(sheetEditorPageKit.assemblies.sheet?.format).toEqual(clientFormatOf('sheet'))
   })
 
+  it('装配按需引入（M6-P2 S4 spec §4）：选中时 load() 才引入表格分块的根（assembly.ts），交回它的组装', async () => {
+    const assembleSheetPage = vi.fn()
+    vi.doMock('./assembly.ts', () => {
+      h.imported.push('assembly')
+      return { assembleSheetPage }
+    })
+    expect(h.imported).toEqual([])
+    expect(await sheetEditorPageKit.assemblies.sheet?.load()).toBe(assembleSheetPage)
+    expect(h.imported).toEqual(['assembly'])
+  })
+
   it('编辑器的加载失败只认适配层的 SheetEditorLoadError（交给“页面开始离开之后不报”的上报）；别的错误不算', () => {
     expect(sheetEditorPageKit.isLoadFailure(new SheetEditorLoadError('worker-failed', '公式 Worker 没能启动'))).toBe(true)
     expect(sheetEditorPageKit.isLoadFailure(new TypeError('Importing a module script failed.'))).toBe(false)
@@ -137,7 +148,7 @@ describe('表格的成员与另一类文档的成员放进同一个 kit（类型
     expectTypeOf<Both>().toExtend<EditorChromeMembers<BothExtra, ImageInputState>>()
     const other: EditorPageAssembly<OtherMembers, OtherExtra, ImageInputState> = {
       format: clientFormatOf('doc'),
-      assemble: () => {
+      load: async () => {
         throw new Error('只核对类型，不选中这一项')
       },
     }

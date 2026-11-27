@@ -2,6 +2,7 @@
 // 用 gzip（默认压缩级别）统计。入口创建的 Worker 另列一项：公式 Worker 在编辑器启动时就创建，脚本随页面下载，事实上属于首屏的传输量。
 // 构建清单里每个入口都要有预算；入口能加载到的块（首屏与动态加载）创建的每个 Worker 都要有预算（复验 RA5）。
 // 入口还可以限定首屏的文件数（M2-P6 复核第三批 S-b）：分块方式变了、入口多出几个小块，体积可能仍在预算之内，文件数兜得住。
+// 入口之后按需引入的页面（M6-P2 S4，LazyPageBudget）另列：编辑器页按类型引入编辑器，每一类的首屏是入口的静态闭包加上那一类分块根的静态闭包。
 // 每一项的预算在建立它的 Phase 里定下；调整要在 Phase 设计里写明原因。
 import type { Violation } from './types.ts'
 import { posix } from 'node:path'
@@ -23,6 +24,22 @@ export interface EntryBudget {
   reason: string
 }
 
+/**
+ * 入口之后按需引入的页面（M6-P2 S4 spec §10）：编辑器页取到文档信息之后才引入那一类的分块，新建表格页先引入它的分块。
+ * 这一页的首屏是入口的静态闭包加上分块根的静态闭包（共用的块只算一次；根动态加载的块不算），只算 JS 的 gzip
+ */
+export interface LazyPageBudget {
+  /** 引入它的入口（构建清单里的键） */
+  entry: string
+  /** 分块的根：构建清单里的键（源文件的路径，例如 src/features/sheet-editor/assembly.ts），要是入口能加载到的块 */
+  root: string
+  label: string
+  maxGzipBytes: number
+  /** 这一页首屏的产物里不能出现的标识（例如文字文档编辑器页里表格与公式插件的名字）：按产物原文查 */
+  forbiddenMarkers?: readonly string[]
+  reason: string
+}
+
 /** 入口创建的 Worker：Vite 把 Worker 的产物列在创建它的块的 assets 里，按名字找到它（见 entryWorkers）。 */
 export interface WorkerBudget {
   /** 引用它的入口（构建清单里的键） */
@@ -38,6 +55,8 @@ const chunkSchema = z.object({
   file: z.string(),
   /** 页面的入口（index.html、editor.html） */
   isEntry: z.boolean().optional(),
+  /** 动态引入的块的根（import() 的目标，M6-P2 S4 按需引入的页面以它为根） */
+  isDynamicEntry: z.boolean().optional(),
   imports: z.array(z.string()).optional(),
   dynamicImports: z.array(z.string()).optional(),
   css: z.array(z.string()).optional(),
@@ -75,6 +94,30 @@ function initialChunks(manifest: ViteManifest, entry: string): ViteManifest[stri
 export function reachableFiles(manifest: ViteManifest, entry: string): string[] {
   const chunks = chunksFrom(manifest, entry, true) ?? []
   return [...new Set(chunks.flatMap(chunk => [chunk.file, ...(chunk.css ?? [])]))].sort()
+}
+
+/** 从 start 走得到的清单键（含 start）：withDynamic 为真时连同动态加载的块。start 不在清单里时是空集 */
+function keysFrom(manifest: ViteManifest, start: string, withDynamic: boolean): Set<string> {
+  const visited = new Set<string>()
+  const pending = [start]
+  for (let key = pending.pop(); key !== undefined; key = pending.pop()) {
+    const chunk = manifest[key]
+    if (chunk === undefined || visited.has(key))
+      continue
+    visited.add(key)
+    pending.push(...(chunk.imports ?? []), ...(withDynamic ? chunk.dynamicImports ?? [] : []))
+  }
+  return visited
+}
+
+/**
+ * 入口之后按需引入的页面的首屏 JS（M6-P2 S4 spec §10）：入口的静态闭包加上分块根的静态闭包，共用的块只算一次。
+ * 入口不在清单里、根不是入口能加载到的块时返回 undefined
+ */
+export function lazyPageFiles(manifest: ViteManifest, budget: Pick<LazyPageBudget, 'entry' | 'root'>): string[] | undefined {
+  if (manifest[budget.entry] === undefined || !keysFrom(manifest, budget.entry, true).has(budget.root))
+    return undefined
+  return [...new Set([...initialFiles(manifest, budget.entry) ?? [], ...initialFiles(manifest, budget.root) ?? []])].sort()
 }
 
 /** 入口首屏要加载的 JS：入口块与它静态引用的块（递归），不含 dynamicImports。入口不在清单里时返回 undefined。 */
@@ -216,6 +259,30 @@ export function checkBudgets(manifest: ViteManifest, budgets: readonly EntryBudg
   for (const [key, chunk] of Object.entries(manifest)) {
     for (const missing of [...(chunk.imports ?? []), ...(chunk.dynamicImports ?? [])].filter(imported => manifest[imported] === undefined))
       results.push({ violations: [{ rule: 'budgets/missing-chunk', subject: `${key} → ${missing}`, detail: '构建清单里的块引用了清单里没有的块：它的体积无从计入预算，构建清单不完整，检查构建' }], notes: [] })
+  }
+  return { violations: results.flatMap(result => result.violations), notes: results.flatMap(result => result.notes) }
+}
+
+/**
+ * 入口之后按需引入的页面的预算（M6-P2 S4 spec §10）：这一页的首屏体积（lazyPageFiles）；首屏的产物里不能出现的标识；
+ * 入口不在清单里、分块的根不是入口能加载到的块都违规（预算挂错了地方，不能静默跳过）
+ */
+export function checkLazyPageBudgets(manifest: ViteManifest, pages: readonly LazyPageBudget[], output: BuildOutput): BudgetResult {
+  const results: BudgetResult[] = []
+  for (const page of pages) {
+    if (manifest[page.entry] === undefined) {
+      results.push({ violations: [{ rule: 'budgets/missing-entry', subject: page.entry, detail: `构建清单里没有这个入口：${page.label}的预算指向的入口不存在，更新预算表` }], notes: [] })
+      continue
+    }
+    const files = lazyPageFiles(manifest, page)
+    if (files === undefined) {
+      results.push({ violations: [{ rule: 'budgets/unreachable-root', subject: page.root, detail: `${page.label}的分块的根不是 ${page.entry} 能加载到的块（清单里没有它，或者只有别的入口引入它）：预算挂错了地方，更新预算表` }], notes: [] })
+      continue
+    }
+    results.push(measure(page.label, page.root, files, page.maxGzipBytes, output))
+    const leaks = (page.forbiddenMarkers ?? []).flatMap(marker => files.filter(file => output.readText(file).includes(marker)).map(file => `${file}（${marker}）`))
+    if (leaks.length > 0)
+      results.push({ violations: [{ rule: 'budgets/foreign-code', subject: page.root, detail: `${page.label}的首屏里有不该有的代码：${leaks.join('、')}。多半是这一类的分块静态引用到了另一类的模块，沿引用找出来` }], notes: [] })
   }
   return { violations: results.flatMap(result => result.violations), notes: results.flatMap(result => result.notes) }
 }

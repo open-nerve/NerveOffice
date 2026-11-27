@@ -3,6 +3,7 @@ import type { CreatedCsvIntent } from './sheet-editor-page.ts'
 import { csvCreatePagePath } from '@nerve-office/contracts'
 import { act, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createDocument } from '../../shared/api/create-document.ts'
 import { setApiSession, setCsrfToken } from '../../shared/api/index.ts'
 import { rememberSessionPermit } from '../../shared/api/session-association.ts'
 import { currentApiSession } from '../../shared/api/session-context.ts'
@@ -60,7 +61,7 @@ async function start() {
   const chrome = document.createElement('header')
   const surface = document.createElement('div')
   // 正式编辑器页的启动（M6-P1 S8c 起由编辑器页的入口给出）：传入假的启动函数
-  const runtime = await act(async () => startCsvCreatePage({ chrome, surface }, h.mount))
+  const runtime = await act(async () => startCsvCreatePage({ chrome, surface }, h.mount, createDocument))
   if (!runtime)
     throw new Error('应挂载创建页面')
   cleanups.push(runtime.dispose)
@@ -191,7 +192,7 @@ describe('CSV 创建与同页正式宿主的交接', () => {
     history.replaceState(null, '', '/documents/new/csv?spaceId=bad')
     const chrome = document.createElement('header')
     const surface = document.createElement('div')
-    expect(startCsvCreatePage({ chrome, surface }, h.mount)).toBeUndefined()
+    expect(startCsvCreatePage({ chrome, surface }, h.mount, createDocument)).toBeUndefined()
     expect(chrome.textContent).toContain('创建位置不正确')
     expect(h.mount).not.toHaveBeenCalled()
   })

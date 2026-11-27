@@ -28,7 +28,7 @@ import { DEFAULT_AUTOSAVE_LIMITS } from '../document-editor/index.ts'
 import { csvFile } from './csv-controller.test-support.ts'
 import * as csvDownloads from './csv-download.ts'
 import { unusedCsv } from './csv.test-support.ts'
-import { sheetEditorAssembly } from './sheet-editor-page.ts'
+import { sheetPageAssembler } from './sheet-editor-page.ts'
 
 vi.hoisted(() => {
   globalThis.Path2D ??= class {} as unknown as typeof Path2D
@@ -966,7 +966,7 @@ function setup(options: Setup = {}) {
     surface,
     chrome,
     api: pageApi,
-    assemblies: { sheet: sheetEditorAssembly(createEditor) },
+    assemblies: { sheet: { format: clientFormatOf('sheet'), load: async () => sheetPageAssembler(createEditor) } },
     page,
     sessionChannel: channel,
     clock: time.clock,

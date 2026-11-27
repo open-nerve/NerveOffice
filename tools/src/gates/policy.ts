@@ -1,5 +1,5 @@
 import type { ArtifactPolicy } from './artifacts.ts'
-import type { EntryBudget, WorkerBudget } from './budgets.ts'
+import type { EntryBudget, LazyPageBudget, WorkerBudget } from './budgets.ts'
 // 门禁的策略数据（规范 §3，00 号计划书 §3.3）。每一项的新增与放宽都要写明原因，经代码审查。
 
 /** 包管理配置的底线。 */
@@ -164,8 +164,17 @@ export const AUDIT_EXCEPTIONS: readonly AuditException[] = []
  */
 export const ENTRY_BUDGETS: readonly EntryBudget[] = [
   { entry: 'index.html', label: '平台页面', maxGzipBytes: 180 * 1024, maxInitialFiles: 3, reason: '原 180 KiB 不变；M5-P4 新增独立预览后为入口、三个页面共用、平台与编辑器共用三块。保持预览不引入草稿运行时，沿自动分块；设计与基线对照见 P4-S3 复核' },
-  { entry: 'editor.html', label: '表格编辑器页', maxGzipBytes: 2350 * 1024, reason: 'M1-P4：生产档案 sheet@1 实测 1991 KiB（Univer 约占九成，与 M0 候选档案的 1.93–1.96 MiB 相当），预算比实测多约 18%' },
+  { entry: 'editor.html', label: '编辑器页（类型未知时）', maxGzipBytes: 300 * 1024, reason: 'M6-P2 S4：编辑器按类型在取到文档信息之后才引入（各类的首屏见 LAZY_PAGE_BUDGETS），入口只剩会话层、各类的轻 kit 与新建表格页的轻启动；实测 246.6 KiB（React、会话层、contracts 与 zod 等，没有 Univer 的包），预算比实测多约 22%。原表格编辑器页的 2350 KiB（M1-P4 实测 1991 KiB）移到表格编辑器页的那一项' },
   { entry: 'history-preview.html', label: '历史只读预览', maxGzipBytes: 2350 * 1024, maxReachableGzipBytes: 3300 * 1024, reason: 'M5-P4-S3：首屏沿编辑器 2350 KiB；全可达 JS 另设 3300 KiB（初测 3060 KiB，旧编辑器已有约 1 MiB 延迟语言包）。不运行编辑会话或草稿维护' },
+]
+
+/**
+ * 入口之后按需引入的页面的首屏（M6-P2 S4 spec §10）：编辑器页取到文档信息之后才引入那一类的分块，新建表格页先引入它的分块。
+ * 这一页的首屏是入口的静态闭包加上分块根的静态闭包。表格的两页沿原来 editor.html 的 2350 KiB（S4 之前它们都在入口的首屏里）
+ */
+export const LAZY_PAGE_BUDGETS: readonly LazyPageBudget[] = [
+  { entry: 'editor.html', root: 'src/features/sheet-editor/assembly.ts', label: '表格编辑器页', maxGzipBytes: 2350 * 1024, reason: 'M6-P2 S4：表格编辑器改为选中表格时引入，上限沿 M1-P4 定的 2350 KiB（改前 editor.html 首屏实测 2161.9 KiB）' },
+  { entry: 'editor.html', root: 'src/features/sheet-editor/csv-create-start.tsx', label: '从 CSV 新建表格页', maxGzipBytes: 2350 * 1024, reason: 'M6-P2 S4：新建表格页改为先引入它的分块，它连带表格编辑器；上限同表格编辑器页' },
 ]
 
 /** 入口能创建的 Worker：各自的脚本与静态依赖另列预算，包含按需启动的本机草稿 Worker。 */

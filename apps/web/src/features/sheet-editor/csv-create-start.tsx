@@ -1,10 +1,9 @@
 import type { CreatedDocument, SessionResponse } from '@nerve-office/contracts'
 import type { EditorPageElements } from '../document-editor/index.ts'
-import type { CsvCreatedHost, CsvCreation, CsvCreationOwner } from './csv-create-controller.ts'
+import type { CsvCreatedHost, CsvCreation, CsvCreationOptions, CsvCreationOwner } from './csv-create-controller.ts'
 import type { SheetEditorPageMount } from './sheet-editor-page.ts'
 import { csvCreateLocation } from '@nerve-office/contracts'
 import { createRoot } from 'react-dom/client'
-import { createDocument } from '../../shared/api/create-document.ts'
 import { requestSession, setApiSession } from '../../shared/api/index.ts'
 import { subscribeApiSession } from '../../shared/api/session-context.ts'
 import { editorMessages } from '../../shared/i18n/zh-cn/editor.ts'
@@ -28,8 +27,8 @@ export interface CsvCreationPage {
 /** 启动正式的编辑器页（M6-P1 S8c）：编辑器页的入口给出——共用编辑会话层的 startEditorPage 带上表格的 kit */
 export type StartSheetEditorPage = (elements: EditorPageElements) => Promise<SheetEditorPageMount | undefined>
 
-/** CSV 只在创建控制器的内存中；创建后换地址并在同一 Document 接入正常编辑/保存。start 是正式编辑器页的启动 */
-export function startCsvCreatePage(elements: EditorPageElements, start: StartSheetEditorPage): CsvCreationPage | undefined {
+/** CSV 只在创建控制器的内存中；创建后换地址并在同一 Document 接入正常编辑/保存。start 是正式编辑器页的启动；create 是新建文档的请求（轻启动 csv-create-page.ts 给出，M6-P2 S4） */
+export function startCsvCreatePage(elements: EditorPageElements, start: StartSheetEditorPage, create: CsvCreationOptions['create']): CsvCreationPage | undefined {
   const location = csvCreateLocation(window.location.pathname, new URLSearchParams(window.location.search))
   const { chrome, surface } = elements
   surface.hidden = true
@@ -58,7 +57,7 @@ export function startCsvCreatePage(elements: EditorPageElements, start: StartShe
       setApiSession(response)
     },
     access: fetchCsvDestination,
-    create: createDocument,
+    create,
     openCreated,
     online: () => connectionState.view().available,
   })

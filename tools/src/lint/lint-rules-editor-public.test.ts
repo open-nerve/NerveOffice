@@ -42,6 +42,17 @@ describe('US-M1-11 lint 规则的自测：谁能引用编辑器（P4 设计 §3.
     expect(await rulesFor(importEditor('../../editor/index.ts'), WEB_FEATURE_FILE)).toContain('boundaries/dependencies')
     expect(await rulesFor(importEditor('../editor/index.ts'), WEB_FILE)).toContain('boundaries/dependencies')
   })
+
+  it('适配层按类型的公开入口（M6-P2 S4 spec §3）：只转出两个加载失败的 load-errors.ts 只给表格的轻 kit（sheet-editor 的 start.tsx）开口子', async () => {
+    const code = 'import { SheetEditorLoadError } from \'../../editor/load-errors.ts\'\nexport const f = SheetEditorLoadError\n'
+    expect(await rulesFor(code, 'apps/web/src/features/sheet-editor/start.tsx')).not.toContain('boundaries/dependencies')
+    // 表格功能的别的文件照旧只经 index.ts；别的功能、历史预览不能引用
+    expect(await rulesFor(code, 'apps/web/src/features/sheet-editor/sheet-editor-page.ts')).toContain('boundaries/dependencies')
+    expect(await rulesFor(code, 'apps/web/src/features/history-preview/start.tsx')).toContain('boundaries/dependencies')
+    expect(await rulesFor(code, WEB_FEATURE_FILE)).toContain('boundaries/dependencies')
+    // 口子只开这一个文件：适配层的其他内部文件照旧不行
+    expect(await rulesFor(code.replace('/load-errors.ts', '/sheet-editor-error.ts'), 'apps/web/src/features/sheet-editor/start.tsx')).toContain('boundaries/dependencies')
+  })
 }, LINT_TIMEOUT)
 
 describe('US-M1-11 lint 规则的自测：SDK 的 DOM 标记（data-u-comp）只在 internal-api 里写（P3 审查 A8）', () => {

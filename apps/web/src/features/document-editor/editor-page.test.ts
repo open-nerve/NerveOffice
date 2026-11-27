@@ -2,7 +2,9 @@
 // - 通用页面自己能走通载入、阅读、进入与退出编辑、卸载，视图照抄编辑模式视图里扩展的部分；
 // - 载入详情之后按类型选装配：没有装配、档案不符、格式版本不在列表里，都进入“格式不受支持”，不建扩展、编辑器与恢复；
 // - 装配的档案注入到编辑权与请求编辑的请求、草稿、打开自检的上报与恢复的可读判定（载入之后只用选中的那一个，404 之后用装配表里全部的）；
-// - 页面扩展的各个挂点在原来调用表格代码的位置、按原来的先后被调用（S8 spec §2.4、§2.9）。
+// - 页面扩展的各个挂点在原来调用表格代码的位置、按原来的先后被调用（S8 spec §2.4、§2.9）；
+// - 装配按需引入（M6-P2 S4 spec §2）：详情一到就引入选中的那一类、与读内容并行，都到了才组装；引入失败进“编辑器加载失败”并上报，
+//   引入期间卸载、隐藏，内容先失败时引入的失败不成为未处理的拒绝。假装配的引入记进 events 的 'load'。
 // 表格的全部页面行为（通用页面加表格的装配）由 sheet-editor/sheet-editor-page.test.ts 覆盖
 import type { AcquiredEditLease, CreatedDocument, DocumentDetail, DocumentType, EditRequestOutcome, HandedOverEditLease, RenewedEditLease, SaveContentResponse, SessionResponse } from '@nerve-office/contracts'
 import type { PageClientFormat } from '../../shared/api/client-format.ts'
@@ -10,7 +12,7 @@ import type { RecoveryReader } from '../../shared/local-drafts/recovery-reader.t
 import type { AutosaveTuning } from './autosave.ts'
 import type { EditMode, EditModeExtension, EditModeHost, ModeEditor } from './edit-mode.ts'
 import type { FetchedEditStatus, LoadedContent } from './editor-api.ts'
-import type { EditorPage, EditorPageApi, EditorPageAssembly, EditorPageBindings, EditorPageExtension, EditorPageHost } from './editor-page.ts'
+import type { AssembleEditorPage, EditorPage, EditorPageApi, EditorPageAssembly, EditorPageBindings, EditorPageExtension, EditorPageHost } from './editor-page.ts'
 import type { SlotCreateInput } from './editor-slot.ts'
 import type { OpenCheck } from './open-check-report.ts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -21,6 +23,7 @@ import { sampleMeta } from '../../shared/outbox/draft-record.test-support.ts'
 import { fakeLeaseClock, settle } from '../../shared/outbox/fake-lease-clock.test-support.ts'
 import { DEFAULT_AUTOSAVE_LIMITS } from './autosave.ts'
 import { createEditMode } from './edit-mode.ts'
+import { EditorAssemblyLoadError } from './editor-assembly-error.ts'
 import { createEditorPage } from './editor-page.ts'
 import { memoryIssuedRequest } from './issued-request.test-support.ts'
 import { fakeBrowser } from './same-browser.test-support.ts'
@@ -185,6 +188,8 @@ interface AssemblySetup {
   readonly onEnvironment?: (host: EditorPageHost) => void
   /** 编辑模式在 7 个入口里的动作换成只记下调用的假件 */
   readonly stubActions?: boolean
+  /** 引入这一类的分块（M6-P2 S4 spec §2）：交回组装之前先过这一关（默认立即交回） */
+  readonly load?: (assemble: AssembleEditorPage<Members, Extra, ImageState>) => Promise<AssembleEditorPage<Members, Extra, ImageState>>
 }
 
 /**
@@ -198,54 +203,59 @@ function fakeAssembly(type: DocumentType, events: string[], setup: AssemblySetup
   const actions = new Map<ModeAction, ReturnType<typeof vi.fn>>()
   let extra: Extra = { marker: '扩展的视图' }
   const blocksActions = vi.fn(() => setup.blocksActions?.() ?? false)
+  const assemble: AssembleEditorPage<Members, Extra, ImageState> = (host) => {
+    events.push('assemble')
+    hosts.push(host)
+    const extension: EditorPageExtension & Members = {
+      environmentChanged: () => {
+        events.push('environmentChanged')
+        setup.onEnvironment?.(host)
+      },
+      blocksActions,
+      blocksInput: () => setup.blocksInput?.() ?? false,
+      hide: () => {
+        events.push('hide')
+        setup.onHide?.(host)
+      },
+      dispose: () => {
+        events.push('dispose')
+        setup.onDispose?.(host)
+      },
+      type,
+    }
+    return {
+      extension,
+      createMode: ({ bindEditor, ...options }) => {
+        events.push('createMode')
+        const modeExtension = (given: EditModeHost<TestEditor, Stage, Options>): EditModeExtension<Options, Extra> => {
+          modeHosts.push(given)
+          return { onNotify: () => {}, afterCreate: () => {}, blocksActions: () => false, view: () => extra, cancel: () => {}, dispose: () => {}, enterOptions: () => ({}), savingPending: flag => flag }
+        }
+        const mode = createEditMode<TestEditor, View | undefined, Stage, Options, Extra>({ ...options, createEditor: bindEditor(factory.createEditor), defaultOptions: {}, extension: modeExtension })
+        const observed: EditMode<Stage, Extra> = {
+          ...mode,
+          view: () => {
+            events.push('mode-view')
+            return mode.view()
+          },
+        }
+        if (setup.stubActions !== true)
+          return observed
+        const stubs = Object.fromEntries(MODE_ACTIONS.map((action) => {
+          const stub = vi.fn(async () => {})
+          actions.set(action, stub)
+          return [action, stub]
+        }))
+        return { ...observed, ...stubs }
+      },
+    }
+  }
+  // 按需引入（M6-P2 S4 spec §2）：调用时记下 'load'，过了 setup.load 这一关才交回组装
   const assembly: EditorPageAssembly<Members, Extra, ImageState> = {
     format: clientFormatOf(type),
-    assemble: (host) => {
-      events.push('assemble')
-      hosts.push(host)
-      const extension: EditorPageExtension & Members = {
-        environmentChanged: () => {
-          events.push('environmentChanged')
-          setup.onEnvironment?.(host)
-        },
-        blocksActions,
-        blocksInput: () => setup.blocksInput?.() ?? false,
-        hide: () => {
-          events.push('hide')
-          setup.onHide?.(host)
-        },
-        dispose: () => {
-          events.push('dispose')
-          setup.onDispose?.(host)
-        },
-        type,
-      }
-      return {
-        extension,
-        createMode: ({ bindEditor, ...options }) => {
-          events.push('createMode')
-          const modeExtension = (given: EditModeHost<TestEditor, Stage, Options>): EditModeExtension<Options, Extra> => {
-            modeHosts.push(given)
-            return { onNotify: () => {}, afterCreate: () => {}, blocksActions: () => false, view: () => extra, cancel: () => {}, dispose: () => {}, enterOptions: () => ({}), savingPending: flag => flag }
-          }
-          const mode = createEditMode<TestEditor, View | undefined, Stage, Options, Extra>({ ...options, createEditor: bindEditor(factory.createEditor), defaultOptions: {}, extension: modeExtension })
-          const observed: EditMode<Stage, Extra> = {
-            ...mode,
-            view: () => {
-              events.push('mode-view')
-              return mode.view()
-            },
-          }
-          if (setup.stubActions !== true)
-            return observed
-          const stubs = Object.fromEntries(MODE_ACTIONS.map((action) => {
-            const stub = vi.fn(async () => {})
-            actions.set(action, stub)
-            return [action, stub]
-          }))
-          return { ...observed, ...stubs }
-        },
-      }
+    load: async () => {
+      events.push('load')
+      return setup.load === undefined ? assemble : setup.load(assemble)
     },
   }
   return {
@@ -344,8 +354,8 @@ function setup(options: Setup = {}) {
   for (const other of options.others ?? []) {
     assemblies[other] = {
       format: clientFormatOf(other),
-      assemble: () => {
-        throw new Error(`不该选中 ${other} 的装配`)
+      load: async () => {
+        throw new Error(`不该引入 ${other} 的装配`)
       },
     }
   }
@@ -381,6 +391,7 @@ function setup(options: Setup = {}) {
   } satisfies EditorPageApi
   const tuning: AutosaveTuning = { limits: () => DEFAULT_AUTOSAVE_LIMITS, held: () => true, onChange: () => () => {} }
   const browser = fakeBrowser()
+  const reportError = vi.fn()
   const page: EditorPage<Members, Extra, ImageState> = createEditorPage({
     localDrafts: { supported: () => false },
     recoveryReader: options.reader ?? absentReader,
@@ -403,10 +414,10 @@ function setup(options: Setup = {}) {
     currentPath: () => `/documents/${DOCUMENT_ID}`,
     newId: () => crypto.randomUUID(),
     now: () => new Date(2026, 10, 21, 15, 30),
-    reportError: vi.fn(),
+    reportError,
   })
   pages.push(page)
-  return { page, doc, events, surface, chrome, api, editLease, editRequest, online, time }
+  return { page, doc, events, surface, chrome, api, editLease, editRequest, online, time, reportError }
 }
 
 describe('通用页面自己走通（S8 spec §2.10）', () => {
@@ -480,7 +491,8 @@ describe('载入之后按类型选装配（S8 spec §2.3）', () => {
     const h = setup({ others: ['sheet'] })
     await h.page.load()
     expect(h.page.view().load.kind).toBe('ready')
-    expect(h.events[0]).toBe('assemble')
+    expect(h.events.slice(0, 2)).toEqual(['load', 'assemble'])
+    expect(h.events.filter(event => event === 'load')).toHaveLength(1)
     expect(h.events.filter(event => event === 'assemble')).toHaveLength(1)
     expect(h.events.filter(event => event === 'createMode')).toHaveLength(1)
     expect(h.page.extension()).toMatchObject({ type: 'doc' })
@@ -680,6 +692,121 @@ describe('页面扩展的挂点（S8 spec §2.4、§2.9）', () => {
     expect(h.events).toEqual([])
     resolve(DETAIL)
     await loading
-    expect(h.events.slice(0, 2)).toEqual(['assemble', 'hide'])
+    expect(h.events.slice(0, 3)).toEqual(['load', 'assemble', 'hide'])
+  })
+})
+
+/** 一关：pass() 之前 load 不交回组装（S4 spec §2 的用例控制引入的时机） */
+function gate() {
+  let pass: () => void = () => {}
+  const opened = new Promise<void>((done) => {
+    pass = done
+  })
+  return {
+    pass: () => pass(),
+    load: async (assemble: AssembleEditorPage<Members, Extra, ImageState>) => {
+      await opened
+      return assemble
+    },
+  }
+}
+
+describe('按需引入这一类的分块（M6-P2 S4 spec §2）', () => {
+  it('详情一到就开始引入、与读内容并行；内容到了、引入完成才组装', async () => {
+    let finishContent: (content: LoadedContent) => void = () => {}
+    const h = setup({ api: { content: async () => new Promise<LoadedContent>((done) => {
+      finishContent = done
+    }) } })
+    const loading = h.page.load()
+    await vi.waitFor(() => expect(h.events).toEqual(['load']))
+    expect(h.api.content).toHaveBeenCalledOnce()
+    expect(h.page.view().load).toEqual({ kind: 'loading' })
+    finishContent(LOADED)
+    await loading
+    expect(h.events.slice(0, 2)).toEqual(['load', 'assemble'])
+    expect(h.page.view().load.kind).toBe('ready')
+  })
+
+  it('内容先到也等引入完成才组装', async () => {
+    const loader = gate()
+    const h = setup({ load: loader.load })
+    const loading = h.page.load()
+    await vi.waitFor(() => expect(h.api.content).toHaveBeenCalledOnce())
+    await settle()
+    expect(h.events).toEqual(['load'])
+    expect(h.page.view().load).toEqual({ kind: 'loading' })
+    loader.pass()
+    await loading
+    expect(h.events.slice(0, 2)).toEqual(['load', 'assemble'])
+  })
+
+  it('引入失败：进入“编辑器加载失败”，不给历史的入口（问题不在内容）；经 reportError 交出带类型与原因的 EditorAssemblyLoadError', async () => {
+    const failure = new TypeError('Importing a module script failed.')
+    const h = setup({ load: async () => {
+      throw failure
+    } })
+    await h.page.load()
+    const load = h.page.view().load
+    expect(load).toMatchObject({ kind: 'editor-failed' })
+    expect(load).not.toHaveProperty('historyDocumentId')
+    expect(h.page.view().surface).toBe('failed')
+    expect(h.events).toEqual(['load'])
+    expect(h.page.extension()).toBeUndefined()
+    expect(h.doc.factory.createEditor).not.toHaveBeenCalled()
+    expect(h.reportError).toHaveBeenCalledOnce()
+    const reported: unknown = h.reportError.mock.calls[0]?.[0]
+    expect(reported).toBeInstanceOf(EditorAssemblyLoadError)
+    expect(reported).toMatchObject({ name: 'EditorAssemblyLoadError', documentType: 'doc', cause: failure })
+    expect(load).toMatchObject({ error: reported })
+  })
+
+  it('引入期间卸载：不组装、不上报', async () => {
+    const loader = gate()
+    const h = setup({ load: loader.load })
+    const loading = h.page.load()
+    await vi.waitFor(() => expect(h.events).toEqual(['load']))
+    h.page.dispose()
+    loader.pass()
+    await loading
+    expect(h.events).toEqual(['load'])
+    expect(h.reportError).not.toHaveBeenCalled()
+  })
+
+  it('引入期间页面隐藏：组装、建好扩展之后立即 hide', async () => {
+    const loader = gate()
+    const h = setup({ load: loader.load })
+    const loading = h.page.load()
+    await vi.waitFor(() => expect(h.events).toEqual(['load']))
+    window.dispatchEvent(new Event('pagehide'))
+    loader.pass()
+    await loading
+    expect(h.events.slice(0, 3)).toEqual(['load', 'assemble', 'hide'])
+  })
+
+  it('读详情失败（404）时不引入', async () => {
+    const h = setup({ api: { document: async () => {
+      throw new ApiError(404, 'NOT_FOUND', '不存在')
+    } } })
+    await h.page.load()
+    expect(h.page.view().load).toEqual({ kind: 'not-found' })
+    expect(h.events).toEqual([])
+  })
+
+  it('内容读取失败：按内容的失败说明；引入的失败不上报，也不成为未处理的拒绝', async () => {
+    let failLoad: () => void = () => {}
+    const h = setup({
+      load: async () => new Promise((_done, fail) => {
+        failLoad = () => fail(new TypeError('Importing a module script failed.'))
+      }),
+      api: { content: async () => {
+        throw new ApiError(500, 'INTERNAL', '服务端出错')
+      } },
+    })
+    await h.page.load()
+    expect(h.page.view().load).toMatchObject({ kind: 'failed' })
+    failLoad()
+    await settle()
+    expect(h.reportError).not.toHaveBeenCalled()
+    expect(h.page.view().load).toMatchObject({ kind: 'failed' })
   })
 })

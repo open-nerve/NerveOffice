@@ -90,6 +90,37 @@ describe('文字文档编辑器的分块不带表格与公式的包（M6-P2 S3�
   })
 })
 
+const EDITOR_ENTRY = 'apps/web/src/entries/editor/main.tsx'
+const LOAD_ERRORS = 'apps/web/src/editor/load-errors.ts'
+
+// M6-P2 S4（spec §3）：编辑器页的入口在知道类型之前就执行，静态走得到的部分里不能有 Univer 的包——两类编辑器都在选中时才引入
+describe('编辑器页的入口不带 Univer 的包（M6-P2 S4 spec §3）', () => {
+  it('从编辑器页的入口（main.tsx）静态走得到的文件不引用任何 @univerjs/ 的包', () => {
+    const closure = staticClosure(REPO_ROOT, EDITOR_ENTRY)
+    expect(closure.unresolved).toEqual([])
+    expect(closure.packages.filter(name => name.startsWith('@univerjs/'))).toEqual([])
+    // 走到了组合处、会话层的启动、表格的轻 kit 与新建表格页的轻启动（走法本身没有提前停下）；
+    // 表格分块的根、新建表格页本身与适配层的表格编辑器都是动态引入的，不在其中
+    expect(closure.files).toEqual(expect.arrayContaining([
+      'apps/web/src/entries/editor/mount.tsx',
+      'apps/web/src/features/document-editor/start.tsx',
+      'apps/web/src/features/document-editor/editor-page.ts',
+      'apps/web/src/features/sheet-editor/start.tsx',
+      'apps/web/src/features/sheet-editor/csv-create-page.ts',
+      LOAD_ERRORS,
+    ]))
+    for (const lazy of ['apps/web/src/features/sheet-editor/assembly.ts', 'apps/web/src/features/sheet-editor/csv-create-start.tsx', 'apps/web/src/editor/index.ts'])
+      expect(closure.files).not.toContain(lazy)
+  })
+
+  it('适配层只转出两个加载失败的入口（load-errors.ts）只走到两个错误类型的模块，不引用任何包', () => {
+    const closure = staticClosure(REPO_ROOT, LOAD_ERRORS)
+    expect(closure.unresolved).toEqual([])
+    expect(closure.files).toEqual(['apps/web/src/editor/doc-editor-error.ts', LOAD_ERRORS, 'apps/web/src/editor/sheet-editor-error.ts'])
+    expect(closure.packages).toEqual([])
+  })
+})
+
 describe('静态引用的走法（反例）', () => {
   const roots: string[] = []
 
