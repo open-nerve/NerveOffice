@@ -4,6 +4,8 @@ import type { BrowserContext, Page, TestInfo } from '@playwright/test'
 import { Buffer } from 'node:buffer'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, writeFile } from 'node:fs/promises'
+import { request as httpRequest } from 'node:http'
+import { request as httpsRequest } from 'node:https'
 import { dirname, join } from 'node:path'
 import process from 'node:process'
 
@@ -31,18 +33,52 @@ function installNamespace(namespace: string): void {
 
 /** 归档之前打开同源一页的那次导航的时限（DEF-093）：托管 Mac #11 的 WebKit 片里这次导航一直没有回应，等满了用例的 240 秒 */
 export const ARCHIVE_NAVIGATION_TIMEOUT_MS = 30_000
-/** 导航没完成时，从测试进程请求同一地址、看服务端是否回应的时限 */
+/** 导航没完成时，从测试进程请求同一地址、看服务端是否回应的时限（空闲这么久就算没有回应） */
 export const ARCHIVE_SERVER_PROBE_TIMEOUT_MS = 5_000
 
 export type ArchivePageContext = Pick<BrowserContext, 'newPage' | 'pages'>
 
 export interface ArchivePageOptions {
-  /** 测试替身用；默认用测试进程的 fetch，只取状态码、丢弃正文 */
-  readonly fetch?: (url: string, init: { readonly signal: AbortSignal }) => Promise<{ readonly status: number }>
+  /** 测试替身用；默认是 probeStatus */
+  readonly probe?: (url: string, timeoutMs: number) => Promise<number>
+}
+
+/** 探测在时限内没有回应 */
+export class ArchiveProbeTimeout extends Error {
+  readonly timeoutMs: number
+
+  constructor(timeoutMs: number) {
+    super(`${timeoutMs} 毫秒内没有回应`)
+    this.name = 'ArchiveProbeTimeout'
+    this.timeoutMs = timeoutMs
+  }
+}
+
+/**
+ * 从测试进程请求一次，只取状态码、丢弃正文；时限内没有回应时以 ArchiveProbeTimeout 失败。
+ * HTTPS 不校验证书：只会是测试 Compose 的 Caddy 自签名证书，与既有容器请求夹具相同
+ */
+export async function probeStatus(url: string, timeoutMs: number): Promise<number> {
+  const target = new URL(url)
+  return new Promise((resolve, reject) => {
+    const request = (target.protocol === 'https:' ? httpsRequest : httpRequest)(target, { rejectUnauthorized: false }, (response) => {
+      response.resume()
+      resolve(response.statusCode ?? 0)
+    })
+    request.setTimeout(timeoutMs, () => request.destroy(new ArchiveProbeTimeout(timeoutMs)))
+    request.on('error', reject)
+    request.end()
+  })
 }
 
 function firstLine(error: unknown): string {
   return error instanceof Error ? (error.message.split('\n')[0] ?? error.name) : String(error)
+}
+
+/** 错误的第一行，有错误码（连接被拒、重置、证书等）时一并写出 */
+function describeFailure(error: unknown): string {
+  const code: unknown = error instanceof Error ? Reflect.get(error, 'code') : undefined
+  return typeof code === 'string' ? `${firstLine(error)}，错误码 ${code}` : firstLine(error)
 }
 
 /**
@@ -57,17 +93,15 @@ export async function openArchivePage(context: ArchivePageContext, origin: strin
     return page
   }
   catch (error) {
-    const request = options.fetch ?? (async (target: string, init: { readonly signal: AbortSignal }) => {
-      const response = await fetch(target, init)
-      await response.body?.cancel()
-      return { status: response.status }
-    })
+    const probe = options.probe ?? probeStatus
     let server: string
     try {
-      server = `测试进程请求同一地址得到 ${(await request(url, { signal: AbortSignal.timeout(ARCHIVE_SERVER_PROBE_TIMEOUT_MS) })).status}`
+      server = `测试进程请求同一地址得到 ${await probe(url, ARCHIVE_SERVER_PROBE_TIMEOUT_MS)}`
     }
     catch (probeError) {
-      server = `测试进程请求同一地址也没有回应（${firstLine(probeError)}）`
+      server = probeError instanceof ArchiveProbeTimeout
+        ? `测试进程请求同一地址 ${probeError.timeoutMs / 1000} 秒内也没有回应`
+        : `测试进程请求同一地址失败（${describeFailure(probeError)}）`
     }
     throw new Error(`归档本例的 OPFS 目录之前打开 ${url} 没有完成（${firstLine(error)}）；${server}；上下文里有 ${context.pages().length} 个页面`, { cause: error })
   }

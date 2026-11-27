@@ -91,7 +91,7 @@ export async function expectImagePixels(page: Page, a1: string, present = true):
   }, { message: `${a1} 的真实图片像素应${present ? '可见' : '被清除'}` }).toBe(true)
 }
 
-/** 明确重试图片时，等“重新加载图片”可用与点击各自的时限（DEF-092）：原来没有单独的时限，按钮一直不可用时会等满整条用例 */
+/** 明确重试图片时，等“重新加载图片”可用、点击与等那次读取各自的时限（DEF-092）：原来没有单独的时限，按钮一直不可用时会等满整条用例 */
 export const IMAGE_RETRY_TIMEOUT_MS = 30_000
 
 /**
@@ -106,8 +106,12 @@ export async function liftFaultAndRetryImages(page: Page, lift: () => Promise<vo
   const retry = page.getByRole('button', { name: '重新加载图片', exact: true })
   await expect(retry).toBeEnabled({ timeout: IMAGE_RETRY_TIMEOUT_MS })
   await lift()
-  const response = read === undefined ? undefined : page.waitForResponse(read)
-  await retry.click({ timeout: IMAGE_RETRY_TIMEOUT_MS })
+  if (read === undefined) {
+    await retry.click({ timeout: IMAGE_RETRY_TIMEOUT_MS })
+    return undefined
+  }
+  // 等响应也限时，与点击一起等：明确重试没有发出读取时 30 秒内报出，点击失败时这个等待也有人接住
+  const [response] = await Promise.all([page.waitForResponse(read, { timeout: IMAGE_RETRY_TIMEOUT_MS }), retry.click({ timeout: IMAGE_RETRY_TIMEOUT_MS })])
   return response
 }
 
