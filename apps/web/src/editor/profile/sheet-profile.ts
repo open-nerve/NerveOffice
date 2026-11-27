@@ -8,7 +8,7 @@
 // 公式由谁执行按 FormulaExecution 组合（M3-P4 设计 §3.14）：默认公式 Worker；主线程是同一份档案的变体（M4-P5 的生产退路）
 import type { DocumentProfile, ProfileResourceName } from '@nerve-office/contracts'
 import type { EditorAccess } from '../editor-access.ts'
-import type { PluginEntry } from './plugin-entry.ts'
+import type { PluginEntry, ProfilePluginGroup } from './plugin-entry.ts'
 import { UniverDataValidationPlugin } from '@univerjs/data-validation'
 import { UniverDocsPlugin } from '@univerjs/docs'
 import { UniverDocsDrawingPlugin } from '@univerjs/docs-drawing'
@@ -86,12 +86,8 @@ export interface SheetProfileContext {
   readonly recalculate?: boolean
 }
 
-export interface PluginGroup {
-  readonly id: string
-  /** 这一组写进工作簿快照的资源名（插件档案 v1 §3，contracts 的白名单里的名称；运行时以注册的资源 hook 为准，P4 的打开自检核对） */
-  readonly resources: readonly ProfileResourceName<typeof SHEET_PROFILE_ID>[]
-  readonly plugins: (context: SheetProfileContext) => readonly PluginEntry[]
-}
+/** 表格档案的一组插件：资源名取 sheet@1 的白名单（plugin-entry.ts 的 ProfilePluginGroup） */
+export type PluginGroup = ProfilePluginGroup<SheetProfileContext, ProfileResourceName<typeof SHEET_PROFILE_ID>>
 
 /**
  * 主线程的引擎、表格与表格公式这三处执不执行公式：Worker 模式下都不执行（插件档案 v1 §1，M0-P3 报告 §6.3），主线程模式下都执行。
