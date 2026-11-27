@@ -8,16 +8,19 @@ import { LifecycleStages } from '@univerjs/core'
 import { deferred } from './async-tools.ts'
 import { SheetEditorLoadError } from './sheet-editor-error.ts'
 
-/** 渲染完成之后可以输入；steady（渲染完成后 3 秒，SDK 固定）之后才判断"打开是否被判定为有修改" */
-export type SheetEditorLifecycle = 'rendered' | 'steady'
+/** 渲染完成之后可以输入；steady（渲染完成后 3 秒，SDK 固定）之后才判断"打开是否被判定为有修改"。表格与文字文档相同 */
+export type EditorLifecycle = 'rendered' | 'steady'
+
+/** 表格编辑器的生命周期：ED 公开入口导出的名字，不改（ADR-027 §4） */
+export type SheetEditorLifecycle = EditorLifecycle
 
 export interface LifecycleWatch {
   /** 渲染完成之前为 null */
-  readonly current: () => SheetEditorLifecycle | null
+  readonly current: () => EditorLifecycle | null
   readonly rendered: Promise<void>
   /** 主线程的 IMAGE() 限制装上了；没装上时以 image-policy-failed 失败 */
   readonly imagePolicyInstalled: Promise<void>
-  readonly onChange: (listener: (stage: SheetEditorLifecycle) => void) => () => void
+  readonly onChange: (listener: (stage: EditorLifecycle) => void) => () => void
   readonly dispose: () => void
 }
 
@@ -29,10 +32,10 @@ export interface LifecycleWatchOptions {
 
 export function watchLifecycle(options: LifecycleWatchOptions): LifecycleWatch {
   const { univerAPI, installImagePolicy } = options
-  let current: SheetEditorLifecycle | null = null
+  let current: EditorLifecycle | null = null
   let disposed = false
   let imagePolicyStarted = false
-  const listeners = new Set<(stage: SheetEditorLifecycle) => void>()
+  const listeners = new Set<(stage: EditorLifecycle) => void>()
   const rendered = deferred<void>()
   const imagePolicy = deferred<void>()
   if (installImagePolicy === undefined)
@@ -43,7 +46,7 @@ export function watchLifecycle(options: LifecycleWatchOptions): LifecycleWatch {
     if (!disposed)
       imagePolicy.reject(new SheetEditorLoadError('image-policy-failed', message, { cause }))
   }
-  const enter = (stage: SheetEditorLifecycle): void => {
+  const enter = (stage: EditorLifecycle): void => {
     current = stage
     for (const listener of [...listeners]) {
       try {

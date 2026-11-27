@@ -1,0 +1,258 @@
+// 文字文档编辑器（M6-P2 S3，P2 设计 §3.3）：这份文字文档的快照在 Univer 里怎么编辑、怎么捕获。请求、保存状态与界面由编辑器页负责（S4 装配）。
+// 写法照表格编辑器（sheet-editor.ts）：一页一份文档、整页加载与卸载；能不能编辑在创建时决定（access）；阅读与编辑之间一律重建。
+// 顺序（S3 spec §3.2）：
+// 1. 解析快照（不合格报 snapshot-invalid，什么都不建）；容器写上打开方式（editor-instance.ts 的 EDITOR_ACCESS_ATTRIBUTE），销毁时去掉；
+// 2. 资源守卫（只看文字文档的 hook）与 Univer（editor-instance.ts：身份替换、销毁之后不抛错的语言服务、资源守卫；语言包 DOC_ZH_CN）；
+// 3. 本实例的图片服务（images/platform-image-io.ts：读取用页面交来的许可，没有许可时安全关闭，读取与上传都不进行）；
+//    按 doc@1 档案注册插件（图片服务交给 Drawing）；FUniver.newAPI；
+// 4. 创建文档之前装上监听：变更计数（change-tracking/change-counter.ts）、生命周期（不装 IMAGE() 的限制：文字文档不注册公式引擎）、
+//    组合输入（页面自己的界面里的不算），加载过程中的命令也看得到。入口守卫与只读守卫在 S5，同样装在这一步；
+// 5. 取出快照里的资源（打开自检的"之前"一侧：SDK 会改动交给它的对象）；createDocument，核对 unitId；
+// 6. 刚建好时第一次打开自检（profile/open-check.ts）；等渲染完成（READY_TIMEOUT_MS）；就绪之后再核对一次 hook 集合与加载问题；
+// 7. 测试构建：装上探针（testing/doc-probe.ts，window.__nerveDocProbe），只能动态引入（lint），生产构建里这个分支与分块都被去掉。
+// 任何一步失败都按相反的顺序销毁已经创建的一切并抛出（加载的各个阶段抛 DocEditorLoadError，带原因；其余意外的错误原样抛出），
+// 页面显示"编辑器加载失败"。打开自检的失败不是加载失败：编辑器照常返回，结果在 openCheck 上，能不能编辑由编辑器页决定。
+// 接口对齐会话层的 ModeEditor（S4 由装配接上）：表格专属的成员（单元格编辑、公式收齐、面板防抖，ADR-027 §4 名字不改）按固定值回答。
+// 视图状态在 S5（S3 spec §6：选区与滚动位置都要内部 API）：现在交回 undefined，重建之后停在默认视图。
+// 这个文件与它静态引用到的都不连带表格与公式的包（tools/src/lint/doc-editor-closure.test.ts 核对；S4 再按构建产物核对）
+import type { Univer } from '@univerjs/core'
+import type { FDocument } from '@univerjs/docs/facade'
+import type { ChangeCounter } from './change-tracking/change-counter.ts'
+import type { CleanupStack } from './cleanup-stack.ts'
+import type { CompositionWatch } from './composition-watch.ts'
+import type { DocumentSnapshot } from './document-snapshot.ts'
+import type { EditorAccess } from './editor-access.ts'
+import type { EditorImageAccess } from './images/platform-image-io.ts'
+import type { EditorLifecycle, LifecycleWatch } from './lifecycle-watch.ts'
+import type { OpenCheck } from './profile/open-check.ts'
+import type { UncommittedInput } from './uncommitted-input.ts'
+import { UniverInstanceType } from '@univerjs/core'
+import { FUniver } from '@univerjs/core/facade'
+import { withDeadline } from './async-tools.ts'
+import { createChangeCounter } from './change-tracking/change-counter.ts'
+import { createCleanupStack } from './cleanup-stack.ts'
+import { watchComposition } from './composition-watch.ts'
+import { DocEditorLoadError } from './doc-editor-error.ts'
+import { parseDocumentSnapshot } from './document-snapshot.ts'
+import { createEditorUniver, EDITOR_ACCESS_ATTRIBUTE, READY_TIMEOUT_MS } from './editor-instance.ts'
+import { liveAssetPaths } from './images/live-asset-paths.ts'
+import { createPlatformImageIo } from './images/platform-image-io.ts'
+import { closeImagePreview, invalidateImageRendering } from './internal-api/common-ui.ts'
+import { createResourceLoadGuard } from './internal-api/common.ts'
+import { watchLifecycle } from './lifecycle-watch.ts'
+import { DOC_ZH_CN } from './profile/doc-locale.ts'
+import { DOC_CHANGE_DETECTION_EXCLUDED_MUTATIONS, DOC_PROFILE_ID, docPluginEntries } from './profile/doc-profile.ts'
+import { checkCreated, recheckReady } from './profile/open-check.ts'
+// Facade 只引用用到的部分（包体积）：createDocument、FDocument.save 在 docs；docs-ui 给 FDocument 补上 setSelection（E2E 经探针用）
+import '@univerjs/docs/facade'
+import '@univerjs/docs-ui/facade'
+import './profile/doc-styles.ts'
+
+export interface DocEditor {
+  readonly unitId: string
+  /** 本地修改序号：检测到本文档的修改时加一 */
+  readonly changeSeq: () => number
+  readonly onChange: (listener: () => void) => () => void
+  readonly lifecycle: () => EditorLifecycle
+  readonly onLifecycle: (listener: (stage: EditorLifecycle) => void) => () => void
+  /** 表格专属（单元格编辑器）：文字文档没有，恒为假 */
+  readonly isCellEditing: () => boolean
+  /** 表格专属（单元格与面板里还没写进模型的输入）：恒为 none */
+  readonly uncommittedInput: () => UncommittedInput
+  /** 表格专属：不发通知 */
+  readonly onUncommittedInputChange: (listener: () => void) => () => void
+  /** 表格专属：没有要提交的单元格，立即交回 true */
+  readonly commitCellEditing: () => Promise<boolean>
+  /** 表格专属：没有公式，立即交回 settled */
+  readonly settleFormulas: (timeoutMs: number) => Promise<'settled' | 'timeout'>
+  /** 表格专属：恒为真 */
+  readonly formulasSettled: () => boolean
+  /** 表格专属：不发通知 */
+  readonly onFormulaProgress: (listener: () => void) => () => void
+  /** 正在组合输入（输入法组字，composition-watch.ts）：组字中自动保存不捕获（计划书 §7.3） */
+  readonly composing: () => boolean
+  /** 组字开始或结束 */
+  readonly onCompositionChange: (listener: () => void) => () => void
+  /** 表格专属（面板的防抖）：立即兑现 */
+  readonly settlePanels: () => Promise<void>
+  /** 捕获：JSON.stringify(save())。规范化与内容哈希由会话层按页面上报的档案处理（M6-P1）；销毁之后抛错 */
+  readonly capture: () => string
+  /** 视图状态在 S5：现在交回 undefined，重建之后停在默认视图 */
+  readonly viewState: () => undefined
+  /** 打开自检的结果：创建文档时的核对与就绪之后的再核对合在一起，createDocEditor 返回时就定了、之后不变 */
+  readonly openCheck: OpenCheck
+  /** 销毁实例；交回的 Promise 在销毁完之后兑现，从不失败；可以重复调用（等的是同一次销毁）。容器上的打开方式随之去掉 */
+  readonly dispose: () => Promise<void>
+}
+
+export interface CreateDocEditorOptions {
+  /** 编辑器挂载的容器 */
+  readonly container: HTMLElement
+  /** 快照的 JSON 文本（服务端下发的原文） */
+  readonly snapshot: string
+  /** 这次以什么方式打开（编辑器页按服务端的 permissions.canEdit 决定）：只读时授权服务只允许查看与复制，界面没有工具栏与右键菜单 */
+  readonly access: EditorAccess
+  /** 页面原会话与图片权限复核信号；未提供时图片读取与上传安全关闭 */
+  readonly imageAccess?: EditorImageAccess
+  /** 图片失败由页面聚合提示；不回显原始来源或文件内容，也不作为加载失败 */
+  readonly onImageFailure?: (error: unknown) => void
+  /** 页面自己的界面（编辑器页的页头）：组合输入的目标在它里面的不算；不给时都算 */
+  readonly pageUi?: Node | undefined
+}
+
+interface MountedDocEditor {
+  readonly univer: Univer
+  readonly univerAPI: FUniver
+  readonly fDocument: FDocument
+  readonly changes: ChangeCounter
+  readonly lifecycle: LifecycleWatch
+  readonly composition: CompositionWatch
+  readonly openCheck: OpenCheck
+}
+
+function createDocument(univerAPI: FUniver, snapshot: DocumentSnapshot): FDocument {
+  let fDocument: FDocument
+  try {
+    fDocument = univerAPI.createDocument(snapshot.data)
+  }
+  catch (error) {
+    throw new DocEditorLoadError('create-failed', '用快照创建文档时出错', { cause: error })
+  }
+  if (fDocument.getId() !== snapshot.unitId)
+    throw new DocEditorLoadError('unit-mismatch', `创建出的文档 ${fDocument.getId()} 与快照的 id ${snapshot.unitId} 不同`)
+  return fDocument
+}
+
+/**
+ * 引入测试构建的模块（探针）：没引入成（分块没下载下来，多半是整页跳转取消了还在路上的加载）按编辑器建不起来处理，页面据此认出它是加载失败
+ * （与表格的 importTesting 相同）。只在测试构建的分支里用到，生产构建里随那个分支一起去掉
+ */
+async function importTesting<T>(load: () => Promise<T>): Promise<T> {
+  try {
+    return await load()
+  }
+  catch (error) {
+    throw new DocEditorLoadError('testing-module-failed', '测试构建的模块没能引入', { cause: error })
+  }
+}
+
+/** 按顺序创建、等到就绪；每创建一样就在 cleanup 里登记它的销毁，失败时由调用方统一销毁 */
+async function mount(options: CreateDocEditorOptions, snapshot: DocumentSnapshot, cleanup: CleanupStack): Promise<MountedDocEditor> {
+  const { container, access } = options
+  container.setAttribute(EDITOR_ACCESS_ATTRIBUTE, access)
+  cleanup.defer(() => container.removeAttribute(EDITOR_ACCESS_ATTRIBUTE))
+
+  // 资源守卫（打开自检）：一个编辑器一个，随 Univer 一起销毁（它就是 Univer 里的资源管理服务）
+  const resourceGuard = createResourceLoadGuard(UniverInstanceType.UNIVER_DOC)
+  const univer = createEditorUniver({ access, locale: DOC_ZH_CN, resourceGuard })
+  cleanup.defer(() => univer.dispose())
+  // 图片刷新只重读文档里仍引用的来源（M5R-M-11）：文档建好之前没有，全部重读；取不到（例如正在销毁）时同样全部重读
+  let liveDocument: Pick<FDocument, 'save'> | undefined
+  const liveSources = (): ReadonlySet<string> | undefined => {
+    try {
+      return liveDocument === undefined ? undefined : liveAssetPaths(liveDocument.save(), location.origin)
+    }
+    catch {
+      return undefined
+    }
+  }
+  const images = createPlatformImageIo({
+    access,
+    identity: options.imageAccess ?? { current: () => undefined, subscribe: () => () => {} },
+    origin: location.origin,
+    changed: () => invalidateImageRendering(univer),
+    invalidated: () => closeImagePreview(univer),
+    failed: options.onImageFailure ?? (() => {}),
+    liveSources,
+  })
+  cleanup.defer(images.dispose)
+  for (const entry of docPluginEntries({ container, access, imageOverride: images.override }))
+    entry.register(univer)
+  const univerAPI = FUniver.newAPI(univer)
+
+  // 创建文档之前装上：加载过程中执行的命令也看得到
+  const changes = createChangeCounter(univerAPI, { unitId: snapshot.unitId, excludedMutationIds: DOC_CHANGE_DETECTION_EXCLUDED_MUTATIONS })
+  cleanup.defer(changes.dispose)
+  const lifecycle = watchLifecycle({ univerAPI })
+  cleanup.defer(lifecycle.dispose)
+  // 组合输入：只看页面上的 DOM 事件，与 SDK 无关；随编辑器销毁
+  const composition = watchComposition(container.ownerDocument, { ignoreWithin: options.pageUi })
+  cleanup.defer(composition.dispose)
+
+  // 打开自检的"之前"一侧：SDK 会改动交给 createDocument 的对象，先把载入的快照里的资源取出一份
+  const resourcesBefore = structuredClone(snapshot.data.resources)
+  const fDocument = createDocument(univerAPI, snapshot)
+  liveDocument = fDocument
+  // createDocument() 刚返回：文字文档的资源 hook 都已注册并加载完，还没有渲染、也不可能有用户输入，资源比较最纯
+  const created = checkCreated({
+    profile: DOC_PROFILE_ID,
+    hookNames: resourceGuard.hookNames(),
+    loadFailures: resourceGuard.loadFailures(),
+    resourcesBefore,
+    captured: resourceGuard.captureResources(snapshot.unitId),
+  })
+  await withDeadline(lifecycle.rendered, READY_TIMEOUT_MS, () => new DocEditorLoadError('ready-timeout', `${READY_TIMEOUT_MS / 1000} 秒内没有渲染完成`))
+  // 就绪之后再核对一次 hook 集合与这之前记下的加载问题：防 SDK 把注册挪到更晚
+  const openCheck = recheckReady(created, { profile: DOC_PROFILE_ID, hookNames: resourceGuard.hookNames(), loadFailures: resourceGuard.loadFailures() })
+  return { univer, univerAPI, fDocument, changes, lifecycle, composition, openCheck }
+}
+
+export async function createDocEditor(options: CreateDocEditorOptions): Promise<DocEditor> {
+  const snapshot = parseDocumentSnapshot(options.snapshot)
+  const cleanup = createCleanupStack()
+  let mounted: MountedDocEditor
+  try {
+    mounted = await mount(options, snapshot, cleanup)
+    // 测试构建：就绪之后装上 E2E 的探针。生产构建里 MODE 是 production，这个分支与探针的分块都被去掉；只能这样动态引入（lint）
+    if (import.meta.env.MODE === 'e2e') {
+      const { installDocProbe } = await importTesting(async () => import('./testing/doc-probe.ts'))
+      const { univer, univerAPI, fDocument, changes, openCheck } = mounted
+      cleanup.defer(installDocProbe({ univer, univerAPI, document: fDocument, changeSeq: changes.changeSeq, openCheck }))
+    }
+  }
+  catch (error) {
+    cleanup.run()
+    throw error
+  }
+  const { fDocument, changes, lifecycle, composition, openCheck } = mounted
+
+  let disposed = false
+  /** 这一次销毁（第一次调用 dispose 时完成）：重复调用交回的都是它 */
+  let disposal: Promise<void> | undefined
+  const dispose = async (): Promise<void> => {
+    if (disposal === undefined) {
+      disposed = true
+      cleanup.run()
+      disposal = Promise.resolve()
+    }
+    return disposal
+  }
+  const noNotices = (): (() => void) => () => {}
+
+  return {
+    unitId: snapshot.unitId,
+    changeSeq: changes.changeSeq,
+    onChange: changes.onChange,
+    // 就绪时一定已经渲染完成
+    lifecycle: () => lifecycle.current() ?? 'rendered',
+    onLifecycle: lifecycle.onChange,
+    isCellEditing: () => false,
+    uncommittedInput: () => 'none',
+    onUncommittedInputChange: noNotices,
+    commitCellEditing: async () => true,
+    settleFormulas: async () => 'settled',
+    formulasSettled: () => true,
+    onFormulaProgress: noNotices,
+    composing: () => !disposed && composition.composing(),
+    onCompositionChange: composition.onChange,
+    settlePanels: async () => {},
+    capture() {
+      if (disposed)
+        throw new Error('文字文档编辑器已经销毁')
+      return JSON.stringify(fDocument.save())
+    },
+    viewState: () => undefined,
+    openCheck,
+    dispose,
+  }
+}

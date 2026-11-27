@@ -172,6 +172,19 @@ describe('US-M1-11 lint 规则的自测：E2E 引用 contracts 只经公开入�
   })
 }, LINT_TIMEOUT)
 
+describe('US-M1-11 lint 规则的自测：文字文档编辑器的单元测试只多开 M0 的文字文档样本这一个文件（M6-P2 S3）', () => {
+  const DOC_EDITOR_TEST = 'apps/web/src/editor/doc-editor.test.ts'
+  const sample = (file: string): string => `import SAMPLE from '../../../../packages/contracts/src/documents/testdata/${file}' with { type: 'json' }\n\nexport const sample = SAMPLE\n`
+
+  it('doc-editor.test.ts 可以引用 m0-doc-all.json；contracts 里别的样本与源码不行；编辑器的其他文件（包括表格编辑器的测试）照旧只经入口', async () => {
+    expect(await rulesFor(sample('m0-doc-all.json'), DOC_EDITOR_TEST)).not.toContain('boundaries/dependencies')
+    expect(await rulesFor(sample('m0-sheet-all.s0.json'), DOC_EDITOR_TEST)).toContain('boundaries/dependencies')
+    expect(await rulesFor('import { PROFILE_RESOURCES } from \'../../../../packages/contracts/src/documents/profile-resources.ts\'\n\nexport const r = PROFILE_RESOURCES\n', DOC_EDITOR_TEST)).toContain('boundaries/dependencies')
+    expect(await rulesFor(sample('m0-doc-all.json'), 'apps/web/src/editor/sheet-editor.test.ts')).toContain('boundaries/dependencies')
+    expect(await rulesFor(sample('m0-doc-all.json'), 'apps/web/src/editor/doc-editor.ts')).toContain('boundaries/dependencies')
+  })
+}, LINT_TIMEOUT)
+
 describe('US-M1-11 lint 规则的自测：E2E 与集成测试共用的测试辅助（tests/shared，M4-P1 S7）', () => {
   it('E2E 与集成测试可以引用 tests/shared；tests/shared 不引用两边', async () => {
     const shared = 'import { hostTag } from \'../../../../tests/shared/test-databases.ts\'\n\nexport const tag = hostTag\n'

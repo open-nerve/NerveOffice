@@ -7,7 +7,7 @@
 // E2E 的其他用例不用它。
 // 放在 editor/ 下：只有编辑器适配层能引用 Univer；文件名不带 test-support，生产代码（sheet-editor.ts）才能引用它。
 // 另外两样（M2-P3 S3）：
-// - 命令日志：订阅 Facade 的执行前与执行后的事件，记下每条命令。探针在就绪之后才装上，排在入口守卫与只读守卫之后，
+// - 命令日志（./command-log.ts，与文字文档的探针共用）：订阅 Facade 的执行前与执行后的事件，记下每条命令。探针在就绪之后才装上，排在入口守卫与只读守卫之后，
 //   读得到它们给出的 cancel（Facade 按订阅的顺序逐个调用，core 的 f-event-registry.ts 的 fireEvent）。
 //   前提（P3 审查 B12）：探针只看得到在它之前订阅的监听者设下的取消；在它之后订阅的取消了命令，日志里的 canceled 仍是假，
 //   而且随后没有 executed，看起来像是被 SDK 的权限检查拦下。现在没有这样的订阅者：守卫都在创建编辑器时装上，阅读与编辑之间的切换
@@ -27,48 +27,22 @@ import type { CanonicalLink } from '@nerve-office/contracts'
 import type { Univer } from '@univerjs/core'
 import type { FUniver } from '@univerjs/core/facade'
 import type { ChangeTracker } from '../change-tracking/change-tracker.ts'
-import type { CommandEvent } from '../change-tracking/command-event.ts'
-import type { CommandKind } from '../change-tracking/command-record.ts'
 import type { FormulaProgress } from '../change-tracking/formula-settle-tracker.ts'
 import type { installSystemImageInput } from '../images/system-image-input.ts'
 import type { OpenCheck } from '../profile/open-check.ts'
 import type { FormulaMode } from '../profile/sheet-profile.ts'
+import type { ProbeCommand } from './command-log.ts'
 import { canonicalLink } from '@nerve-office/contracts'
-import { toCommandRecord } from '../change-tracking/command-event.ts'
-import { stringParam } from '../change-tracking/command-record.ts'
 import { DOCS_FORMULA_BAR_EDITOR_UNIT_ID_KEY, injectorOf } from '../internal-api/index.ts'
 import { contextMenuHosts, IEditorService, IShortcutService } from '../internal-api/ui.ts'
 import { captureWorkbookData } from '../snapshot-capture-form.ts'
+import { startCommandLog } from './command-log.ts'
 import { createImageProbe } from './image-probe.ts'
 import './probe-facades.ts'
 
-type Workbook = ReturnType<FUniver['createWorkbook']>
+export type { ProbeCommand } from './command-log.ts'
 
-/**
- * 命令日志里的一条：
- * - before：执行前（BeforeCommandExecute；撤销与重做是 BeforeUndo、BeforeRedo）。canceled 是排在探针之前的订阅者
- *   （入口守卫、只读守卫）给出的结果；SDK 自己的权限检查排在 Facade 的订阅之后，被它拦下的命令只有 before、没有 executed；
- * - executed：执行完（CommandExecuted；撤销与重做是 Undo、Redo）。命令返回 false 时同样送出
- */
-export interface ProbeCommand {
-  /** 从 1 开始的序号，按发生的顺序 */
-  readonly seq: number
-  /** 记下的时刻（performance.now()，页面的导航开始是 0）：Worker 同步回来的 mutation 是它在主线程上执行的时刻 */
-  readonly at: number
-  /**
-   * 记下时编辑器的本地修改序号：变更检测在探针之前订阅（创建工作簿之前），所以执行完的那一条记下时，这条命令若被认作修改，序号已经加过了。
-   * 前后两条的差就是这条命令算了几次修改——捕获的时机按它（编辑器自己的判定）算，不按命令日志另做的判定
-   */
-  readonly changeSeq: number
-  readonly phase: 'before' | 'executed'
-  readonly id: string
-  readonly kind: CommandKind
-  readonly canceled: boolean
-  /** 参数里的 unitId；没有时为 undefined */
-  readonly unitId: string | undefined
-  /** 执行选项里为真的标记（onlyLocal、fromFormula 等） */
-  readonly flags: readonly string[]
-}
+type Workbook = ReturnType<FUniver['createWorkbook']>
 
 type ShortcutItem = ReturnType<IShortcutService['getAllShortcuts']>[number]
 
@@ -135,13 +109,6 @@ declare global {
   }
 }
 
-type FacadeEvent = CommandEvent & { readonly cancel?: boolean }
-
-/** 执行选项里为真的标记 */
-function flagsOf(options: Readonly<Record<string, unknown>> | undefined): string[] {
-  return Object.entries(options ?? {}).filter(([, value]) => Boolean(value)).map(([key]) => key)
-}
-
 function toProbeShortcut(item: ShortcutItem): ProbeShortcut {
   return {
     id: item.id,
@@ -184,38 +151,14 @@ export interface ProbeTarget {
 
 /** 装上探针，返回移除它的函数（编辑器销毁时调用：退订命令事件；已经换成别的探针时不动 window 上的那个） */
 export function installEditorProbe({ univer, univerAPI, workbook, changes, formulaMode, openCheck, imageInput }: ProbeTarget): () => void {
-  const log: ProbeCommand[] = []
-  const record = (phase: ProbeCommand['phase'], event: FacadeEvent): void => {
-    const command = toCommandRecord(event)
-    log.push({
-      seq: log.length + 1,
-      at: performance.now(),
-      changeSeq: changes.changeSeq(),
-      phase,
-      id: command.id,
-      kind: command.kind,
-      canceled: phase === 'before' && event.cancel === true,
-      unitId: stringParam(command, 'unitId'),
-      flags: flagsOf(command.options),
-    })
-  }
-  const { Event } = univerAPI
-  const subscriptions = [
-    univerAPI.addEvent(Event.BeforeCommandExecute, event => record('before', event)),
-    univerAPI.addEvent(Event.CommandExecuted, event => record('executed', event)),
-    // Facade 的 BeforeCommandExecute 与 CommandExecuted 不送出撤销与重做（core 的 f-univer.ts:202-213、255-268），另有专门的事件
-    univerAPI.addEvent(Event.BeforeUndo, event => record('before', event)),
-    univerAPI.addEvent(Event.BeforeRedo, event => record('before', event)),
-    univerAPI.addEvent(Event.Undo, event => record('executed', event)),
-    univerAPI.addEvent(Event.Redo, event => record('executed', event)),
-  ]
+  const log = startCommandLog(univerAPI, changes.changeSeq)
   const injector = injectorOf(univer)
   const probe: EditorProbe = {
     images: createImageProbe(univer, workbook, imageInput),
     univerAPI,
     // 与编辑器的捕获相同（含数组锚点形态，M5R-I-07）
     snapshot: () => captureWorkbookData(univer, workbook.save()),
-    commands: (after = 0) => log.filter(command => command.seq > after),
+    commands: log.commands,
     shortcuts: () => injector.get(IShortcutService).getAllShortcuts().map(toProbeShortcut),
     formulaBarText: () => readFormulaBar(injector.get(IEditorService)),
     canonicalLink,
@@ -228,8 +171,7 @@ export function installEditorProbe({ univer, univerAPI, workbook, changes, formu
   }
   window.__nerveEditorProbe = probe
   return () => {
-    for (const subscription of subscriptions.splice(0))
-      subscription.dispose()
+    log.dispose()
     if (window.__nerveEditorProbe === probe)
       delete window.__nerveEditorProbe
   }

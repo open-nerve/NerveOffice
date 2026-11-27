@@ -863,6 +863,12 @@ const SELFTEST_SHARED_FILES = ['testing/read-only-entries.ts', 'testing/content-
 /** 链接地址判定的跨引擎用例（M3-P3 设计 §3.2，相对 contracts 元素的路径）：Node 的单元测试与 E2E 共用的测试辅助 */
 const LINK_ADDRESS_CASES_FILE = 'documents/link-address.test-support.ts'
 
+/**
+ * M0 的文字文档样本（M6-P2 S3，相对 contracts 元素的路径）：文字文档编辑器的单元测试在 jsdom 里用真实的 SDK 载入、捕获它
+ * （web 的测试拿不到 node:fs，只能按模块引入）。它是测试数据，不经 contracts 的入口转出，生产代码引用不到它
+ */
+const M0_DOC_SAMPLE_FILE = 'documents/testdata/m0-doc-all.json'
+
 // 动态 import() 同样是引用（复验 C3）：ts/no-restricted-imports 只看 import 与 export 声明，下面两块按路径的限制挡不住动态引入——
 // 自检的入口页动态引入 shared/api 时 lint 放行，测试构建里两个页面的入口块照样多出 api、preload-helper（实测）。
 // 这两组文件本来都用不着动态引入，一律不许
@@ -1568,6 +1574,8 @@ export default antfu(
           // 链接地址判定的跨引擎用例（M3-P3 设计 §3.2）：同一份表在 Node 的单元测试与三个浏览器的 E2E 里都跑（E2E 经探针调用页面里打包的
           // canonicalLink）。它是测试辅助，不经 contracts 的入口转出（生产代码引用不到它），这里只给 E2E 开这一个文件
           { from: { element: { type: 'e2e-tests' } }, allow: { to: { element: { type: 'contracts', fileInternalPath: LINK_ADDRESS_CASES_FILE } } } },
+          // M0 的文字文档样本（M6-P2 S3）：只给文字文档编辑器的单元测试开这一个文件
+          { from: { element: { type: 'web-editor', fileInternalPath: 'doc-editor.test.ts' } }, allow: { to: { element: { type: 'contracts', fileInternalPath: M0_DOC_SAMPLE_FILE } } } },
           // 后端：模块之间只经对方的 index.ts；一个模块只能引用自己的表定义；表定义之间经 index.ts 互相引用（外键）
           { from: { element: { type: 'api-module' } }, allow: { to: { element: { type: 'api-module', captured: { module: '{{from.element.captured.module}}' } } } } },
           { from: { element: { type: 'api-schema' } }, allow: { to: { element: { type: ['api-schema', 'contracts'], fileInternalPath: PUBLIC_ENTRY } } } },
