@@ -334,3 +334,21 @@ M5-P7 在真实 Chromium 中复现：无文件的普通表格快捷键粘贴与�
   - `read-only.spec.ts` 的“界面没有编辑入口”：只读时两个都不在，能编辑时两个都在、右键确实弹出。
   - `selftest.spec.ts` 的页面自检（`context-menu.mounted` / `unmounted`）。
 - **移除条件**：SDK 公开“挂着哪些右键菜单”的读法（或只读档案下右键菜单的公开状态）之后，改用公开接口。
+
+## M6-P2 S3 的补充：不连带表格的两个出口（2026-11-27）
+
+文字文档的编辑器（M6-P2）要用资源守卫、销毁之后不抛错的语言服务、内存里的 localStorage、授权服务与图片服务，这些原来都只经 `index.ts`、`ui.ts` 导出。两个出口分别再导出 `@univerjs/sheets`、`engine-formula` 与 `sheets-ui`，Univer 的包都没有声明 `sideEffects`，引用了出口这些包就去不掉（P3 时公式 Worker 因此超出预算的先例，见 `index.ts` 开头），文字文档的分块会带上表格的包。
+
+- **新增两个出口**：`internal-api/common.ts`（非界面）与 `common-ui.ts`（界面）。它们只再导出 `@univerjs/core`、`drawing`、`docs`、`docs-ui`、`engine-render`、`ui` 的符号，以及同目录里只引用这几个包的封装。S3 挪过来的：
+  - `common.ts`：`createResourceLoadGuard`、`disposalSafeLocaleOverride`、`memoryLocalStorageOverride`、`IAuthzIoService`；
+  - `common-ui.ts`：`imageServiceOverride`、`invalidateImageRendering`、`closeImagePreview`、`IImageIoService`、`IURLImageService`、`ImageSourceType`、`ImageUploadStatusType` 与类型 `IImageIoServiceParam`。
+  - 每个符号只在一个出口导出，表格那边的引用跟着改路径；`index.ts`、`ui.ts` 留给表格（含公式 Worker）。别的符号等用到时再挪，例如 `injectorOf` 只有测试在 internal-api 之外引用，留在 `index.ts`。
+- **规则**：
+  - `nerve/editor-internal-api-exits` 认四个出口；
+  - 登记表与它的测试覆盖四个出口，一一对应、扫描 `@univerjs/*` 引用的规则不变；
+  - 新增一条：两个新出口直接再导出的与从它们走得到的文件，都不引用表格与公式的包（`sheets*`、`engine-formula`、`rpc`），`common.ts` 走得到的也不引用界面的包。反例（再导出 `image-commands.ts`）会被报出。
+- **资源守卫按单元类型**：`createResourceLoadGuard(business)` 只列、只捕获 `businesses` 含这一类的 hook（`hookNames`、`captureResources`）。表格传 `UNIVER_SHEET`，筛出的与原来逐个相同；`UniverInstanceType` 加进值引用的白名单。
+- **编辑器身份不经表格的权限点**：只读允许的“查看、复制”改取 `@univerjs/protocol` 的 `UnitAction.View`、`UnitAction.Copy`，`apps/web` 把 protocol 加为直接依赖（1.0.1 原本就在锁文件里，不新增包；core 与 docs 的产物本来就从它引用这个枚举，不多打包代码），白名单加 `UnitAction`。单元测试核对两个值与表格工作簿权限点的 `subType` 逐值相同。文字文档同样替换授权服务：core 的本地实现注册的 `SHEET_AuthzIoMockService_PLUGIN` 的 businesses 含文字文档，不替换就多出一项不在 doc@1 白名单里的资源（ADR-009）。
+- **共用的实例部件**：创建 Univer（`createEditorUniver`，语言包由调用方给出，override 照旧三项）、容器上的打开方式标记与就绪时限挪到 `editor-instance.ts`；`watchLifecycle` 的 IMAGE() 限制改为可选；文字文档另有只计数的 `change-tracking/change-counter.ts`（表格的 `change-tracker.ts` 在同一个订阅里推进公式收齐，不拆）。
+
+文字文档的分块里没有表格的包，S3 由“从 `doc-editor.ts` 沿静态相对引用走一遍”的单元测试核对，S4 再按构建产物核对。
