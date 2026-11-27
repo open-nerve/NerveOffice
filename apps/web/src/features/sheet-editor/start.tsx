@@ -1,6 +1,6 @@
 // 表格的启动装配（kit，M6-P1 S8c，S8 spec §3.3）：表格在启动时交给编辑器页（共用编辑会话层的 start.tsx，startEditorPage）的东西——
-// - 装配表：只有表格（档案与按需引入，见下），写成 satisfies Record<OpenableDocumentType, …>，
-//   与本构建能打开的类型多一项或少一项都编译不过；
+// - 装配表：只有表格（档案与按需引入，见下），写成 satisfies Partial<Record<OpenableDocumentType, …>>：只能给本构建能打开的类型。
+//   M6-P2 S4 起两类的 kit 在编辑器页的组合处（entries/editor/editor-kit.ts）合成一份，合成的装配表正好是能打开的类型由它的测试核对；
 // - 编辑器的加载失败：适配层的 SheetEditorLoadError（页面开始离开之后不报，见会话层 start.tsx 的 loadFailureReporter）；
 // - 测试构建的两个加载器：自动保存的控制（editor/testing/autosave-control.ts，M3-P4 设计 §3.14）与交接日志（editor/testing/handover-log.ts，
 //   M3-P5 设计 §3.13 的观察钩子），组装之前装上；页面自检的挂接（selftest-hook.ts，M3-P2 设计 §3.5），载入之前挂上。两个加载器都在函数里面按
@@ -26,8 +26,8 @@ const sheetAssembly: SheetEditorAssembly = {
 }
 
 export const sheetEditorPageKit: EditorPageKit<SheetEditorPageMembers, SheetEditModeExtra, ImageInputState> = {
-  // 本页的装配表（M6-P1 设计 §3.4，S8 spec §2.3）：表格的装配按需引入表格编辑器；文字文档的装配在 M6-P2
-  assemblies: { sheet: sheetAssembly } satisfies Record<OpenableDocumentType, SheetEditorAssembly>,
+  // 本页的装配表（M6-P1 设计 §3.4，S8 spec §2.3）：表格的装配按需引入表格编辑器；文字文档的装配在文字文档的 kit（features/doc-editor），组合处合成
+  assemblies: { sheet: sheetAssembly } satisfies Partial<Record<OpenableDocumentType, SheetEditorAssembly>>,
   isLoadFailure: error => error instanceof SheetEditorLoadError,
   async testHooks() {
     if (import.meta.env.MODE === 'e2e') {

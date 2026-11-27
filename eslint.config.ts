@@ -319,18 +319,18 @@ const EDITOR_PROBE_MODULES = {
 
 // ---- 编辑器页的测试构建探针同样只能动态引入（M4-P1 设计 §3.1）----
 /**
- * 编辑器页的功能（M6-P1 设计 §3.1）：表格编辑器与共用编辑会话层。它们与编辑器适配层一起组成编辑器页的包（不进平台页面），
- * 带着本机发件箱与测试构建的探针；按路径写的规则用它（minimatch 的花括号）
+ * 编辑器页的功能（M6-P1 设计 §3.1）：表格编辑器与共用编辑会话层，M6-P2 S4 起另有文字文档编辑器（doc-editor）。它们与编辑器适配层一起组成
+ * 编辑器页的包（不进平台页面），带着本机发件箱与测试构建的探针；按路径写的规则用它（minimatch 的花括号）
  */
-const EDITOR_PAGE_FEATURES = '{sheet-editor,document-editor}'
+const EDITOR_PAGE_FEATURES = '{sheet-editor,document-editor,doc-editor}'
 // 编辑器页功能里 testing/ 下的文件（发件箱的浏览器层探针与崩溃探针、刷新诊断，M6-P1 起在 document-editor 里）只在测试构建里，由会话层的
 // start.tsx（M6-P1 S8c 起；之前是表格编辑器的 start.tsx）在 e2e 分支、地址带 outboxProbe 等时动态 import()；editor/testing/ 同样只在测试构建里
 // （表格的启动装配 sheet-editor/start.tsx 在 e2e 分支动态引入其中的自动保存控制与交接日志）。静态导入（含 import type）与再导出都会让
-// 生产代码依赖它们（副作用可能留在生产构建里），所以两个功能里测试代码之外的文件对路径里有 testing 这一段的模块只能动态引入。
+// 生产代码依赖它们（副作用可能留在生产构建里），所以这几个功能里测试代码之外的文件对路径里有 testing 这一段的模块只能动态引入。
 // testing/ 里的文件之间照常静态引用；页面自检的挂接（selftest-hook.ts）本身只在测试构建里（表格的 start.tsx 动态引入它），对 editor/testing/ 的类型引用不在此列
 const EDITOR_PAGE_PROBE_MODULES = {
   regex: String.raw`(?:^|/)testing(?:/|$)`,
-  message: '编辑器页的测试构建探针（features/{sheet-editor,document-editor}/**/testing/**）与编辑器的 testing/ 只在测试构建里，只能经动态 import() 引入（start.tsx 的 e2e 分支）：静态导入（含 import type）与再导出会让生产代码依赖它们（M4-P1 设计 §3.1）',
+  message: '编辑器页的测试构建探针（features/{sheet-editor,document-editor,doc-editor}/**/testing/**）与编辑器的 testing/ 只在测试构建里，只能经动态 import() 引入（start.tsx 的 e2e 分支）：静态导入（含 import type）与再导出会让生产代码依赖它们（M4-P1 设计 §3.1）',
 }
 
 // 测试与测试辅助只被测试静态引用：nerve/test-code-only-in-tests 按路径拦下的是静态导入，动态导入在这里拦（复验 R3）
@@ -1536,6 +1536,20 @@ export default antfu(
             from: { element: { type: 'web-feature', captured: { feature: 'sheet-editor' }, fileInternalPath: 'start.tsx' } },
             allow: { to: { element: { type: 'web-editor', fileInternalPath: 'load-errors.ts' } } },
           },
+          // 同上，文字文档的轻 kit（doc-editor 的 start.ts）与它的测试；组合处的测试（editor-kit.test.ts）核对合成的 kit 两类的加载失败都认
+          {
+            from: [
+              { element: { type: 'web-feature', captured: { feature: 'doc-editor' }, fileInternalPath: ['start.ts', 'start.test.ts'] } },
+              { element: { type: 'web-entry', captured: { entry: 'editor' }, fileInternalPath: 'editor-kit.test.ts' } },
+            ],
+            allow: { to: { element: { type: 'web-editor', fileInternalPath: 'load-errors.ts' } } },
+          },
+          // 文字文档的公开入口 doc.ts（M6-P2 S4 spec §3）只给文字文档的功能：值引用只在分块的根（assembly.ts，选中文字文档时动态引入），轻 kit 只引类型
+          // （编辑器页入口的静态闭包里没有 Univer 的包，tools/src/lint/doc-editor-closure.test.ts 核对）。文字文档的功能不能引用表格的 index.ts（上面没给它开）
+          {
+            from: { element: { type: 'web-feature', captured: { feature: 'doc-editor' } } },
+            allow: { to: { element: { type: 'web-editor', fileInternalPath: 'doc.ts' } } },
+          },
           // 真实 Safari 的页面自检（M3-P2 设计 §3.5）：编辑器的 testing/ 只在测试构建里，这里只开三个口子——
           // E2E 引用与自检共用的文件（SELFTEST_SHARED_FILES：清单、比较口径、结果的格式，都不引用别的模块）；
           // 自检的入口页（entries/selftest）引用结果的格式（登录失败时同样交出结果）；
@@ -1631,6 +1645,7 @@ export default antfu(
             message: '平台页面的入口不得引用编辑器，编辑器不进入平台页面的包（规范 §1.2）',
           },
           // 编辑器页带着 Univer：只由编辑器页的入口组合，平台的应用层、其他入口与其他功能都不引用它（P4 设计 §3.1；门禁 budgets 另外兜底）。
+          // M6-P2 S4 起两类编辑器各一个功能（表格的 sheet-editor、文字文档的 doc-editor），彼此也不引用：编辑器页的入口把两份 kit 合成一份。
           // 放在允许的策略之后，覆盖"功能模块之间经公开入口"的允许；同一个功能内部的引用不经过这条检查
           {
             from: [
@@ -1638,30 +1653,30 @@ export default antfu(
               { element: { type: 'web-entry', captured: { entry: '!editor' } } },
               { element: { type: 'web-feature' } },
             ],
-            disallow: { to: { element: { type: 'web-feature', captured: { feature: 'sheet-editor' } } } },
-            message: '编辑器页（features/sheet-editor）只由编辑器页的入口引用：它带着 Univer，平台页面的包里不能有它（P4 设计 §3.1）',
+            disallow: { to: { element: { type: 'web-feature', captured: { feature: '{sheet-editor,doc-editor}' } } } },
+            message: '编辑器页（features/sheet-editor、features/doc-editor）只由编辑器页的入口引用：它们带着 Univer，平台页面的包里不能有它们，两类编辑器彼此也不引用（P4 设计 §3.1；M6-P2 S4）',
           },
-          // 共用编辑会话层（M6-P1 设计 §3.1，S6 spec §3）：依赖方向是 sheet-editor → document-editor。它只由编辑器页引用（编辑器页的入口与表格编辑器，
-          // P2 的文字文档编辑器到时加进来），平台的应用层、其他入口与其他功能都不引用它：它带着本机发件箱与编辑权的协议，不进平台页面的包。
+          // 共用编辑会话层（M6-P1 设计 §3.1，S6 spec §3）：依赖方向是两类编辑器（sheet-editor、doc-editor，M6-P2 S4）→ document-editor。它只由编辑器页引用
+          // （编辑器页的入口与两类编辑器），平台的应用层、其他入口与其他功能都不引用它：它带着本机发件箱与编辑权的协议，不进平台页面的包。
           // 同样放在允许的策略之后覆盖"功能模块之间经公开入口"；同一个功能内部的引用不经过这条检查
           {
             from: [
               { element: { type: 'web-app' } },
               { element: { type: 'web-entry', captured: { entry: '!editor' } } },
-              { element: { type: 'web-feature', captured: { feature: '!sheet-editor' } } },
+              { element: { type: 'web-feature', captured: { feature: '!{sheet-editor,doc-editor}' } } },
             ],
             disallow: { to: { element: { type: 'web-feature', captured: { feature: 'document-editor' } } } },
-            message: '共用编辑会话层（features/document-editor）只由编辑器页引用（编辑器页的入口与 features/sheet-editor）：它带着本机发件箱与编辑权的协议，平台页面的包里不能有它（M6-P1 设计 §3.1）',
+            message: '共用编辑会话层（features/document-editor）只由编辑器页引用（编辑器页的入口、features/sheet-editor 与 features/doc-editor）：它带着本机发件箱与编辑权的协议，平台页面的包里不能有它（M6-P1 设计 §3.1）',
           },
-          // 会话层不引用表格编辑器：上一条"编辑器页只由编辑器页的入口引用"本来就拦着，这一条放在它后面，报出依赖方向的说明（后者覆盖前者）
+          // 会话层不引用两类编辑器：上一条"编辑器页只由编辑器页的入口引用"本来就拦着，这一条放在它后面，报出依赖方向的说明（后者覆盖前者）
           {
             from: { element: { type: 'web-feature', captured: { feature: 'document-editor' } } },
-            disallow: { to: { element: { type: 'web-feature', captured: { feature: 'sheet-editor' } } } },
-            message: '共用编辑会话层（features/document-editor）不引用表格编辑器（features/sheet-editor）：依赖方向是 sheet-editor → document-editor，表格的部分经扩展点挂接（M6-P1 设计 §3.1、§3.5）',
+            disallow: { to: { element: { type: 'web-feature', captured: { feature: '{sheet-editor,doc-editor}' } } } },
+            message: '共用编辑会话层（features/document-editor）不引用两类编辑器（features/sheet-editor、features/doc-editor）：依赖方向是它们 → document-editor，按类型的部分经扩展点挂接（M6-P1 设计 §3.1、§3.5；M6-P2 S4）',
           },
-          // 表格编辑器的测试经会话层的测试入口（index.test-support.ts）取假件与测试用的内部常量；生产代码只经公开入口（M6-P1 S6 spec §2）
+          // 两类编辑器的测试经会话层的测试入口（index.test-support.ts）取假件与测试用的内部常量；生产代码只经公开入口（M6-P1 S6 spec §2；文字文档 M6-P2 S4）
           {
-            from: { element: { type: 'web-feature', captured: { feature: 'sheet-editor' }, fileInternalPath: WEB_TEST_CODE } },
+            from: { element: { type: 'web-feature', captured: { feature: '{sheet-editor,doc-editor}' }, fileInternalPath: WEB_TEST_CODE } },
             allow: { to: { element: { type: 'web-feature', captured: { feature: 'document-editor' }, fileInternalPath: 'index.test-support.ts' } } },
           },
           // 测试构建的探针在会话层的 testing/ 下（发件箱与崩溃探针、刷新诊断）：表格编辑器里只有页面自检的挂接（selftest-hook.ts）在测试构建里

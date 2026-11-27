@@ -53,6 +53,29 @@ describe('US-M1-11 lint 规则的自测：谁能引用编辑器（P4 设计 §3.
     // 口子只开这一个文件：适配层的其他内部文件照旧不行
     expect(await rulesFor(code.replace('/load-errors.ts', '/sheet-editor-error.ts'), 'apps/web/src/features/sheet-editor/start.tsx')).toContain('boundaries/dependencies')
   })
+
+  it('同上，文字文档的轻 kit（doc-editor 的 start.ts）与它的测试、组合处的测试（editor-kit.test.ts）能引用 load-errors.ts；别的文件不行', async () => {
+    const code = 'import { DocEditorLoadError } from \'../../editor/load-errors.ts\'\nexport const f = DocEditorLoadError\n'
+    for (const file of ['apps/web/src/features/doc-editor/start.ts', 'apps/web/src/features/doc-editor/start.test.ts', 'apps/web/src/entries/editor/editor-kit.test.ts'])
+      expect(await rulesFor(code, file), file).not.toContain('boundaries/dependencies')
+    for (const file of ['apps/web/src/features/doc-editor/doc-editor-page.ts', 'apps/web/src/entries/editor/editor-kit.ts', 'apps/web/src/entries/editor/mount.tsx'])
+      expect(await rulesFor(code, file), file).toContain('boundaries/dependencies')
+    expect(await rulesFor(code.replace('/load-errors.ts', '/doc-editor-error.ts'), 'apps/web/src/features/doc-editor/start.ts')).toContain('boundaries/dependencies')
+  })
+
+  it('文字文档的公开入口（doc.ts）只给文字文档的功能；文字文档的功能不能引用表格的 index.ts 与适配层的内部文件', async () => {
+    const importDoc = (path: string): string => `import { createDocEditor } from '${path}'\nexport const f = createDocEditor\n`
+    for (const file of ['apps/web/src/features/doc-editor/assembly.ts', 'apps/web/src/features/doc-editor/doc-editor-page.ts', 'apps/web/src/features/doc-editor/start.ts'])
+      expect(await rulesFor(importDoc('../../editor/doc.ts'), file), file).not.toContain('boundaries/dependencies')
+    // 表格编辑器、历史预览、别的功能、平台的应用层与编辑器页的入口都不能引用它（编辑器页的入口经文字文档的轻 kit 按需引入）
+    for (const file of ['apps/web/src/features/sheet-editor/sheet-editor-page.ts', 'apps/web/src/features/history-preview/start.tsx', WEB_FEATURE_FILE])
+      expect(await rulesFor(importDoc('../../editor/doc.ts'), file), file).toContain('boundaries/dependencies')
+    expect(await rulesFor(importDoc('../editor/doc.ts'), WEB_FILE)).toContain('boundaries/dependencies')
+    expect((await lintAtProbe(importDoc('../../editor/doc.ts'), PROBE_FILES.editorEntry)).rules).toContain('boundaries/dependencies')
+    // 文字文档的功能经别的路径都不行：表格的 index.ts、适配层的内部文件
+    expect(await rulesFor('import { createSheetEditor } from \'../../editor/index.ts\'\nexport const f = createSheetEditor\n', 'apps/web/src/features/doc-editor/assembly.ts')).toContain('boundaries/dependencies')
+    expect(await rulesFor(importDoc('../../editor/doc-editor.ts'), 'apps/web/src/features/doc-editor/assembly.ts')).toContain('boundaries/dependencies')
+  })
 }, LINT_TIMEOUT)
 
 describe('US-M1-11 lint 规则的自测：SDK 的 DOM 标记（data-u-comp）只在 internal-api 里写（P3 审查 A8）', () => {

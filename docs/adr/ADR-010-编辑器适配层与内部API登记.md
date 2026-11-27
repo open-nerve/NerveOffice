@@ -352,3 +352,22 @@ M5-P7 在真实 Chromium 中复现：无文件的普通表格快捷键粘贴与�
 - **共用的实例部件**：创建 Univer（`createEditorUniver`，语言包由调用方给出，override 照旧三项）、容器上的打开方式标记与就绪时限挪到 `editor-instance.ts`；`watchLifecycle` 的 IMAGE() 限制改为可选；文字文档另有只计数的 `change-tracking/change-counter.ts`（表格的 `change-tracker.ts` 在同一个订阅里推进公式收齐，不拆）。
 
 文字文档的分块里没有表格的包，S3 由“从 `doc-editor.ts` 沿静态相对引用走一遍”的单元测试核对，S4 再按构建产物核对。
+
+## M6-P2 S4 的补充：适配层按类型的公开入口（2026-11-27）
+
+编辑器页改为取到文档信息之后才引入那一类编辑器（[S4 spec](../v0.1/M6-文字文档/specs/P2-S4-按类型装配与懒加载.md) §3）。原来唯一的公开入口 `index.ts` 静态转出表格编辑器，带副作用的引入（Facade、样式）让它连上就去不掉，文字文档引用它就会带上表格的包。公开入口改为三个，按引用方开口子：
+
+| 入口 | 内容 | 谁可以引用 |
+|---|---|---|
+| `index.ts` | 表格编辑器，内容不变 | 表格编辑器、历史预览的组装入口、编辑器页的入口 |
+| `doc.ts` | `createDocEditor`，以及类型 `DocEditor`、`ImageInputState`、`EditorLifecycle`：只转出文字文档的功能实际用到的名字 | 文字文档的功能：值引用只在分块的根 `assembly.ts`，轻 kit 只引类型 |
+| `load-errors.ts` | `SheetEditorLoadError`、`DocEditorLoadError` 与两个原因的类型。只转出两个错误类型的模块，它们都不引用别的模块 | 两类的轻 kit（表格的 `start.tsx`，文字文档的 `start.ts` 与它的测试），组合处的测试 `editor-kit.test.ts` |
+
+- 编辑器页的入口在知道类型之前就要认出两类编辑器的加载失败，所以两个错误单独成一个入口，不连带编辑器。
+- 只引类型的 `import type` 不进产物，按边界照常检查。
+- 分块不带表格的包，有两道核对：
+  - 静态走法（`tools/src/lint/doc-editor-closure.test.ts`）：
+    - `doc.ts`、文字文档分块的根与 `load-errors.ts` 走得到的文件不引用表格与公式的包；
+    - 编辑器页的入口走得到的文件不引用任何 `@univerjs/` 的包。
+  - 构建产物：门禁 budgets 的文字文档编辑器页首屏里，不能有表格、表格界面、公式引擎与表格公式的插件名。
+- 测试构建的文字文档探针（`doc-probe`）与它和表格探针共用的命令日志（`command-log`）按分块名兜底，`__nerveDocProbe` 列入禁用关键字。

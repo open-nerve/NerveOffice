@@ -90,6 +90,33 @@ describe('文字文档编辑器的分块不带表格与公式的包（M6-P2 S3�
   })
 })
 
+const DOC_ENTRY = 'apps/web/src/editor/doc.ts'
+const DOC_CHUNK_ROOT = 'apps/web/src/features/doc-editor/assembly.ts'
+
+// M6-P2 S4（spec §3、§5）：适配层文字文档的公开入口与文字文档分块的根（编辑器页选中文字文档时动态引入它）
+describe('文字文档的公开入口与分块的根不带表格与公式的包（M6-P2 S4 spec §3、§5）', () => {
+  it.each([DOC_ENTRY, DOC_CHUNK_ROOT])('从 %s 走得到的文件引用的包里没有 sheets*、engine-formula、rpc；每一条相对引用都认得出', (start) => {
+    const closure = staticClosure(REPO_ROOT, start)
+    expect(closure.unresolved).toEqual([])
+    expect(closure.packages.filter(name => SHEET_PACKAGE.test(name))).toEqual([])
+    // 走到了文字文档编辑器（走法本身没有提前停下）；表格编辑器与适配层的表格入口都不在其中
+    expect(closure.files).toContain(DOC_EDITOR)
+    for (const sheet of ['apps/web/src/editor/index.ts', 'apps/web/src/editor/sheet-editor.ts'])
+      expect(closure.files).not.toContain(sheet)
+  })
+
+  it('文字文档分块的根走到文字文档的页面装配与会话层，不走到表格编辑器页', () => {
+    const closure = staticClosure(REPO_ROOT, DOC_CHUNK_ROOT)
+    expect(closure.files).toEqual(expect.arrayContaining([
+      DOC_ENTRY,
+      'apps/web/src/features/doc-editor/doc-editor-page.ts',
+      'apps/web/src/features/doc-editor/doc-edit-mode.ts',
+      'apps/web/src/features/document-editor/index.ts',
+    ]))
+    expect(closure.files.filter(file => file.startsWith('apps/web/src/features/sheet-editor/'))).toEqual([])
+  })
+})
+
 const EDITOR_ENTRY = 'apps/web/src/entries/editor/main.tsx'
 const LOAD_ERRORS = 'apps/web/src/editor/load-errors.ts'
 
@@ -99,17 +126,19 @@ describe('编辑器页的入口不带 Univer 的包（M6-P2 S4 spec §3）', () 
     const closure = staticClosure(REPO_ROOT, EDITOR_ENTRY)
     expect(closure.unresolved).toEqual([])
     expect(closure.packages.filter(name => name.startsWith('@univerjs/'))).toEqual([])
-    // 走到了组合处、会话层的启动、表格的轻 kit 与新建表格页的轻启动（走法本身没有提前停下）；
-    // 表格分块的根、新建表格页本身与适配层的表格编辑器都是动态引入的，不在其中
+    // 走到了组合处（合成的 kit）、会话层的启动、两类的轻 kit 与新建表格页的轻启动（走法本身没有提前停下）；
+    // 两类分块的根、新建表格页本身与适配层的两类编辑器都是动态引入的，不在其中
     expect(closure.files).toEqual(expect.arrayContaining([
       'apps/web/src/entries/editor/mount.tsx',
+      'apps/web/src/entries/editor/editor-kit.ts',
       'apps/web/src/features/document-editor/start.tsx',
       'apps/web/src/features/document-editor/editor-page.ts',
       'apps/web/src/features/sheet-editor/start.tsx',
       'apps/web/src/features/sheet-editor/csv-create-page.ts',
+      'apps/web/src/features/doc-editor/start.ts',
       LOAD_ERRORS,
     ]))
-    for (const lazy of ['apps/web/src/features/sheet-editor/assembly.ts', 'apps/web/src/features/sheet-editor/csv-create-start.tsx', 'apps/web/src/editor/index.ts'])
+    for (const lazy of ['apps/web/src/features/sheet-editor/assembly.ts', 'apps/web/src/features/sheet-editor/csv-create-start.tsx', 'apps/web/src/editor/index.ts', DOC_CHUNK_ROOT, DOC_ENTRY, DOC_EDITOR])
       expect(closure.files).not.toContain(lazy)
   })
 

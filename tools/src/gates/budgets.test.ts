@@ -237,10 +237,19 @@ describe('入口之后按需引入的页面的预算（M6-P2 S4 spec §10）', (
     expect(leaked.violations[0]?.detail).toContain('"SHEET_PLUGIN"')
   })
 
-  it('预算表：表格编辑器页与从 CSV 新建表格页的首屏各 2350 KiB，根是各自的分块', () => {
+  it('预算表：表格编辑器页与从 CSV 新建表格页的首屏各 2350 KiB，文字文档编辑器页 1350 KiB，根是各自的分块', () => {
     expect(LAZY_PAGE_BUDGETS).toEqual(expect.arrayContaining([
       expect.objectContaining({ entry: 'editor.html', root: 'src/features/sheet-editor/assembly.ts', maxGzipBytes: 2350 * 1024 }),
       expect.objectContaining({ entry: 'editor.html', root: 'src/features/sheet-editor/csv-create-start.tsx', maxGzipBytes: 2350 * 1024 }),
+      expect.objectContaining({ entry: 'editor.html', root: 'src/features/doc-editor/assembly.ts', maxGzipBytes: 1350 * 1024 }),
     ]))
+  })
+
+  it('文字文档编辑器页的首屏不能有表格与公式的插件（表格、表格界面、公式引擎、表格公式的插件名，构建产物里以字符串字面量出现）', () => {
+    const doc = LAZY_PAGE_BUDGETS.find(page => page.root === 'src/features/doc-editor/assembly.ts')
+    expect(doc?.forbiddenMarkers).toEqual(['SHEET_PLUGIN', 'SHEET_UI_PLUGIN', 'UNIVER_ENGINE_FORMULA_PLUGIN', 'SHEETS_FORMULA_PLUGIN'])
+    // 表格的两页不设标识：它们本来就带着表格与公式
+    for (const page of LAZY_PAGE_BUDGETS.filter(page => page.root.startsWith('src/features/sheet-editor/')))
+      expect(page.forbiddenMarkers ?? []).toEqual([])
   })
 })

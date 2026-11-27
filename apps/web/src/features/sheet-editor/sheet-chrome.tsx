@@ -4,7 +4,7 @@
 // - 页头行之后的一行：CSV 的入口；
 // - 图片操作的提示文字（适配层的图片输入状态，image-input-notice.ts）；
 // - 图片状态之后的一块：公式恢复的说明，失败时带"重试公式恢复"；
-// - 保存被拒与副本被拒的说明：按违反的规则与位置说，工作表名取当前实例（snapshot-problem.ts）。
+// - 保存被拒与副本被拒的说明：按违反的规则与位置说，工作表名取当前实例（会话层的 snapshot-problem.ts，M6-P2 S4 挪过去，两类文档共用）。
 // M6-P2 S4（spec §8）另加第 8 处：按类型的说法（容量、公式待更新、单元格的输入、重新打开失败与资源名），表格的逐字同 M6 之前。
 // 插槽不收页面（S10，独立审查 B 的问题 1）：每页建一次——表格的装配建好页面扩展之后，把扩展对象交给 sheetChromeOf（sheet-editor-page.ts），
 // 经扩展的成员 chrome 交给使用方。插槽在用到的那一刻读这个对象上的 CSV 控制器、工作表名与公式恢复的重试（不在建插槽时取值，读的正是页面扩展
@@ -13,10 +13,10 @@
 import type { SheetChromeSlots, SheetEditorPageMembers } from './sheet-editor-page.ts'
 import { editorMessages } from '../../shared/i18n/zh-cn/editor.ts'
 import { Button } from '../../shared/ui/index.ts'
+import { snapshotProblem } from '../document-editor/index.ts'
 import { CsvEntry } from './csv-entry.tsx'
 import { formulaRecoveryNotice } from './formula-recovery-ui.ts'
 import { imageInputNotice } from './image-input-notice.ts'
-import { snapshotProblem } from './snapshot-problem.ts'
 
 /** 插槽用到的表格成员：页面扩展交给使用方的那一份，插槽在用到的那一刻读 */
 export type SheetChromeSources = Pick<SheetEditorPageMembers, 'csv' | 'sheetName' | 'retryFormulaRecovery'>

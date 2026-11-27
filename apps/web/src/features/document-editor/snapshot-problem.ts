@@ -1,3 +1,5 @@
+// 保存被拒与副本被拒（SNAPSHOT_INVALID）的说明（页头插槽的 snapshotProblem）：按违反的规则与位置说，说法按文档类型给出（M6-P1 S3 spec §4）。
+// M6-P2 S4（spec §5）从表格编辑器挪到会话层：两类文档的插槽都用它——表格传工作表名的取法（当前实例），文字文档不传
 import type { DocumentType, SnapshotImageLocation, SnapshotLinkLocation } from '@nerve-office/contracts'
 import { snapshotInvalidDetailsSchema } from '@nerve-office/contracts'
 import { editorMessages } from '../../shared/i18n/zh-cn/editor.ts'

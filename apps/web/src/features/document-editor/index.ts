@@ -18,4 +18,6 @@ export type { EditorChromeSlots } from './editor-chrome.tsx'
 export type { AssembleEditorPage, EditorPage, EditorPageAssembly, EditorPageBindings, EditorPageExtension, EditorPageLoad, EditorPageView } from './editor-page.ts'
 export type { CreateSlotEditor, EditorSlot, EditorSurface } from './editor-slot.ts'
 export type { OpenCheckContext } from './open-check-report.ts'
+// 快照被拒的说明（M6-P2 S4 spec §5）：两类文档的页头插槽都用它
+export { snapshotProblem } from './snapshot-problem.ts'
 export type { EditorPageElements, EditorPageKit, EditorPageMount } from './start.tsx'

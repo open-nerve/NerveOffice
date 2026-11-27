@@ -441,6 +441,8 @@ describe('US-M1-11 lint 规则的自测：按需加载的页面不进平台页�
         [importTexts('../../shared/i18n/zh-cn/editor.ts', 'editorMessages'), 'apps/web/src/features/sheet-editor/sheet-chrome.tsx'],
         // 编辑器页的文案也由共用编辑会话层引用（M6-P1 S6：恢复的提示）
         [importTexts('../../../shared/i18n/zh-cn/editor.ts', 'editorMessages'), 'apps/web/src/features/document-editor/recovery/recovery-notice.tsx'],
+        // 文字文档编辑器的页头插槽（M6-P2 S4）
+        [importTexts('../../shared/i18n/zh-cn/editor.ts', 'editorMessages'), 'apps/web/src/features/doc-editor/doc-chrome.ts'],
       ]
       for (const [code, file] of allowed)
         expect(await rulesFor(code, file), `${file}：${code}`).not.toContain('boundaries/dependencies')
@@ -671,7 +673,7 @@ describe('US-M1-11 lint 规则的自测：读屏用的状态区（role="status"�
 }, LINT_TIMEOUT)
 
 describe('US-M1-11 lint 规则的自测：编辑器页的测试构建探针（features/{sheet-editor,document-editor}/**/testing/**）只能动态引入（M4-P1 设计 §3.1；M6-P1 S6）', () => {
-  const PROBE_MESSAGE = '编辑器页的测试构建探针（features/{sheet-editor,document-editor}/**/testing/**）与编辑器的 testing/ 只在测试构建里，只能经动态 import() 引入'
+  const PROBE_MESSAGE = '编辑器页的测试构建探针（features/{sheet-editor,document-editor,doc-editor}/**/testing/**）与编辑器的 testing/ 只在测试构建里，只能经动态 import() 引入'
   const RULE = 'ts/no-restricted-imports'
   /** 编辑器页的组装处（M6-P1 S8c 起是会话层的 start.tsx） */
   const START = 'apps/web/src/features/document-editor/start.tsx'
@@ -724,7 +726,7 @@ describe('US-M1-11 lint 规则的自测：编辑器页的测试构建探针（fe
 describe('US-M1-11 lint 规则的自测：共用编辑会话层（features/document-editor）的依赖方向与入口（M6-P1 设计 §3.1，S6）', () => {
   const RULE = 'boundaries/dependencies'
   const SESSION_MESSAGE = '共用编辑会话层（features/document-editor）只由编辑器页引用'
-  const DIRECTION_MESSAGE = '共用编辑会话层（features/document-editor）不引用表格编辑器'
+  const DIRECTION_MESSAGE = '共用编辑会话层（features/document-editor）不引用两类编辑器'
   const SHEET_PAGE = 'apps/web/src/features/sheet-editor/sheet-editor-page.ts'
   const SHEET_TEST = 'apps/web/src/features/sheet-editor/sheet-editor-page.test.ts'
   const SHEET_START = 'apps/web/src/features/sheet-editor/start.tsx'
@@ -889,6 +891,47 @@ describe('US-M1-11 lint 规则的自测：共用编辑会话层（features/docum
     const code = 'import type { ReloadDiagnostics } from \'../../../../editor/testing/selftest-reload-diagnostics.ts\'\n\nexport type D = ReloadDiagnostics\n'
     expect(await rulesFor(code, 'apps/web/src/features/document-editor/recovery/testing/reload-diagnostics.ts')).not.toContain(RULE)
     expect(await rulesFor('import type { ReloadDiagnostics } from \'../../../editor/testing/selftest-reload-diagnostics.ts\'\n\nexport type D = ReloadDiagnostics\n', 'apps/web/src/features/document-editor/recovery/reload-marker.ts')).toContain(RULE)
+  })
+}, LINT_TIMEOUT)
+
+describe('US-M1-11 lint 规则的自测：文字文档编辑器（features/doc-editor）的边界（M6-P2 S4 spec §5）', () => {
+  const RULE = 'boundaries/dependencies'
+  const DOC_PAGE = 'apps/web/src/features/doc-editor/doc-editor-page.ts'
+  const DOC_TEST = 'apps/web/src/features/doc-editor/doc-editor-page.test.ts'
+  const SHEET_PAGE = 'apps/web/src/features/sheet-editor/sheet-editor-page.ts'
+  const SESSION = 'apps/web/src/features/document-editor/edit-lease.ts'
+  const importKit = (path: string): string => `import { docEditorPageKit } from '${path}'\n\nexport const kit = docEditorPageKit\n`
+  const viaIndex = (path: string): string => `import { DEFAULT_AUTOSAVE_LIMITS } from '${path}'\n\nexport const limits = DEFAULT_AUTOSAVE_LIMITS\n`
+
+  it('平台的应用层、其他入口、其他功能与表格编辑器引用它都报错，经公开入口也不行；编辑器页的入口经公开入口照常，内部文件不行', async () => {
+    for (const [file, path] of [
+      [WEB_FILE, '../features/doc-editor/index.ts'],
+      [WEB_FEATURE_FILE, '../doc-editor/index.ts'],
+      ['apps/web/src/entries/platform/mount.tsx', '../../features/doc-editor/index.ts'],
+      ['apps/web/src/features/history-preview/start.tsx', '../doc-editor/index.ts'],
+      [SHEET_PAGE, '../doc-editor/index.ts'],
+    ] as const) {
+      const report = await lint(importKit(path), file)
+      expect(report.rules, file).toContain(RULE)
+      expect(report.messages.join('\n'), file).toContain('只由编辑器页的入口引用')
+    }
+    expect((await lintAtProbe(importKit('../../features/doc-editor/index.ts'), PROBE_FILES.editorEntry)).rules).not.toContain(RULE)
+    expect((await lintAtProbe(importKit('../../features/doc-editor/start.ts'), PROBE_FILES.editorEntry)).rules).toContain(RULE)
+  })
+
+  it('文字文档编辑器不引用表格编辑器；经公开入口引用会话层照常，内部文件不行；会话层不引用文字文档编辑器（报出依赖方向的说明）', async () => {
+    expect(await rulesFor('import { sheetEditorPageKit } from \'../sheet-editor/index.ts\'\n\nexport const kit = sheetEditorPageKit\n', DOC_PAGE)).toContain(RULE)
+    expect(await rulesFor(viaIndex('../document-editor/index.ts'), DOC_PAGE)).not.toContain(RULE)
+    expect(await rulesFor(viaIndex('../document-editor/autosave.ts'), DOC_PAGE)).toContain(RULE)
+    const report = await lint(importKit('../doc-editor/index.ts'), SESSION)
+    expect(report.rules).toContain(RULE)
+    expect(report.messages.join('\n')).toContain('共用编辑会话层（features/document-editor）不引用两类编辑器')
+  })
+
+  it('文字文档编辑器的测试经会话层的测试入口照常；生产代码不行', async () => {
+    const code = 'import { fakeBrowser } from \'../document-editor/index.test-support.ts\'\n\nexport const browser = fakeBrowser\n'
+    expect(await rulesFor(code, DOC_TEST)).not.toContain(RULE)
+    expect(await rulesFor(code, DOC_PAGE)).toContain(RULE)
   })
 }, LINT_TIMEOUT)
 

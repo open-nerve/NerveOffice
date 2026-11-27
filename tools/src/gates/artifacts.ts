@@ -575,9 +575,11 @@ export function checkTestOnlySources(sources: ModuleSources, files: readonly str
  * - 真实浏览器复核的探针 Worker（M4-P1 S1，storage-probe-worker）：自检的场景按 new Worker(new URL(…)) 引入，产物自成一个文件；
  * - 真实浏览器复核调用生产发件箱的那一块（M4-P1 S1，outbox-review-probe）：页面自检的挂接用到时动态引入，自成分块；它创建的量 OPFS 镜像的
  *   测试 Worker（mirror-review.worker）是另一个产物，量法（mirror-review）被两边引用、可能自成分块。
- * 自检结果的格式标识与计时、自动保存的控制、交接日志与两个发件箱探针挂在 window 上的名字另由禁用关键字核对
+ * - 文字文档编辑器的 E2E 探针（M6-P2 S3，doc-probe）：createDocEditor 在测试构建的分支里动态引入它，自成分块；它与表格的探针都引用的命令日志
+ *   （command-log）可能自成分块。
+ * 自检结果的格式标识与计时、自动保存的控制、交接日志、两个发件箱探针与文字文档的探针挂在 window 上的名字另由禁用关键字核对
  */
-export const TEST_ONLY_ARTIFACTS: readonly RegExp[] = [/^(?:csp-probe|selftest)\.html$/, /^assets\/(?:csp-probe|probe-worker|e2e-probe|probe-facades|selftest|read-only-entries|content-compare|switch-timing|capture-samples|formula-mode|profile-fault|autosave-control|handover-log|outbox-probe(?:\.worker)?|opfs-probe\.worker|outbox-review-probe|mirror-review(?:\.worker)?|storage-probe-worker|crash-probe(?:\.worker)?|reload-diagnostics|reload-diagnostic-format)-[^/]*$/]
+export const TEST_ONLY_ARTIFACTS: readonly RegExp[] = [/^(?:csp-probe|selftest)\.html$/, /^assets\/(?:csp-probe|probe-worker|e2e-probe|probe-facades|selftest|read-only-entries|content-compare|switch-timing|capture-samples|formula-mode|profile-fault|autosave-control|handover-log|outbox-probe(?:\.worker)?|opfs-probe\.worker|outbox-review-probe|mirror-review(?:\.worker)?|storage-probe-worker|crash-probe(?:\.worker)?|reload-diagnostics|reload-diagnostic-format|doc-probe|command-log)-[^/]*$/]
 
 export function checkTestOnlyArtifacts(paths: readonly string[]): Violation[] {
   return paths
