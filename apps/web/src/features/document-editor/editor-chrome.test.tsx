@@ -7,7 +7,10 @@
 //   确认框与“放弃本机修改”按 page.view() 的当前值调用插槽。
 // 假插槽按成员建（S10，同表格的写法）：插槽不收页面，在用到的那一刻读建它时交给它的成员对象；末尾另有类型上的回归——两类文档的成员
 // 放进同一张装配表、同一个页面不用 as。
-// 表格的全部页头行为（骨架加表格的插槽）由 sheet-editor/sheet-chrome.test.tsx 覆盖
+// 表格的全部页头行为（骨架加表格的插槽）由 sheet-editor/sheet-chrome.test.tsx 覆盖。
+// M6-P2 S4（spec §8）：原来写死表格的 7 条与资源名的说法改由插槽的 wording 给出，假插槽给一份带“假的”的说法，核对骨架从插槽取；
+// 没有插槽时用中性的那一份
+import type { EditorTypeWording } from '../../shared/i18n/zh-cn/editor.ts'
 import type { RecoveryView } from '../../shared/local-drafts/document-recovery.ts'
 import type { LeaseLoss } from './edit-lease.ts'
 import type { CopyState, LostMode, ReadingMode } from './edit-mode.ts'
@@ -16,6 +19,7 @@ import type { EditorPage, EditorPageAssemblies, EditorPageAssembly, EditorPageRe
 import type { IncomingRequest } from './holder-requests.ts'
 import type { SaveView } from './save-coordinator.ts'
 import type { EditorPageKit, startEditorPage } from './start.tsx'
+import { SNAPSHOT_MAX_RAW_BYTES, SNAPSHOT_WARN_RAW_BYTES } from '@nerve-office/contracts'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, expectTypeOf, it, vi } from 'vitest'
 import { ApiError, describeError } from '../../shared/api/index.ts'
@@ -55,12 +59,25 @@ function FakeToolbar({ fallbackFocus }: { fallbackFocus: () => void }) {
   )
 }
 
+/** 假的按类型的说法（S4 spec §8）：每条都带“假的”，认得出是从插槽取的 */
+const FAKE_WORDING: EditorTypeWording = {
+  capacityExceeded: '假的超过容量',
+  tooLarge: '假的太大存不下',
+  nearCapacity: percent => `假的接近容量（${percent}%）`,
+  formulasPending: canEdit => `假的公式待更新（${canEdit ? '能进入编辑' : '只读'}）`,
+  inputLeft: '假的输入没取出',
+  reopenFailed: copyable => `假的没能重开（${copyable ? '能另存' : '不能另存'}）`,
+  finishCellEditing: '假的先完成输入',
+  damagedResource: name => `假的资源 ${name}`,
+}
+
 /**
  * 假插槽（同表格的写法，S10）：按成员建一次，都在用到的那一刻读建它时交给它的成员对象（不在建插槽时取值）；说明里的按钮另按页面视图的
  * 当前值（骨架给的 current）
  */
 function slotsOf(sources: Omit<Members, 'chrome'>): EditorChromeSlots<Extra, Image> {
   return {
+    wording: FAKE_WORDING,
     blocksActions: view => view.fake?.blocked === true,
     actionBlocked: '假的扩展正挡着这个操作',
     announcement: view => view.fake?.spoken,
@@ -207,7 +224,7 @@ function slotIn(header: HTMLElement, slot: string): HTMLElement {
 describe('骨架自己能走通各个模式', () => {
   it('载入中说明正在打开、有返回链接；载入失败只有说明与返回链接', () => {
     const fake = renderUnselected({ load: { kind: 'loading' }, mode: undefined, save: undefined })
-    expect(headerStatus()).toHaveTextContent('正在打开表格…')
+    expect(headerStatus()).toHaveTextContent('正在打开文档…')
     expect(screen.getByRole('link', { name: '我的空间' })).toHaveAttribute('href', '/')
     fake.set({ load: { kind: 'not-found' } })
     expect(screen.getByText('内容不存在，或者你没有访问权限')).toBeVisible()
@@ -409,6 +426,39 @@ describe('7 个插槽的位置、先后与作用', () => {
     expect(screen.getByRole('banner').querySelector('[data-slot="fake-toolbar"]')).toBeNull()
     expect(screen.getByRole('button', { name: '处理假的说明' })).toBe(button)
     expect(button).toHaveFocus()
+  })
+})
+
+describe('按类型的说法从插槽取（M6-P2 S4 spec §8）', () => {
+  it('保存的问题与接近容量：还有没完成的输入、超过容量上限、已用去容量的百分比', () => {
+    const fake = renderChrome({ save: { ...DIRTY, problem: { kind: 'cell-editing' } } })
+    expect(screen.getByText('假的先完成输入')).toBeVisible()
+    fake.set({ save: { ...DIRTY, status: 'failed', problem: { kind: 'too-large' } } })
+    expect(screen.getByRole('alert')).toHaveTextContent('假的太大存不下')
+    fake.set({ save: { ...DIRTY, status: 'failed', problem: { kind: 'request', error: new ApiError(413, 'PAYLOAD_TOO_LARGE', '超过上限') } } })
+    expect(screen.getByRole('alert')).toHaveTextContent('假的太大存不下')
+    fake.set({ save: { ...DIRTY, snapshotBytes: SNAPSHOT_WARN_RAW_BYTES } })
+    expect(screen.getByText(`假的接近容量（${Math.floor((SNAPSHOT_WARN_RAW_BYTES / SNAPSHOT_MAX_RAW_BYTES) * 100)}%）`)).toBeInTheDocument()
+  })
+
+  it('阅读：这一版的“公式待更新”与没能完整载入的资源名', () => {
+    const fake = renderChrome({ mode: { ...READING, formulasPending: true }, save: undefined })
+    expect(screen.getByText('假的公式待更新（能进入编辑）')).toBeInTheDocument()
+    fake.set({ mode: { ...READING, damaged: [{ kind: 'resource-missing', resource: 'DOC_HYPER_LINK_PLUGIN' }] } })
+    expect(screen.getByText('部分数据没能载入（假的资源 DOC_HYPER_LINK_PLUGIN），继续编辑会让它们丢失。已通知管理员')).toBeVisible()
+  })
+
+  it('失去编辑权：正在输入的那一处没取出、编辑器没能重新打开、副本超过容量', () => {
+    const fake = renderChrome({ mode: { ...lost({ kind: 'newer' }), inputLeft: true, reopenFailed: true }, save: undefined })
+    expect(screen.getByText('假的输入没取出')).toBeVisible()
+    expect(screen.getByText('假的没能重开（能另存）')).toBeVisible()
+    fake.set({ mode: lost({ kind: 'newer' }, { kind: 'refused', refusal: 'content', error: new ApiError(413, 'PAYLOAD_TOO_LARGE', '超过上限') }) })
+    expect(screen.getByRole('alert')).toHaveTextContent('没能另存为副本：假的超过容量。')
+  })
+
+  it('没有插槽时（选中装配之前，实际走不到）用中性的那一份：说“文档”，不说表格', () => {
+    renderUnselected({ save: { ...DIRTY, status: 'failed', problem: { kind: 'too-large' } } })
+    expect(screen.getByRole('alert')).toHaveTextContent('文档超过容量上限（5 MiB），无法保存')
   })
 })
 

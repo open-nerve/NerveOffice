@@ -624,7 +624,7 @@ describe('编辑器页的页头（P4 设计 §3.7.3）', () => {
 
   it('载入中：说明正在打开，页头有回到我的空间的链接（整页跳转）', () => {
     renderChrome({ load: { kind: 'loading' }, mode: undefined, save: undefined })
-    expect(headerStatus()).toHaveTextContent('正在打开表格…')
+    expect(headerStatus()).toHaveTextContent('正在打开文档…')
     expect(screen.getByRole('link', { name: '我的空间' })).toHaveAttribute('href', '/')
     expect(screen.queryByRole('button', { name: '保存' })).not.toBeInTheDocument()
   })
@@ -862,9 +862,9 @@ describe('编辑器页的载入失败', () => {
   })
 
   it.each([
-    ['格式不认识', { kind: 'unsupported' } as const, '这份表格的格式比当前页面新，请刷新页面'],
+    ['格式不认识', { kind: 'unsupported' } as const, '这份文档的格式比当前页面新，请刷新页面'],
     ['编辑器加载失败', { kind: 'editor-failed', error: new Error('x') } as const, '编辑器加载失败，请刷新页面重试'],
-    ['请求失败', { kind: 'failed', error: new NetworkError('断网') } as const, '表格加载失败：网络连接失败，请检查网络后重试'],
+    ['请求失败', { kind: 'failed', error: new NetworkError('断网') } as const, '文档加载失败：网络连接失败，请检查网络后重试'],
   ])('%s', (_case, load, text) => {
     renderChrome({ load, mode: undefined, save: undefined })
     expect(screen.getByRole('alert')).toHaveTextContent(text)

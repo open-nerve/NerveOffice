@@ -1,5 +1,5 @@
-// 表格编辑器页的文案（P4）：只由编辑器页（features/sheet-editor 与共用编辑会话层 features/document-editor）引用，随编辑器页的入口加载，不进平台页面的首屏（lint 的模块边界限定）。
-// 两个入口共用的（通用的说明、错误与登录状态）在 messages.ts
+// 编辑器页的文案（P4）：只由编辑器页（features/sheet-editor 与共用编辑会话层 features/document-editor）引用，随编辑器页的入口加载，不进平台页面的首屏（lint 的模块边界限定）。
+// 两个入口共用的（通用的说明、错误与登录状态）在 messages.ts。M6-P2 S4：骨架里原来写死表格的说法按文档类型给出（EditorTypeWording）
 import type { DocumentType, ProfileResourceName, SnapshotRule } from '@nerve-office/contracts'
 import type { Phrase } from './messages.ts'
 import { EDIT_HANDOVER_IDLE_SECONDS, EDIT_IDLE_RELEASE_SECONDS, EDIT_LEASE_TTL_SECONDS, EDIT_PENDING_SAVE_WAIT_MS } from '@nerve-office/contracts'
@@ -100,14 +100,57 @@ function lostEnding(unsaved: boolean, readable: boolean, shown: boolean, copyabl
   return readable ? '本页的修改都已保存，重新加载可以看到最新的版本。' : '本页的修改都已保存。'
 }
 
-/** 超过容量上限（保存时本页先算出来，另存为副本时服务端回答 PAYLOAD_TOO_LARGE） */
-const CAPACITY_EXCEEDED = '表格超过容量上限（5 MiB）'
+/**
+ * 骨架（共用编辑会话层的页头）里按文档类型给出的说法（M6-P2 S4 spec §8）：原来写死表格的 7 条与资源名的说法。装配经页头插槽（wording）
+ * 交给骨架；没有插槽时（选中装配之前，实际走不到：这几处都在载入完成之后才出现）用中性的一份。表格的逐字同 M6 之前
+ */
+export interface EditorTypeWording {
+  /** 超过容量上限这件事本身（另存为副本被拒时的说法里用：服务端回答 PAYLOAD_TOO_LARGE） */
+  readonly capacityExceeded: string
+  /** 保存时超过容量上限（本页先算出来，或者服务端回答 PAYLOAD_TOO_LARGE） */
+  readonly tooLarge: string
+  /** 快照达到容量的 80%（US-M3-14，00 号计划书 §7.7）：不打断的说明，percent 是最近一次捕获占上限的百分比（向下取整） */
+  readonly nearCapacity: (percent: number) => string
+  /**
+   * 本页显示的这一版"公式待更新"（M3-P4 设计 §3.5 第 4 条）：上次保存时公式还没算完。能编辑的人另说进入编辑之后会重算并保存
+   * （阅读时不在本页重算）；查看者只说前半句
+   */
+  readonly formulasPending: (canEdit: boolean) => string
+  /** 失去编辑权之后：正在输入的那一处提交不了（编辑器提交之后仍在编辑，审查 A4），取出的内容里没有它，别的修改照常在 */
+  readonly inputLeft: string
+  /** 以只读重建编辑器失败（审查 A3）：页面上没有内容；本页的内容已经取出，copyable（还读得到而且有修改）时另存为副本照常可用 */
+  readonly reopenFailed: (copyable: boolean) => string
+  /** 保存时还有没完成的输入（编辑器提交不了，保存中止） */
+  readonly finishCellEditing: string
+  /** 打开自检里没能完整载入的那部分数据的说法（M3-P4 设计 §3.12）：按档案的资源名，认不出的（白名单之外）是"其他数据" */
+  readonly damagedResource: (name: string) => string
+}
+
+/** 资源名的说法：只认自己的那份（原型链上的名字不算），认不出的是"其他数据" */
+function resourcePhrase(phrases: Readonly<Record<string, string>>): (name: string) => string {
+  return name => Object.hasOwn(phrases, name) ? phrases[name] ?? '其他数据' : '其他数据'
+}
+
+/** 不提单元格与公式的说法（文字文档与中性的一份）：noun 是这一类的名词 */
+function plainWording(noun: string, resources: Readonly<Record<string, string>>): EditorTypeWording {
+  const capacityExceeded = `${noun}超过容量上限（5 MiB）`
+  return {
+    capacityExceeded,
+    tooLarge: `${capacityExceeded}，无法保存`,
+    nearCapacity: percent => `这份${noun}已用去容量上限（5 MiB）的 ${percent}%，再加内容可能就保存不了了`,
+    formulasPending: canEdit => `这份${noun}的计算结果可能还没更新（上次保存时还没算完）${canEdit ? '，进入编辑之后会自动重算并保存' : ''}`,
+    inputLeft: '正在输入的那一处没能取出（编辑器没有提交它），本页的内容里没有它，另存为副本也不含它',
+    reopenFailed: copyable => `编辑器没能重新打开，${noun}暂时显示不出来${copyable ? '；本页的修改已经取出，另存为副本照常可用' : ''}`,
+    finishCellEditing: '请先完成正在进行的输入',
+    damagedResource: resourcePhrase(resources),
+  }
+}
 
 /**
  * 打开自检里没能完整载入的那部分数据的说法（M3-P4 设计 §3.12）：按 sheet@1 的资源名（contracts 的白名单，档案加了资源而这里没有说法时
  * 类型检查不通过）。保护类与区域主题服务端要求为空，几乎不会出现，照样给出说法
  */
-const DAMAGED_RESOURCE_PHRASES: Readonly<Record<ProfileResourceName<'sheet@1'>, string>> = {
+const SHEET_RESOURCE_PHRASES: Readonly<Record<ProfileResourceName<'sheet@1'>, string>> = {
   SHEET_CONDITIONAL_FORMATTING_PLUGIN: '条件格式',
   SHEET_DATA_VALIDATION_PLUGIN: '数据验证',
   SHEET_DEFINED_NAME_PLUGIN: '定义名称',
@@ -118,6 +161,26 @@ const DAMAGED_RESOURCE_PHRASES: Readonly<Record<ProfileResourceName<'sheet@1'>, 
   SHEET_WORKSHEET_PROTECTION_PLUGIN: '保护设置',
   SHEET_WORKSHEET_PROTECTION_POINT_PLUGIN: '保护设置',
   SHEET_RANGE_THEME_MODEL_PLUGIN: '表格样式',
+}
+
+/**
+ * 同上，按 doc@1 的资源名（M6-P2 S4 spec §8）。权限、Word 样式与脚注服务端要求为空（只来自本期不支持的权限规则与 Word 导入），
+ * 几乎不会出现，照样给出说法
+ */
+const DOC_RESOURCE_PHRASES: Readonly<Record<ProfileResourceName<'doc@1'>, string>> = {
+  DOC_DRAWING_PLUGIN: '图片',
+  DOC_HYPER_LINK_PLUGIN: '链接',
+  DOC_OBJECT_PERMISSION_PLUGIN: '权限设置',
+  DOC_WORD_STYLES_PLUGIN: '导入的样式',
+  DOC_NOTE_PLUGIN: '导入的脚注',
+}
+
+/** 表格的说法：逐字同 M6 之前（单元格与公式的三条另说，其余与文字文档同一个写法） */
+const SHEET_WORDING: EditorTypeWording = {
+  ...plainWording('表格', SHEET_RESOURCE_PHRASES),
+  formulasPending: canEdit => `这份表格的公式结果可能还没更新（上次保存时公式还没算完）${canEdit ? '，进入编辑之后会自动重算并保存' : ''}`,
+  inputLeft: '单元格里正在输入的那一处没能取出（编辑器没有提交它），本页的内容里没有它，另存为副本也不含它',
+  finishCellEditing: '请先完成单元格的编辑',
 }
 
 export const editorMessages = {
@@ -286,7 +349,8 @@ export const editorMessages = {
     notice: { restored: '本机草稿已从额外备份中找回', lost: '浏览器存储损坏，本机草稿未能找回；云端内容不受影响', expired: '本机草稿超过 14 天保留期，已清理；云端内容不受影响' },
   },
   back: '我的空间',
-  loading: '正在打开表格…',
+  /** 载入中（出现时还不知道类型：M6-P2 S4 spec §8 的中性说法） */
+  loading: '正在打开文档…',
   /** 页头的文档详情（标题、所在的空间、能不能分享）没能刷新时的说法："文档信息没能刷新，显示的还是之前的内容"（DEF-040） */
   detail: '文档信息',
   save: '保存',
@@ -430,13 +494,11 @@ export const editorMessages = {
     profile: '编辑器没有完整载入，已阻止编辑。请重新加载页面',
     /** 编辑器没有完整载入：查看者（本来就不能编辑，不说"已阻止编辑"） */
     profileViewer: '编辑器没有完整载入，显示的内容可能不完整。请重新加载页面',
-    /** 资源名的说法；认不出的（白名单之外）是"其他数据" */
-    resource: (name: string): string => Object.hasOwn(DAMAGED_RESOURCE_PHRASES, name) ? DAMAGED_RESOURCE_PHRASES[name as keyof typeof DAMAGED_RESOURCE_PHRASES] : '其他数据',
   },
-  /**
-   * 快照达到容量的 80%（US-M3-14，00 号计划书 §7.7）：不打断的说明，percent 是最近一次捕获占上限的百分比（向下取整）
-   */
-  nearCapacity: (percent: number) => `这份表格已用去容量上限（5 MiB）的 ${percent}%，再加内容可能就保存不了了`,
+  /** 按文档类型的说法（M6-P2 S4 spec §8）：装配经页头插槽的 wording 交给骨架。表格的逐字同 M6 之前 */
+  typeWording: { sheet: SHEET_WORDING, doc: plainWording('文字文档', DOC_RESOURCE_PHRASES) } satisfies Readonly<Record<DocumentType, EditorTypeWording>>,
+  /** 没有插槽时（选中装配之前）骨架用的中性说法：名词是"文档"，资源名都是"其他数据"。实际走不到（这几处都在载入完成之后才出现） */
+  neutralWording: plainWording('文档', {}),
   /** 快照被服务端拒绝（SNAPSHOT_INVALID）：按违反的规则说（不认识的规则照"格式不正确"说） */
   snapshotInvalid: (rule: SnapshotRule | undefined, type: DocumentType) => SNAPSHOT_RULE_PHRASES[rule ?? 'structure'](SNAPSHOT_WORDING[type]),
   snapshotLocations: (reason: string, positions: string) => `${reason}。请检查：${positions}`,
@@ -650,11 +712,6 @@ export const editorMessages = {
      * 不说"最近一次保存的"：别处又保存了之后，本页在刷新之前显示的还是之前的那一版（那时另有"有更新，点击刷新"）
      */
     readingNote: '阅读时显示的是已保存的版本，不是实时内容',
-    /**
-     * 本页显示的这一版"公式待更新"（M3-P4 设计 §3.5 第 4 条）：上次保存时公式还没算完。能编辑的人另说进入编辑之后会重算并保存
-     * （阅读时不在本页重算）；查看者只说前半句
-     */
-    formulasPending: (canEdit: boolean) => `这份表格的公式结果可能还没更新（上次保存时公式还没算完）${canEdit ? '，进入编辑之后会自动重算并保存' : ''}`,
     /** 阅读时读不到这份文档了（编辑状态、进入编辑或刷新时得到 404）：页面上还是之前打开的内容 */
     gone: '你已无法访问这份文档（可能已被删除、移走，或你失去了访问权限），这里显示的是之前打开的内容',
     /** 进入编辑时不能编辑了（403）：reason 是服务端这次给的原因 */
@@ -692,23 +749,14 @@ export const editorMessages = {
     reloadFailed: (reason: string) => `没能载入最新的版本：${reason}`,
     /** 捕获本页的内容时编辑器出错：编辑器留着（还能复制），不给副本 */
     captureFailed: '本页的修改没能取出（编辑器出了问题）。需要的话先把内容复制出来，再重新加载',
-    /** 单元格里正在输入的那一处提交不了（编辑器提交之后仍在编辑，审查 A4）：取出的内容里没有它，别的修改照常在 */
-    inputLeft: '单元格里正在输入的那一处没能取出（编辑器没有提交它），本页的内容里没有它，另存为副本也不含它',
-    /**
-     * 以只读重建编辑器失败（审查 A3）：页面上没有表格；本页的内容已经取出，copyable（还读得到而且有修改）时另存为副本照常可用
-     */
-    reopenFailed: (copyable: boolean) => `编辑器没能重新打开，表格暂时显示不出来${copyable ? '；本页的修改已经取出，另存为副本照常可用' : ''}`,
   },
-  finishCellEditing: '请先完成单元格的编辑',
-  tooLarge: `${CAPACITY_EXCEEDED}，无法保存`,
-  /** 超过容量上限这件事本身（另存为副本被拒时的说法里用） */
-  capacityExceeded: CAPACITY_EXCEEDED,
   saveFailed: (reason: string) => `保存失败：${reason}`,
   conflict: '别处保存了更新的版本。本页的修改没有保存；需要的话先复制出来，再重新加载查看最新版本',
   reload: '重新加载',
   notFound: '内容不存在，或者你没有访问权限',
-  unsupported: '这份表格的格式比当前页面新，请刷新页面；刷新后仍然打不开，请联系管理员',
-  loadFailed: (reason: string) => `表格加载失败：${reason}`,
+  // 格式不受支持与载入失败：出现时还不知道类型，或者没有选中装配（M6-P2 S4 spec §8 的中性说法）
+  unsupported: '这份文档的格式比当前页面新，请刷新页面；刷新后仍然打不开，请联系管理员',
+  loadFailed: (reason: string) => `文档加载失败：${reason}`,
   editorFailed: '编辑器加载失败，请刷新页面重试',
   /** 编辑器创建失败页的历史入口（M5R-M-06） */
   restoreFromHistory: '从历史恢复',

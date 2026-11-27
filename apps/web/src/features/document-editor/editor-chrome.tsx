@@ -48,11 +48,13 @@
 // 没有插槽时（选中之前）与原来选中之前相同：挡住按假算，工具行与说明两个位置不渲染，播报区的第三件事实为 undefined，快照被拒的说明用 describeError
 // （实际走不到：能保存时一定已经选中装配）。插槽各占原来那一个位置、只交回 undefined 或单个元素；挡住动作在这里按渲染时的视图算一次（原来的 5 处），
 // 确认框与"放弃本机修改"按 page.view() 的当前值调用插槽——不读页面扩展的 blocksActions()：它读编辑模式此刻的视图，与页头的快照可能差一拍。
-// 骨架里写死"表格""单元格"的文案 S8c 不动（载入中、格式不受支持、载入失败三条出现时还不知道类型，P2 再定）。
+// M6-P2 S4（spec §8）：骨架里原来写死"表格""单元格"的说法，载入中、格式不受支持、载入失败三条（出现时还不知道类型）改为中性的"文档"；
+// 其余 7 条与资源名的说法由插槽的 wording 按类型给出（第 8 个插槽），没有插槽时用中性的一份（实际走不到：这几处都在载入完成之后才出现）。
 import type { EditInterruption } from '@nerve-office/contracts'
 import type { ReactElement, ReactNode, RefObject } from 'react'
 import type { Incompatibility } from '../../shared/api/client-format.ts'
 import type { Phrase as PhraseParts } from '../../shared/i18n/index.ts'
+import type { EditorTypeWording } from '../../shared/i18n/zh-cn/editor.ts'
 import type { PendingConfirmation } from '../confirmation/index.ts'
 import type { LeaseHolder, LeaseLoss } from './edit-lease.ts'
 import type { CopyState, EditingNotice, IncomingRequest, LeaveCause, LostMode, OpenCheckFailures, ReadingMode, ReadingNotice, TakeoverProgress } from './edit-mode.ts'
@@ -86,7 +88,8 @@ import { ANNOUNCEMENT_MS, announcementKey, saveIndicator } from './save-indicato
 import { EditorShareEntry } from './share-entry.tsx'
 
 /**
- * 页头的插槽（M6-P1 S8c，S8 spec §3.2）：一类文档在通用骨架里专有的 7 处，经页面扩展交给使用方的成员 chrome 给出。
+ * 页头的插槽（M6-P1 S8c，S8 spec §3.2）：一类文档在通用骨架里专有的 7 处，经页面扩展交给使用方的成员 chrome 给出；M6-P2 S4 加第 8 处
+ * （按类型的说法 wording）。
  * - 插槽不收页面（S10，独立审查 B 的问题 1）：要用到这一类自己的成员时（表格的 CSV 控制器、工作表名、公式恢复的重试），装配建好页面扩展之后
  *   把扩展对象交给插槽的工厂，插槽在用到的那一刻读这个对象（不在建插槽时取值），读的正是页面扩展交出的那一份。参数里带着页面的话，插槽对
  *   Extension 逆变，骨架与启动的约束又是 F 界，两类文档的成员（Extension 取并集）放不进同一个页面。
@@ -118,6 +121,11 @@ export interface EditorChromeSlots<Extra extends object, ImageState extends Imag
   readonly notice: (view: EditorPageView<Extra, ImageState>, current: () => EditorPageView<Extra, ImageState>) => ReactElement | undefined
   /** 保存被拒与副本被拒（SNAPSHOT_INVALID）的说明：按违反的规则与位置说（表格：工作表名在说明的那一刻经建插槽时交给它的成员取） */
   readonly snapshotProblem: (details: unknown) => string
+  /**
+   * 按类型的说法（M6-P2 S4 spec §8）：原来写死表格的 7 条（容量、公式待更新、单元格的输入、重新打开失败）与没能完整载入的资源名，
+   * 各在原来的位置；没有插槽时骨架用中性的一份
+   */
+  readonly wording: EditorTypeWording
 }
 
 /**
@@ -156,12 +164,12 @@ function isSessionProblem(problem: SaveProblem): boolean {
   return problem.kind === 'request' && (isAuthenticationError(problem.error) || isCsrfTokenError(problem.error))
 }
 
-/** sessionProblem：最近一次确认会话失败的原因；snapshot：快照被拒的说明（插槽给出，没有插槽时为 undefined） */
-function problemMessage(problem: SaveProblem, sessionProblem: unknown, snapshot: SnapshotProblem | undefined): { text: string, requestId?: string, destructive: boolean } {
+/** sessionProblem：最近一次确认会话失败的原因；snapshot：快照被拒的说明（插槽给出，没有插槽时为 undefined）；wording：按类型的说法 */
+function problemMessage(problem: SaveProblem, sessionProblem: unknown, snapshot: SnapshotProblem | undefined, wording: EditorTypeWording): { text: string, requestId?: string, destructive: boolean } {
   if (problem.kind === 'cell-editing')
-    return { text: editorMessages.finishCellEditing, destructive: false }
+    return { text: wording.finishCellEditing, destructive: false }
   if (problem.kind === 'too-large' || (problem.error instanceof ApiError && problem.error.code === 'PAYLOAD_TOO_LARGE'))
-    return { text: editorMessages.tooLarge, destructive: true }
+    return { text: wording.tooLarge, destructive: true }
   // 会话是本人时的令牌失效与未登录（例如迟到的回包）：确认之后令牌已按服务端确认的会话换过，再保存一次即可；
   // 确认失败时令牌没有换成，说明原因（再按保存会先确认，复验 TB1）。不能让用户刷新（刷新会丢掉本页的修改，复验 SB1）
   if (isSessionProblem(problem) && problem.kind === 'request' && problem.error instanceof ApiError) {
@@ -564,9 +572,9 @@ function damageOf(failures: OpenCheckFailures): 'profile' | 'data' {
   return failures.some(failure => isProfileFailure(failure.kind)) ? 'profile' : 'data'
 }
 
-/** 没能完整载入的那几部分的说法：按失败清单的先后，去掉重复（三种保护设置是一个说法） */
-function damagedParts(failures: OpenCheckFailures): string[] {
-  return [...new Set(failures.map(failure => editorMessages.damaged.resource(failure.resource)))]
+/** 没能完整载入的那几部分的说法：按失败清单的先后，去掉重复（表格的三种保护设置是一个说法）；资源名的说法按类型 */
+function damagedParts(failures: OpenCheckFailures, wording: EditorTypeWording): string[] {
+  return [...new Set(failures.map(failure => wording.damagedResource(failure.resource)))]
 }
 
 /**
@@ -574,7 +582,7 @@ function damagedParts(failures: OpenCheckFailures): string[] {
  * 没能完整载入时，能编辑的人说已阻止编辑、哪些部分没能载入、继续编辑会让它们丢失、已通知管理员。查看者的数据不完整只是一句不打断的说明，
  * 在读屏状态区里（readingInfo），这里不画
  */
-function DamagedNotice({ failures, canEdit, onReload }: { failures: OpenCheckFailures, canEdit: boolean, onReload: () => void }) {
+function DamagedNotice({ failures, canEdit, onReload, wording }: { failures: OpenCheckFailures, canEdit: boolean, onReload: () => void, wording: EditorTypeWording }) {
   if (damageOf(failures) === 'profile') {
     return (
       <Alert variant="destructive">
@@ -591,21 +599,21 @@ function DamagedNotice({ failures, canEdit, onReload }: { failures: OpenCheckFai
     <Alert variant="destructive">
       <AlertDescription>
         <p>{editorMessages.damaged.blocked}</p>
-        <p>{editorMessages.damaged.reason(damagedParts(failures))}</p>
+        <p>{editorMessages.damaged.reason(damagedParts(failures, wording))}</p>
       </AlertDescription>
     </Alert>
   )
 }
 
 /** 最近一次捕获达到容量的 80%（US-M3-14）、还没超过上限时的说明；超过上限由保存失败（too-large）说明 */
-function capacityNote(save: SaveView | undefined): string | undefined {
+function capacityNote(save: SaveView | undefined, wording: EditorTypeWording): string | undefined {
   const bytes = save?.snapshotBytes
   if (bytes === undefined || bytes < SNAPSHOT_WARN_RAW_BYTES || bytes > SNAPSHOT_MAX_RAW_BYTES)
     return undefined
-  return editorMessages.nearCapacity(Math.floor((bytes / SNAPSHOT_MAX_RAW_BYTES) * 100))
+  return wording.nearCapacity(Math.floor((bytes / SNAPSHOT_MAX_RAW_BYTES) * 100))
 }
 
-function SaveNotices({ view, save, onReload, snapshot }: { view: EditorPageView, save: SaveView, onReload: () => void, snapshot: SnapshotProblem | undefined }) {
+function SaveNotices({ view, save, onReload, snapshot, wording }: { view: EditorPageView, save: SaveView, onReload: () => void, snapshot: SnapshotProblem | undefined, wording: EditorTypeWording }) {
   const { session } = view
   const notices: ReactNode[] = []
   const block = editingBlock(save)
@@ -624,7 +632,7 @@ function SaveNotices({ view, save, onReload, snapshot }: { view: EditorPageView,
     )
   }
   if (save.problem !== undefined && !(isSessionProblem(save.problem) && (session !== 'active' || view.confirmingSession))) {
-    const problem = problemMessage(save.problem, view.sessionProblem, snapshot)
+    const problem = problemMessage(save.problem, view.sessionProblem, snapshot, wording)
     notices.push(
       <Alert key="problem" variant={problem.destructive ? 'destructive' : 'default'}>
         <AlertDescription>
@@ -688,12 +696,13 @@ function CopiedNote({ title, documentId }: { title: string, documentId: string }
 
 /**
  * 副本被拒、再试也一样时的说明（M3-P3 审查 B3）：本页过旧时说先把内容复制出来、再重新加载页面；内容不能保存时按违反的规则
- * （或超过容量）说，与编辑时保存被拒同一套说法，不说"可以再试"。按规则的说法由插槽给出（S8c）；没有插槽时用 describeError
+ * （或超过容量）说，与编辑时保存被拒同一套说法，不说"可以再试"。按规则的说法由插槽给出（S8c）；没有插槽时用 describeError。
+ * 超过容量的说法按类型（M6-P2 S4）
  */
-function copyRefusalMessage(refused: Extract<CopyState, { kind: 'refused' }>, snapshot: SnapshotProblem | undefined): string {
+function copyRefusalMessage(refused: Extract<CopyState, { kind: 'refused' }>, snapshot: SnapshotProblem | undefined, wording: EditorTypeWording): string {
   if (refused.refusal === 'outdated')
     return editorMessages.lost.copyOutdated
-  const problem = refused.error.code === 'PAYLOAD_TOO_LARGE' ? editorMessages.capacityExceeded : snapshot === undefined ? describeError(refused.error).message : snapshot(refused.error.details)
+  const problem = refused.error.code === 'PAYLOAD_TOO_LARGE' ? wording.capacityExceeded : snapshot === undefined ? describeError(refused.error).message : snapshot(refused.error.details)
   return editorMessages.lost.copyRefused(problem)
 }
 
@@ -710,7 +719,7 @@ function copyRefusalMessage(refused: Extract<CopyState, { kind: 'refused' }>, sn
  *   它销毁之后没有新的编辑器接过焦点、落到了 body：交给说明里的第一个按钮（另存为副本、重新加载），没有按钮时（正在核对那次保存）
  *   交给返回链接；焦点在别处时不抢（复验 C2，规范 §2.4）
  */
-function LostNotice({ available, page, lost, personal, snapshot, onDiscard, fallbackFocus }: { available: boolean, page: EditorPage, lost: LostMode, personal: boolean, snapshot: SnapshotProblem | undefined, onDiscard: () => void, fallbackFocus: RefObject<HTMLElement | null> }) {
+function LostNotice({ available, page, lost, personal, snapshot, wording, onDiscard, fallbackFocus }: { available: boolean, page: EditorPage, lost: LostMode, personal: boolean, snapshot: SnapshotProblem | undefined, wording: EditorTypeWording, onDiscard: () => void, fallbackFocus: RefObject<HTMLElement | null> }) {
   const { loss, unsaved, readable, checking, captureFailed, inputLeft, reopenFailed, copy, reload } = lost
   const copied = copy.kind === 'done' ? copy.document : undefined
   const refused = copy.kind === 'refused' ? copy : undefined
@@ -732,11 +741,11 @@ function LostNotice({ available, page, lost, personal, snapshot, onDiscard, fall
         {captureFailed
           ? <p>{editorMessages.lost.captureFailed}</p>
           : <p><Phrase parts={editorMessages.editing.lost(lostCause(loss, personal), unsaved && copied === undefined, readable, !reopenFailed, refused === undefined)} /></p>}
-        {inputLeft && !captureFailed && <p>{editorMessages.lost.inputLeft}</p>}
-        {reopenFailed && <p>{editorMessages.lost.reopenFailed(copyable)}</p>}
+        {inputLeft && !captureFailed && <p>{wording.inputLeft}</p>}
+        {reopenFailed && <p>{wording.reopenFailed(copyable)}</p>}
         {checking && <p>{editorMessages.lost.checking}</p>}
         {copy.kind === 'failed' && <p>{editorMessages.lost.copyFailed(describeError(copy.error).message)}</p>}
-        {refused !== undefined && <p>{copyRefusalMessage(refused, snapshot)}</p>}
+        {refused !== undefined && <p>{copyRefusalMessage(refused, snapshot, wording)}</p>}
         {copied !== undefined && <p><CopiedNote title={copied.title} documentId={copied.id} /></p>}
         {reload.kind === 'loading' && <p>{editorMessages.lost.reloading}</p>}
         {reload.kind === 'failed' && <p>{editorMessages.lost.reloadFailed(describeError(reload.error).message)}</p>}
@@ -931,7 +940,7 @@ function InterruptionNotice({ interruption, onDismiss }: { interruption: EditInt
  * 本页显示的这一版"公式待更新"（M3-P4 设计 §3.5 第 4 条：能进入编辑的人另说进入编辑之后会重算并保存）、空闲释放与交出之后为什么回到了阅读、
  * "在此编辑"与请求编辑的进展、请求编辑为什么结束了（M3-P5 设计 §3.6、§3.7、§3.9、§3.11：不新插入 role="status"）
  */
-function readingInfo(reading: ReadingMode | undefined, personal: boolean): ReactNode {
+function readingInfo(reading: ReadingMode | undefined, personal: boolean, wording: EditorTypeWording): ReactNode {
   if (reading === undefined)
     return undefined
   const lines: ReactNode[] = []
@@ -968,7 +977,7 @@ function readingInfo(reading: ReadingMode | undefined, personal: boolean): React
     lines.push(<span key="copied"><CopiedNote title={reading.notice.document.title} documentId={reading.notice.document.id} /></span>)
   // 读不到了时不说（之前打开的内容，进入编辑也不可能）；数据不完整时不提进入编辑之后重算（不能进入编辑）
   if (reading.formulasPending && !reading.gone)
-    lines.push(<span key="formulas">{editorMessages.mode.formulasPending(reading.canEdit && reading.blocked === undefined && reading.damaged === undefined)}</span>)
+    lines.push(<span key="formulas">{wording.formulasPending(reading.canEdit && reading.blocked === undefined && reading.damaged === undefined)}</span>)
   return lines.length === 0 ? undefined : <>{lines.flatMap((line, index) => index === 0 ? [line] : [' ', line])}</>
 }
 
@@ -1005,7 +1014,7 @@ function RequestPrompt({ available, page, request, leaving, handingOver, confirm
  * 编辑时读屏状态区里的话（M3-P5 设计 §3.5、§3.6、M3-P3）：异常中断的提醒（进入编辑时出现，播一次）、有人请求编辑时的那一句（提示出现时礼貌地播一次）、
  * 请求方取消了请求、快照接近容量上限。只有前两样时视觉隐藏（页头下面的说明与分组里已经写着），有别的时照常显示
  */
-function editingInfo(request: IncomingRequest | undefined, notice: EditingNotice | undefined, save: SaveView | undefined, interruption: EditInterruption | undefined): { readonly content: ReactNode, readonly announcementOnly: boolean } {
+function editingInfo(request: IncomingRequest | undefined, notice: EditingNotice | undefined, save: SaveView | undefined, interruption: EditInterruption | undefined, wording: EditorTypeWording): { readonly content: ReactNode, readonly announcementOnly: boolean } {
   const lines: ReactNode[] = []
   if (interruption !== undefined)
     lines.push(<span key="interruption">{interruptionText(interruption)}</span>)
@@ -1014,7 +1023,7 @@ function editingInfo(request: IncomingRequest | undefined, notice: EditingNotice
   const announcements = lines.length
   if (notice !== undefined)
     lines.push(<span key="withdrawn"><Phrase parts={editorMessages.editing.requestWithdrawn(<PersonName person={notice.requester} />)} /></span>)
-  const capacity = capacityNote(save)
+  const capacity = capacityNote(save, wording)
   if (capacity !== undefined)
     lines.push(<span key="capacity">{capacity}</span>)
   return {
@@ -1114,6 +1123,8 @@ export function EditorChrome<Extension extends EditorChromeMembers<Extra, ImageS
   const ready = load.kind === 'ready' ? load : undefined
   // 快照被拒的说明（S8c）：插槽的 snapshotProblem（它在被调用的那一刻读建插槽时交给它的成员）；没有插槽时为 undefined，说明用 describeError
   const snapshot: SnapshotProblem | undefined = chrome?.snapshotProblem
+  // 按类型的说法（M6-P2 S4 spec §8）：插槽给出；没有插槽时用中性的一份（实际走不到：用到它的几处都在载入完成之后才出现）
+  const wording = chrome?.wording ?? editorMessages.neutralWording
   const title = ready?.title
   const back = backLinkOf(ready)
   const backRef = useRef<HTMLAnchorElement>(null)
@@ -1140,7 +1151,7 @@ export function EditorChrome<Extension extends EditorChromeMembers<Extra, ImageS
   const incoming = ready !== undefined && (mode?.kind === 'editing' || mode?.kind === 'exiting') ? mode.request : undefined
   // 进入编辑时申请带回的异常中断的提醒（M3-P5）：编辑与离开编辑的过程中有，"知道了"之后没有
   const interruption = ready !== undefined && (mode?.kind === 'editing' || mode?.kind === 'exiting') ? mode.interruption : undefined
-  const info = reading === undefined ? editingInfo(incoming, mode?.kind === 'editing' ? mode.notice : undefined, editing, interruption) : undefined
+  const info = reading === undefined ? editingInfo(incoming, mode?.kind === 'editing' ? mode.notice : undefined, editing, interruption, wording) : undefined
 
   /**
    * 强制接管（M3-P5 设计 §3.8）：先确认，说清后果（正在编辑的人、最后活动多久之前，他没保存的修改不会写进来、记入审计）。确认的操作不在弹窗里做：
@@ -1292,7 +1303,7 @@ export function EditorChrome<Extension extends EditorChromeMembers<Extra, ImageS
         </header>
         {/* 一直在的读屏状态区：阅读时谁在编辑、有更新、请求编辑的进展等；编辑时有人请求编辑的那一句（只有它时视觉隐藏）、请求方取消了、
             快照接近容量上限的说明（不打断，M3-P3、M3-P5） */}
-        <StatusRegion className={info?.announcementOnly === true ? 'sr-only' : 'mx-3 mt-2 rounded-lg border bg-card px-2.5 py-2 text-sm text-card-foreground'}>{readingInfo(reading, personal) ?? info?.content}</StatusRegion>
+        <StatusRegion className={info?.announcementOnly === true ? 'sr-only' : 'mx-3 mt-2 rounded-lg border bg-card px-2.5 py-2 text-sm text-card-foreground'}>{readingInfo(reading, personal, wording) ?? info?.content}</StatusRegion>
         {recoveryNotice}
         <div className="flex flex-col gap-2 px-3 empty:hidden [&:not(:empty)]:py-2">
           {/* 上一位编辑者异常中断（M3-P5）：进入编辑之后页头下面一条不打断的说明，"知道了"之后、离开编辑时消失 */}
@@ -1311,14 +1322,14 @@ export function EditorChrome<Extension extends EditorChromeMembers<Extra, ImageS
             </Alert>
           )}
           {/* 打开自检失败（M3-P4）：编辑器没有完整载入，或者能编辑的人看到的这一版数据不完整 */}
-          {reading?.damaged !== undefined && <DamagedNotice failures={reading.damaged} canEdit={reading.canEdit} onReload={page.reload} />}
+          {reading?.damaged !== undefined && <DamagedNotice failures={reading.damaged} canEdit={reading.canEdit} onReload={page.reload} wording={wording} />}
           {/* 阅读时与服务端不兼容（M3-P3）：打开时就看得出、申请编辑权时得知，或者编辑时得知之后退出了编辑 */}
           {reading?.blocked !== undefined && <IncompatibleNotice kind={reading.blocked} editing={undefined} onReload={page.reload} />}
-          {lost !== undefined && <LostNotice available={available} page={page} lost={lost} personal={personal} snapshot={snapshot} onDiscard={confirmDiscard} fallbackFocus={backRef} />}
+          {lost !== undefined && <LostNotice available={available} page={page} lost={lost} personal={personal} snapshot={snapshot} wording={wording} onDiscard={confirmDiscard} fallbackFocus={backRef} />}
           {/* 版本冲突之后本页不能再保存：会话的提示（"登录之后回到这里保存"）不成立，只显示冲突的说明（复验 SB9；换了人时那条说明里另有一句，复验 TB8）；
               读不到了（404）之后没有要做的事，不提登录 */}
           {editing?.conflict === undefined && !(lost !== undefined && !lost.readable) && <SessionNotice view={view} editing={editing !== undefined} />}
-          {editing !== undefined && <SaveNotices view={view} save={editing} onReload={page.reload} snapshot={snapshot} />}
+          {editing !== undefined && <SaveNotices view={view} save={editing} onReload={page.reload} snapshot={snapshot} wording={wording} />}
         </div>
       </div>
       <ConfirmDialog pending={pending} onClose={() => setPending(undefined)} unavailable={confirmationUnavailable} />
