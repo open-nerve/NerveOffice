@@ -10,6 +10,8 @@ import { readJson, REPO_ROOT } from '../shared/repo.ts'
 
 export const ORDINARY_FILE = 'tests/integration/src/ordinary.test.ts'
 export const CAPACITY_FILE = 'tests/integration/src/assets/asset-references-bulk.test.ts'
+/** 登录耗时（计时类，DEF-091）：与其他测试文件并行时争 CPU，排在容量组之后单独执行 */
+export const TIMING_FILE = 'tests/integration/src/auth/login-timing.test.ts'
 
 const scheduledSchema = z.array(z.object({ file: z.string(), project: z.string(), groupOrder: z.number() }))
 const resultSchema = z.object({
@@ -18,8 +20,11 @@ const resultSchema = z.object({
   })),
 })
 
-/** 只替换 DB setup 和样例根；选择器、include/exclude 与组次序均来自正式入口和配置。 */
-export function runCapacityFixture(failure: 'none' | 'ordinary' | 'capacity') {
+/**
+ * 只替换 DB setup 和样例根；选择器、include/exclude 与组次序均来自正式入口和配置。
+ * 配置里名为 integration 开头的项目全部带上：普通组、容量组与计时组的替身各一份，证明组与组依次执行、互不并行
+ */
+export function runCapacityFixture(failure: 'none' | 'ordinary' | 'capacity' | 'timing') {
   const directory = mkdtempSync(join(tmpdir(), 'nerve-capacity-project-'))
   let canRemove = true
   try {
@@ -44,7 +49,7 @@ import { writeFile } from 'node:fs/promises'
 import { afterAll, expect, it } from ${JSON.stringify(pathToFileURL(vitest).href)}
 const event = name => appendFileSync(${JSON.stringify(events)}, JSON.stringify(name) + '\\n')
 `
-    for (const file of [ORDINARY_FILE, CAPACITY_FILE])
+    for (const file of [ORDINARY_FILE, CAPACITY_FILE, TIMING_FILE])
       mkdirSync(join(directory, file, '..'), { recursive: true })
     writeFileSync(join(directory, ORDINARY_FILE), `${shared}
 afterAll(async () => {
@@ -55,10 +60,22 @@ afterAll(async () => {
 it('ordinary', () => { event('ordinary-test'); expect(${JSON.stringify(failure)}).not.toBe('ordinary') })
 `)
     writeFileSync(join(directory, CAPACITY_FILE), `${shared}
+afterAll(async () => {
+  event('capacity-teardown-start')
+  await writeFile(${JSON.stringify(join(directory, 'capacity-released'))}, 'released')
+  event('capacity-teardown-finished')
+})
 it('capacity', () => {
   event('capacity-start')
   expect(readFileSync(${JSON.stringify(join(directory, 'released'))}, 'utf8')).toBe('released')
   expect(${JSON.stringify(failure)}).not.toBe('capacity')
+})
+`)
+    writeFileSync(join(directory, TIMING_FILE), `${shared}
+it('timing', () => {
+  event('timing-start')
+  expect(readFileSync(${JSON.stringify(join(directory, 'capacity-released'))}, 'utf8')).toBe('released')
+  expect(${JSON.stringify(failure)}).not.toBe('timing')
 })
 `)
     const reporter = join(directory, 'reporter.mjs')
@@ -80,7 +97,7 @@ import actual from ${JSON.stringify(pathToFileURL(join(REPO_ROOT, 'vitest.config
 export default {
   root: ${JSON.stringify(directory)},
   test: {
-    projects: actual.test.projects.filter(project => ['integration', 'integration-capacity'].includes(project.test?.name)).map(project => ({
+    projects: actual.test.projects.filter(project => project.test?.name?.startsWith('integration')).map(project => ({
       ...project, root: ${JSON.stringify(directory)},
       test: { ...project.test, root: ${JSON.stringify(directory)}, setupFiles: [] },
     })),
@@ -89,7 +106,7 @@ export default {
   },
 }
 `)
-    // 子进程不继承外层 V8 覆盖率输出；只有两份小夹具，绝不重新扫描/执行本文件。
+    // 子进程不继承外层 V8 覆盖率输出；只有三份小夹具，绝不重新扫描/执行本文件。
     const env = { ...process.env }
     delete env.NODE_V8_COVERAGE
     delete env.NERVE_TEST_COVERAGE_DIR

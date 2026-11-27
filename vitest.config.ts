@@ -1,12 +1,14 @@
-// Vitest：单元、普通集成与容量集成分项目；容量项目等其他项目收尾后执行（规范 §8）。
+// Vitest：单元、普通集成、容量集成与计时集成分项目；容量项目等普通项目收尾后执行，计时项目再等容量项目收尾后单独执行（规范 §8）。
 import process from 'node:process'
 import { defaultClientConditions, defaultServerConditions } from 'vite'
 import { configDefaults, defineConfig, defineProject } from 'vitest/config'
 
 const SOURCE_CONDITION = '@nerve-office/source'
 const CAPACITY_TEST = 'tests/integration/src/assets/asset-references-bulk.test.ts'
+// 计时类测试（比较两条路径的耗时，规范 §8）：与其他测试文件并行时争 CPU，墙上耗时的比值会越界（DEF-091），排在容量组之后单独执行。
+const TIMING_TEST = 'tests/integration/src/auth/login-timing.test.ts'
 
-// 两个集成项目共享解析、进程池、setup 和预算；只拆文件与调度组。
+// 三个集成项目共享解析、进程池、setup 和预算；只拆文件与调度组。
 const integration = defineProject({
   // node 环境的解析条件要写在 ssr 下：Vite 8 里顶层的 resolve.conditions 只作用于浏览器环境
   ssr: { resolve: { conditions: [SOURCE_CONDITION, ...defaultServerConditions] } },
@@ -53,7 +55,7 @@ export default defineConfig({
           ...integration.test,
           name: 'integration',
           include: ['tests/integration/src/**/*.test.ts'],
-          exclude: [...configDefaults.exclude, CAPACITY_TEST],
+          exclude: [...configDefaults.exclude, CAPACITY_TEST, TIMING_TEST],
         },
       },
       {
@@ -63,6 +65,15 @@ export default defineConfig({
           name: 'integration-capacity',
           include: [CAPACITY_TEST],
           sequence: { groupOrder: 1 },
+        },
+      },
+      {
+        ...integration,
+        test: {
+          ...integration.test,
+          name: 'integration-timing',
+          include: [TIMING_TEST],
+          sequence: { groupOrder: 2 },
         },
       },
     ],
