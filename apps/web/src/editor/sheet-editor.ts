@@ -3,8 +3,8 @@
 // 能不能编辑在创建时决定（access，M2-P3 设计 §3.1）：只读的文档一开始就以只读创建，没有"就绪之后再设"的第二条路。
 // 顺序：
 // 1. 创建公式 Worker（模块 Worker），先挂上它的回报与错误的监听（主线程模式没有 Worker，M3-P4 设计 §3.14）；
-// 2. new Univer（身份替换：授权服务按 access 回答，ADR-009；语言服务换成销毁之后不抛错的实现，internal-api 的 disposalSafeLocaleOverride；
-//    资源守卫：资源管理服务换成只观察的子类，M3-P4 的打开自检），
+// 2. 创建 Univer（editor-instance.ts，与文字文档的编辑器共用：身份替换，授权服务按 access 回答，ADR-009；语言服务换成销毁之后不抛错的
+//    实现，internal-api 的 disposalSafeLocaleOverride；资源守卫：资源管理服务换成只观察的子类，M3-P4 的打开自检），
 //    按档案注册插件（界面的配置按 access）；FUniver.newAPI；
 // 3. 在创建工作簿之前挂上入口守卫、链接的改写（M3-P3）、只读守卫（只读时：防火墙与撤销拦截）、变更检测、单元格编辑与生命周期的监听，
 //    加载过程中的命令也看得到、拦得住、改得到；更要紧的是执行前监听的先后，见 mount 里的不变量（M2-P6 复核 F3）；
@@ -29,6 +29,7 @@
 // 销毁（M3-P4 设计 §3.14）：主线程公式模式下有一轮公式正在算时，先停下它、等它结束再销毁（formula-round-stop.ts：否则旧的一轮在销毁之后
 // 接着跑，把坏的语法树写进 engine-formula 模块级的缓存，之后新建的编辑器里公式得出 #NAME?）；创建失败的销毁同样如此。所以 dispose 交回
 // Promise，编辑器槽位等它销毁完才在同一个容器里新建下一个。Worker 模式与没有在算时照旧立即销毁。
+import type { Univer } from '@univerjs/core'
 import type { CellEditingWatch } from './cell-editing-watch.ts'
 import type { ChangeClassifierConfig } from './change-tracking/change-classifier.ts'
 import type { ChangeTracker } from './change-tracking/change-tracker.ts'
@@ -47,25 +48,24 @@ import type { FormulaExecution, FormulaMode } from './profile/sheet-profile.ts'
 import type { UncommittedInput, UncommittedInputWatch } from './uncommitted-input.ts'
 import type { SheetViewState } from './view-state.ts'
 import type { WorkbookSnapshot } from './workbook-snapshot.ts'
-import { LocaleType, LogLevel, Univer, UniverInstanceType } from '@univerjs/core'
+import { UniverInstanceType } from '@univerjs/core'
 import { FUniver } from '@univerjs/core/facade'
-import { defaultTheme } from '@univerjs/themes'
 import { deferred, pollUntil, withDeadline } from './async-tools.ts'
 import { watchCellEditing } from './cell-editing-watch.ts'
 import { createChangeTracker } from './change-tracking/change-tracker.ts'
 import { createCleanupStack } from './cleanup-stack.ts'
 import { watchComposition } from './composition-watch.ts'
 import { createSheetCsv } from './csv/sheet-csv.ts'
+import { createEditorUniver, EDITOR_ACCESS_ATTRIBUTE, READY_TIMEOUT_MS } from './editor-instance.ts'
 import { ROUND_STOP_TIMEOUT_MS, stopRunningRound } from './formula-round-stop.ts'
 import { FormulaWorkerError } from './formula-worker-failure.ts'
-import { editorIdentityOverride } from './identity/editor-authz-io.service.ts'
 import { installRestrictedImageFunction } from './image-function/install-image-policy.ts'
 import { watchWorkerImagePolicy } from './image-function/worker-image-policy.ts'
 import { installEditorImageInput } from './images/editor-image-input.ts'
 import { liveAssetPaths } from './images/live-asset-paths.ts'
 import { createPlatformImageIo } from './images/platform-image-io.ts'
 import { closeImagePreview, invalidateImageRendering } from './internal-api/common-ui.ts'
-import { createResourceLoadGuard, disposalSafeLocaleOverride } from './internal-api/common.ts'
+import { createResourceLoadGuard } from './internal-api/common.ts'
 import { FORMULA_PROTOCOL } from './internal-api/index.ts'
 import { installRichLinkShortcut } from './internal-api/ui.ts'
 import { watchLifecycle } from './lifecycle-watch.ts'
@@ -196,35 +196,8 @@ export interface CreateSheetEditorOptions {
   readonly pageUi?: Node | undefined
 }
 
-/**
- * 容器上写着这一个编辑器的打开方式（读、写）：创建时写上，销毁时去掉。E2E 据此认出换上的是哪一个编辑器（模式切换一律重建，
- * 新旧两个先后用同一个容器）
- */
-export const EDITOR_ACCESS_ATTRIBUTE = 'data-editor-access'
-
-/** 渲染与主线程 IMAGE 安装的原有时限；Worker 的 20 秒握手由其完整生命周期监听器单独识别。 */
-const READY_TIMEOUT_MS = 20_000
-
 /** 公式收齐每 20 ms 判断一次（P4 设计 §3.6.6） */
 const SETTLE_POLL_INTERVAL_MS = 20
-
-/**
- * override：编辑器身份（授权服务按 access 回答）、销毁之后不抛错的语言服务（internal-api 的 disposalSafeLocaleOverride）与资源守卫
- * （资源管理服务只能在这里换掉：注入器构造时就被资源加载服务取走，internal-api 的 createResourceLoadGuard）。三者互不相干，
- * 都早于插件注册与 Facade 的订阅
- */
-function createUniver(access: EditorAccess, resourceGuard: ReturnType<typeof createResourceLoadGuard>): Univer {
-  return new Univer({
-    locale: LocaleType.ZH_CN,
-    locales: { [LocaleType.ZH_CN]: SHEET_ZH_CN },
-    theme: defaultTheme,
-    logLevel: LogLevel.WARN,
-    // 核心注入器里换掉的三项：授权服务按打开方式回答（ADR-009）；语言服务销毁之后不抛错——SDK 有销毁之后才到点、还会调用它的计时器
-    // （公式计算的进度），切换一律重建，旧的编辑器销毁之后到点就是一条没接住的页面异常（internal-api 的 disposalSafeLocaleOverride）；
-    // 资源管理服务换成只观察的资源守卫（M3-P4 的打开自检，internal-api 的 createResourceLoadGuard）
-    override: [...editorIdentityOverride(access), ...disposalSafeLocaleOverride(), ...resourceGuard.override],
-  })
-}
 
 function createWorkbook(univerAPI: FUniver, snapshot: WorkbookSnapshot): ReturnType<FUniver['createWorkbook']> {
   let workbook: ReturnType<FUniver['createWorkbook']>
@@ -363,7 +336,7 @@ async function mount(options: CreateSheetEditorOptions, snapshot: WorkbookSnapsh
 
   // 资源守卫（打开自检，M3-P4 设计 §3.11 第 1 条）：一个编辑器一个，随 Univer 一起销毁（它就是 Univer 里的资源管理服务）
   const resourceGuard = createResourceLoadGuard(UniverInstanceType.UNIVER_SHEET)
-  const univer = createUniver(access, resourceGuard)
+  const univer = createEditorUniver({ access, locale: SHEET_ZH_CN, resourceGuard })
   cleanup.defer(() => univer.dispose())
   // 图片刷新只重读文档里仍引用的来源（M5R-M-11）：工作簿建好之前没有文档，全部重读；取不到（例如正在销毁）时同样全部重读
   let liveWorkbook: { readonly save: () => unknown } | undefined
