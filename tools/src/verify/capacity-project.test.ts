@@ -1,5 +1,15 @@
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 import { expect, it } from 'vitest'
+import { REPO_ROOT } from '../shared/repo.ts'
 import { CAPACITY_FILE, ORDINARY_FILE, runCapacityFixture, TIMING_FILE } from './capacity-project.test-support.ts'
+
+// 下面的夹具按常量造替身，真实文件改名或挪走时照样通过；而配置里的 exclude 不再命中它，它就回到普通组与其他文件并行，
+// 单独成的那组匹配 0 个文件也不报错（DEF-091 审查 M-2）
+it('单独成组的容量文件与计时文件在仓库里确实存在：改名或挪走时配置与这里的常量要跟着改', () => {
+  for (const file of [CAPACITY_FILE, TIMING_FILE])
+    expect(existsSync(join(REPO_ROOT, file)), file).toBe(true)
+})
 
 it.each(['none', 'ordinary', 'capacity', 'timing'] as const)('正式集成入口按组依次执行：普通组收完再执行容量组，容量组收完再执行计时组（DEF-091），各组错误均传出（%s）', (failure) => {
   const result = runCapacityFixture(failure)
@@ -18,9 +28,11 @@ it.each(['none', 'ordinary', 'capacity', 'timing'] as const)('正式集成入口
     'ordinary-teardown-start',
     'ordinary-teardown-finished',
     'capacity-start',
+    'capacity-read-released',
     'capacity-teardown-start',
     'capacity-teardown-finished',
     'timing-start',
+    'timing-read-released',
   ])
   expect(result.status).toBe(failure === 'none' ? 0 : 1)
   expect(result.tests.map(test => `${test.title}:${test.status}`).sort()).toEqual([

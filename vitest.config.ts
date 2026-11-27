@@ -5,7 +5,8 @@ import { configDefaults, defineConfig, defineProject } from 'vitest/config'
 
 const SOURCE_CONDITION = '@nerve-office/source'
 const CAPACITY_TEST = 'tests/integration/src/assets/asset-references-bulk.test.ts'
-// 计时类测试（比较两条路径的耗时，规范 §8）：与其他测试文件并行时争 CPU，墙上耗时的比值会越界（DEF-091），排在容量组之后单独执行。
+// 登录耗时测试（比较两条登录路径的耗时，规范 §8.4）：与其他测试文件并行时争 CPU，墙上耗时的比值会越界（DEF-091），排在容量组之后单独执行。
+// 这一组只有它一个文件；组内没有设成串行，再放进别的文件会彼此并行。
 const TIMING_TEST = 'tests/integration/src/auth/login-timing.test.ts'
 
 // 三个集成项目共享解析、进程池、setup 和预算；只拆文件与调度组。

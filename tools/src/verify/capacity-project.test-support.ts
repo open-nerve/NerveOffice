@@ -12,6 +12,11 @@ export const ORDINARY_FILE = 'tests/integration/src/ordinary.test.ts'
 export const CAPACITY_FILE = 'tests/integration/src/assets/asset-references-bulk.test.ts'
 /** 登录耗时（计时类，DEF-091）：与其他测试文件并行时争 CPU，排在容量组之后单独执行 */
 export const TIMING_FILE = 'tests/integration/src/auth/login-timing.test.ts'
+/**
+ * 普通组与容量组的替身在 afterAll 里先等这么久再写记号（DEF-091 审查 M-1）：远长于开下一组（起进程、导入用例）的约 0.1 秒。
+ * Vitest 若不等 afterAll 收完就开下一组，下一组开头读不到记号；收尾只花 1 毫秒时这类回归报不出来
+ */
+const TEARDOWN_DELAY_MS = 1_000
 
 const scheduledSchema = z.array(z.object({ file: z.string(), project: z.string(), groupOrder: z.number() }))
 const resultSchema = z.object({
@@ -48,12 +53,14 @@ import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import { afterAll, expect, it } from ${JSON.stringify(pathToFileURL(vitest).href)}
 const event = name => appendFileSync(${JSON.stringify(events)}, JSON.stringify(name) + '\\n')
+const settle = () => new Promise(resolve => setTimeout(resolve, ${TEARDOWN_DELAY_MS}))
 `
     for (const file of [ORDINARY_FILE, CAPACITY_FILE, TIMING_FILE])
       mkdirSync(join(directory, file, '..'), { recursive: true })
     writeFileSync(join(directory, ORDINARY_FILE), `${shared}
 afterAll(async () => {
   event('ordinary-teardown-start')
+  await settle()
   await writeFile(${JSON.stringify(join(directory, 'released'))}, 'released')
   event('ordinary-teardown-finished')
 })
@@ -62,12 +69,14 @@ it('ordinary', () => { event('ordinary-test'); expect(${JSON.stringify(failure)}
     writeFileSync(join(directory, CAPACITY_FILE), `${shared}
 afterAll(async () => {
   event('capacity-teardown-start')
+  await settle()
   await writeFile(${JSON.stringify(join(directory, 'capacity-released'))}, 'released')
   event('capacity-teardown-finished')
 })
 it('capacity', () => {
   event('capacity-start')
   expect(readFileSync(${JSON.stringify(join(directory, 'released'))}, 'utf8')).toBe('released')
+  event('capacity-read-released')
   expect(${JSON.stringify(failure)}).not.toBe('capacity')
 })
 `)
@@ -75,6 +84,7 @@ it('capacity', () => {
 it('timing', () => {
   event('timing-start')
   expect(readFileSync(${JSON.stringify(join(directory, 'capacity-released'))}, 'utf8')).toBe('released')
+  event('timing-read-released')
   expect(${JSON.stringify(failure)}).not.toBe('timing')
 })
 `)
@@ -124,9 +134,9 @@ export default {
     writeFileSync(join(evidence, 'stderr.log'), result.stderr)
     writeFileSync(join(evidence, 'process.json'), JSON.stringify({ args, status: result.status, signal: result.signal, error: result.error?.message }))
     if (result.error !== undefined || result.signal !== null)
-      throw new Error(`容量调度子进程未正常退出：${result.error?.message ?? result.signal}`)
+      throw new Error(`集成分组调度子进程未正常退出：${result.error?.message ?? result.signal}`)
     if (!existsSync(results) || !existsSync(scheduled))
-      throw new Error(`容量调度子进程没有报告：${result.stderr}`)
+      throw new Error(`集成分组调度子进程没有报告：${result.stderr}`)
     return {
       status: result.status,
       events: readFileSync(events, 'utf8').trim().split('\n').map(line => z.string().parse(JSON.parse(line))),
