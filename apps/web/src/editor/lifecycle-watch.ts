@@ -1,5 +1,6 @@
 // 编辑器的生命周期（P4 设计 §3.6.3）：用公开的 Facade 事件 LifeCycleChanged 跟踪（订阅时先收到当前的阶段）。
-// - 到 Ready：在主线程装上 IMAGE() 的限制（内置函数在引擎插件 onReady 时注册，所以不能更早）；
+// - 到 Ready：在主线程装上 IMAGE() 的限制（内置函数在引擎插件 onReady 时注册，所以不能更早）。只有表格给出安装函数；文字文档不注册
+//   公式引擎，不给（M6-P2 S3），限制一开始就算装上；
 // - 到 Rendered：可以输入，编辑器就绪的条件之一；
 // - 到 Steady（Rendered 之后 3 秒，SDK 固定）：页面此后才判断"打开是否被判定为有修改"
 import type { FUniver } from '@univerjs/core/facade'
@@ -22,8 +23,8 @@ export interface LifecycleWatch {
 
 export interface LifecycleWatchOptions {
   readonly univerAPI: FUniver
-  /** 到 Ready 时调用一次：返回限制是否生效 */
-  readonly installImagePolicy: () => Promise<boolean>
+  /** 到 Ready 时调用一次：返回限制是否生效。不给时不装（文字文档），imagePolicyInstalled 一开始就兑现 */
+  readonly installImagePolicy?: (() => Promise<boolean>) | undefined
 }
 
 export function watchLifecycle(options: LifecycleWatchOptions): LifecycleWatch {
@@ -34,6 +35,8 @@ export function watchLifecycle(options: LifecycleWatchOptions): LifecycleWatch {
   const listeners = new Set<(stage: SheetEditorLifecycle) => void>()
   const rendered = deferred<void>()
   const imagePolicy = deferred<void>()
+  if (installImagePolicy === undefined)
+    imagePolicy.resolve()
 
   const fail = (message: string, cause?: unknown): void => {
     // 编辑器已经放弃加载时，结果没有人等：不再落定，免得留下没人接住的失败
@@ -54,7 +57,7 @@ export function watchLifecycle(options: LifecycleWatchOptions): LifecycleWatch {
   }
 
   const subscription = univerAPI.addEvent(univerAPI.Event.LifeCycleChanged, ({ stage }) => {
-    if (stage >= LifecycleStages.Ready && !imagePolicyStarted) {
+    if (installImagePolicy !== undefined && stage >= LifecycleStages.Ready && !imagePolicyStarted) {
       imagePolicyStarted = true
       installImagePolicy().then(
         ok => ok ? imagePolicy.resolve() : fail('主线程没有装上 IMAGE() 的限制'),
