@@ -862,18 +862,18 @@ const { createResourceLoadGuard: realResourceGuard } = await vi.importActual<typ
 /** 记下打开自检取事实的时机的资源守卫：其余照常；readyHookNames 给出时，第二次取 hook 名换成它（就绪之后 hook 集合变了） */
 function recordingResourceGuard(log: string[], readyHookNames?: readonly string[]): void {
   vi.mocked(createResourceLoadGuard).mockImplementationOnce(() => {
-    const guard = realResourceGuard()
+    const guard = realResourceGuard(UniverInstanceType.UNIVER_SHEET)
     let asked = 0
     return {
       ...guard,
-      sheetHookNames: () => {
+      hookNames: () => {
         asked += 1
-        log.push('sheetHookNames')
-        return asked > 1 && readyHookNames !== undefined ? readyHookNames : guard.sheetHookNames()
+        log.push('hookNames')
+        return asked > 1 && readyHookNames !== undefined ? readyHookNames : guard.hookNames()
       },
-      captureSheetResources: (unitId) => {
-        log.push('captureSheetResources')
-        return guard.captureSheetResources(unitId)
+      captureResources: (unitId) => {
+        log.push('captureResources')
+        return guard.captureResources(unitId)
       },
     }
   })
@@ -921,10 +921,10 @@ describe('打开自检（M3-P4 设计 §3.11）：jsdom 里真实的 Univer core
     recordingResourceGuard(log)
     vi.mocked(installReadOnlyGuard).mockImplementationOnce(() => recordingGuard(log))
     const creating = createSheetEditor({ container: document.createElement('div'), snapshot: sheetSnapshotFor('unit-oc'), access: 'read' })
-    expect(log).toEqual(['createWorkbook', 'sheetHookNames', 'captureSheetResources', 'applyWorksheetPoints'])
+    expect(log).toEqual(['createWorkbook', 'hookNames', 'captureResources', 'applyWorksheetPoints'])
     await reachReady(facade)
     const editor = await creating
-    expect(log).toEqual(['createWorkbook', 'sheetHookNames', 'captureSheetResources', 'applyWorksheetPoints', 'rendered', 'applyRenderedGuards', 'clearUndoStack', 'sheetHookNames'])
+    expect(log).toEqual(['createWorkbook', 'hookNames', 'captureResources', 'applyWorksheetPoints', 'rendered', 'applyRenderedGuards', 'clearUndoStack', 'hookNames'])
     expect(editor.openCheck).toEqual({ ok: true })
     await editor.dispose()
   })
@@ -972,8 +972,8 @@ describe('打开自检（M3-P4 设计 §3.11）：jsdom 里真实的 Univer core
     realUnitFacade([])
     const failure = new Error('资源守卫没有生效')
     vi.mocked(createResourceLoadGuard).mockImplementationOnce(() => ({
-      ...realResourceGuard(),
-      sheetHookNames: () => {
+      ...realResourceGuard(UniverInstanceType.UNIVER_SHEET),
+      hookNames: () => {
         throw failure
       },
     }))

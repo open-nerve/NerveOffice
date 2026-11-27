@@ -47,7 +47,7 @@ import type { FormulaExecution, FormulaMode } from './profile/sheet-profile.ts'
 import type { UncommittedInput, UncommittedInputWatch } from './uncommitted-input.ts'
 import type { SheetViewState } from './view-state.ts'
 import type { WorkbookSnapshot } from './workbook-snapshot.ts'
-import { LocaleType, LogLevel, Univer } from '@univerjs/core'
+import { LocaleType, LogLevel, Univer, UniverInstanceType } from '@univerjs/core'
 import { FUniver } from '@univerjs/core/facade'
 import { defaultTheme } from '@univerjs/themes'
 import { deferred, pollUntil, withDeadline } from './async-tools.ts'
@@ -362,7 +362,7 @@ async function mount(options: CreateSheetEditorOptions, snapshot: WorkbookSnapsh
   const formula = createFormulaHost(formulaMode, cleanup)
 
   // 资源守卫（打开自检，M3-P4 设计 §3.11 第 1 条）：一个编辑器一个，随 Univer 一起销毁（它就是 Univer 里的资源管理服务）
-  const resourceGuard = createResourceLoadGuard()
+  const resourceGuard = createResourceLoadGuard(UniverInstanceType.UNIVER_SHEET)
   const univer = createUniver(access, resourceGuard)
   cleanup.defer(() => univer.dispose())
   // 图片刷新只重读文档里仍引用的来源（M5R-M-11）：工作簿建好之前没有文档，全部重读；取不到（例如正在销毁）时同样全部重读
@@ -459,10 +459,10 @@ async function mount(options: CreateSheetEditorOptions, snapshot: WorkbookSnapsh
   // 这时还没有渲染、没有公式的写回、也不可能有用户输入，资源比较最纯；只捕获资源（逐个 hook 的 toJson），与文档大小无关
   const created = checkCreated({
     profile: SHEET_PROFILE_ID,
-    hookNames: resourceGuard.sheetHookNames(),
+    hookNames: resourceGuard.hookNames(),
     loadFailures: resourceGuard.loadFailures(),
     resourcesBefore,
-    captured: resourceGuard.captureSheetResources(snapshot.unitId),
+    captured: resourceGuard.captureResources(snapshot.unitId),
   })
   // 工作表的权限点在创建工作簿时由 SDK 加入（初值允许），所以在这之后设
   readOnly?.applyWorksheetPoints()
@@ -486,7 +486,7 @@ async function mount(options: CreateSheetEditorOptions, snapshot: WorkbookSnapsh
   readOnly?.applyRenderedGuards()
   readOnly?.clearUndoStack()
   // 就绪之后再核对一次 hook 集合与这之前记下的加载问题：防 SDK 把注册挪到更晚（1.0.1 里两次的 hook 集合相同）
-  const openCheck = recheckReady(created, { profile: SHEET_PROFILE_ID, hookNames: resourceGuard.sheetHookNames(), loadFailures: resourceGuard.loadFailures() })
+  const openCheck = recheckReady(created, { profile: SHEET_PROFILE_ID, hookNames: resourceGuard.hookNames(), loadFailures: resourceGuard.loadFailures() })
   const linkShortcut = installRichLinkShortcut(univer, () => managedLinkInput && access === 'edit')
   cleanup.defer(() => linkShortcut.dispose())
   const imageRuntime = installEditorImageInput({

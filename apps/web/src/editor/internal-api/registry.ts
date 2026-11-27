@@ -255,13 +255,13 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
   },
   {
     name: 'createResourceLoadGuard',
-    origin: '@univerjs/core 的资源管理服务（IResourceManagerService 与它的实现 ResourceManagerService）、资源 hook 的形状（IResourceHook）、ILogService、UniverInstanceType.UNIVER_SHEET；平台对资源加载与序列化的观察的封装（Facade 之外，Facade 没有资源相关的 API）',
+    origin: '@univerjs/core 的资源管理服务（IResourceManagerService 与它的实现 ResourceManagerService）、资源 hook 的形状（IResourceHook）、ILogService、UniverInstanceType（按单元类型筛选 hook：表格 UNIVER_SHEET，文字文档 UNIVER_DOC，M6-P2 S3）；平台对资源加载与序列化的观察的封装（Facade 之外，Facade 没有资源相关的 API）',
     // resource-load-guard.ts：子类、工厂的覆盖与 hook 的类型
     sdk: { '@univerjs/core': ['DependencyOverride', 'IDisposable', 'ILogService', 'IResourceHook', 'IResourceManagerService', 'ResourceManagerService', 'UniverInstanceType'] },
     purpose: [
       '打开自检（M3-P4 设计 §3.11，US-M3-15）：new Univer({ override }) 以 useFactory（deps: ILogService）换上 ResourceManagerService 的子类，只覆盖 registerPluginResource，',
       '把每个 hook 的 parseJson、onLoad 包一层只观察的委托，记下 parse-threw（非空的输入解析时抛错）、parse-swallowed（非空的输入解析成深层为空的值）、load-threw（onLoad 抛错），',
-      '只记资源名、种类与异常的构造器名；另给出表格 hook 的名字（档案完整性）与逐个 hook 的 toJson（资源比较与 serialize-threw）。依赖的约定：',
+      '只记资源名、种类与异常的构造器名；另给出这一类单元（创建守卫时给定的类型）的 hook 名（档案完整性）与逐个 hook 的 toJson（资源比较与 serialize-threw）。依赖的约定：',
       '(1) 资源管理服务在注入器创建时就被资源加载服务取走，只能在构造 Univer 时覆盖；(2) 两条加载路径——单元加入时的 loadResources 与之后注册的 hook 经 register$ 的 loadHookResource——',
       '调的都是登记进来的 hook（getAllResourceHooks 与 register$ 交出的都是交给 registerPluginResource 的那一个）；(3) loadResources 跳过空串，晚注册的路径照样把空串交给 parseJson；',
       '(4) SDK 自己吞掉 parseJson、onLoad 的异常，只记日志；(5) 保存输出的正是 business 含 UNIVER_SHEET 的各 hook 的 toJson(unitId)；',

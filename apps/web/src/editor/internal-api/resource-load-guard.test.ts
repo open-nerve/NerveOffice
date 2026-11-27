@@ -5,6 +5,9 @@ import type { IResourceHook, IResources, IResourceManagerService as ResourceMana
 import type { MockInstance } from 'vitest'
 import { hasResourceContent, profileResourceNames, sheetSnapshotFor } from '@nerve-office/contracts'
 import { IResourceManagerService, LogLevel, Univer, UniverInstanceType } from '@univerjs/core'
+import { UniverDocsPlugin } from '@univerjs/docs'
+import { UniverDocsDrawingPlugin } from '@univerjs/docs-drawing'
+import { UniverDocsHyperLinkPlugin } from '@univerjs/docs-hyper-link'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { editorIdentityOverride } from '../identity/editor-authz-io.service.ts'
 import { dataPluginEntries, snapshotWithResources } from '../profile/data-plugins.test-support.ts'
@@ -51,7 +54,7 @@ let consoleError: MockInstance<(...data: unknown[]) => void>
 
 beforeEach(() => {
   consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
-  guard = createResourceLoadGuard()
+  guard = createResourceLoadGuard(UniverInstanceType.UNIVER_SHEET)
   univer = new Univer({ logLevel: LogLevel.SILENT, override: guard.override })
 })
 
@@ -111,18 +114,34 @@ function loadThrough(path: LoadPath, hook: FakeHook, resources: IResources): voi
 }
 
 describe('守卫装在资源管理服务上（new Univer({ override })）', () => {
-  it('注入器里的资源管理服务就是守卫的实例：sheetHookNames 只列 business 含表格的 hook，按登记的先后', () => {
+  it('注入器里的资源管理服务就是守卫的实例：hookNames 只列 business 含表格的 hook，按登记的先后', () => {
     manager().registerPluginResource(fakeHook('SHEET_A_PLUGIN'))
     manager().registerPluginResource(fakeHook('DOC_B_PLUGIN', { businesses: [UniverInstanceType.UNIVER_DOC] }))
     manager().registerPluginResource(fakeHook('SHEET_C_PLUGIN', { businesses: [UniverInstanceType.UNIVER_DOC, UniverInstanceType.UNIVER_SHEET] }))
-    expect(guard.sheetHookNames()).toEqual(['SHEET_A_PLUGIN', 'SHEET_C_PLUGIN'])
+    expect(guard.hookNames()).toEqual(['SHEET_A_PLUGIN', 'SHEET_C_PLUGIN'])
+  })
+
+  it('按单元类型筛选（M6-P2 S3）：文字文档的守卫只列、只捕获 business 含文字文档的 hook', () => {
+    const docGuard = createResourceLoadGuard(UniverInstanceType.UNIVER_DOC)
+    const docUniver = new Univer({ logLevel: LogLevel.SILENT, override: docGuard.override })
+    try {
+      const service = injectorOf(docUniver).get(IResourceManagerService)
+      service.registerPluginResource(fakeHook('SHEET_A_PLUGIN', { serialize: () => 'sheet' }))
+      service.registerPluginResource(fakeHook('DOC_B_PLUGIN', { businesses: [UniverInstanceType.UNIVER_DOC], serialize: () => 'doc' }))
+      service.registerPluginResource(fakeHook('SHEET_C_PLUGIN', { businesses: [UniverInstanceType.UNIVER_DOC, UniverInstanceType.UNIVER_SHEET], serialize: () => 'both' }))
+      expect(docGuard.hookNames()).toEqual(['DOC_B_PLUGIN', 'SHEET_C_PLUGIN'])
+      expect(docGuard.captureResources(UNIT_ID)).toEqual({ outputs: [{ name: 'DOC_B_PLUGIN', data: 'doc' }, { name: 'SHEET_C_PLUGIN', data: 'both' }], failures: [] })
+    }
+    finally {
+      docUniver.dispose()
+    }
   })
 
   it('一个守卫只用于一个 Univer 实例；没有经它创建资源管理服务时取 hook 名、捕获都报错（不悄悄当作没有失败）', () => {
     expect(() => new Univer({ logLevel: LogLevel.SILENT, override: guard.override })).toThrow()
-    const unused = createResourceLoadGuard()
-    expect(() => unused.sheetHookNames()).toThrow(/资源守卫没有生效/)
-    expect(() => unused.captureSheetResources(UNIT_ID)).toThrow(/资源守卫没有生效/)
+    const unused = createResourceLoadGuard(UniverInstanceType.UNIVER_SHEET)
+    expect(() => unused.hookNames()).toThrow(/资源守卫没有生效/)
+    expect(() => unused.captureResources(UNIT_ID)).toThrow(/资源守卫没有生效/)
   })
 })
 
@@ -308,7 +327,7 @@ describe('1.0.1 的表格资源 hook（真实的数据插件，档案里去掉�
   /** 起一个带守卫与编辑器身份的 Univer、注册档案的数据插件，返回单元加入时（loadResources）已经注册的表格 hook */
   function loadWithPlugins(snapshot: string): { readonly atUnitAdded: readonly string[] } {
     univer.dispose()
-    guard = createResourceLoadGuard()
+    guard = createResourceLoadGuard(UniverInstanceType.UNIVER_SHEET)
     univer = new Univer({ logLevel: LogLevel.SILENT, override: [...editorIdentityOverride('edit'), ...guard.override] })
     for (const entry of dataPluginEntries())
       entry.register(univer)
@@ -316,7 +335,7 @@ describe('1.0.1 的表格资源 hook（真实的数据插件，档案里去掉�
     const original = service.loadResources.bind(service)
     let atUnitAdded: readonly string[] = []
     vi.spyOn(service, 'loadResources').mockImplementation((unitId, resources) => {
-      atUnitAdded = guard.sheetHookNames()
+      atUnitAdded = guard.hookNames()
       original(unitId, resources)
     })
     univer.createUnit(UniverInstanceType.UNIVER_SHEET, JSON.parse(snapshot) as object)
@@ -325,17 +344,17 @@ describe('1.0.1 的表格资源 hook（真实的数据插件，档案里去掉�
 
   it('十个表格 hook 都在 createUnit 返回之前注册并加载完：6 个在单元加入时（loadResources），4 个在 Ready（晚注册）；没有白名单之外的', () => {
     const { atUnitAdded } = loadWithPlugins(snapshotWithResources(UNIT_ID))
-    expect([...guard.sheetHookNames()].sort()).toEqual(ALL_SHEET_HOOKS)
+    expect([...guard.hookNames()].sort()).toEqual(ALL_SHEET_HOOKS)
     expect([...atUnitAdded].sort()).toEqual(['SHEET_CONDITIONAL_FORMATTING_PLUGIN', 'SHEET_DRAWING_PLUGIN', 'SHEET_NOTE_PLUGIN', 'SHEET_RANGE_PROTECTION_PLUGIN', 'SHEET_WORKSHEET_PROTECTION_PLUGIN', 'SHEET_WORKSHEET_PROTECTION_POINT_PLUGIN'])
   })
 
   it('模板与六项内容资源都非空的快照：没有加载失败；捕获出的六项都有内容（无误报的前提）', () => {
     loadWithPlugins(sheetSnapshotFor(UNIT_ID))
     expect(guard.loadFailures()).toEqual([])
-    expect(guard.captureSheetResources(UNIT_ID).failures).toEqual([])
+    expect(guard.captureResources(UNIT_ID).failures).toEqual([])
     loadWithPlugins(snapshotWithResources(UNIT_ID))
     expect(guard.loadFailures()).toEqual([])
-    const captured = guard.captureSheetResources(UNIT_ID)
+    const captured = guard.captureResources(UNIT_ID)
     expect(captured.failures).toEqual([])
     expect(captured.outputs.filter(output => hasResourceContent(output.data)).map(output => output.name).sort()).toEqual(['SHEET_CONDITIONAL_FORMATTING_PLUGIN', 'SHEET_DATA_VALIDATION_PLUGIN', 'SHEET_DEFINED_NAME_PLUGIN', 'SHEET_DRAWING_PLUGIN', 'SHEET_FILTER_PLUGIN', 'SHEET_NOTE_PLUGIN'])
   })
@@ -354,13 +373,13 @@ describe('1.0.1 的表格资源 hook（真实的数据插件，档案里去掉�
   it('截断的筛选（裸 JSON.parse）：parse-threw，构造器名 SyntaxError；之后筛选为空', () => {
     loadWithPlugins(snapshotWithResources(UNIT_ID, truncate('SHEET_FILTER_PLUGIN')))
     expect(guard.loadFailures()).toEqual([{ kind: 'parse-threw', resource: 'SHEET_FILTER_PLUGIN', error: 'SyntaxError' }])
-    expect(hasResourceContent(guard.captureSheetResources(UNIT_ID).outputs.find(output => output.name === 'SHEET_FILTER_PLUGIN')?.data)).toBe(false)
+    expect(hasResourceContent(guard.captureResources(UNIT_ID).outputs.find(output => output.name === 'SHEET_FILTER_PLUGIN')?.data)).toBe(false)
   })
 
   it.each(['SHEET_CONDITIONAL_FORMATTING_PLUGIN', 'SHEET_DATA_VALIDATION_PLUGIN', 'SHEET_NOTE_PLUGIN', 'SHEET_DRAWING_PLUGIN', 'SHEET_DEFINED_NAME_PLUGIN'])('截断的 %s（插件解析不了给 {}）：parse-swallowed；之后为空', (name) => {
     loadWithPlugins(snapshotWithResources(UNIT_ID, truncate(name)))
     expect(guard.loadFailures()).toEqual([{ kind: 'parse-swallowed', resource: name }])
-    expect(hasResourceContent(guard.captureSheetResources(UNIT_ID).outputs.find(output => output.name === name)?.data)).toBe(false)
+    expect(hasResourceContent(guard.captureResources(UNIT_ID).outputs.find(output => output.name === name)?.data)).toBe(false)
   })
 
   it.each([
@@ -376,7 +395,7 @@ describe('1.0.1 的表格资源 hook（真实的数据插件，档案里去掉�
   it('{表:5} 的备注：静默装不进（守卫没有记录），之后为空——只有资源比较认得出', () => {
     loadWithPlugins(snapshotWithResources(UNIT_ID, { SHEET_NOTE_PLUGIN: JSON.stringify({ 'sheet-1': 5 }) }))
     expect(guard.loadFailures()).toEqual([])
-    expect(hasResourceContent(guard.captureSheetResources(UNIT_ID).outputs.find(output => output.name === 'SHEET_NOTE_PLUGIN')?.data)).toBe(false)
+    expect(hasResourceContent(guard.captureResources(UNIT_ID).outputs.find(output => output.name === 'SHEET_NOTE_PLUGIN')?.data)).toBe(false)
   })
 
   it('{表:5} 的筛选（不在当前的工作表上，与探针相同）：加载不报错，之后 toJson 抛错——serialize-threw，构造器名 TypeError', () => {
@@ -386,11 +405,11 @@ describe('1.0.1 的表格资源 hook（真实的数据插件，档案里去掉�
     snapshot.sheetOrder.push('sheet-2')
     loadWithPlugins(JSON.stringify(snapshot))
     expect(guard.loadFailures()).toEqual([])
-    expect(guard.captureSheetResources(UNIT_ID).failures).toEqual([{ kind: 'serialize-threw', resource: 'SHEET_FILTER_PLUGIN', error: 'TypeError' }])
+    expect(guard.captureResources(UNIT_ID).failures).toEqual([{ kind: 'serialize-threw', resource: 'SHEET_FILTER_PLUGIN', error: 'TypeError' }])
   })
 })
 
-describe('逐个表格 hook 的捕获（captureSheetResources）', () => {
+describe('逐个表格 hook 的捕获（captureResources）', () => {
   it('每个表格 hook 的 toJson(unitId) 各自 try/catch：抛错的记 serialize-threw 与构造器名，没给出字符串的同样算；别的 business 的不捕获', () => {
     manager().registerPluginResource(fakeHook('SHEET_A_PLUGIN', { serialize: unitId => `{"unit":"${unitId}"}` }))
     manager().registerPluginResource(fakeHook('SHEET_FILTER_PLUGIN', {
@@ -405,7 +424,7 @@ describe('逐个表格 hook 的捕获（captureSheetResources）', () => {
         throw new Error('文字文档的不捕获')
       },
     }))
-    expect(guard.captureSheetResources(UNIT_ID)).toEqual({
+    expect(guard.captureResources(UNIT_ID)).toEqual({
       outputs: [{ name: 'SHEET_A_PLUGIN', data: `{"unit":"${UNIT_ID}"}` }],
       failures: [{ kind: 'serialize-threw', resource: 'SHEET_FILTER_PLUGIN', error: 'TypeError' }, { kind: 'serialize-threw', resource: 'SHEET_B_PLUGIN' }],
     })
@@ -415,6 +434,29 @@ describe('逐个表格 hook 的捕获（captureSheetResources）', () => {
     manager().registerPluginResource(fakeHook('SHEET_A_PLUGIN'))
     manager().registerPluginResource(fakeHook('DOC_B_PLUGIN', { businesses: [UniverInstanceType.UNIVER_DOC] }))
     createWorkbook([{ name: 'SHEET_A_PLUGIN', data: '{"s1":[1]}' }])
-    expect(guard.captureSheetResources(UNIT_ID).outputs).toEqual(manager().getResourcesByType(UNIT_ID, UniverInstanceType.UNIVER_SHEET))
+    expect(guard.captureResources(UNIT_ID).outputs).toEqual(manager().getResourcesByType(UNIT_ID, UniverInstanceType.UNIVER_SHEET))
+  })
+})
+
+describe('1.0.1 的文字文档资源 hook（真实的数据插件，M6-P2 S3）', () => {
+  it('Docs、DocsDrawing、DocsHyperLink 注册的文字文档 hook 正好是 doc@1 的白名单；载入没有失败，逐个捕获都给出字符串', () => {
+    const docGuard = createResourceLoadGuard(UniverInstanceType.UNIVER_DOC)
+    // 授权服务照编辑器换掉：本地授权服务注册的 SHEET_AuthzIoMockService_PLUGIN，businesses 含文字文档（S3 spec §1.3）
+    const docUniver = new Univer({ logLevel: LogLevel.SILENT, override: [...editorIdentityOverride('edit'), ...docGuard.override] })
+    try {
+      docUniver.registerPlugin(UniverDocsPlugin)
+      docUniver.registerPlugin(UniverDocsDrawingPlugin)
+      docUniver.registerPlugin(UniverDocsHyperLinkPlugin)
+      docUniver.createUnit(UniverInstanceType.UNIVER_DOC, { id: UNIT_ID, body: { dataStream: '正文\r\n', paragraphs: [{ startIndex: 2 }] } })
+      const whitelist = [...profileResourceNames('doc@1')].sort()
+      expect([...docGuard.hookNames()].sort()).toEqual(whitelist)
+      expect(docGuard.loadFailures()).toEqual([])
+      const captured = docGuard.captureResources(UNIT_ID)
+      expect(captured.failures).toEqual([])
+      expect(captured.outputs.map(output => output.name).sort()).toEqual(whitelist)
+    }
+    finally {
+      docUniver.dispose()
+    }
   })
 })

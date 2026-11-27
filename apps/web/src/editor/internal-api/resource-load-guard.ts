@@ -9,18 +9,18 @@
 // - 记下的失败：parse-threw（非空的输入解析时抛错；空串的不算——晚注册的路径照样把空串交给 parseJson，筛选的裸 JSON.parse 会抛错）、
 //   parse-swallowed（非空的输入解析成深层为空的值）、load-threw（onLoad 抛错）。"非空"与"空"按 contracts 的 hasResourceContent、
 //   isDeepEmpty，与资源比较同一个口径。只记资源名、种类与异常的构造器名，不记 message（JSON.parse 的报错带着输入的片段）；
-// - 另外给出表格（business 含 UNIVER_SHEET）的 hook 名，以及逐个 hook 调 toJson 的捕获（各自 try/catch，抛错的记 serialize-threw）：
+// - 另外给出这一类单元（business 含创建守卫时给定的单元类型：表格 UNIVER_SHEET、文字文档 UNIVER_DOC，M6-P2 S3）的 hook 名，以及逐个 hook 调 toJson 的捕获（各自 try/catch，抛错的记 serialize-threw）：
 //   与保存时 FWorkbook.save() → saveUnit → getResourcesByType 同一个口径，只是不让一项抛错拖垮整份捕获。
 // 能不能编辑由编辑器页决定，这里只报告（profile/open-check.ts 合成结果）。依赖的 SDK 行为与回归用例见 registry.ts 的这一项
 import type { OpenCheckFailure, ResourceOutput } from '@nerve-office/contracts'
-import type { DependencyOverride, IDisposable, IResourceHook } from '@univerjs/core'
+import type { DependencyOverride, IDisposable, IResourceHook, UniverInstanceType } from '@univerjs/core'
 import { errorNameOf, hasResourceContent, isDeepEmpty } from '@nerve-office/contracts'
-import { ILogService, IResourceManagerService, ResourceManagerService, UniverInstanceType } from '@univerjs/core'
+import { ILogService, IResourceManagerService, ResourceManagerService } from '@univerjs/core'
 
 /** 守卫在加载时记下的三种失败 */
 type LoadFailureKind = Extract<OpenCheckFailure['kind'], 'parse-threw' | 'parse-swallowed' | 'load-threw'>
 
-/** 逐个表格 hook 的捕获：序列化出的资源，与序列化出错的（serialize-threw） */
+/** 逐个 hook（这一类单元的）的捕获：序列化出的资源，与序列化出错的（serialize-threw） */
 export interface CapturedResources {
   readonly outputs: readonly ResourceOutput[]
   readonly failures: readonly OpenCheckFailure[]
@@ -31,10 +31,10 @@ export interface ResourceLoadGuard {
   readonly override: DependencyOverride
   /** 到现在为止记下的加载失败（按发生的先后） */
   readonly loadFailures: () => readonly OpenCheckFailure[]
-  /** 现在注册着的表格资源 hook 的名字（按注册的先后） */
-  readonly sheetHookNames: () => readonly string[]
-  /** 逐个表格 hook 调 toJson(unitId)：不执行命令、不改模型（变更检测看不到它） */
-  readonly captureSheetResources: (unitId: string) => CapturedResources
+  /** 现在注册着的、business 含这一类单元的资源 hook 的名字（按注册的先后） */
+  readonly hookNames: () => readonly string[]
+  /** 逐个（这一类单元的）hook 调 toJson(unitId)：不执行命令、不改模型（变更检测看不到它） */
+  readonly captureResources: (unitId: string) => CapturedResources
 }
 
 function failureOf(kind: OpenCheckFailure['kind'], resource: string, thrown?: unknown): OpenCheckFailure {
@@ -107,7 +107,7 @@ class GuardedResourceManagerService extends ResourceManagerService {
  * 注入器构造时就经工厂建出资源管理服务；之后取 hook 名或捕获时它还没建出来，说明 SDK 改了创建的方式，守卫看不见加载，直接报错
  * （编辑器按加载失败处理），不悄悄地当作"没有失败"
  */
-export function createResourceLoadGuard(): ResourceLoadGuard {
+export function createResourceLoadGuard(business: UniverInstanceType): ResourceLoadGuard {
   const failures: OpenCheckFailure[] = []
   let manager: GuardedResourceManagerService | undefined
   const created = (): GuardedResourceManagerService => {
@@ -115,7 +115,7 @@ export function createResourceLoadGuard(): ResourceLoadGuard {
       throw new Error('资源守卫没有生效：Univer 没有经它创建资源管理服务（SDK 改了创建的方式，回头核对 internal-api 的登记）')
     return manager
   }
-  const sheetHooks = (): IResourceHook[] => created().getAllResourceHooks().filter(hook => hook.businesses.includes(UniverInstanceType.UNIVER_SHEET))
+  const unitHooks = (): IResourceHook[] => created().getAllResourceHooks().filter(hook => hook.businesses.includes(business))
   const factory = (logService: ILogService): IResourceManagerService => {
     if (manager !== undefined)
       throw new Error('一个资源守卫只用于一个 Univer 实例')
@@ -125,11 +125,11 @@ export function createResourceLoadGuard(): ResourceLoadGuard {
   return {
     override: [[IResourceManagerService, { useFactory: factory, deps: [ILogService] }]],
     loadFailures: () => [...failures],
-    sheetHookNames: () => sheetHooks().map(hook => hook.pluginName),
-    captureSheetResources: (unitId) => {
+    hookNames: () => unitHooks().map(hook => hook.pluginName),
+    captureResources: (unitId) => {
       const outputs: ResourceOutput[] = []
       const thrown: OpenCheckFailure[] = []
-      for (const hook of sheetHooks()) {
+      for (const hook of unitHooks()) {
         try {
           const data: unknown = hook.toJson(unitId)
           // SDK 的类型是字符串；不是的话保存出的快照服务端不收（之后每次保存都会失败），与抛错同样处理

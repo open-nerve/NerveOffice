@@ -14,7 +14,7 @@ export type OpenCheck
   = | { readonly ok: true }
     | { readonly ok: false, readonly failures: readonly [OpenCheckFailure, ...OpenCheckFailure[]] }
 
-/** 逐个 hook 的捕获（资源守卫的 captureSheetResources）：序列化出的资源与序列化出错的 */
+/** 逐个 hook 的捕获（资源守卫的 captureResources）：序列化出的资源与序列化出错的 */
 export interface CapturedResources {
   readonly outputs: readonly ResourceOutput[]
   readonly failures: readonly OpenCheckFailure[]
