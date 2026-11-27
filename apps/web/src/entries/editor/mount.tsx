@@ -9,9 +9,9 @@ import { reloadWhenRestoredFromCache } from '../../shared/lib/back-forward-cache
 reloadWhenRestoredFromCache(window, () => window.location.reload())
 
 const chrome = document.getElementById('editor-chrome')
-const surface = document.getElementById('sheet-editor')
+const surface = document.getElementById('document-editor')
 if (!chrome || !surface)
-  throw new Error('页面缺少挂载点 #editor-chrome 或 #sheet-editor')
+  throw new Error('页面缺少挂载点 #editor-chrome 或 #document-editor')
 
 if (CSV_CREATE_PAGE_PATTERN.test(window.location.pathname))
   startCsvCreatePage({ chrome, surface }, async elements => startEditorPage(elements, sheetEditorPageKit))

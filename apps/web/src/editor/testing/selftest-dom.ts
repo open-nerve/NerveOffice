@@ -52,7 +52,7 @@ export interface KeyCombo {
 }
 
 /**
- * 按键事件的目标：页面的焦点在编辑器的容器里时就是它，否则是画布。SDK 只派发目标在它的容器（#sheet-editor）里的按键
+ * 按键事件的目标：页面的焦点在编辑器的容器里时就是它，否则是画布。SDK 只派发目标在它的容器（#document-editor）里的按键
  * （shortcut.service.ts 的 dispatch：checkElementInCurrentContainers）；快捷键的前提条件看的是 SDK 的上下文（聚焦的单元等），不看 DOM 的焦点
  */
 export function keyboardTarget(surface: HTMLElement): Element {

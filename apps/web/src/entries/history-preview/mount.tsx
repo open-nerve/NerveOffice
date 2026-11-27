@@ -1,7 +1,7 @@
 import { startHistoryPreview } from '../../features/history-preview/index.ts'
 
 const chrome = document.getElementById('editor-chrome')
-const surface = document.getElementById('sheet-editor')
+const surface = document.getElementById('document-editor')
 if (chrome === null || surface === null)
   throw new Error('历史预览的页面容器缺失')
 const stop = startHistoryPreview({ chrome, surface })

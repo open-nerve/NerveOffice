@@ -115,7 +115,7 @@ test('US-M5-10 历史预览只读，结果未知重试只建一份副本，图�
     expect(cellOf(again, 'A11')?.p?.body?.customRanges?.map(range => range.properties?.url)).toEqual(['https://example.invalid/history'])
     expect(await savedContent(page, scene.documentId)).toEqual(original)
     expect(await editLeaseEpoch(scene.documentId)).toBe(epoch)
-    await expect(page.locator('#sheet-editor')).toHaveAttribute('data-editor-access', 'edit')
+    await expect(page.locator('#document-editor')).toHaveAttribute('data-editor-access', 'edit')
     await copied.close()
   }
   finally {
@@ -135,7 +135,7 @@ test('US-M5-10 查看者可读当前文档但没有历史入口，直接列表�
   await expect(anotherDevice.getByText('这份文档的历史已不可用，或你没有查看历史的权限。')).toBeVisible()
   await anotherDevice.goto(historyPreviewPagePath(scene.documentId, scene.history.id))
   await expect(anotherDevice.getByText('这份文档的历史已不可用，或你没有查看历史的权限。')).toBeVisible()
-  await expect(anotherDevice.locator('#sheet-editor')).toBeHidden()
+  await expect(anotherDevice.locator('#document-editor')).toBeHidden()
 })
 
 test('US-M5-10 已打开的预览在撤权和换人后清除；旧画布不能继续显示', async ({ page, anotherDevice }) => {
@@ -150,7 +150,7 @@ test('US-M5-10 已打开的预览在撤权和换人后清除；旧画布不能�
   await actAs(page, 'DELETE', `/api/documents/${scene.documentId}/grants/${editor.id}`)
   await anotherDevice.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
   await expect(anotherDevice.getByText('这份文档的历史已不可用，或你没有查看历史的权限。')).toBeVisible()
-  await expect(anotherDevice.locator('#sheet-editor')).toBeHidden()
+  await expect(anotherDevice.locator('#document-editor')).toBeHidden()
   await expect(anotherDevice.locator('canvas[id^="univer-sheet-main-canvas_"]')).toHaveCount(0)
 
   await grantDocument(scene.documentId, editor, 'editor', scene.owner)
@@ -159,7 +159,7 @@ test('US-M5-10 已打开的预览在撤权和换人后清除；旧画布不能�
   await loginThroughApi(anotherDevice, scene.owner)
   await anotherDevice.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
   await expect(anotherDevice.getByText('登录的账户已经变化，旧预览已关闭。请重新打开历史。')).toBeVisible()
-  await expect(anotherDevice.locator('#sheet-editor')).toBeHidden()
+  await expect(anotherDevice.locator('#document-editor')).toBeHidden()
 })
 
 test('US-M5-10 当前正文自检失败仍能从独立历史恢复有效图片副本', async ({ page, context }) => {
@@ -198,7 +198,7 @@ test('US-M5-10 未知格式历史如实说明，不装载正文、不提供恢�
   })
   await page.goto(historyPreviewPagePath(scene.documentId, scene.history.id))
   await expect(page.getByText('当前版本不支持这份历史的格式。')).toBeVisible()
-  await expect(page.locator('#sheet-editor')).toBeHidden()
+  await expect(page.locator('#document-editor')).toBeHidden()
   expect(contentRequests).toEqual([])
   await withDatabase(async client => client.query('DELETE FROM document_checkpoints WHERE source_document_id = $1', [scene.documentId]))
   await page.goto(historyPagePath(scene.documentId))

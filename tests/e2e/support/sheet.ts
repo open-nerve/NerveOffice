@@ -45,10 +45,10 @@ const GEOMETRY = {
 }
 
 /**
- * Univer 挂载的容器（编辑器页的 #sheet-editor，作为 UniverUIPlugin 的 container 传入，SDK 把它登记为根容器）：
+ * Univer 挂载的容器（编辑器页的 #document-editor，作为 UniverUIPlugin 的 container 传入，SDK 把它登记为根容器）：
  * 页面的状态写在它的 data-editor-state 上；SDK 只派发目标在它（或别的登记过的容器）里的按键
  */
-export const EDITOR_SURFACE = '#sheet-editor'
+export const EDITOR_SURFACE = '#document-editor'
 
 export function editorSurface(page: Page): Locator {
   return page.locator(EDITOR_SURFACE)

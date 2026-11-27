@@ -28,8 +28,8 @@ export interface SwitchTimingOptions {
   readonly chrome: string
 }
 
-/** 编辑器页上的计时：容器是 #sheet-editor，页头是 #editor-chrome（apps/web/editor.html） */
-export const SWITCH_TIMING_OPTIONS: SwitchTimingOptions = { globalName: '__nerveSwitchTiming', surface: '#sheet-editor', chrome: '#editor-chrome' }
+/** 编辑器页上的计时：容器是 #document-editor，页头是 #editor-chrome（apps/web/editor.html） */
+export const SWITCH_TIMING_OPTIONS: SwitchTimingOptions = { globalName: '__nerveSwitchTiming', surface: '#document-editor', chrome: '#editor-chrome' }
 
 export type SwitchMarkKind = 'click' | 'chrome' | 'state' | 'access-removed' | 'access-set' | 'sync-end' | 'canvas' | 'request' | 'response'
 

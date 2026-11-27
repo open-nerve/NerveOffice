@@ -154,8 +154,8 @@ describe('在页面上装上计时', () => {
   const originalFetch = window.fetch.bind(window)
 
   beforeEach(() => {
-    document.body.innerHTML = '<div id="editor-chrome"><button>编辑</button></div><div id="sheet-editor" data-editor-state="steady" data-editor-access="read"></div>'
-    surface = document.querySelector('#sheet-editor') as HTMLElement
+    document.body.innerHTML = '<div id="editor-chrome"><button>编辑</button></div><div id="document-editor" data-editor-state="steady" data-editor-access="read"></div>'
+    surface = document.querySelector('#document-editor') as HTMLElement
     chrome = document.querySelector('#editor-chrome') as HTMLElement
     // jsdom 没有资源计时的缓冲区设置
     Object.assign(performance, { setResourceTimingBufferSize: vi.fn(), clearResourceTimings: vi.fn() })

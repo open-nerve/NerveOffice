@@ -52,7 +52,7 @@
     flex: none;
   }
   /* 编辑器占满页头以下的空间；Univer 按容器的大小渲染 */
-  #sheet-editor {
+  #document-editor {
     position: relative;
     flex: 1 1 auto;
     min-height: 0;

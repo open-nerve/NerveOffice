@@ -13,7 +13,7 @@ import { createTestDatabase } from '../support/database.ts'
 import { captureLogs } from '../support/log-capture.ts'
 
 const INDEX_HTML = '<!doctype html><html><head><title>NerveOffice</title></head><body><div id="root"></div></body></html>'
-const EDITOR_HTML = '<!doctype html><html><head><title>NerveOffice</title></head><body><div id="sheet-editor"></div></body></html>'
+const EDITOR_HTML = '<!doctype html><html><head><title>NerveOffice</title></head><body><div id="document-editor"></div></body></html>'
 const HISTORY_HTML = '<!doctype html><div id=history-preview></div>'
 const DOCUMENT_ID = '0199a2c4-1f2e-7a3b-8c4d-5e6f7a8b9c0d'
 const CSP_PREFIX = 'default-src \'self\''

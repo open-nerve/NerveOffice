@@ -44,7 +44,7 @@ test('US-M5-11 清除历史使已打开的预览失效，原件与恢复副本�
   expect(await savedContent(list, copyId)).toEqual(copyBefore)
   expect(await editLeaseEpoch(scene.documentId)).toBe(epoch)
   expect(await editLeaseEndReason(scene.documentId)).toBeNull()
-  await expect(page.locator('#sheet-editor')).toHaveAttribute('data-editor-access', 'edit')
+  await expect(page.locator('#document-editor')).toHaveAttribute('data-editor-access', 'edit')
   await expectHistoryImage(page)
   await typeInCell(page, 'A1', '清除后原件仍可编辑')
   await saveAndWait(page)
