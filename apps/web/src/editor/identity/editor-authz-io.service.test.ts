@@ -1,3 +1,4 @@
+import { UnitAction } from '@univerjs/protocol'
 import { describe, expect, it } from 'vitest'
 import { IAuthzIoService } from '../internal-api/common.ts'
 import { WorkbookCopyPermission, WorkbookViewPermission } from '../internal-api/index.ts'
@@ -20,6 +21,11 @@ const rangeRequest: AllowedRequest = { objectID: 'rule-1', objectType: 3, unitID
 function answers(actions: readonly Action[], allowed: (action: Action) => boolean): { action: Action, allowed: boolean }[] {
   return actions.map(action => ({ action, allowed: allowed(action) }))
 }
+
+it('只读允许的两个动作取 @univerjs/protocol 的 UnitAction（M6-P2 S3：不依赖表格的包），与表格工作簿权限点的 subType 逐值相同', () => {
+  expect(UnitAction.View).toBe(VIEW)
+  expect(UnitAction.Copy).toBe(COPY)
+})
 
 describe('能编辑（access = edit）的 IAuthzIoService（ADR-009）', () => {
   const service = new EditorAuthzIoService('edit')

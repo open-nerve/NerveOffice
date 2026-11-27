@@ -263,6 +263,7 @@ const UNIVER_PUBLIC_VALUES: Readonly<Record<string, readonly string[]>> = {
   '@univerjs/engine-formula': ['UniverFormulaEnginePlugin'],
   '@univerjs/engine-render': ['DeviceInputEventType', 'UniverRenderEnginePlugin'],
   '@univerjs/find-replace': ['UniverFindReplacePlugin'],
+  '@univerjs/protocol': ['UnitAction'],
   '@univerjs/rpc': ['UniverRPCMainThreadPlugin', 'UniverRPCWorkerThreadPlugin'],
   '@univerjs/sheets': ['UniverSheetsPlugin'],
   '@univerjs/sheets-conditional-formatting': ['UniverSheetsConditionalFormattingPlugin'],

@@ -263,6 +263,9 @@ catalogs:
     '@univerjs/find-replace':
       specifier: 1.0.1
       version: 1.0.1
+    '@univerjs/protocol':
+      specifier: 1.0.1
+      version: 1.0.1
     '@univerjs/rpc':
       specifier: 1.0.1
       version: 1.0.1
@@ -654,6 +657,9 @@ importers:
       '@univerjs/find-replace':
         specifier: 'catalog:'
         version: 1.0.1(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)
+      '@univerjs/protocol':
+        specifier: 'catalog:'
+        version: 1.0.1
       '@univerjs/rpc':
         specifier: 'catalog:'
         version: 1.0.1(react@19.3.0)(rxjs@7.8.2)

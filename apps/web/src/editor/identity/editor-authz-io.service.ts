@@ -8,11 +8,14 @@
 //     它要求工作簿与工作表的复制权限点都为真（M0-P3 审查 R6）。其余动作都会改动文档或权限（编辑、增删改工作表、排序、筛选、插入超链接……），
 //     或者本平台没有（打印、导出、历史记录）。只读的文档设出来就是只读的，用户变化时也不会被改回可编辑（M1 独立复验 N1 的根因）；
 // - 本地授权服务不再构造，它在构造时注册的资源 SHEET_AuthzIoMockService_PLUGIN 随之消失，当前用户保持匿名（userID 为空）；
-// - 权限数据的写入（保护规则、协作者）一律拒绝：界面入口已经隐藏，SDK 不管理本平台的权限，快照里也就不会出现保护规则
+// - 权限数据的写入（保护规则、协作者）一律拒绝：界面入口已经隐藏，SDK 不管理本平台的权限，快照里也就不会出现保护规则。
+// 文字文档的编辑器同样替换（M6-P2 S3）：上面那项资源的 businesses 含文字文档（1.0.1 的 core authz-io-local.service.ts），不替换就多出一项
+// 不在 doc@1 白名单里的资源。docs 系列的产物不调用 allowed、batchAllowed（文字文档的权限点由 docs 的 DocPermissionController 以默认值
+// true 登记），只读由文字文档的只读守卫负责。这个文件只经不连带表格的出口引用内部 API，文字文档的分块不带表格的包
 import type { DependencyOverride } from '@univerjs/core'
 import type { EditorAccess } from '../editor-access.ts'
+import { UnitAction } from '@univerjs/protocol'
 import { IAuthzIoService } from '../internal-api/common.ts'
-import { WorkbookCopyPermission, WorkbookViewPermission } from '../internal-api/index.ts'
 
 type AllowedRequest = Parameters<IAuthzIoService['allowed']>[0]
 type Action = AllowedRequest['actions'][number]
@@ -30,15 +33,13 @@ export class AuthzWriteRejectedError extends Error {
   }
 }
 
-/** 权限点的动作与单元无关：构造权限点只为取它的 subType（类的字段，要有实例才取得到） */
-const ANY_UNIT = ''
-
 /**
- * 只读时允许的动作：查看与复制。取自 SDK 的工作簿权限点，与只读守卫保留的工作表权限点（WorksheetViewPermission、
- * WorksheetCopyPermission）是同一组定义；不为动作的枚举（@univerjs/protocol 的 UnitAction）新增依赖
+ * 只读时允许的动作：查看与复制（@univerjs/protocol 的 UnitAction）。表格的工作簿权限点（WorkbookViewPermission、WorkbookCopyPermission）
+ * 与只读守卫保留的工作表权限点的 subType 就是这两个值（单元测试逐值核对）。M6-P2 S3 起直接取枚举、不再经表格的权限点：文字文档的
+ * 编辑器也用这个文件，经表格的权限点就会把表格的包拖进文字文档的分块；core 与 docs 的产物本来就从 protocol 引用这个枚举
  */
 function readOnlyActions(): ReadonlySet<Action> {
-  return new Set([new WorkbookViewPermission(ANY_UNIT).subType, new WorkbookCopyPermission(ANY_UNIT).subType])
+  return new Set([UnitAction.View, UnitAction.Copy])
 }
 
 export class EditorAuthzIoService implements IAuthzIoService {

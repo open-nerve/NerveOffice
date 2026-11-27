@@ -112,6 +112,8 @@ catalog:
   '@univerjs/engine-formula': 1.0.1
   '@univerjs/engine-render': 1.0.1
   '@univerjs/find-replace': 1.0.1
+  # 只用 UnitAction（编辑器身份的只读动作，M6-P2 S3）：core 与 docs 的产物本来就从它引用这个枚举，加为直接依赖不多打包代码，也不新增包
+  '@univerjs/protocol': 1.0.1
   '@univerjs/rpc': 1.0.1
   '@univerjs/sheets': 1.0.1
   '@univerjs/sheets-conditional-formatting': 1.0.1

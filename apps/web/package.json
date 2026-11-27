@@ -30,6 +30,7 @@
     "@univerjs/engine-formula": "catalog:",
     "@univerjs/engine-render": "catalog:",
     "@univerjs/find-replace": "catalog:",
+    "@univerjs/protocol": "catalog:",
     "@univerjs/rpc": "catalog:",
     "@univerjs/sheets": "catalog:",
     "@univerjs/sheets-conditional-formatting": "catalog:",
