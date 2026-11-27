@@ -94,13 +94,18 @@ catalog:
   '@types/pg': 8.23.1
   '@types/react': 19.3.0
   '@types/react-dom': 19.3.0
-  # Univer：表格编辑器 sheet@1 用到的包（插件档案 v1 §1），全部是同一个精确版本（00 号计划书 §3.2，门禁 deps 按 UNIVER_POLICY 核对）。
-  # 用 1.0.1 而不是 1.0.0：两者的产物相同（内嵌的版本号除外），1.0.0 的一部分包是人工发布、没有来源证明，过不了 trustPolicy
+  # Univer：表格编辑器 sheet@1 与文字文档编辑器 doc@1 用到的包（插件档案 v1 §1、§2），全部是同一个精确版本（00 号计划书 §3.2，门禁 deps 按 UNIVER_POLICY 核对）。
+  # 用 1.0.1 而不是 1.0.0：两者的产物相同（内嵌的版本号除外），1.0.0 的一部分包是人工发布、没有来源证明，过不了 trustPolicy。
+  # docs-drawing-ui、docs-find-replace、docs-hyper-link、docs-hyper-link-ui 由 M6-P2 补装（总设计 §2.2 第 3 条）：都是 Apache-2.0，2026-09-24 发布，带来源证明，没有安装脚本，依赖只有已有的 @univerjs/* 1.0.1 与 icons
   '@univerjs/core': 1.0.1
   '@univerjs/data-validation': 1.0.1
   '@univerjs/design': 1.0.1
   '@univerjs/docs': 1.0.1
   '@univerjs/docs-drawing': 1.0.1
+  '@univerjs/docs-drawing-ui': 1.0.1
+  '@univerjs/docs-find-replace': 1.0.1
+  '@univerjs/docs-hyper-link': 1.0.1
+  '@univerjs/docs-hyper-link-ui': 1.0.1
   '@univerjs/docs-ui': 1.0.1
   '@univerjs/drawing': 1.0.1
   '@univerjs/drawing-ui': 1.0.1
