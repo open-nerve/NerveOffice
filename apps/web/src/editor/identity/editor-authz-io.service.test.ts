@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { IAuthzIoService, WorkbookCopyPermission, WorkbookViewPermission } from '../internal-api/index.ts'
+import { IAuthzIoService } from '../internal-api/common.ts'
+import { WorkbookCopyPermission, WorkbookViewPermission } from '../internal-api/index.ts'
 import { AuthzWriteRejectedError, EditorAuthzIoService, editorIdentityOverride } from './editor-authz-io.service.ts'
 
 type AllowedRequest = Parameters<IAuthzIoService['allowed']>[0]

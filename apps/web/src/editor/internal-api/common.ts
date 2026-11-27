@@ -1,0 +1,8 @@
+// Univer 内部 API 不连带表格的出口（非界面的一侧，M6-P2 S3，ADR-010 的 M6-P2 补充）：文字文档的编辑器与两类编辑器共用的适配件经这里引用。
+// 这里与从这里走得到的同目录文件，只引用 @univerjs/core、drawing、docs 这类与表格无关的包（registry.test.ts 核对）：Univer 的包没有声明
+// sideEffects，这里一旦再导出表格或公式的包，它们就去不掉，会被拖进文字文档的分块。同 index.ts，这里不从界面的包再导出（界面的一侧是
+// common-ui.ts）。每一项在 registry.ts 登记；这个文件只写再导出
+export { disposalSafeLocaleOverride } from './locale-service.ts'
+export { memoryLocalStorageOverride } from './memory-local-storage.ts'
+export { createResourceLoadGuard } from './resource-load-guard.ts'
+export { IAuthzIoService } from '@univerjs/core'

@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import arrayFormulaAnchorsSource from './array-formula-anchors.ts?raw'
 import cellLinksSource from './cell-links.ts?raw'
+import * as commonUiApi from './common-ui.ts'
+import commonUiSource from './common-ui.ts?raw'
+import * as commonApi from './common.ts'
+import commonSource from './common.ts?raw'
 import contextMenuSource from './context-menu.ts?raw'
 import csvArrayCellsSource from './csv-array-cells.ts?raw'
 import csvSheetCommandSource from './csv-sheet-command.ts?raw'
@@ -57,6 +61,12 @@ function reExports(text: string): { names: string[], sources: string[], unexpect
  */
 const UI_PACKAGE = /^@univerjs\/(?:[\w-]+-ui|ui|design|engine-render)(?:\/|$)/
 
+/**
+ * 表格与公式的包（包本身与它的子路径）：两个不连带表格的出口（common.ts、common-ui.ts，M6-P2 S3）给文字文档与共用的适配件用，
+ * 从那里（或从它走得到的文件里）引用会把这些包拖进文字文档的分块
+ */
+const SHEET_PACKAGE = /^@univerjs\/(?:sheets(?:-[\w-]+)?|engine-formula|rpc)(?:\/|$)/
+
 // ---- 扫描 internal-api 里每个文件对 @univerjs/* 的引用（M2-P6 复验 N4）----
 // 出口直接再导出的符号由"导出与登记一一对应"管着；出口之外的文件（封装的实现）引用的 SDK 符号，要列在它所实现的登记项的 sdk 里。
 // 扫描的范围是 internal-api 目录下的全部文件（测试与测试辅助除外），三处合起来保证：
@@ -71,6 +81,8 @@ const UI_PACKAGE = /^@univerjs\/(?:[\w-]+-ui|ui|design|engine-render)(?:\/|$)/
 const SOURCES: Readonly<Record<string, string>> = {
   'index.ts': source,
   'ui.ts': uiSource,
+  'common.ts': commonSource,
+  'common-ui.ts': commonUiSource,
   'array-formula-anchors.ts': arrayFormulaAnchorsSource,
   'cell-links.ts': cellLinksSource,
   'context-menu.ts': contextMenuSource,
@@ -96,8 +108,10 @@ const SOURCES: Readonly<Record<string, string>> = {
   'registry.ts': registrySource,
   'resource-load-guard.ts': resourceLoadGuardSource,
 }
-/** 两个出口 */
-const EXITS: readonly string[] = ['index.ts', 'ui.ts']
+/** 四个出口：表格（含公式 Worker）的 index.ts 与 ui.ts，不连带表格的 common.ts 与 common-ui.ts（M6-P2 S3） */
+const EXITS: readonly string[] = ['index.ts', 'ui.ts', 'common.ts', 'common-ui.ts']
+/** 不连带表格的两个出口 */
+const COMMON_EXITS: readonly string[] = ['common.ts', 'common-ui.ts']
 /** 登记表本身：只被测试引用，不从出口导出 */
 const REGISTRY_FILE = 'registry.ts'
 
@@ -272,25 +286,40 @@ describe('内部 API 登记表', () => {
   const registered = INTERNAL_API_REGISTRY.map(entry => entry.name)
   const main = reExports(source)
   const ui = reExports(uiSource)
+  const common = reExports(commonSource)
+  const commonUi = reExports(commonUiSource)
 
-  it('两个出口都只写再导出', () => {
-    expect([...main.unexpected, ...ui.unexpected]).toEqual([])
-    expect(main.names.length).toBeGreaterThan(0)
-    expect(ui.names.length).toBeGreaterThan(0)
+  it('四个出口都只写再导出', () => {
+    expect([...main.unexpected, ...ui.unexpected, ...common.unexpected, ...commonUi.unexpected]).toEqual([])
+    for (const exit of [main, ui, common, commonUi])
+      expect(exit.names.length).toBeGreaterThan(0)
   })
 
-  it('导出的每一项都已登记，登记的每一项都还在导出；两个出口不重复', () => {
-    expect([...main.names, ...ui.names].sort()).toEqual([...registered].sort())
+  it('导出的每一项都已登记，登记的每一项都还在导出；四个出口之间不重复', () => {
+    expect([...main.names, ...ui.names, ...common.names, ...commonUi.names].sort()).toEqual([...registered].sort())
   })
 
   it('运行时能拿到的导出都在登记表里（类型只在源码里看得到）', () => {
-    expect([...Object.keys(internalApi), ...Object.keys(uiApi)].filter(name => !registered.includes(name))).toEqual([])
+    expect([...Object.keys(internalApi), ...Object.keys(uiApi), ...Object.keys(commonApi), ...Object.keys(commonUiApi)].filter(name => !registered.includes(name))).toEqual([])
   })
 
-  it('index.ts 不从界面的包再导出（公式 Worker 引用它）；界面的包只在 ui.ts', () => {
-    expect(main.sources.filter(from => UI_PACKAGE.test(from))).toEqual([])
+  it('index.ts 与 common.ts 不从界面的包再导出（公式 Worker 引用 index.ts；common.ts 是非界面的一侧）；界面的包只在 ui.ts 与 common-ui.ts', () => {
+    expect([...main.sources, ...common.sources].filter(from => UI_PACKAGE.test(from))).toEqual([])
     // 图片 IO 的 core 契约与其渲染封装只在主线程使用；同目录封装继续接受下方的递归引用扫描。
-    expect(ui.sources.filter(from => !UI_PACKAGE.test(from) && from !== '@univerjs/core' && !/^\.\/[^/]+\.ts$/.test(from))).toEqual([])
+    expect([...ui.sources, ...commonUi.sources].filter(from => !UI_PACKAGE.test(from) && from !== '@univerjs/core' && !/^\.\/[^/]+\.ts$/.test(from))).toEqual([])
+  })
+
+  it('common.ts 与 common-ui.ts 不连带表格与公式的包（M6-P2 S3）：直接再导出的与走得到的文件都不引用，值与类型都算', () => {
+    expect([...common.sources, ...commonUi.sources].filter(from => SHEET_PACKAGE.test(from))).toEqual([])
+    const sheetReferences = (scanned: ScannedFiles): string[] => [...reachableFrom(scanned, COMMON_EXITS).files].flatMap(file => (scanned[file]?.sdk ?? [])
+      .filter(reference => SHEET_PACKAGE.test(reference.from))
+      .map(reference => `${file}：${reference.from} 的 ${reference.name}`))
+    expect(sheetReferences(SCANNED), '这些文件从不连带表格的出口走得到，却引用了表格或公式的包：会把它们拖进文字文档的分块').toEqual([])
+    // 反例：common-ui.ts 再导出一个引用了表格界面包的封装（image-commands.ts 引用 sheets-drawing-ui 等）时报出
+    const leaked = { ...SCANNED, 'common-ui.ts': scan(`${commonUiSource}\nexport { IMAGE_COMMAND_PROTOCOL } from './image-commands.ts'\n`) }
+    expect(sheetReferences(leaked)).not.toEqual([])
+    // common.ts 同 index.ts：走得到的文件不引用界面的包
+    expect(uiReferencesFrom(SCANNED, ['common.ts'])).toEqual([])
   })
 
   it('每一项写明来源、用途、证据与回归用例，名字不重复', () => {

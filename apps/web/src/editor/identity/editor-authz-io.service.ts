@@ -11,7 +11,8 @@
 // - 权限数据的写入（保护规则、协作者）一律拒绝：界面入口已经隐藏，SDK 不管理本平台的权限，快照里也就不会出现保护规则
 import type { DependencyOverride } from '@univerjs/core'
 import type { EditorAccess } from '../editor-access.ts'
-import { IAuthzIoService, WorkbookCopyPermission, WorkbookViewPermission } from '../internal-api/index.ts'
+import { IAuthzIoService } from '../internal-api/common.ts'
+import { WorkbookCopyPermission, WorkbookViewPermission } from '../internal-api/index.ts'
 
 type AllowedRequest = Parameters<IAuthzIoService['allowed']>[0]
 type Action = AllowedRequest['actions'][number]

@@ -24,7 +24,8 @@ import { FormulaWorkerError } from './formula-worker-failure.ts'
 import { installRestrictedImageFunction } from './image-function/install-image-policy.ts'
 import { imagePolicyReport } from './image-function/worker-report.ts'
 import { installSystemImageInput } from './images/system-image-input.ts'
-import { createResourceLoadGuard, disposalSafeLocaleOverride, FORMULA_PROTOCOL, IAuthzIoService, injectorOf, WorkbookViewPermission } from './internal-api/index.ts'
+import { createResourceLoadGuard, disposalSafeLocaleOverride, IAuthzIoService } from './internal-api/common.ts'
+import { FORMULA_PROTOCOL, injectorOf, WorkbookViewPermission } from './internal-api/index.ts'
 import { createImageInputBridge } from './internal-api/ui.ts'
 import { dataPluginEntries, snapshotWithResources } from './profile/data-plugins.test-support.ts'
 import { HYPERLINK_GUARDED_COMMANDS, installEntryGuards } from './profile/entry-guards.ts'
@@ -72,8 +73,8 @@ vi.mock('./profile/image-policy.ts', async (importOriginal) => {
 // 没有注册插件时装不上 IMAGE() 的限制（没有函数服务）：编排的用例要走到就绪，这里当作装上了
 vi.mock('./image-function/install-image-policy.ts', () => ({ installRestrictedImageFunction: vi.fn(() => true) }))
 // 资源守卫照常创建；打开自检的时机由用例换成记录调用顺序的守卫核对
-vi.mock('./internal-api/index.ts', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('./internal-api/index.ts')>()
+vi.mock('./internal-api/common.ts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./internal-api/common.ts')>()
   return { ...actual, createResourceLoadGuard: vi.fn(actual.createResourceLoadGuard) }
 })
 // 本文件只验证编辑器编排；焦点、真实命令与输入任务分别在对应模块测试。
@@ -856,7 +857,7 @@ describe('正式编辑器的 CSV 能力与生命周期', () => {
 })
 
 /** 真实的资源守卫（被 vi.mock 包了一层的那一个的原样） */
-const { createResourceLoadGuard: realResourceGuard } = await vi.importActual<typeof import('./internal-api/index.ts')>('./internal-api/index.ts')
+const { createResourceLoadGuard: realResourceGuard } = await vi.importActual<typeof import('./internal-api/common.ts')>('./internal-api/common.ts')
 
 /** 记下打开自检取事实的时机的资源守卫：其余照常；readyHookNames 给出时，第二次取 hook 名换成它（就绪之后 hook 集合变了） */
 function recordingResourceGuard(log: string[], readyHookNames?: readonly string[]): void {

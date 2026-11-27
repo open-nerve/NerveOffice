@@ -240,8 +240,8 @@ describe('US-M1-11 lint 规则的自测：页面自检与 E2E 共用的文件不
   })
 }, LINT_TIMEOUT)
 
-describe('US-M1-11 lint 规则的自测：内部 API 只经两个出口引用：internal-api/index.ts 与 ui.ts（M2-P6 复验 N4）', () => {
-  const EXITS_MESSAGE = '内部 API 只经两个出口引用：internal-api/index.ts 与 ui.ts'
+describe('US-M1-11 lint 规则的自测：内部 API 只经四个出口引用：internal-api/index.ts、ui.ts 与不连带表格包的 common.ts、common-ui.ts（M2-P6 复验 N4，M6-P2 S3）', () => {
+  const EXITS_MESSAGE = '内部 API 只经四个出口引用：internal-api/index.ts、ui.ts、common.ts 与 common-ui.ts'
   const RULE = 'import-x/no-restricted-paths'
 
   it('internal-api 之外引用里面别的文件报错：静态导入、import type、再导出与动态 import() 都算，路径换个写法也一样，测试代码也不例外', async () => {
@@ -263,10 +263,12 @@ describe('US-M1-11 lint 规则的自测：内部 API 只经两个出口引用：
     }
   })
 
-  it('两个出口照常引用；internal-api 里的文件之间照常引用', async () => {
+  it('四个出口照常引用；internal-api 里的文件之间照常引用', async () => {
     const exits = [
       'import { FORMULA_PROTOCOL } from \'../internal-api/index.ts\'\n\nexport const p = FORMULA_PROTOCOL\n',
       'import { IEditorService } from \'../internal-api/ui.ts\'\n\nexport const s = IEditorService\n',
+      'import { createResourceLoadGuard } from \'../internal-api/common.ts\'\n\nexport const g = createResourceLoadGuard\n',
+      'import { imageServiceOverride } from \'../internal-api/common-ui.ts\'\n\nexport const o = imageServiceOverride\n',
     ]
     for (const code of exits)
       expect(await rulesFor(code, GUARD_FILE), code).not.toContain(RULE)

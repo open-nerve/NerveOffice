@@ -1428,7 +1428,8 @@ export default antfu(
     },
   },
   {
-    // 内部 API 只经两个出口引用（M2-P6 复验 N4）：编辑器里 internal-api 之外的文件（测试也一样）只能引用 internal-api/index.ts 与 ui.ts。
+    // 内部 API 只经出口引用（M2-P6 复验 N4）：编辑器里 internal-api 之外的文件（测试也一样）只能引用 internal-api/index.ts 与 ui.ts（表格，
+    // 含公式 Worker），以及不连带表格包的 common.ts 与 common-ui.ts（文字文档与共用的适配件，M6-P2 S3）。
     // 出口导出的每一项在 registry.ts 登记，登记表的自测核对出口与登记一一对应、并扫描 internal-api 里每个文件对 @univerjs/* 的引用都归到
     // 登记的某一项；绕过出口直接引用里面的文件（例如 formula-protocol.ts），引到的东西就不经登记。
     // 按解析之后的路径判断：静态导入、import type、再导出与动态 import() 都算，路径的写法（../internal-api/./x.ts、绕一圈的相对路径）拦得住。
@@ -1444,8 +1445,8 @@ export default antfu(
         zones: [{
           target: 'apps/web/src/editor',
           from: 'apps/web/src/editor/internal-api',
-          except: ['./index.ts', './ui.ts'],
-          message: '内部 API 只经两个出口引用：internal-api/index.ts 与 ui.ts。要用里面别的文件的东西，经出口导出并在 registry.ts 登记（M2-P6 复验 N4）',
+          except: ['./index.ts', './ui.ts', './common.ts', './common-ui.ts'],
+          message: '内部 API 只经四个出口引用：internal-api/index.ts、ui.ts、common.ts 与 common-ui.ts。要用里面别的文件的东西，经出口导出并在 registry.ts 登记（M2-P6 复验 N4，M6-P2 S3）',
         }],
       }],
     },

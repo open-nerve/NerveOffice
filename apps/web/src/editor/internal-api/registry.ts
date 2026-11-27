@@ -1,6 +1,6 @@
 // 内部 API 登记表（P4 设计 §3.6.9，ADR-010，规范 §2.5"内部 API 集中封装并登记，每一项都有回归用例"）。
-// internal-api 的两个出口（index.ts 与界面的 ui.ts）导出的每一项在这里登记一次：来自哪里、做什么用、M0 的证据、升级 SDK 时先跑的回归用例。
-// internal-api 之外只能经这两个出口引用（lint 的 nerve/editor-internal-api-exits，M2-P6 复验 N4）。
+// internal-api 的四个出口（表格的 index.ts 与界面的 ui.ts，不连带表格的 common.ts 与 common-ui.ts，M6-P2 S3）导出的每一项在这里登记一次：来自哪里、做什么用、M0 的证据、升级 SDK 时先跑的回归用例。
+// internal-api 之外只能经这四个出口引用（lint 的 nerve/editor-internal-api-exits，M2-P6 复验 N4）。
 // 单元测试（registry.test.ts）核对导出与登记一一对应，并扫描 internal-api 下的全部文件（测试与测试辅助除外；扫描的清单与目录里的文件
 // 一一对应，由 tools/src/lint/internal-api-sources.test.ts 递归列出目录核对）对 @univerjs/* 的引用：出口直接再导出的就是登记的那一项，
 // 封装的一项（例如 FORMULA_PROTOCOL）用到的 SDK 符号列在它的 sdk 里，没列出的报出来。文件之间只认 ./<文件名> 的静态导入导出：
@@ -13,7 +13,7 @@
 // E2E capabilities-rules.spec.ts 的原下拉故事与 list-focus-observation.test.ts 校准。两包 ES/CJS/types、原始/安装/patch 摘要
 // 见 patches/univer-data-validation-ui.json、patches/univer-sheet-name-selection.json；移除条件见 ADR-010。
 export interface InternalApiEntry {
-  /** internal-api/index.ts 或 ui.ts 导出的名字 */
+  /** internal-api 的四个出口之一（index.ts、ui.ts、common.ts、common-ui.ts）导出的名字 */
   readonly name: string
   /** 来自哪个包、是什么（SDK 的符号，或平台对 SDK 内部约定的封装） */
   readonly origin: string
