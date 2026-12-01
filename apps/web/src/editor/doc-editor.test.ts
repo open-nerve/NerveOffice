@@ -1,3 +1,4 @@
+import type { MockInstance } from 'vitest'
 // 文字文档编辑器（M6-P2 S3 spec §5）：jsdom 里真实的 Univer core 与 doc@1 的数据插件（Docs、Drawing、DocsDrawing、DocsHyperLink；
 // 界面与查找替换在 jsdom 里起不来），另加渲染引擎：docs 的插入文字命令要取渲染管理服务（不启动界面，也不画）。
 // Facade 是真的，只有生命周期由用例推进（jsdom 里不渲染，到不了 Rendered）。
@@ -14,6 +15,10 @@ import { DocEditorLoadError } from './doc-editor-error.ts'
 import { createDocEditor } from './doc-editor.ts'
 import { EDITOR_ACCESS_ATTRIBUTE, READY_TIMEOUT_MS } from './editor-instance.ts'
 import { injectorOf } from './internal-api/common.ts'
+import { installDocEntryGuards } from './profile/doc-entry-guards.ts'
+import { DOC_READ_ONLY_MESSAGE, DOC_UNSUPPORTED_MESSAGE } from './profile/doc-locale.ts'
+import { installDocPastePolicy } from './profile/doc-paste-policy.ts'
+import { installDocReadOnlyGuard } from './read-only/doc-read-only.ts'
 
 vi.hoisted(() => {
   // jsdom 没有 Path2D：界面包在模块求值时可能创建它。这里不渲染
@@ -30,6 +35,21 @@ vi.mock('./profile/doc-profile.ts', async (importOriginal) => {
     docPluginEntries: vi.fn((context: DocProfileContext) => actual.docPluginEntries(context).filter(entry => DATA_PLUGINS.has(entry.plugin.pluginName))),
   }
 })
+// 入口守卫与只读守卫照常装上（记下调用）：装的先后由用例按调用的先后核对（同表格编辑器的单元测试）
+vi.mock('./profile/doc-entry-guards.ts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./profile/doc-entry-guards.ts')>()
+  return { ...actual, installDocEntryGuards: vi.fn(actual.installDocEntryGuards) }
+})
+vi.mock('./read-only/doc-read-only.ts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./read-only/doc-read-only.ts')>()
+  return { ...actual, installDocReadOnlyGuard: vi.fn(actual.installDocReadOnlyGuard) }
+})
+// 粘贴的处理挂在 docs-ui 的剪贴板服务上，jsdom 里没有注册界面插件：这里只核对编排（何时装、何时摘），钩子本身在 doc-paste-policy.test.ts
+const pastePolicy = vi.hoisted(() => ({ dispose: vi.fn() }))
+vi.mock('./profile/doc-paste-policy.ts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./profile/doc-paste-policy.ts')>()
+  return { ...actual, installDocPastePolicy: vi.fn(() => ({ dispose: pastePolicy.dispose })) }
+})
 
 const SAMPLE = JSON.stringify(M0_DOC_ALL)
 
@@ -42,12 +62,14 @@ function steppedLifecycle() {
   const listeners = new Set<(event: { stage: LifecycleStages }) => void>()
   let created: FUniver | undefined
   let createdUniver: Univer | undefined
+  /** 编辑器的 Facade 上的订阅（addEvent 的调用记录）：用例核对订阅的先后 */
+  let subscriptions: MockInstance<FUniver['addEvent']> | undefined
   const newApi = vi.spyOn(FUniver, 'newAPI').mockImplementation((univer) => {
     if (univer instanceof Univer)
       createdUniver = univer
     const api = createApi(univer)
     const add = api.addEvent.bind(api)
-    vi.spyOn(api, 'addEvent').mockImplementation((name, callback) => {
+    subscriptions = vi.spyOn(api, 'addEvent').mockImplementation((name, callback) => {
       if (name !== api.Event.LifeCycleChanged)
         return add(name, callback)
       const listener = (event: { stage: LifecycleStages }): void => {
@@ -69,6 +91,12 @@ function steppedLifecycle() {
       if (created === undefined)
         throw new Error('编辑器还没有建 Facade')
       return created
+    },
+    /** 编辑器的 Facade 上的订阅记录 */
+    subscriptions(): MockInstance<FUniver['addEvent']> {
+      if (subscriptions === undefined)
+        throw new Error('编辑器还没有建 Facade')
+      return subscriptions
     },
     /** 编辑器建的 Univer：用例经它的注入器核对 SDK 的配置 */
     univer(): Univer {
@@ -93,7 +121,19 @@ async function open(access: 'edit' | 'read', snapshot = SAMPLE): Promise<{ reado
 afterEach(() => {
   vi.useRealTimers()
   vi.restoreAllMocks()
+  vi.mocked(installDocEntryGuards).mockClear()
+  vi.mocked(installDocReadOnlyGuard).mockClear()
+  vi.mocked(installDocPastePolicy).mockClear()
+  pastePolicy.dispose.mockClear()
 })
+
+/** 一次调用的先后（vitest 记下的全局顺序） */
+function orderOf(mock: { readonly mock: { readonly invocationCallOrder: readonly number[] } }, index = 0): number {
+  const order = mock.mock.invocationCallOrder[index]
+  if (order === undefined)
+    throw new Error(`没有第 ${index + 1} 次调用`)
+  return order
+}
 
 describe('文字文档编辑器：jsdom 里真实的 Univer 与 doc@1 的数据插件', () => {
   it('以编辑建出 M0 样本：unitId 一致、容器写着 edit；打开自检通过；捕获与载入的内容一致；打开之后序号是 0，经 Facade 插入文字之后加一并通知', async () => {
@@ -263,5 +303,86 @@ describe('文字文档编辑器：jsdom 里真实的 Univer 与 doc@1 的数据�
     expect(dispose).toHaveBeenCalledOnce()
     expect(() => editor.capture()).toThrow('文字文档编辑器已经销毁')
     expect(container.hasAttribute(EDITOR_ACCESS_ATTRIBUTE)).toBe(false)
+  })
+})
+
+describe('文字文档编辑器：守卫与粘贴的处理（M6-P2 S5 spec §3、§5、§6）', () => {
+  it.each(['edit', 'read'] as const)('装的先后（access = %s）：入口守卫是创建文档之前的第一个执行前订阅者，只读守卫在它之后，粘贴的处理在创建文档之后', async (access) => {
+    const createDocument = vi.spyOn(FUniver.prototype, 'createDocument')
+    const { editor, facade } = await open(access)
+    try {
+      const api = facade.api()
+      const addEvent = facade.subscriptions()
+      const beforeSubscriptions = addEvent.mock.calls
+        .map((call, index) => ({ name: call[0], order: orderOf(addEvent, index) }))
+        .filter(call => call.name === api.Event.BeforeCommandExecute)
+      const entryGuard = orderOf(vi.mocked(installDocEntryGuards))
+      const created = orderOf(createDocument)
+      // 第一个执行前订阅发生在装入口守卫的那一次调用里，早于其他任何执行前订阅与创建文档
+      expect(beforeSubscriptions[0]?.order).toBeGreaterThan(entryGuard)
+      expect(beforeSubscriptions[0]?.order).toBeLessThan(created)
+      if (access === 'read') {
+        expect(beforeSubscriptions[0]?.order).toBeLessThan(orderOf(vi.mocked(installDocReadOnlyGuard)))
+        expect(orderOf(vi.mocked(installDocReadOnlyGuard))).toBeLessThan(created)
+      }
+      else {
+        expect(installDocReadOnlyGuard).not.toHaveBeenCalled()
+      }
+      expect(installDocPastePolicy).toHaveBeenCalledExactlyOnceWith(facade.univer())
+      expect(orderOf(vi.mocked(installDocPastePolicy))).toBeGreaterThan(created)
+      expect(vi.mocked(installDocEntryGuards).mock.calls[0]?.[1].access).toBe(access)
+    }
+    finally {
+      await editor.dispose()
+    }
+  })
+
+  it('能编辑：守卫的命令在执行前取消，经 Facade 的提示说明不支持；内容与序号不变', async () => {
+    const shown = vi.spyOn(FUniver.prototype, 'showMessage').mockImplementation(function (this: FUniver) {
+      return this
+    })
+    const { editor, facade } = await open('edit')
+    try {
+      await expect(facade.api().executeCommand('doc.command.insert-section-break', { unitId: 'm0-doc-all' })).resolves.toBe(false)
+      expect(shown.mock.calls).toEqual([[{ content: DOC_UNSUPPORTED_MESSAGE }]])
+      expect(canonicalContentText(editor.capture(), 'doc@1')).toBe(canonicalContentText(SAMPLE, 'doc@1'))
+      expect(editor.changeSeq()).toBe(0)
+    }
+    finally {
+      await editor.dispose()
+    }
+  })
+
+  it('只读：守卫的命令由入口守卫先取消，说只读的说法，SDK 不再报', async () => {
+    const shown = vi.spyOn(FUniver.prototype, 'showMessage').mockImplementation(function (this: FUniver) {
+      return this
+    })
+    const denied = vi.spyOn(ErrorService.prototype, 'emitPermissionDenied')
+    const { editor, facade } = await open('read')
+    try {
+      await expect(facade.api().executeCommand('doc.command.insert-section-break', { unitId: 'm0-doc-all' })).resolves.toBe(false)
+      expect(shown.mock.calls).toEqual([[{ content: DOC_READ_ONLY_MESSAGE }]])
+      expect(denied).not.toHaveBeenCalled()
+    }
+    finally {
+      await editor.dispose()
+    }
+  })
+
+  it('销毁时摘掉粘贴的处理', async () => {
+    const { editor } = await open('edit')
+    expect(pastePolicy.dispose).not.toHaveBeenCalled()
+    await editor.dispose()
+    expect(pastePolicy.dispose).toHaveBeenCalledOnce()
+  })
+
+  it('加载失败（到时限还没渲染完成）时同样摘掉粘贴的处理', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const facade = steppedLifecycle()
+    const creating = createDocEditor({ container: document.createElement('div'), snapshot: SAMPLE, access: 'edit' }).catch((reason: unknown) => reason)
+    facade.reach(LifecycleStages.Ready)
+    await vi.advanceTimersByTimeAsync(READY_TIMEOUT_MS)
+    expect(await creating).toBeInstanceOf(DocEditorLoadError)
+    expect(pastePolicy.dispose).toHaveBeenCalledOnce()
   })
 })

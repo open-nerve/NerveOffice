@@ -5,11 +5,13 @@
 // 2. 资源守卫（只看文字文档的 hook）与 Univer（editor-instance.ts：身份替换、销毁之后不抛错的语言服务、资源守卫；语言包 DOC_ZH_CN）；
 // 3. 本实例的图片服务（images/platform-image-io.ts：读取用页面交来的许可，没有许可时安全关闭，读取与上传都不进行）；
 //    按 doc@1 档案注册插件（图片服务交给 Drawing）；FUniver.newAPI；
-// 4. 创建文档之前装上监听：只读时的只读守卫（read-only/doc-read-only.ts，S5：防火墙、撤销重做的拦截，与变更计数同一份判定）、
+// 4. 创建文档之前装上监听：入口守卫（profile/doc-entry-guards.ts，S5：第一个执行前订阅者，取消时说明）、
+//    只读时的只读守卫（read-only/doc-read-only.ts，S5：防火墙、撤销重做的拦截，与变更计数同一份判定）、
 //    变更计数（change-tracking/change-counter.ts）、生命周期（不装 IMAGE() 的限制：文字文档不注册公式引擎）、
-//    组合输入（页面自己的界面里的不算），加载过程中的命令也看得到。入口守卫（S5 第 2 批）同样装在这一步；
+//    组合输入（页面自己的界面里的不算），加载过程中的命令也看得到；
 // 5. 取出快照里的资源（打开自检的"之前"一侧：SDK 会改动交给它的对象）；createDocument，核对 unitId；
-// 6. 刚建好时第一次打开自检（profile/open-check.ts）；只读时整份文档设为只读（没设成报 read-only-failed）；等渲染完成
+// 6. 刚建好时第一次打开自检（profile/open-check.ts）；挂上粘贴只收纯文本的钩子（profile/doc-paste-policy.ts，S5）；
+//    只读时整份文档设为只读（没设成报 read-only-failed）；等渲染完成
 //    （READY_TIMEOUT_MS），只读时清空本文档的撤销栈；就绪之后再核对一次 hook 集合与加载问题；
 // 7. 测试构建：装上探针（testing/doc-probe.ts，window.__nerveDocProbe），只能动态引入（lint），生产构建里这个分支与分块都被去掉。
 // 任何一步失败都按相反的顺序销毁已经创建的一切并抛出（加载的各个阶段抛 DocEditorLoadError，带原因；其余意外的错误原样抛出），
@@ -43,13 +45,17 @@ import { createPlatformImageIo } from './images/platform-image-io.ts'
 import { closeImagePreview, invalidateImageRendering } from './internal-api/common-ui.ts'
 import { createResourceLoadGuard } from './internal-api/common.ts'
 import { watchLifecycle } from './lifecycle-watch.ts'
+import { installDocEntryGuards } from './profile/doc-entry-guards.ts'
 import { DOC_ZH_CN } from './profile/doc-locale.ts'
+import { installDocPastePolicy } from './profile/doc-paste-policy.ts'
 import { DOC_CHANGE_DETECTION_EXCLUDED_MUTATIONS, DOC_PROFILE_ID, docPluginEntries } from './profile/doc-profile.ts'
 import { checkCreated, recheckReady } from './profile/open-check.ts'
 import { installDocReadOnlyGuard } from './read-only/doc-read-only.ts'
-// Facade 只引用用到的部分（包体积）：createDocument、FDocument.save 在 docs；docs-ui 给 FDocument 补上 setSelection（E2E 经探针用）
+// Facade 只引用用到的部分（包体积）：createDocument、FDocument.save 在 docs；docs-ui 给 FDocument 补上 setSelection（E2E 经探针用）；
+// 入口守卫的说明用 ui 的 showMessage（同表格链接地址不合规的提示）
 import '@univerjs/docs/facade'
 import '@univerjs/docs-ui/facade'
+import '@univerjs/ui/facade'
 import './profile/doc-styles.ts'
 
 export interface DocEditor {
@@ -174,6 +180,10 @@ async function mount(options: CreateDocEditorOptions, snapshot: DocumentSnapshot
     entry.register(univer)
   const univerAPI = FUniver.newAPI(univer)
 
+  // 入口守卫（profile/doc-entry-guards.ts）最先订阅、销毁时才退订：Facade 在第一个执行前订阅者出现时才向命令服务注册它的监听，
+  // 由此排在 SDK 插件就绪时注册的监听之前（同表格 sheet-editor.ts 写明的不变量）。取消之后经 Facade 的提示说明原因
+  const guards = installDocEntryGuards(univerAPI, { access, notify: message => univerAPI.showMessage({ content: message }) })
+  cleanup.defer(() => guards.dispose())
   // 变更计数与只读的防火墙用同一份判定的配置：只读时，变更计数会认作修改的一律取消（同表格，M2-P3 设计 §3.3）
   const classifier: ChangeClassifierConfig = { unitId: snapshot.unitId, excludedMutationIds: DOC_CHANGE_DETECTION_EXCLUDED_MUTATIONS }
   // 只读守卫（read-only/doc-read-only.ts）在创建文档之前装上：防火墙与撤销拦截在打开的过程中也生效；Facade 的执行前监听由此排在
@@ -202,6 +212,9 @@ async function mount(options: CreateDocEditorOptions, snapshot: DocumentSnapshot
     resourcesBefore,
     captured: resourceGuard.captureResources(snapshot.unitId),
   })
+  // 粘贴只收纯文本（profile/doc-paste-policy.ts）：剪贴板服务由 docs-ui 在文档插件启动时提供，所以在创建文档之后挂上
+  const paste = installDocPastePolicy(univer)
+  cleanup.defer(() => paste.dispose())
   // 整份文档设为只读：只改本地权限点、不写资源，放在资源比较之后（比较的仍是刚创建时的样子）
   if (readOnly !== undefined) {
     try {

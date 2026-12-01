@@ -5,7 +5,7 @@
 // （写错名字类型检查不通过），单元测试核对各组声明的合起来等于白名单。
 // 插件按组注册，组内与组间的顺序照插件档案（官方 preset 的写法）。不注册：公式引擎（文字文档启用的插件都不依赖它，M0-P5）、
 // 目录块（大纲侧栏代替）、排版 Worker（DEF-007，M6-P2 S9 再定）、network、遥测、评论，以及移动端的插件。
-// 界面的配置按这次的打开方式（EditorAccess）组合：只读时一开始就以只读的界面创建，与表格相同；隐藏的菜单与命令守卫在 S5。
+// 界面的配置按这次的打开方式（EditorAccess）组合：只读时一开始就以只读的界面创建，与表格相同；隐藏的菜单在 doc-ui-config.ts，命令守卫在 doc-entry-guards.ts（S5）。
 // 影响数据的配置：版式 MODERN 由加载时的规范保证（S6）；图片限四种格式，由图片输入把关（插入在 P4）；不配置 objectPermissionTypes。
 // 这个文件只引用文字文档与共用的包，内部 API 只经不连带表格的出口（internal-api/common.ts）：文字文档的分块不带表格的包
 import type { DocumentProfile, ProfileResourceName } from '@nerve-office/contracts'
@@ -24,6 +24,7 @@ import { UniverRenderEnginePlugin } from '@univerjs/engine-render'
 import { UniverFindReplacePlugin } from '@univerjs/find-replace'
 import { UniverUIPlugin } from '@univerjs/ui'
 import { memoryLocalStorageOverride } from '../internal-api/common.ts'
+import { docMenuConfig } from './doc-ui-config.ts'
 import { pluginEntry } from './plugin-entry.ts'
 
 /** 插件档案的标识与版本，写进平台的元数据（00 号计划书 §8.1）；是 contracts 登记的档案之一 */
@@ -44,12 +45,13 @@ export type DocPluginGroup = ProfilePluginGroup<DocProfileContext, ProfileResour
 type UIConfig = ConstructorParameters<typeof UniverUIPlugin>[0]
 
 /**
- * 界面插件的配置：挂到给定的容器，SDK 的偏好只留在内存里（memoryLocalStorageOverride，与表格相同）。
- * 只读时关掉工具栏与右键菜单（整体关掉，不逐项隐藏，与表格相同）
+ * 界面插件的配置：挂到给定的容器，隐藏本期不提供与过渡期的菜单项（doc-ui-config.ts，两种方式相同），
+ * SDK 的偏好只留在内存里（memoryLocalStorageOverride，与表格相同）。只读时另外关掉工具栏与右键菜单（整体关掉，与表格相同）
  */
 function uiConfig(container: HTMLElement, access: EditorAccess): UIConfig {
   const override = memoryLocalStorageOverride()
-  return access === 'read' ? { container, override, toolbar: false, contextMenu: false } : { container, override }
+  const menu = docMenuConfig()
+  return access === 'read' ? { container, menu, override, toolbar: false, contextMenu: false } : { container, menu, override }
 }
 
 export const DOC_PLUGIN_GROUPS: readonly DocPluginGroup[] = [

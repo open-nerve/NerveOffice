@@ -587,4 +587,16 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
     evidence: 'M0-P3 报告 §3.4 第 2 条、§7；engine-formula 的 formula-calculation-trigger.service.ts:85-130、265-274；P4 探针 (f)："计算进行中再改一次"时第一轮完成后仍判为排队，第二轮写回后才收齐，值与重算一致',
     regression: FORMULA_SETTLE_REGRESSION,
   },
+  {
+    name: 'IDocClipboardService',
+    origin: '@univerjs/docs-ui 的文字文档剪贴板服务（Facade 之外；经不连带表格的界面出口 common-ui.ts）',
+    purpose: '文字文档的粘贴只收纯文本（M6-P2 S5 spec §6，P2 的过渡期，P4 换成粘贴清洗）：addClipboardHook 挂上 profile/doc-paste-policy.ts 的钩子——onBeforePaste 把要粘贴的正文换成只有文字与分段的一份，上下文里的 drawings 一并去掉；onBeforePasteImage 交回 null，不收图片文件。随编辑器销毁时摘掉',
+    evidence: [
+      'M0-P5 的粘贴清洗经同一个钩子（spikes/m0/src/harness/doc-policy.ts:270-316）。',
+      '1.0.1 docs-ui 的 lib/es/index.js：_paste 依次调用各钩子的 onBeforePaste(body, { documentData, targetUnitId })，以返回的正文与 documentData 的其余部分执行 doc.command.inner-paste（:8758-8814）；',
+      '粘贴选项切换方式（changePasteMode）同样经 _pasteWithOptions → _paste；_createImagePasteHtml 对 onBeforePasteImage 交回 null 的文件不建图片（:9036-9040），',
+      '_uploadBase64ImagesInHtml 对它交回 null 的图片原样留下（:8975-8987，随后由 onBeforePaste 去掉）；类型见 lib/types/services/clipboard/clipboard.service.d.ts 的 IDocClipboardHook',
+    ].join(''),
+    regression: '单元测试 profile/doc-paste-policy.test.ts（纯文本的正文、上下文的图片、图片文件、摘掉钩子）、doc-editor.test.ts（创建文档之后装、销毁与加载失败时摘掉）；E2E tests/e2e/specs/doc-editor/guards.spec.ts 的粘贴（M6-P2 S5 第 3 批）',
+  },
 ]

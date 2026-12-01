@@ -10,6 +10,7 @@ import { UniverMobileUIPlugin } from '@univerjs/ui'
 import { describe, expect, it } from 'vitest'
 import { memoryLocalStorageOverride } from '../internal-api/common.ts'
 import { declaredDocResources, DOC_CHANGE_DETECTION_EXCLUDED_MUTATIONS, DOC_PLUGIN_GROUPS, DOC_PROFILE_ID, docPluginEntries } from './doc-profile.ts'
+import { docMenuConfig } from './doc-ui-config.ts'
 
 const container = document.createElement('div')
 
@@ -70,16 +71,16 @@ describe('插件档案 doc@1：注册顺序（插件档案 v1 §2）', () => {
 })
 
 describe('插件档案 doc@1：界面的配置按打开方式（插件档案 v1 §2、§5.2）', () => {
-  it('能编辑：界面插件挂到给定的容器、偏好只留在内存里，工具栏与右键菜单用默认配置；DocsUI 打开大纲侧栏（toc），别的插件不带配置', () => {
+  it('能编辑：界面插件挂到给定的容器、隐藏不提供的菜单项（doc-ui-config.ts）、偏好只留在内存里，工具栏与右键菜单用默认配置；DocsUI 打开大纲侧栏（toc），别的插件不带配置', () => {
     const entries = docPluginEntries({ container, access: 'edit' })
-    expect(configOf(entries, 'UNIVER_UI_PLUGIN')).toStrictEqual({ container, override: memoryLocalStorageOverride() })
+    expect(configOf(entries, 'UNIVER_UI_PLUGIN')).toStrictEqual({ container, menu: docMenuConfig(), override: memoryLocalStorageOverride() })
     expect(configOf(entries, 'DOC_UI_PLUGIN')).toStrictEqual({ toc: true })
     expect(otherConfigured(entries, ['UNIVER_UI_PLUGIN', 'DOC_UI_PLUGIN'])).toEqual([])
   })
 
-  it('只读：另外关掉工具栏与右键菜单（与表格相同），大纲侧栏照常', () => {
+  it('只读：隐藏的菜单项相同，另外关掉工具栏与右键菜单（与表格相同），大纲侧栏照常', () => {
     const entries = docPluginEntries({ container, access: 'read' })
-    expect(configOf(entries, 'UNIVER_UI_PLUGIN')).toStrictEqual({ container, override: memoryLocalStorageOverride(), toolbar: false, contextMenu: false })
+    expect(configOf(entries, 'UNIVER_UI_PLUGIN')).toStrictEqual({ container, menu: docMenuConfig(), override: memoryLocalStorageOverride(), toolbar: false, contextMenu: false })
     expect(configOf(entries, 'DOC_UI_PLUGIN')).toStrictEqual({ toc: true })
     expect(otherConfigured(entries, ['UNIVER_UI_PLUGIN', 'DOC_UI_PLUGIN'])).toEqual([])
   })

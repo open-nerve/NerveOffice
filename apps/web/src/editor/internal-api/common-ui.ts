@@ -3,3 +3,4 @@
 export { closeImagePreview, imageServiceOverride, invalidateImageRendering } from './image-services.ts'
 export type { IImageIoServiceParam } from '@univerjs/core'
 export { IImageIoService, ImageSourceType, ImageUploadStatusType, IURLImageService } from '@univerjs/core'
+export { IDocClipboardService } from '@univerjs/docs-ui'
