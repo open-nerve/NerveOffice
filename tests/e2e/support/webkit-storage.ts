@@ -1,13 +1,13 @@
 // macOS Playwright 的持久上下文未隔离 OPFS 根。只重定向到真实根下的独占子目录，
 // 不替换文件、句柄、事务或清理结果。页面和 Worker 必须使用相同目录。
 import type { BrowserContext, Page, TestInfo } from '@playwright/test'
+import type { ServerProbe } from './navigation-diagnostics.ts'
 import { Buffer } from 'node:buffer'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, writeFile } from 'node:fs/promises'
-import { request as httpRequest } from 'node:http'
-import { request as httpsRequest } from 'node:https'
 import { dirname, join } from 'node:path'
 import process from 'node:process'
+import { describeServer, firstLine, NAVIGATION_TIMEOUT_MS } from './navigation-diagnostics.ts'
 
 const workerPreludes = new WeakMap<BrowserContext, string>()
 
@@ -31,78 +31,27 @@ function installNamespace(namespace: string): void {
   }
 }
 
-/** 归档之前打开同源一页的那次导航的时限（DEF-093）：托管 Mac #11 的 WebKit 片里这次导航一直没有回应，等满了用例的 240 秒 */
-export const ARCHIVE_NAVIGATION_TIMEOUT_MS = 30_000
-/** 导航没完成时，从测试进程请求同一地址、看服务端是否回应的时限（空闲这么久就算没有回应） */
-export const ARCHIVE_SERVER_PROBE_TIMEOUT_MS = 5_000
-
 export type ArchivePageContext = Pick<BrowserContext, 'newPage' | 'pages'>
 
 export interface ArchivePageOptions {
   /** 测试替身用；默认是 probeStatus */
-  readonly probe?: (url: string, timeoutMs: number) => Promise<number>
-}
-
-/** 探测在时限内没有回应 */
-export class ArchiveProbeTimeout extends Error {
-  readonly timeoutMs: number
-
-  constructor(timeoutMs: number) {
-    super(`${timeoutMs} 毫秒内没有回应`)
-    this.name = 'ArchiveProbeTimeout'
-    this.timeoutMs = timeoutMs
-  }
+  readonly probe?: ServerProbe
 }
 
 /**
- * 从测试进程请求一次，只取状态码、丢弃正文；时限内没有回应时以 ArchiveProbeTimeout 失败。
- * HTTPS 不校验证书：只会是测试 Compose 的 Caddy 自签名证书，与既有容器请求夹具相同
- */
-export async function probeStatus(url: string, timeoutMs: number): Promise<number> {
-  const target = new URL(url)
-  return new Promise((resolve, reject) => {
-    const request = (target.protocol === 'https:' ? httpsRequest : httpRequest)(target, { rejectUnauthorized: false }, (response) => {
-      response.resume()
-      resolve(response.statusCode ?? 0)
-    })
-    request.setTimeout(timeoutMs, () => request.destroy(new ArchiveProbeTimeout(timeoutMs)))
-    request.on('error', reject)
-    request.end()
-  })
-}
-
-function firstLine(error: unknown): string {
-  return error instanceof Error ? (error.message.split('\n')[0] ?? error.name) : String(error)
-}
-
-/** 错误的第一行，有错误码（连接被拒、重置、证书等）时一并写出 */
-function describeFailure(error: unknown): string {
-  const code: unknown = error instanceof Error ? Reflect.get(error, 'code') : undefined
-  return typeof code === 'string' ? `${firstLine(error)}，错误码 ${code}` : firstLine(error)
-}
-
-/**
- * 归档之前打开同源一页（其余页面已关掉，OPFS 才能单独读取）。导航限时；超时或失败时附上服务端是否回应与上下文里的页面数再抛出，
- * 照样判失败、不重试（DEF-093：根因未知，下次出现时据此判断是页面一侧还是服务端一侧）
+ * 归档之前打开同源一页（其余页面已关掉，OPFS 才能单独读取）。导航限时（NAVIGATION_TIMEOUT_MS：托管 Mac #11 的 WebKit 片里这次导航一直没有回应，
+ * 等满了用例的 240 秒）；超时或失败时附上服务端是否回应与上下文里的页面数再抛出，照样判失败、不重试（DEF-093：根因未知，下次出现时据此判断是
+ * 页面一侧还是服务端一侧）。探测与说法与崩溃用例打开探针页共用（navigation-diagnostics.ts，DEF-094）
  */
 export async function openArchivePage(context: ArchivePageContext, origin: string, options: ArchivePageOptions = {}): Promise<Page> {
   const url = `${origin}/api/health/ready`
   const page = await context.newPage()
   try {
-    await page.goto(url, { timeout: ARCHIVE_NAVIGATION_TIMEOUT_MS })
+    await page.goto(url, { timeout: NAVIGATION_TIMEOUT_MS })
     return page
   }
   catch (error) {
-    const probe = options.probe ?? probeStatus
-    let server: string
-    try {
-      server = `测试进程请求同一地址得到 ${await probe(url, ARCHIVE_SERVER_PROBE_TIMEOUT_MS)}`
-    }
-    catch (probeError) {
-      server = probeError instanceof ArchiveProbeTimeout
-        ? `测试进程请求同一地址 ${probeError.timeoutMs / 1000} 秒内也没有回应`
-        : `测试进程请求同一地址失败（${describeFailure(probeError)}）`
-    }
+    const server = await describeServer(url, options.probe)
     throw new Error(`归档本例的 OPFS 目录之前打开 ${url} 没有完成（${firstLine(error)}）；${server}；上下文里有 ${context.pages().length} 个页面`, { cause: error })
   }
 }

@@ -12,6 +12,8 @@ import type { PersistentLaunch } from './browser-crash.ts'
 import type { DraftKey, ProbeCorruption, ProbeSlot, RecoveryNotice, WriterIdentity } from './outbox-probe.ts'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { expect } from './browser-crash.ts'
+import { e2eOrigin } from './environment.ts'
+import { gotoWithDiagnostics } from './navigation-diagnostics.ts'
 import { probePipeline, removeMirrorOf } from './outbox-probe.ts'
 
 /** 每次写的内容：约 5 MiB 的字符（设计 §3.7，与 M0 的大表相当；base64 字符几乎压不动，gzip 之后约 3.8 MiB） */
@@ -19,6 +21,8 @@ export const CRASH_CONTENT_CHARS = 5 * 1024 * 1024
 
 const CRASH_PROBE_GLOBAL = '__nerveCrashProbe'
 const SIGNAL_BINDING = '__nerveCrashBeforePut'
+/** 无文档身份的编辑器入口，挂崩溃探针与发件箱探针 */
+const CRASH_PROBE_PATH = '/editor.html?crashProbe&outboxProbe'
 
 /** 写入管道放在哪（与探针的 CrashProbePlacement 相同） */
 export type CrashPlacement = 'in-process' | 'worker'
@@ -136,7 +140,9 @@ const REGISTER_RETRY_MS = 600
 /**
  * 在这次启动上挂好信号的绑定函数，打开无文档身份的编辑器入口（地址带 crashProbe 与 outboxProbe），等两个探针挂上，交给崩溃探针这次启动用的
  * （建写入管道、登记写入者——登记之前管道先比对镜像，删库之后从镜像写回；库比镜像新时补写镜像）。每次启动调用一次（绑定只能注册一次）；要已经登录。
- * 再登记时交回的仍是第一次登记时看到的库（在不在）
+ * 再登记时交回的仍是第一次登记时看到的库（在不在）。
+ * 打开入口限时（NAVIGATION_TIMEOUT_MS），没完成时附上服务端与浏览器两侧的诊断判失败、不重试（DEF-094：main 定时 CI #112 的 WebKit 片里，
+ * 第 6 次重开之后这次导航服务端已回 200、浏览器没有回应也没有失败，等满了用例的 300 秒）
  */
 export async function openCrashProbe(launch: PersistentLaunch, setup: CrashSetup, options: OpenCrashProbeOptions = {}): Promise<CrashCheck> {
   let handler: (() => void) | undefined
@@ -146,7 +152,11 @@ export async function openCrashProbe(launch: PersistentLaunch, setup: CrashSetup
     current?.()
   })
   const { page } = launch
-  await page.goto('/editor.html?crashProbe&outboxProbe')
+  await gotoWithDiagnostics(page, {
+    path: CRASH_PROBE_PATH,
+    origin: e2eOrigin(),
+    purpose: launch.generation === 0 ? '启动之后打开探针页' : `第 ${launch.generation} 次重开之后打开探针页`,
+  })
   await expect.poll(async () => page.evaluate(name => (window as unknown as ProbeWindow)[name] !== undefined && window.__nerveOutboxProbe !== undefined, CRASH_PROBE_GLOBAL), { message: '页面里没有崩溃用例与发件箱的探针：要跑测试构建（web 的 build:e2e），地址带 crashProbe 与 outboxProbe，并且已经登录' }).toBe(true)
   await options.beforeRegister?.(page)
   const prepare = async (): Promise<CrashProbeRegistered | undefined> => page.evaluate(async ({ name, setup }) => (window as unknown as ProbeWindow)[name]?.prepare(setup), { name: CRASH_PROBE_GLOBAL, setup })
