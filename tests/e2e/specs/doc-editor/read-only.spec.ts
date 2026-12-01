@@ -8,15 +8,16 @@
 // - 粘贴与拖放：网页内容（带格式、链接、图片、表格、标题与列表）、纯文字与图片文件粘贴不进来（SDK 在发出命令之前按权限拒绝），
 //   拖进来的什么都不改，不向第三方发请求、不上传；
 // - 逐个按遍 SDK 注册的全部快捷键（同表格的 read-only-shortcuts.spec.ts，通用部分在 support/shortcut-sweep.ts）；
-// - 进入再退出编辑：编辑器以只读重建，内容一致，重建之后 8 个入口照样改不了。
+// - 进入再退出编辑：编辑器以只读重建，内容一致，滚动位置与选区恢复（spec §10，阅读时用滚轮滚下去一段），重建之后 8 个入口照样改不了。
 // 文字文档的 SDK 拦下操作时弹出的是消息（sonner 的 toast），不是对话框：同一个目标 3 秒内只弹一次（ui 1.0.1 的 ErrorController），
 // 所以只在第一次拒绝之后核对提示的说法，逐项的结论按命令日志（确定的信号）判断。
 // 用到探针（只在测试构建里）：标签 @test-build，外部模式测生产镜像时按标签排除（playwright.config.ts）
 import type { Page } from '@playwright/test'
+import type { DocProbeViewState } from '../../support/doc-probe.ts'
 import type { DocScene } from '../../support/doc-read-only.ts'
 import type { Combo, PressObservation, Surfaces } from '../../support/shortcut-sweep.ts'
 import { DOC_PROTECTION_WORDING, DOC_READ_ONLY_TEXT } from '../../../../apps/web/src/editor/testing/doc-read-only-entries.ts'
-import { docChangeAttempts, docChanges, docCommandMark, docCommands, docContentOf, docPolicy, docShortcuts, docSnapshot, docUnitIdOf, executeDocCommand, expectDocUnchanged, focusDoc, setDocSelection, waitForDocCommand } from '../../support/doc-probe.ts'
+import { docCanvas, docChangeAttempts, docChanges, docCommandMark, docCommands, docContentOf, docPolicy, docShortcuts, docSnapshot, docUnitIdOf, docViewState, executeDocCommand, expectDocUnchanged, focusDoc, setDocSelection, waitForDocCommand } from '../../support/doc-probe.ts'
 import { DOC_ENTRIES, docScene, dropOntoDoc, expectDocEntriesChange, expectDocEntriesUnchanged, pasteIntoDoc, richTransfer } from '../../support/doc-read-only.ts'
 import { DOC_SAMPLE_TEXT } from '../../support/doc-samples.ts'
 import { expect, test } from '../../support/fixtures.ts'
@@ -53,6 +54,38 @@ async function openAsReadingEditor(page: Page, scene: DocScene): Promise<void> {
 /** 文字文档的消息里，有这句话的（sonner 的 toast） */
 function toastWith(page: Page, text: string | RegExp): ReturnType<Page['locator']> {
   return page.locator(TOAST).filter({ hasText: text })
+}
+
+/** 视图状态的核对：滚轮往下滚的距离（样本是一页 A4，阅读与编辑时主视口都还能往下滚这么多） */
+const WHEEL_DELTA = 200
+
+/**
+ * 放好视图：选中右对齐段落里的两个字，再在画布上用滚轮往下滚一段（滚动放在后面：设选区时 SDK 把选区滚进视口）。
+ * 交回这时的视图状态，先核对它确实是放好的样子：选区是设的那两个字，主视口滚下去了
+ */
+async function placeView(page: Page): Promise<DocProbeViewState> {
+  await focusDoc(page)
+  await setDocSelection(page, DOC_SAMPLE_TEXT.right, 1, 3)
+  const box = await docCanvas(page).boundingBox()
+  if (box === null)
+    throw new Error('看不到文字文档的画布')
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await page.mouse.wheel(0, WHEEL_DELTA)
+  await expect.poll(async () => (await docViewState(page))?.scroll.y ?? 0, { message: '等主视口滚下去' }).toBeGreaterThan(0)
+  await nextFrames(page)
+  const view = await docViewState(page)
+  const at = (JSON.parse(await docSnapshot(page)) as { body: { dataStream: string } }).body.dataStream.indexOf(DOC_SAMPLE_TEXT.right)
+  expect(view?.selection, '选区是设的那两个字').toEqual({ start: at + 1, end: at + 3 })
+  if (view === undefined)
+    throw new Error('读不出视图状态')
+  return view
+}
+
+/** 重建之后的视图状态与放好时相同：选区一致，滚动位置相差不到 1 像素（视口按设备像素取整） */
+function expectSameView(now: DocProbeViewState | undefined, placed: DocProbeViewState, label: string): void {
+  expect(now?.selection, `${label}：选区恢复`).toEqual(placed.selection)
+  expect(Math.abs((now?.scroll.y ?? Number.NaN) - placed.scroll.y), `${label}：纵向的滚动位置恢复（放好时 ${placed.scroll.y}，现在 ${now?.scroll.y}）`).toBeLessThanOrEqual(1)
+  expect(Math.abs((now?.scroll.x ?? Number.NaN) - placed.scroll.x), `${label}：横向的滚动位置恢复`).toBeLessThanOrEqual(1)
 }
 
 test.describe('US-M6-12 查看者与阅读中的编辑者只能看文字文档、不能改', { tag: '@test-build' }, () => {
@@ -208,16 +241,19 @@ test.describe('US-M6-12 查看者与阅读中的编辑者只能看文字文档�
     }
   })
 
-  test('进入再退出编辑：编辑器以只读重建，内容与打开时一致，对象权限的资源仍为空；重建之后 8 个入口照样改不了', async ({ page, context, browserName }) => {
+  test('进入再退出编辑：编辑器以只读重建，内容与打开时一致，滚动位置与选区恢复，对象权限的资源仍为空；重建之后 8 个入口照样改不了', async ({ page, context, browserName }) => {
     await grantClipboard(context, browserName)
     const s = await docScene('dro-rebuild')
     const watched = watch(page, s.documentId)
     await openAsReadingEditor(page, s)
     const opened = await docSnapshot(page)
+    const placed = await placeView(page)
     await enterEditing(page, 'steady')
+    expectSameView(await docViewState(page), placed, '进入编辑之后')
     expect(docContentOf(await docSnapshot(page)), '进入编辑之后的内容与阅读时相同').toEqual(docContentOf(opened))
     expect(permissionResource(await docSnapshot(page))).toBe('[]')
     await exitEditing(page, 'steady')
+    expectSameView(await docViewState(page), placed, '退出编辑之后')
     const rebuilt = await docSnapshot(page)
     expect(docContentOf(rebuilt), '退出编辑之后的内容与打开时相同').toEqual(docContentOf(opened))
     expect(permissionResource(rebuilt)).toBe('[]')

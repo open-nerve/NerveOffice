@@ -2,6 +2,7 @@ import type { Univer } from '@univerjs/core'
 import type { FUniver } from '@univerjs/core/facade'
 import type { FDocument } from '@univerjs/docs/facade'
 import type { CommandEvent } from '../change-tracking/command-event.ts'
+import type { DocViewState } from '../doc-view-state.ts'
 import { CommandType } from '@univerjs/core'
 import { afterEach, describe, expect, it } from 'vitest'
 import { IMenuManagerService, IShortcutService } from '../internal-api/common-ui.ts'
@@ -46,7 +47,7 @@ describe('文字文档的 E2E 探针（M6-P2 S3 spec §4）', () => {
     const document = { save: () => content } as unknown as FDocument
     let seq = 0
     const openCheck = { ok: true } as const
-    installDocProbe({ univer, univerAPI: facade.api, document, changeSeq: () => seq, openCheck })
+    installDocProbe({ univer, univerAPI: facade.api, document, changeSeq: () => seq, openCheck, viewState: () => undefined })
     const probe = window.__nerveDocProbe
     expect(probe?.univer).toBe(univer)
     expect(probe?.univerAPI).toBe(facade.api)
@@ -62,7 +63,7 @@ describe('文字文档的 E2E 探针（M6-P2 S3 spec §4）', () => {
   it('命令日志：执行前与执行后各记一条，带记下时的修改序号、unitId 与为真的执行选项', () => {
     const facade = fakeFacade()
     let seq = 0
-    installDocProbe({ univer, univerAPI: facade.api, document: {} as FDocument, changeSeq: () => seq, openCheck: { ok: true } })
+    installDocProbe({ univer, univerAPI: facade.api, document: {} as FDocument, changeSeq: () => seq, openCheck: { ok: true }, viewState: () => undefined })
     facade.fire('BeforeCommandExecute', edit)
     seq = 1
     facade.fire('CommandExecuted', edit)
@@ -75,21 +76,21 @@ describe('文字文档的 E2E 探针（M6-P2 S3 spec §4）', () => {
 
   it('移除：退订命令事件，删掉 window 上的探针；已经换成别的探针时不动它', () => {
     const facade = fakeFacade()
-    const remove = installDocProbe({ univer, univerAPI: facade.api, document: {} as FDocument, changeSeq: () => 0, openCheck: { ok: true } })
+    const remove = installDocProbe({ univer, univerAPI: facade.api, document: {} as FDocument, changeSeq: () => 0, openCheck: { ok: true }, viewState: () => undefined })
     expect(facade.listenerCount()).toBe(EVENTS.length)
     remove()
     expect(facade.listenerCount()).toBe(0)
     expect(window.__nerveDocProbe).toBeUndefined()
 
-    const removeFirst = installDocProbe({ univer, univerAPI: facade.api, document: {} as FDocument, changeSeq: () => 0, openCheck: { ok: true } })
-    installDocProbe({ univer, univerAPI: facade.api, document: {} as FDocument, changeSeq: () => 0, openCheck: { ok: true } })
+    const removeFirst = installDocProbe({ univer, univerAPI: facade.api, document: {} as FDocument, changeSeq: () => 0, openCheck: { ok: true }, viewState: () => undefined })
+    installDocProbe({ univer, univerAPI: facade.api, document: {} as FDocument, changeSeq: () => 0, openCheck: { ok: true }, viewState: () => undefined })
     const second = window.__nerveDocProbe
     removeFirst()
     expect(window.__nerveDocProbe).toBe(second)
   })
 
   it('隐藏与守卫的清单与编辑器装的是同一份（M6-P2 S5 spec §9）：只取 id', () => {
-    installDocProbe({ univer, univerAPI: fakeFacade().api, document: {} as FDocument, changeSeq: () => 0, openCheck: { ok: true } })
+    installDocProbe({ univer, univerAPI: fakeFacade().api, document: {} as FDocument, changeSeq: () => 0, openCheck: { ok: true }, viewState: () => undefined })
     expect(window.__nerveDocProbe?.policy).toEqual({
       hiddenMenus: DOC_HIDDEN_MENU_ITEMS.map(item => item.id),
       unsupportedCommands: DOC_UNSUPPORTED_COMMANDS.map(command => command.id),
@@ -106,10 +107,18 @@ describe('文字文档的 E2E 探针（M6-P2 S3 spec §4）', () => {
     const menus = { getMenuByPositionKey: (position: string) => position === 'ribbon' ? [{ key: 'image', item: { id: 'doc.menu.image' } }] : [] }
     const services = new Map<unknown, unknown>([[IShortcutService, shortcuts], [IMenuManagerService, menus]])
     const real = { __getInjector: () => ({ get: (id: unknown) => services.get(id) }) } as unknown as Univer
-    installDocProbe({ univer: real, univerAPI: fakeFacade().api, document: {} as FDocument, changeSeq: () => 0, openCheck: { ok: true } })
+    installDocProbe({ univer: real, univerAPI: fakeFacade().api, document: {} as FDocument, changeSeq: () => 0, openCheck: { ok: true }, viewState: () => undefined })
     expect(window.__nerveDocProbe?.shortcuts()).toEqual([{ id: bold, binding: 66, mac: undefined, win: undefined, linux: undefined, priority: 100, conditional: true }])
     bold = 'doc.command.set-inline-format-italic'
     expect(window.__nerveDocProbe?.shortcuts().map(item => item.id)).toEqual([bold])
     expect(window.__nerveDocProbe?.menus()).toEqual([{ id: 'doc.menu.image', path: 'ribbon/image', hidden: false }])
+  })
+
+  it('视图状态：交回装探针时给的读法，每次调用时现读（M6-P2 S5 spec §10）', () => {
+    let current: DocViewState | undefined = { scroll: { x: 0, y: 120 }, selection: { start: 3, end: 5 } }
+    installDocProbe({ univer, univerAPI: fakeFacade().api, document: {} as FDocument, changeSeq: () => 0, openCheck: { ok: true }, viewState: () => current })
+    expect(window.__nerveDocProbe?.viewState()).toEqual({ scroll: { x: 0, y: 120 }, selection: { start: 3, end: 5 } })
+    current = undefined
+    expect(window.__nerveDocProbe?.viewState()).toBeUndefined()
   })
 })

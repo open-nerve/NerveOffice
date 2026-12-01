@@ -3,7 +3,7 @@
 // 不挡动作、不挂交互屏障。交给使用方的成员只有页头的插槽（doc-chrome.ts）。
 // 编辑模式的工厂是文字文档的（doc-edit-mode.ts）；编辑器的工厂由文字文档分块的根（assembly.ts）给出（适配层的 createDocEditor），
 // 页面以 bindEditor 包上自己的绑定，它的入参与会话层的绑定同形由 assembly.ts 的类型检查核对
-import type { DocEditor, ImageInputState } from '../../editor/doc.ts'
+import type { DocEditor, DocViewState, ImageInputState } from '../../editor/doc.ts'
 import type { AssembleEditorPage, CreateSlotEditor, EditorChromeSlots, EditorPageAssembly, EditorPageBindings, EditorPageExtension, EditorPageView } from '../document-editor/index.ts'
 import type { DocCreateOptions, DocEditModeExtra } from './doc-edit-mode.ts'
 import { docChrome } from './doc-chrome.ts'
@@ -20,7 +20,7 @@ export type DocEditorPageView = EditorPageView<DocEditModeExtra, ImageInputState
 export type DocChromeSlots = EditorChromeSlots<DocEditModeExtra, ImageInputState>
 
 /** 文字文档编辑器的工厂（适配层的 createDocEditor）收到的：槽位给的快照、访问方式与视图状态（没有创建的选项），加上页面的绑定 */
-export type CreateDocPageEditor = (options: Parameters<CreateSlotEditor<DocEditor, undefined, DocCreateOptions>>[0] & EditorPageBindings<ImageInputState>) => Promise<DocEditor>
+export type CreateDocPageEditor = (options: Parameters<CreateSlotEditor<DocEditor, DocViewState | undefined, DocCreateOptions>>[0] & EditorPageBindings<ImageInputState>) => Promise<DocEditor>
 
 export type DocEditorAssembly = EditorPageAssembly<DocEditorPageMembers, DocEditModeExtra, ImageInputState>
 

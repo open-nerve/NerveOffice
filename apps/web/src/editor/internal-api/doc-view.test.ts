@@ -1,0 +1,111 @@
+// 文字文档视图状态的两处内部 API（doc-view.ts，M6-P2 S5 spec §10）：正文里的主选区与主视口的滚动
+import { Univer } from '@univerjs/core'
+import { DocSelectionManagerService } from '@univerjs/docs'
+import { DocBackScrollRenderController } from '@univerjs/docs-ui'
+import { IRenderManagerService } from '@univerjs/engine-render'
+import { describe, expect, it, vi } from 'vitest'
+import { docMainSelection, docMainViewport } from './doc-view.ts'
+
+const UNIT = 'doc-1'
+
+/** 只有给定服务的假 Univer：注入器按标识取 */
+function univerWith(services: ReadonlyMap<unknown, unknown>): Univer {
+  const injector = { has: (token: unknown) => services.has(token), get: (token: unknown) => services.get(token) }
+  return { __getInjector: () => injector } as unknown as Univer
+}
+
+/** 假的选区服务：按查询的 unitId 与 subUnitId 给出选区 */
+function selectionService(ranges: Readonly<Record<string, readonly object[]>>): { getTextRanges: (params: { unitId: string, subUnitId: string }) => readonly object[] | undefined } {
+  return { getTextRanges: ({ unitId, subUnitId }) => unitId === subUnitId ? ranges[unitId] : undefined }
+}
+
+describe('正文里的主选区', () => {
+  it('按这份文档取（unitId 与 subUnitId 都是文档的 id），取标为当前的一个', () => {
+    const service = selectionService({
+      [UNIT]: [{ startOffset: 0, endOffset: 2, isActive: false, segmentId: '' }, { startOffset: 5, endOffset: 9, isActive: true, segmentId: '' }],
+      other: [{ startOffset: 1, endOffset: 1, isActive: true, segmentId: '' }],
+    })
+    expect(docMainSelection(univerWith(new Map([[DocSelectionManagerService, service]])), UNIT)).toEqual({ start: 5, end: 9 })
+  })
+
+  it('没有标为当前的：取第一个；没有 segmentId 的算正文', () => {
+    const service = selectionService({ [UNIT]: [{ startOffset: 3, endOffset: 3, isActive: false }, { startOffset: 7, endOffset: 8, isActive: false }] })
+    expect(docMainSelection(univerWith(new Map([[DocSelectionManagerService, service]])), UNIT)).toEqual({ start: 3, end: 3 })
+  })
+
+  it('页眉页脚里的（segmentId 不为空）不算；没有选区时为 undefined', () => {
+    const inHeader = selectionService({ [UNIT]: [{ startOffset: 1, endOffset: 2, isActive: true, segmentId: 'header-1' }] })
+    expect(docMainSelection(univerWith(new Map([[DocSelectionManagerService, inHeader]])), UNIT)).toBeUndefined()
+    expect(docMainSelection(univerWith(new Map([[DocSelectionManagerService, selectionService({ [UNIT]: [] })]])), UNIT)).toBeUndefined()
+    expect(docMainSelection(univerWith(new Map([[DocSelectionManagerService, selectionService({})]])), UNIT)).toBeUndefined()
+  })
+})
+
+describe('主视口的滚动', () => {
+  /** 假的渲染服务：这份文档的渲染单元的场景里有一个主视口；controller 给出时，渲染单元里有 docs-ui 的回滚控制器 */
+  function renderWith(viewport: object | undefined, controller?: { readonly isViewportReady: () => boolean }): { getRenderUnitById: (unitId: string) => object | undefined, asked: string[] } {
+    const asked: string[] = []
+    const unit = {
+      scene: { getViewport: (key: string) => {
+        asked.push(key)
+        return viewport
+      } },
+      getInjector: () => ({ has: (token: unknown) => controller !== undefined && token === DocBackScrollRenderController }),
+      with: (token: unknown) => {
+        if (controller === undefined || token !== DocBackScrollRenderController)
+          throw new Error('渲染单元里没有这个依赖')
+        return controller
+      },
+    }
+    return { asked, getRenderUnitById: unitId => unitId === UNIT ? unit : undefined }
+  }
+
+  it('从这份文档的渲染单元的场景里取主视口（viewMain）：读内容坐标的滚动位置，滚动经 scrollToViewportPos', () => {
+    const viewport = { viewportScrollX: 12, viewportScrollY: 340, scrollToViewportPos: vi.fn() }
+    const render = renderWith(viewport)
+    const main = docMainViewport(univerWith(new Map([[IRenderManagerService, render]])), UNIT)
+    expect(main?.position()).toEqual({ x: 12, y: 340 })
+    main?.scrollTo({ x: 0, y: 120 })
+    expect(viewport.scrollToViewportPos).toHaveBeenCalledExactlyOnceWith({ viewportScrollX: 0, viewportScrollY: 120 })
+    expect(render.asked.every(key => key === 'viewMain')).toBe(true)
+  })
+
+  it('读的是当时的位置（每次调用时现读）', () => {
+    const viewport = { viewportScrollX: 0, viewportScrollY: 0, scrollToViewportPos: vi.fn() }
+    const main = docMainViewport(univerWith(new Map([[IRenderManagerService, renderWith(viewport)]])), UNIT)
+    viewport.viewportScrollY = 88
+    expect(main?.position()).toEqual({ x: 0, y: 88 })
+  })
+
+  it('排好了没有：问渲染单元里 docs-ui 的回滚控制器（isViewportReady，Facade 设选区用的同一个判断），每次调用时现问', () => {
+    let ready = false
+    const viewport = { viewportScrollX: 0, viewportScrollY: 0, scrollToViewportPos: vi.fn() }
+    const main = docMainViewport(univerWith(new Map([[IRenderManagerService, renderWith(viewport, { isViewportReady: () => ready })]])), UNIT)
+    expect(main?.ready()).toBe(false)
+    ready = true
+    expect(main?.ready()).toBe(true)
+  })
+
+  it('渲染单元里没有回滚控制器（不是 docs-ui 建的）：当作排好了', () => {
+    const viewport = { viewportScrollX: 0, viewportScrollY: 0, scrollToViewportPos: vi.fn() }
+    expect(docMainViewport(univerWith(new Map([[IRenderManagerService, renderWith(viewport)]])), UNIT)?.ready()).toBe(true)
+  })
+
+  it('没有渲染单元、场景里没有主视口时为 undefined', () => {
+    expect(docMainViewport(univerWith(new Map([[IRenderManagerService, renderWith(undefined)]])), UNIT)).toBeUndefined()
+    expect(docMainViewport(univerWith(new Map([[IRenderManagerService, renderWith({})]])), 'other')).toBeUndefined()
+  })
+})
+
+describe('没有注册文档与渲染的插件', () => {
+  it('取不到选区服务与渲染服务：都是 undefined，不抛出', () => {
+    const univer = new Univer()
+    try {
+      expect(docMainSelection(univer, UNIT)).toBeUndefined()
+      expect(docMainViewport(univer, UNIT)).toBeUndefined()
+    }
+    finally {
+      univer.dispose()
+    }
+  })
+})

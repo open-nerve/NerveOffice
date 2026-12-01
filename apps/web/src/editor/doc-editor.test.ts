@@ -8,11 +8,12 @@ import type { DocProfileContext } from './profile/doc-profile.ts'
 import { canonicalContentText } from '@nerve-office/contracts'
 import { ErrorService, IConfigService, LifecycleStages, LocalUndoRedoService, OBJECT_PERMISSION_CONFIG_KEY, Univer } from '@univerjs/core'
 import { FUniver } from '@univerjs/core/facade'
-import { FDocumentPermission } from '@univerjs/docs/facade'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { FDocument, FDocumentPermission } from '@univerjs/docs/facade'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import M0_DOC_ALL from '../../../../packages/contracts/src/documents/testdata/m0-doc-all.json' with { type: 'json' }
 import { DocEditorLoadError } from './doc-editor-error.ts'
 import { createDocEditor } from './doc-editor.ts'
+import { readDocViewState, restoreDocViewStateWhenReady } from './doc-view-state.ts'
 import { EDITOR_ACCESS_ATTRIBUTE, READY_TIMEOUT_MS } from './editor-instance.ts'
 import { injectorOf } from './internal-api/common.ts'
 import { installDocEntryGuards } from './profile/doc-entry-guards.ts'
@@ -43,6 +44,12 @@ vi.mock('./profile/doc-entry-guards.ts', async (importOriginal) => {
 vi.mock('./read-only/doc-read-only.ts', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./read-only/doc-read-only.ts')>()
   return { ...actual, installDocReadOnlyGuard: vi.fn(actual.installDocReadOnlyGuard) }
+})
+// 视图状态照常读（记下调用）；等主视口排好再恢复的那一步换成记录调用的替身：jsdom 里没有界面插件，主视口永远排不好，
+// 也没有 requestAnimationFrame。等与恢复本身在 doc-view-state.test.ts，这里核对何时交给它、交给它的是什么
+vi.mock('./doc-view-state.ts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./doc-view-state.ts')>()
+  return { ...actual, readDocViewState: vi.fn(actual.readDocViewState), restoreDocViewStateWhenReady: vi.fn(async () => 'restored' as const) }
 })
 // 粘贴的处理挂在 docs-ui 的剪贴板服务上，jsdom 里没有注册界面插件：这里只核对编排（何时装、何时摘），钩子本身在 doc-paste-policy.test.ts
 const pastePolicy = vi.hoisted(() => ({ dispose: vi.fn() }))
@@ -118,13 +125,24 @@ async function open(access: 'edit' | 'read', snapshot = SAMPLE): Promise<{ reado
   return { editor: await creating, container, facade }
 }
 
+/** 浏览器的 reportError（jsdom 里没有）：编辑器把意外的错误交给它（视图状态的读写不让重建失败），用例核对没有报告 */
+const reported = vi.fn()
+
+beforeEach(() => {
+  vi.stubGlobal('reportError', reported)
+})
+
 afterEach(() => {
   vi.useRealTimers()
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+  reported.mockClear()
   vi.mocked(installDocEntryGuards).mockClear()
   vi.mocked(installDocReadOnlyGuard).mockClear()
   vi.mocked(installDocPastePolicy).mockClear()
   pastePolicy.dispose.mockClear()
+  vi.mocked(readDocViewState).mockClear()
+  vi.mocked(restoreDocViewStateWhenReady).mockClear()
 })
 
 /** 一次调用的先后（vitest 记下的全局顺序） */
@@ -224,7 +242,7 @@ describe('文字文档编辑器：jsdom 里真实的 Univer 与 doc@1 的数据�
     }
   })
 
-  it('表格专属的成员按固定值回答（ADR-027 §4）；生命周期随 SDK 到 steady 并通知；视图状态在 S5，现在是 undefined', async () => {
+  it('表格专属的成员按固定值回答（ADR-027 §4）；生命周期随 SDK 到 steady 并通知；jsdom 里没有主视口，视图状态是 undefined', async () => {
     const { editor, facade } = await open('edit')
     try {
       expect(editor.isCellEditing()).toBe(false)
@@ -384,5 +402,82 @@ describe('文字文档编辑器：守卫与粘贴的处理（M6-P2 S5 spec §3�
     await vi.advanceTimersByTimeAsync(READY_TIMEOUT_MS)
     expect(await creating).toBeInstanceOf(DocEditorLoadError)
     expect(pastePolicy.dispose).toHaveBeenCalledOnce()
+  })
+})
+
+describe('文字文档编辑器：视图状态（M6-P2 S5 spec §10）', () => {
+  /** 重建之前取出的视图状态：样本正文里的两个字与一段滚动 */
+  const VIEW = { scroll: { x: 0, y: 240 }, selection: { start: 2, end: 4 } }
+
+  it('重建时交来的视图状态：渲染完成之后交给“等主视口排好再恢复”，不挡创建；读写经这份文档（设选区经 Facade），编辑器销毁之后停下', async () => {
+    const select = vi.spyOn(FDocument.prototype, 'setSelection')
+    vi.mocked(restoreDocViewStateWhenReady).mockImplementationOnce(async () => new Promise(() => {}))
+    const facade = steppedLifecycle()
+    const creating = createDocEditor({ container: document.createElement('div'), snapshot: SAMPLE, access: 'edit', viewState: VIEW })
+    facade.reach(LifecycleStages.Ready)
+    await Promise.resolve()
+    expect(restoreDocViewStateWhenReady).not.toHaveBeenCalled()
+    facade.reach(LifecycleStages.Rendered)
+    // 等主视口排好那一步一直没完（替身不兑现）：编辑器照样建好交回
+    const editor = await creating
+    expect(restoreDocViewStateWhenReady).toHaveBeenCalledOnce()
+    const [view, state, options] = vi.mocked(restoreDocViewStateWhenReady).mock.calls[0] ?? []
+    expect(state).toBe(VIEW)
+    expect(options?.cancelled()).toBe(false)
+    view?.select({ start: 2, end: 4 })
+    expect(select).toHaveBeenCalledExactlyOnceWith(2, 4)
+    expect(view?.bodyLength()).toBe(M0_DOC_ALL.body.dataStream.length)
+    // jsdom 里没有界面插件：没有主视口（排不好），也没有选区
+    expect(view?.ready()).toBe(false)
+    expect(view?.scroll()).toBeUndefined()
+    expect(view?.selection()).toBeUndefined()
+    await editor.dispose()
+    expect(options?.cancelled()).toBe(true)
+    expect(reported).not.toHaveBeenCalled()
+  })
+
+  it('没有交来视图状态（打开时）：不恢复', async () => {
+    const { editor } = await open('read')
+    try {
+      expect(restoreDocViewStateWhenReady).not.toHaveBeenCalled()
+    }
+    finally {
+      await editor.dispose()
+    }
+  })
+
+  it('还没恢复时又要取出（连着切换）：交回交来的那一份，不丢；恢复做完之后照常现读', async () => {
+    let finish: (result: 'restored') => void = () => {}
+    vi.mocked(restoreDocViewStateWhenReady).mockImplementationOnce(async () => new Promise((resolve) => {
+      finish = resolve
+    }))
+    const facade = steppedLifecycle()
+    const creating = createDocEditor({ container: document.createElement('div'), snapshot: SAMPLE, access: 'read', viewState: VIEW })
+    facade.reach(LifecycleStages.Ready)
+    facade.reach(LifecycleStages.Rendered)
+    const editor = await creating
+    try {
+      expect(editor.viewState()).toBe(VIEW)
+      expect(readDocViewState).not.toHaveBeenCalled()
+      finish('restored')
+      await Promise.resolve()
+      await Promise.resolve()
+      // jsdom 里没有主视口：现读得到 undefined
+      expect(editor.viewState()).toBeUndefined()
+      expect(readDocViewState).toHaveBeenCalledOnce()
+    }
+    finally {
+      await editor.dispose()
+    }
+  })
+
+  it('取出视图状态经同一份读法（jsdom 里没有主视口，交回 undefined）；销毁之后不再取，交回 undefined', async () => {
+    const { editor } = await open('edit')
+    expect(editor.viewState()).toBeUndefined()
+    expect(readDocViewState).toHaveBeenCalledOnce()
+    await editor.dispose()
+    expect(editor.viewState()).toBeUndefined()
+    expect(readDocViewState).toHaveBeenCalledOnce()
+    expect(reported).not.toHaveBeenCalled()
   })
 })

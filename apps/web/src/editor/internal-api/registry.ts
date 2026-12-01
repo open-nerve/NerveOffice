@@ -612,4 +612,17 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
     ].join(''),
     regression: '单元测试 testing/menu-registry.test.ts（展开子菜单、读出隐藏、不同步给出时为 null）；E2E tests/e2e/specs/doc-editor/guards.spec.ts 的运行时核对（隐藏清单的每一项都找得到、都已隐藏，编辑与阅读两种打开方式）',
   },
+  ...['docMainSelection', 'docMainViewport'].map(name => ({
+    name,
+    origin: '平台对文字文档的选区服务（@univerjs/docs 的 DocSelectionManagerService）与主视口（@univerjs/docs-ui 的 VIEWPORT_KEY.VIEW_MAIN，渲染服务 IRenderManagerService 里这份文档的场景）的窄封装（Facade 之外：docs-ui 的 FDocument 只有设选区；经不连带表格的界面出口 common-ui.ts）',
+    // doc-view.ts：取服务与视口；injector.ts：参数与返回值的类型
+    sdk: { '@univerjs/core': ['Injector', 'Univer'], '@univerjs/docs': ['DocSelectionManagerService'], '@univerjs/docs-ui': ['DocBackScrollRenderController', 'VIEWPORT_KEY'], '@univerjs/engine-render': ['IRenderManagerService'] },
+    purpose: '文字文档的视图状态（M6-P2 S5 spec §10，doc-view-state.ts）：阅读与编辑之间重建编辑器时，重建之前读出正文里的主选区（标为当前的一个，页眉页脚里的不算）与主视口的滚动位置（内容坐标），等主视口排好（isViewportReady）之后经 Facade 设选区、经主视口的 scrollToViewportPos 滚回原处（越界时视口自己夹住）。只交出这两样的读写，不把服务交出去；服务、渲染单元或视口不在时交回 undefined',
+    evidence: [
+      '1.0.1 docs 的 lib/es/index.js：DocSelectionManagerService.getTextRanges(params) 按 unitId 与 subUnitId 取这份文档的选区（:82-145，选区项带 isActive 与 segmentId）；',
+      'docs-ui 的 lib/es/index.js：VIEWPORT_KEY.VIEW_MAIN 是 viewMain（:36-37），DocBackScrollRenderController 读同一个视口的 viewportScrollX/Y、视口被别处滚动时取消下一帧的滚到选区，isViewportReady 判断视口排好了没有（:11624 起；Facade 设选区用同一个判断）；',
+      'docs-ui 的 lib/es/facade.js：FDocument.setSelection 设选区并把它滚进视口（:36-79）；engine-render 的 Viewport.scrollToViewportPos 按内容坐标滚动（lib/es/index.js:39307）',
+    ].join(''),
+    regression: '单元测试 internal-api/doc-view.test.ts（按文档取主选区、页眉页脚里的不算，主视口的读写，服务与视口不在时为 undefined）、doc-view-state.test.ts、doc-editor.test.ts（重建时恢复、取出）；E2E tests/e2e/specs/doc-editor/read-only.spec.ts"进入再退出编辑"（滚动位置与选区恢复，本机三个浏览器）',
+  })),
 ]

@@ -5,16 +5,16 @@
 //   （服务端对文字文档本来就说没有，即便说了也不当作要补存）；
 // - 通知、创建之后、撤销与卸载时什么也不做。
 // 编辑器的工厂由页面的组装给出（doc-editor-page.ts：适配层的 createDocEditor 包上页面的绑定），生命周期的阶段是适配层的 EditorLifecycle，
-// 视图状态在 S5（适配层现在交回 undefined）
-import type { DocEditor, EditorLifecycle } from '../../editor/doc.ts'
+// 视图状态是适配层的 DocViewState（M6-P2 S5：正文里的主选区与滚动位置；会话层只转交，不读里面的内容）
+import type { DocEditor, DocViewState, EditorLifecycle } from '../../editor/doc.ts'
 import type { EditMode, EditModeExtension, EditModeOptions } from '../document-editor/index.ts'
 import { createEditMode } from '../document-editor/index.ts'
 
 /** 创建文字文档编辑器的选项：没有（表格的是 ReplaceOptions：重算与公式的模式） */
 export type DocCreateOptions = Record<never, never>
 
-/** 文字文档的编辑模式的选项：与表格的相同，编辑器的工厂是文字文档的（视图状态恒为 undefined） */
-export type DocEditModeOptions = EditModeOptions<DocEditor, undefined, DocCreateOptions>
+/** 文字文档的编辑模式的选项：与表格的相同，编辑器的工厂与视图状态是文字文档的 */
+export type DocEditModeOptions = EditModeOptions<DocEditor, DocViewState | undefined, DocCreateOptions>
 
 /** 文字文档的扩展并进视图的部分：没有（表格的是 formulaRecovery） */
 export type DocEditModeExtra = Record<never, never>
@@ -41,7 +41,7 @@ function docExtension(): EditModeExtension<DocCreateOptions, DocEditModeExtra> {
 }
 
 export function createDocEditMode(options: DocEditModeOptions): DocEditMode {
-  return createEditMode<DocEditor, undefined, EditorLifecycle, DocCreateOptions, DocEditModeExtra>({
+  return createEditMode<DocEditor, DocViewState | undefined, EditorLifecycle, DocCreateOptions, DocEditModeExtra>({
     ...options,
     defaultOptions: NO_OPTIONS,
     extension: docExtension,

@@ -7,12 +7,15 @@
 // - 已注册的菜单项（./menu-registry.ts）与快捷键（./probe-shortcuts.ts，与表格的探针共用）：隐藏清单的 id 是否真实存在、只读时的快捷键回归；
 // - 这一页的隐藏与守卫的清单（policy）：与编辑器装的是同一份（profile/doc-ui-config.ts、doc-entry-guards.ts、read-only/doc-read-only.ts），
 //   E2E 引用不到它们（它们引用 SDK 与语言包），经这里取，核对每一项在运行时存在、确实生效；
+// - 视图状态（spec §10）：屏幕上现在的选区与滚动位置（doc-view-state.ts 的取出），E2E 核对重建之后确实恢复了。不用编辑器交给会话层的
+//   viewState：恢复完成之前那里交回待恢复的一份（连着切换时不丢），恢复没成也看不出来；
 // - docs-drawing 的 Facade（插入图片，只读入口清单的图片一项用）：编辑器自己不引用它。它只往 FDocument 上加方法、不注册插件与服务，
 //   随探针在就绪之后加载，已有的文档对象同样拿得到这些方法（同表格的 probe-facades.ts）。
 // 只引用文字文档与共用的部分，不连带表格的包
 import type { Univer } from '@univerjs/core'
 import type { FUniver } from '@univerjs/core/facade'
 import type { FDocument } from '@univerjs/docs/facade'
+import type { DocViewState } from '../doc-view-state.ts'
 import type { OpenCheck } from '../profile/open-check.ts'
 import type { ProbeCommand } from './command-log.ts'
 import type { ProbeMenuItem } from './menu-registry.ts'
@@ -65,6 +68,8 @@ export interface DocEditorProbe {
   readonly menus: () => readonly ProbeMenuItem[]
   /** 这一页的隐藏与守卫的清单 */
   readonly policy: DocProbePolicy
+  /** 屏幕上现在的视图状态（每次调用时现读；不同于 DocEditor.viewState，恢复完成之前也不交回待恢复的那一份） */
+  readonly viewState: () => DocViewState | undefined
 }
 
 declare global {
@@ -80,10 +85,11 @@ export interface DocProbeTarget {
   readonly document: FDocument
   readonly changeSeq: () => number
   readonly openCheck: OpenCheck
+  readonly viewState: () => DocViewState | undefined
 }
 
 /** 装上探针，返回移除它的函数（编辑器销毁时调用：退订命令事件；已经换成别的探针时不动 window 上的那个） */
-export function installDocProbe({ univer, univerAPI, document, changeSeq, openCheck }: DocProbeTarget): () => void {
+export function installDocProbe({ univer, univerAPI, document, changeSeq, openCheck, viewState }: DocProbeTarget): () => void {
   const log = startCommandLog(univerAPI, changeSeq)
   const probe: DocEditorProbe = {
     univer,
@@ -96,6 +102,7 @@ export function installDocProbe({ univer, univerAPI, document, changeSeq, openCh
     shortcuts: () => registeredShortcuts(univer),
     menus: () => registeredMenus(univer),
     policy: POLICY,
+    viewState,
   }
   window.__nerveDocProbe = probe
   return () => {

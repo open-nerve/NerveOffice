@@ -3,7 +3,9 @@
 // - 内存里的快照：画布上的内容读不出来，“改动被拦住”比较内存里的快照（比较的口径与页面自检共用，contentOf，按 doc@1）；
 // - 命令日志：每条命令执行前（带是否被取消）与执行后各一条，用例按“某条命令已经被尝试、已被取消或已执行完”等到这次操作处理完；
 // - Facade：只读入口清单的 Facade 入口经它调用（与页面自检共用一份声明，editor/testing/doc-read-only-entries.ts 的 DocEntry*）；
-// - 已注册的菜单项、快捷键与这一页的隐藏与守卫的清单：隐藏与守卫的每个 id 在运行时存在（P2 设计 §3.6）、只读时的快捷键回归。
+// - 已注册的菜单项、快捷键与这一页的隐藏与守卫的清单：隐藏与守卫的每个 id 在运行时存在（P2 设计 §3.6）、只读时的快捷键回归；
+// - 视图状态（正文里的主选区与主视口的滚动位置）：屏幕上现在的样子（不是编辑器交给会话层的那一份：恢复完成之前那里交回待恢复的），
+//   核对重建之后确实恢复了（S5 spec §10）。
 // 用到探针的用例打上 @test-build：外部模式测生产镜像，里面没有探针，按标签排除（playwright.config.ts）
 import type { Locator, Page } from '@playwright/test'
 import type { DocEntryApi, DocEntryDocument, DocEntryScope } from '../../../apps/web/src/editor/testing/doc-read-only-entries.ts'
@@ -28,6 +30,12 @@ export interface DocProbePolicy {
   readonly readOnlyCommands: readonly string[]
 }
 
+/** 视图状态（与 web 的 editor/doc-view-state.ts 的 DocViewState 相同）：主视口滚到的位置（内容坐标）与正文里的主选区 */
+export interface DocProbeViewState {
+  readonly scroll: { readonly x: number, readonly y: number }
+  readonly selection: { readonly start: number, readonly end: number } | undefined
+}
+
 /** 探针给出的这份文档：入口清单用到的部分，加上 id 与保存 */
 export interface DocProbeDocument extends DocEntryDocument {
   readonly getId: () => string
@@ -43,6 +51,7 @@ interface DocEditorProbe {
   readonly shortcuts: () => readonly ProbeShortcut[]
   readonly menus: () => readonly DocProbeMenuItem[]
   readonly policy: DocProbePolicy
+  readonly viewState: () => DocProbeViewState | undefined
 }
 
 declare global {
@@ -184,6 +193,12 @@ export async function docPolicy(page: Page): Promise<DocProbePolicy> {
   if (policy === undefined)
     throw new Error('页面里没有文字文档的探针')
   return policy
+}
+
+/** 屏幕上现在的视图状态（每次现读）；没有主视口时为 undefined */
+export async function docViewState(page: Page): Promise<DocProbeViewState | undefined> {
+  await docProbeIn(page)
+  return page.evaluate(() => window.__nerveDocProbe?.viewState())
 }
 
 /** 这个编辑器的打开自检的结果 */

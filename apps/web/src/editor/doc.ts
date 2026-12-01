@@ -4,5 +4,6 @@
 // 核对；门禁 budgets 再按构建产物核对文字文档编辑器页的首屏）。表格编辑器在 index.ts，两类编辑器的加载失败在 load-errors.ts
 export { createDocEditor } from './doc-editor.ts'
 export type { DocEditor } from './doc-editor.ts'
+export type { DocViewState } from './doc-view-state.ts'
 export type { ImageInputState } from './images/system-image-input.ts'
 export type { EditorLifecycle } from './lifecycle-watch.ts'

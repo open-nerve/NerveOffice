@@ -16,8 +16,10 @@
 // 7. 测试构建：装上探针（testing/doc-probe.ts，window.__nerveDocProbe），只能动态引入（lint），生产构建里这个分支与分块都被去掉。
 // 任何一步失败都按相反的顺序销毁已经创建的一切并抛出（加载的各个阶段抛 DocEditorLoadError，带原因；其余意外的错误原样抛出），
 // 页面显示"编辑器加载失败"。打开自检的失败不是加载失败：编辑器照常返回，结果在 openCheck 上，能不能编辑由编辑器页决定。
+// 建好之后：重建时交来的视图状态（doc-view-state.ts，S5）等主视口排好再恢复选区与滚动位置，不挡创建、不让创建失败，编辑器销毁时停下。
 // 接口对齐会话层的 ModeEditor（S4 由装配接上）：表格专属的成员（单元格编辑、公式收齐、面板防抖，ADR-027 §4 名字不改）按固定值回答。
-// 视图状态在 S5（S3 spec §6：选区与滚动位置都要内部 API）：现在交回 undefined，重建之后停在默认视图。
+// 视图状态（S5 spec §10）：阅读与编辑之间重建时，重建之前取出（viewState）、重建之后恢复正文里的主选区与主视口的滚动位置；
+// 选区与滚动经内部 API 的窄封装读（internal-api 的 doc-view.ts），设选区经 Facade。
 // 这个文件与它静态引用到的都不连带表格与公式的包（tools/src/lint/doc-editor-closure.test.ts 核对；S4 再按构建产物核对）
 import type { Univer } from '@univerjs/core'
 import type { FDocument } from '@univerjs/docs/facade'
@@ -25,6 +27,7 @@ import type { ChangeClassifierConfig } from './change-tracking/change-classifier
 import type { ChangeCounter } from './change-tracking/change-counter.ts'
 import type { CleanupStack } from './cleanup-stack.ts'
 import type { CompositionWatch } from './composition-watch.ts'
+import type { DocViewAccess, DocViewState } from './doc-view-state.ts'
 import type { DocumentSnapshot } from './document-snapshot.ts'
 import type { EditorAccess } from './editor-access.ts'
 import type { EditorImageAccess } from './images/platform-image-io.ts'
@@ -38,11 +41,12 @@ import { createChangeCounter } from './change-tracking/change-counter.ts'
 import { createCleanupStack } from './cleanup-stack.ts'
 import { watchComposition } from './composition-watch.ts'
 import { DocEditorLoadError } from './doc-editor-error.ts'
+import { readDocViewState, restoreDocViewStateWhenReady } from './doc-view-state.ts'
 import { parseDocumentSnapshot } from './document-snapshot.ts'
 import { createEditorUniver, EDITOR_ACCESS_ATTRIBUTE, READY_TIMEOUT_MS } from './editor-instance.ts'
 import { liveAssetPaths } from './images/live-asset-paths.ts'
 import { createPlatformImageIo } from './images/platform-image-io.ts'
-import { closeImagePreview, invalidateImageRendering } from './internal-api/common-ui.ts'
+import { closeImagePreview, docMainSelection, docMainViewport, invalidateImageRendering } from './internal-api/common-ui.ts'
 import { createResourceLoadGuard } from './internal-api/common.ts'
 import { watchLifecycle } from './lifecycle-watch.ts'
 import { installDocEntryGuards } from './profile/doc-entry-guards.ts'
@@ -87,8 +91,11 @@ export interface DocEditor {
   readonly settlePanels: () => Promise<void>
   /** 捕获：JSON.stringify(save())。规范化与内容哈希由会话层按页面上报的档案处理（M6-P1）；销毁之后抛错 */
   readonly capture: () => string
-  /** 视图状态在 S5：现在交回 undefined，重建之后停在默认视图 */
-  readonly viewState: () => undefined
+  /**
+   * 现在的视图状态（正文里的主选区与主视口的滚动位置），重建时交给下一个；没有主视口或已经销毁时为 undefined（doc-view-state.ts）。
+   * 创建时交来的视图状态还没恢复完（主视口还没排好）时交回那一份：连着切换时不丢
+   */
+  readonly viewState: () => DocViewState | undefined
   /** 打开自检的结果：创建文档时的核对与就绪之后的再核对合在一起，createDocEditor 返回时就定了、之后不变 */
   readonly openCheck: OpenCheck
   /** 销毁实例；交回的 Promise 在销毁完之后兑现，从不失败；可以重复调用（等的是同一次销毁）。容器上的打开方式随之去掉 */
@@ -108,6 +115,8 @@ export interface CreateDocEditorOptions {
   readonly onImageFailure?: (error: unknown) => void
   /** 页面自己的界面（编辑器页的页头）：组合输入的目标在它里面的不算；不给时都算 */
   readonly pageUi?: Node | undefined
+  /** 重建之前取出的视图状态：建好之后、主视口排好时恢复（不挡创建；出错时报告、停在默认视图，不让创建失败） */
+  readonly viewState?: DocViewState | undefined
 }
 
 interface MountedDocEditor {
@@ -232,17 +241,40 @@ async function mount(options: CreateDocEditorOptions, snapshot: DocumentSnapshot
   return { univer, univerAPI, fDocument, changes, lifecycle, composition, openCheck }
 }
 
+/**
+ * 读写视图状态用到的（doc-view-state.ts）：正文里的主选区与主视口经内部 API 的窄封装（每次调用时现取：视口随渲染单元在），
+ * 设选区与正文的长度经 Facade（docs-ui 的 FDocument.setSelection 顺带把选区滚进视口）
+ */
+function docViewAccess(univer: Univer, fDocument: FDocument): DocViewAccess {
+  const unitId = fDocument.getId()
+  return {
+    selection: () => docMainSelection(univer, unitId),
+    scroll: () => docMainViewport(univer, unitId)?.position(),
+    ready: () => docMainViewport(univer, unitId)?.ready() ?? false,
+    select: ({ start, end }) => {
+      fDocument.setSelection(start, end)
+    },
+    scrollTo: (position) => {
+      docMainViewport(univer, unitId)?.scrollTo(position)
+    },
+    bodyLength: () => fDocument.getBody().dataStream.length,
+  }
+}
+
 export async function createDocEditor(options: CreateDocEditorOptions): Promise<DocEditor> {
   const snapshot = parseDocumentSnapshot(options.snapshot)
   const cleanup = createCleanupStack()
   let mounted: MountedDocEditor
+  let view: DocViewAccess
   try {
     mounted = await mount(options, snapshot, cleanup)
-    // 测试构建：就绪之后装上 E2E 的探针。生产构建里 MODE 是 production，这个分支与探针的分块都被去掉；只能这样动态引入（lint）
+    view = docViewAccess(mounted.univer, mounted.fDocument)
+    // 测试构建：就绪之后装上 E2E 的探针。生产构建里 MODE 是 production，这个分支与探针的分块都被去掉；只能这样动态引入（lint）。
+    // 探针的视图状态读屏幕上的现状（不是下面交给会话层的那个读法：恢复完成之前它交回待恢复的一份），E2E 才看得出恢复成没成
     if (import.meta.env.MODE === 'e2e') {
       const { installDocProbe } = await importTesting(async () => import('./testing/doc-probe.ts'))
       const { univer, univerAPI, fDocument, changes, openCheck } = mounted
-      cleanup.defer(installDocProbe({ univer, univerAPI, document: fDocument, changeSeq: changes.changeSeq, openCheck }))
+      cleanup.defer(installDocProbe({ univer, univerAPI, document: fDocument, changeSeq: changes.changeSeq, openCheck, viewState: () => readDocViewState(view) }))
     }
   }
   catch (error) {
@@ -263,6 +295,15 @@ export async function createDocEditor(options: CreateDocEditorOptions): Promise<
     return disposal
   }
   const noNotices = (): (() => void) => () => {}
+
+  // 重建之前的视图状态：等主视口排好再恢复（doc-view-state.ts：不抛出，意外的错误报告；编辑器销毁时停下）。恢复之前又要取出时
+  // （连着切换），交回交来的这一份，不丢
+  let pendingView = options.viewState
+  if (pendingView !== undefined) {
+    void restoreDocViewStateWhenReady(view, pendingView, { cancelled: () => disposed }).then(() => {
+      pendingView = undefined
+    })
+  }
 
   return {
     unitId: snapshot.unitId,
@@ -286,7 +327,7 @@ export async function createDocEditor(options: CreateDocEditorOptions): Promise<
         throw new Error('文字文档编辑器已经销毁')
       return JSON.stringify(fDocument.save())
     },
-    viewState: () => undefined,
+    viewState: () => disposed ? undefined : (pendingView ?? readDocViewState(view)),
     openCheck,
     dispose,
   }
