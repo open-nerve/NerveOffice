@@ -7,6 +7,8 @@ export type DocEditorFailure
     | 'create-failed'
   /** 创建出的文档的 unitId 与快照的 id 不同 */
     | 'unit-mismatch'
+  /** 以只读打开：整份文档没能设为只读（SDK 的权限命令执行之后仍可编辑，M6-P2 S5） */
+    | 'read-only-failed'
   /** 到时限还没有渲染完成 */
     | 'ready-timeout'
   /** 测试构建的模块（探针）没能引入，多半是整页跳转取消了加载（只在测试构建里） */

@@ -6,7 +6,7 @@
 // 面板经 SDK 的弹出层渲染在 body 下面（不在编辑器的容器里），所以样式写在文档的 head 里，与只读守卫同生共死：装上时加上，
 // 销毁时去掉——模式切换一律重建（M3-P2 设计 §3.1），换成能编辑的编辑器时只读守卫随旧的编辑器销毁，链接随之回来。
 // 页面的 CSP 允许内联样式（style-src 带 'unsafe-inline'，Univer 自己要用）
-import { FIND_ADVANCED_LINK_SELECTOR } from '../internal-api/index.ts'
+import { FIND_ADVANCED_LINK_SELECTOR } from '../internal-api/common.ts'
 
 /** 这条样式在 head 里的标记：只读守卫加的，便于排查 */
 export const ADVANCED_FIND_STYLE_MARKER = 'data-nerve-read-only'

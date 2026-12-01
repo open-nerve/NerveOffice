@@ -8,7 +8,7 @@ import { reportRequestSessionFailure } from '../../shared/api/session-tracking.t
 import { createSessionImageAccess } from '../../shared/lib/session-image-access.ts'
 import { apiError, installFakeApi } from '../../shared/testing/fake-api.test-support.ts'
 import { IURLImageService } from '../internal-api/common-ui.ts'
-import { injectorOf } from '../internal-api/index.ts'
+import { injectorOf } from '../internal-api/common.ts'
 import { decodeImage } from './decode-image.ts'
 import { BYTES, decoded, SOURCE } from './image-resources.test-support.ts'
 import { createPlatformImageIo } from './platform-image-io.ts'

@@ -11,7 +11,7 @@ import { UniverDocsHyperLinkPlugin } from '@univerjs/docs-hyper-link'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { editorIdentityOverride } from '../identity/editor-authz-io.service.ts'
 import { dataPluginEntries, snapshotWithResources } from '../profile/data-plugins.test-support.ts'
-import { injectorOf } from './index.ts'
+import { injectorOf } from './common.ts'
 import { createResourceLoadGuard } from './resource-load-guard.ts'
 
 vi.hoisted(() => {

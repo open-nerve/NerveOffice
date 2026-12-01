@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { FIND_ADVANCED_LINK_SELECTOR } from '../internal-api/index.ts'
+import { FIND_ADVANCED_LINK_SELECTOR } from '../internal-api/common.ts'
 import { ADVANCED_FIND_STYLE_MARKER, hideAdvancedFind } from './advanced-find.ts'
 
 afterEach(() => {

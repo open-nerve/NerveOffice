@@ -5,10 +5,12 @@
 // 2. 资源守卫（只看文字文档的 hook）与 Univer（editor-instance.ts：身份替换、销毁之后不抛错的语言服务、资源守卫；语言包 DOC_ZH_CN）；
 // 3. 本实例的图片服务（images/platform-image-io.ts：读取用页面交来的许可，没有许可时安全关闭，读取与上传都不进行）；
 //    按 doc@1 档案注册插件（图片服务交给 Drawing）；FUniver.newAPI；
-// 4. 创建文档之前装上监听：变更计数（change-tracking/change-counter.ts）、生命周期（不装 IMAGE() 的限制：文字文档不注册公式引擎）、
-//    组合输入（页面自己的界面里的不算），加载过程中的命令也看得到。入口守卫与只读守卫在 S5，同样装在这一步；
+// 4. 创建文档之前装上监听：只读时的只读守卫（read-only/doc-read-only.ts，S5：防火墙、撤销重做的拦截，与变更计数同一份判定）、
+//    变更计数（change-tracking/change-counter.ts）、生命周期（不装 IMAGE() 的限制：文字文档不注册公式引擎）、
+//    组合输入（页面自己的界面里的不算），加载过程中的命令也看得到。入口守卫（S5 第 2 批）同样装在这一步；
 // 5. 取出快照里的资源（打开自检的"之前"一侧：SDK 会改动交给它的对象）；createDocument，核对 unitId；
-// 6. 刚建好时第一次打开自检（profile/open-check.ts）；等渲染完成（READY_TIMEOUT_MS）；就绪之后再核对一次 hook 集合与加载问题；
+// 6. 刚建好时第一次打开自检（profile/open-check.ts）；只读时整份文档设为只读（没设成报 read-only-failed）；等渲染完成
+//    （READY_TIMEOUT_MS），只读时清空本文档的撤销栈；就绪之后再核对一次 hook 集合与加载问题；
 // 7. 测试构建：装上探针（testing/doc-probe.ts，window.__nerveDocProbe），只能动态引入（lint），生产构建里这个分支与分块都被去掉。
 // 任何一步失败都按相反的顺序销毁已经创建的一切并抛出（加载的各个阶段抛 DocEditorLoadError，带原因；其余意外的错误原样抛出），
 // 页面显示"编辑器加载失败"。打开自检的失败不是加载失败：编辑器照常返回，结果在 openCheck 上，能不能编辑由编辑器页决定。
@@ -17,6 +19,7 @@
 // 这个文件与它静态引用到的都不连带表格与公式的包（tools/src/lint/doc-editor-closure.test.ts 核对；S4 再按构建产物核对）
 import type { Univer } from '@univerjs/core'
 import type { FDocument } from '@univerjs/docs/facade'
+import type { ChangeClassifierConfig } from './change-tracking/change-classifier.ts'
 import type { ChangeCounter } from './change-tracking/change-counter.ts'
 import type { CleanupStack } from './cleanup-stack.ts'
 import type { CompositionWatch } from './composition-watch.ts'
@@ -43,6 +46,7 @@ import { watchLifecycle } from './lifecycle-watch.ts'
 import { DOC_ZH_CN } from './profile/doc-locale.ts'
 import { DOC_CHANGE_DETECTION_EXCLUDED_MUTATIONS, DOC_PROFILE_ID, docPluginEntries } from './profile/doc-profile.ts'
 import { checkCreated, recheckReady } from './profile/open-check.ts'
+import { installDocReadOnlyGuard } from './read-only/doc-read-only.ts'
 // Facade 只引用用到的部分（包体积）：createDocument、FDocument.save 在 docs；docs-ui 给 FDocument 补上 setSelection（E2E 经探针用）
 import '@univerjs/docs/facade'
 import '@univerjs/docs-ui/facade'
@@ -170,8 +174,15 @@ async function mount(options: CreateDocEditorOptions, snapshot: DocumentSnapshot
     entry.register(univer)
   const univerAPI = FUniver.newAPI(univer)
 
+  // 变更计数与只读的防火墙用同一份判定的配置：只读时，变更计数会认作修改的一律取消（同表格，M2-P3 设计 §3.3）
+  const classifier: ChangeClassifierConfig = { unitId: snapshot.unitId, excludedMutationIds: DOC_CHANGE_DETECTION_EXCLUDED_MUTATIONS }
+  // 只读守卫（read-only/doc-read-only.ts）在创建文档之前装上：防火墙与撤销拦截在打开的过程中也生效；Facade 的执行前监听由此排在
+  // docs 的 DocPermissionController 之前（它在创建文档的过程中才注册），本文档的 mutation 先由防火墙取消
+  const readOnly = access === 'read' ? installDocReadOnlyGuard(univer, univerAPI, classifier) : undefined
+  if (readOnly !== undefined)
+    cleanup.defer(readOnly.dispose)
   // 创建文档之前装上：加载过程中执行的命令也看得到
-  const changes = createChangeCounter(univerAPI, { unitId: snapshot.unitId, excludedMutationIds: DOC_CHANGE_DETECTION_EXCLUDED_MUTATIONS })
+  const changes = createChangeCounter(univerAPI, classifier)
   cleanup.defer(changes.dispose)
   const lifecycle = watchLifecycle({ univerAPI })
   cleanup.defer(lifecycle.dispose)
@@ -191,7 +202,18 @@ async function mount(options: CreateDocEditorOptions, snapshot: DocumentSnapshot
     resourcesBefore,
     captured: resourceGuard.captureResources(snapshot.unitId),
   })
+  // 整份文档设为只读：只改本地权限点、不写资源，放在资源比较之后（比较的仍是刚创建时的样子）
+  if (readOnly !== undefined) {
+    try {
+      await readOnly.applyDocumentReadOnly(fDocument)
+    }
+    catch (error) {
+      throw new DocEditorLoadError('read-only-failed', '整份文档没能设为只读', { cause: error })
+    }
+  }
   await withDeadline(lifecycle.rendered, READY_TIMEOUT_MS, () => new DocEditorLoadError('ready-timeout', `${READY_TIMEOUT_MS / 1000} 秒内没有渲染完成`))
+  // 就绪时清空本文档的撤销栈（以只读创建时本来就空，照样清一次）
+  readOnly?.clearUndoStack()
   // 就绪之后再核对一次 hook 集合与这之前记下的加载问题：防 SDK 把注册挪到更晚
   const openCheck = recheckReady(created, { profile: DOC_PROFILE_ID, hookNames: resourceGuard.hookNames(), loadFailures: resourceGuard.loadFailures() })
   return { univer, univerAPI, fDocument, changes, lifecycle, composition, openCheck }

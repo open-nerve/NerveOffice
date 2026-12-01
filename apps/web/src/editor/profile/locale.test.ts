@@ -2,7 +2,7 @@ import type { ILanguagePack, LanguageValue } from '@univerjs/core'
 import SheetsUIZhCN from '@univerjs/sheets-ui/locale/zh-CN'
 import SheetsZhCN from '@univerjs/sheets/locale/zh-CN'
 import { describe, expect, it } from 'vitest'
-import { overrideLanguagePack, READ_ONLY_PERMISSION_TEXTS, SHEET_ZH_CN } from './locale.ts'
+import { READ_ONLY_PERMISSION_TEXTS, SHEET_ZH_CN } from './locale.ts'
 
 /** 按"a.b.c"取语言包里的值 */
 function valueAt(pack: ILanguagePack, path: string): LanguageValue | undefined {
@@ -61,18 +61,4 @@ describe('只读时权限检查的提示（M2-P3 S3 之后的修复）：平台�
     expect(valueAt(SHEET_ZH_CN, 'sheets-ui.permission.dialog.alert')).toBe('提示')
   })
 })
-
-describe('语言包的深合并', () => {
-  const base: ILanguagePack = { a: { b: { c: '原来', d: '不动' }, e: '也不动' }, f: '顶层' }
-
-  it('只替换给出的叶子，不改传入的对象', () => {
-    const merged = overrideLanguagePack(base, { a: { b: { c: '新的' } } })
-    expect(merged).toEqual({ a: { b: { c: '新的', d: '不动' }, e: '也不动' }, f: '顶层' })
-    expect(valueAt(base, 'a.b.c')).toBe('原来')
-  })
-
-  it('路径不存在或类型不对：报错（写错了键名，或者 SDK 升级后改了名）', () => {
-    expect(() => overrideLanguagePack(base, { a: { x: '新的' } })).toThrow('a.x')
-    expect(() => overrideLanguagePack(base, { f: { g: '新的' } })).toThrow('f')
-  })
-})
+// 深合并（overrideLanguagePack）的用例在 locale-override.test.ts（M6-P2 S5 挪到共用模块）

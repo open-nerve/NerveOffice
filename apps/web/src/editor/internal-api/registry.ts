@@ -48,7 +48,7 @@ const FREEZE_LOCK_REGRESSION = '单元测试 read-only/freeze-handles.test.ts、
 /** 第 1 行、A 列的分隔线拖不动（DEF-027，M3-P2 S3）：单元测试与 E2E */
 const HEADER_RESIZE_LOCK_REGRESSION = '单元测试 read-only/header-resize.test.ts（复现 SDK 的写法：索引 0 放行；装上之后一律不放行）、read-only-guard.test.ts；E2E tests/e2e/specs/editor/read-only.spec.ts"拖动第 1 行与 A 列的分隔线"（没有冻结的表：只读时光标不是 row-resize、col-resize，没有 delta-row-height、delta-column-width 的尝试；能编辑时的对照确实改变行高、列宽）与"拖动冻结区域的行高"'
 /** 查找面板里没有"替换 / 高级查找"（DEF-028，M3-P2 S3）：单元测试与 E2E */
-const ADVANCED_FIND_REGRESSION = '单元测试 read-only/advanced-find.test.ts、read-only-guard.test.ts；E2E tests/e2e/specs/editor/read-only.spec.ts"查找面板没有高级查找"（只读时查找面板里看不到这个链接、查找照常；能编辑时的对照看得到）'
+const ADVANCED_FIND_REGRESSION = '单元测试 read-only/advanced-find.test.ts、read-only-guard.test.ts、doc-read-only.test.ts（文字文档，M6-P2 S5）；E2E tests/e2e/specs/editor/read-only.spec.ts"查找面板没有高级查找"（只读时查找面板里看不到这个链接、查找照常；能编辑时的对照看得到）'
 /** M0 的只读（阅读模式）验证：本地权限点加 mutation 防火墙 */
 const M0_READ_MODE_EVIDENCE = 'M0-P3 报告 §5（V09：本地权限点加 mutation 防火墙，表格 28 个入口在三个浏览器、含公式 Worker 模式全部拦住；只靠权限点漏掉 9 个）、§7（内部 API 登记）；M0 的 harness/read-mode.ts'
 /** 链接的改写（M3-P3 设计 §3.6，DEF-021）：单元测试与三个浏览器的 E2E。SDK 升级后改成复制参数时改写静默失效，这组 E2E 先失败 */
@@ -180,7 +180,7 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
     origin: '@univerjs/core 的 Univer.__getInjector()（平台的封装）',
     // injector.ts：参数与返回值的类型
     sdk: { '@univerjs/core': ['Injector', 'Univer'] },
-    purpose: '取 Facade 没有暴露的服务：IFunctionService、IActiveDirtyManagerService，Worker 里的 LifecycleService，只读守卫的 IPermissionService、IUndoRedoService、IDrawingManagerService、IRenderManagerService（冻结线与行列调整的控制器）、IEditorService、IContextService，以及 E2E 的探针（只在测试构建里）的 IShortcutService、IEditorService 与 contextMenuHosts 读的 IContextMenuHostService',
+    purpose: '取 Facade 没有暴露的服务：IFunctionService、IActiveDirtyManagerService，Worker 里的 LifecycleService，只读守卫的 IPermissionService、IUndoRedoService、IDrawingManagerService、IRenderManagerService（冻结线与行列调整的控制器）、IEditorService、IContextService，文字文档的只读守卫的 IUndoRedoService（M6-P2 S5），以及 E2E 的探针（只在测试构建里）的 IShortcutService、IEditorService 与 contextMenuHosts 读的 IContextMenuHostService。M6-P2 S5 起经不连带表格的出口（common.ts）导出',
     evidence: 'M0-P3 报告 §7"取服务"；M0 的 create-editor.ts 经它取各项内部服务；P4 探针 (a)–(f) 全程使用',
     regression: 'E2E（S4）编辑器能打开并就绪：任何一处取服务失败都会按加载失败处理；单元测试 install-image-policy.test.ts、calculation-trigger.test.ts 核对取的是哪项服务',
   },
@@ -337,9 +337,9 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
   {
     name: 'IUndoRedoService',
     origin: '@univerjs/core 的撤销栈服务（Facade 之外）',
-    purpose: '只读守卫：就绪时 clearUndoRedo(unitId) 清空这份文档的撤销栈（保底：阅读与编辑之间的切换一律重建编辑器，M3-P2 设计 §3.1，以只读创建时撤销栈本来就空；这一步不依赖创建的过程里没有进撤销栈的操作）；撤销与重做本身经 Facade 的 BeforeUndo、BeforeRedo 取消',
+    purpose: '只读守卫（表格与文字文档，文字文档在 M6-P2 S5）：就绪时 clearUndoRedo(unitId) 清空这份文档的撤销栈（保底：阅读与编辑之间的切换一律重建编辑器，M3-P2 设计 §3.1，以只读创建时撤销栈本来就空；这一步不依赖创建的过程里没有进撤销栈的操作）；撤销与重做本身经 Facade 的 BeforeUndo、BeforeRedo 取消。M6-P2 S5 起经不连带表格的出口（common.ts）导出',
     evidence: `${M0_READ_MODE_EVIDENCE}（read-mode.ts:76-84、141-144：四种方案都拦住撤销重做、清空撤销栈，不清空时按快捷键撤销、重做内容也不变）；core 的 services/undoredo/undoredo.service.ts:44-104（clearUndoRedo 按单元清空）、univer.ts:290`,
-    regression: `${READ_ONLY_GUARD_REGRESSION}（撤销与重做无效）`,
+    regression: `${READ_ONLY_GUARD_REGRESSION}（撤销与重做无效）；单元测试 read-only/doc-read-only.test.ts（文字文档：真实的撤销栈在就绪时清空）`,
   },
   {
     name: 'getAllWorksheetPermissionPoint',
@@ -435,7 +435,7 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
   {
     name: 'FIND_ADVANCED_LINK_SELECTOR',
     origin: 'find-replace 查找面板的 DOM 标记：根元素 data-u-comp="find-replace-dialog"（views/dialog/FindReplaceDialog.tsx:354）与它下面放着"替换 / 高级查找"链接的那一块（:110-122 的 div > a；1.0.1 的 lib/es/index.js:1632-1639）；平台对这个约定的封装',
-    purpose: '只读守卫（read-only/advanced-find.ts，DEF-028）：只读时在 head 里加一条样式藏起这个链接（它执行的打开替换被只读守卫取消，点了没有反应），销毁时去掉',
+    purpose: '只读守卫（read-only/advanced-find.ts，DEF-028）：只读时在 head 里加一条样式藏起这个链接（它执行的打开替换被只读守卫取消，点了没有反应），销毁时去掉。文字文档的查找面板是同一个组件，文字文档的只读守卫同样藏起它（M6-P2 S5，经不连带表格的出口 common.ts 导出）',
     evidence: 'M2-P3 S3 的 E2E 发现只读时链接仍显示、点了没有反应（DEF-028）；面板的组件没有藏起它的开关，面板经弹出层渲染在 body 下（ui 的 Workbench.tsx 的 portalContainer），不在编辑器的容器里；M3-P2 S3 修复时实测：只读时三个浏览器上都看不到链接，查找照常',
     regression: ADVANCED_FIND_REGRESSION,
   },

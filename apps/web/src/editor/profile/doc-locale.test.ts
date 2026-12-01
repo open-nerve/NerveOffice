@@ -17,9 +17,18 @@ describe('doc@1 的界面语言', () => {
     expect(new Set(keys).size).toBe(keys.length)
     expect(Object.keys(DOC_ZH_CN).sort()).toEqual(['design', 'docs-drawing-ui', 'docs-hyper-link-ui', 'docs-ui', 'drawing-ui', 'find-replace', 'ui'])
     for (const source of SOURCES) {
-      for (const [key, value] of Object.entries(source))
+      // ui 有一处改成只读的说法：见下一条
+      for (const [key, value] of Object.entries(source).filter(([key]) => key !== 'ui'))
         expect(DOC_ZH_CN[key], key).toBe(value)
     }
+  })
+
+  it('SDK 拒绝操作时的提示（ui.objectPermission.operationDenied，1.0.1 的 ErrorController）改成只读的说法，与表格的只读提示一致；ui 的其他文字不动', () => {
+    expect(DOC_ZH_CN.ui).toEqual({
+      ...UIZhCN.ui,
+      objectPermission: { ...UIZhCN.ui.objectPermission, operationDenied: '这份文档只能查看，不能修改。' },
+    })
+    expect(UIZhCN.ui.objectPermission.operationDenied).toBe('该内容已受保护，无法执行此操作。')
   })
 
   it('不带表格与公式的语言（文字文档的分块不带表格的包）', () => {

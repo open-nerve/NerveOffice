@@ -8,7 +8,8 @@
 import { LifecycleStages, LocaleType, LogLevel, Univer } from '@univerjs/core'
 import { installRestrictedImageFunction } from '../image-function/install-image-policy.ts'
 import { imagePolicyReport } from '../image-function/worker-report.ts'
-import { injectorOf, LifecycleService } from '../internal-api/index.ts'
+import { injectorOf } from '../internal-api/common.ts'
+import { LifecycleService } from '../internal-api/index.ts'
 import { formulaWorkerPluginEntries } from '../profile/formula-worker-profile.ts'
 
 // DEF-072：WebKit 对照中，空闲后首次增量额外约 1 秒；保持 100 ms 计时活动消除该停顿（ADR-010）。
