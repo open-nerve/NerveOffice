@@ -1,10 +1,13 @@
 // E2E 的测试数据：直接写库（没有创建成员的接口；需要一次建很多份文档的列表用例也直接写库）。每个测试建自己的账户，测试之间互不影响。
+// 文档按类型写（M6-P2 S5 spec §2）：表的 type、档案、请求摘要与默认的快照随类型；文字文档在服务端开放新建（S7）之前也只能这样得到
+import type { DocumentProfile, DocumentType } from '@nerve-office/contracts'
 import { Buffer } from 'node:buffer'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import zlib from 'node:zlib'
-import { canonicalContentText, checkResources, contentHashInput, DOCUMENT_PROFILE_OF, PLATFORM_FORMAT_VERSION, sheetSnapshotFor, UNIVER_SDK_VERSION } from '@nerve-office/contracts'
+import { canonicalContentText, checkResources, contentHashInput, DOCUMENT_PROFILE_OF, DOCUMENT_PROFILES, PLATFORM_FORMAT_VERSION, sheetSnapshotFor, UNIVER_SDK_VERSION } from '@nerve-office/contracts'
 import { hash } from '@node-rs/argon2'
 import pg from 'pg'
+import { docSampleFor } from './doc-samples.ts'
 import { e2eDatabaseUrl } from './environment.ts'
 
 export async function withDatabase<T>(fn: (client: pg.Client) => Promise<T>): Promise<T> {
@@ -81,29 +84,38 @@ interface StoredContent {
  * 非空的那些（服务端在快照检查里算出同样的两项，"内容相同不递增"与不缩水按它们）。资源过不了检查的快照经接口写不进去，两项都为空
  * （按存量处理：哈希为空时下一次保存按"不同"，不缩水解析存下的快照）
  */
-function storedContent(text: string): StoredContent {
+function storedContent(text: string, profile: DocumentProfile): StoredContent {
   const raw = Buffer.from(text, 'utf8')
-  const resources = checkResources((JSON.parse(text) as { resources?: unknown }).resources, DOCUMENT_PROFILE_OF.sheet)
+  const resources = checkResources((JSON.parse(text) as { resources?: unknown }).resources, profile)
   return {
     snapshot: zlib.gzipSync(raw),
     rawBytes: raw.length,
-    contentHash: resources.ok ? createHash('sha256').update(contentHashInput(canonicalContentText(text, DOCUMENT_PROFILE_OF.sheet))).digest() : null,
+    contentHash: resources.ok ? createHash('sha256').update(contentHashInput(canonicalContentText(text, profile))).digest() : null,
     resourceNames: resources.ok ? resources.nonEmpty : null,
   }
 }
 
+/** 写一份文档要给的：类型、快照、所在的空间与文件夹（为空时放在空间的根目录，M2-P4） */
+interface DocumentSeed {
+  readonly type: DocumentType
+  readonly snapshotFor: SnapshotFor
+  readonly spaceId: string
+  readonly folderId?: string | undefined
+}
+
 /**
- * 写一份文档：与经接口新建的一致（元数据、快照的内容与信封、修订号 1 的修订记录）。
- * 快照默认是新建时的模板；spaceId 默认是作者的个人空间；folderId 为空时放在空间的根目录（M2-P4）
+ * 写一份文档：与经接口新建的一致（元数据、快照的内容与信封、修订号 1 的修订记录）。档案与请求摘要随类型
+ * （摘要的写法同经接口新建：created、类型与标题）
  */
-async function insertDocument(client: pg.Client, owner: TestUser, title: string, snapshotFor: SnapshotFor = sheetSnapshotFor, spaceId = owner.personalSpaceId, folderId?: string): Promise<string> {
+async function insertDocument(client: pg.Client, owner: TestUser, title: string, seed: DocumentSeed): Promise<string> {
   const unitId = randomUUID()
-  const content = storedContent(snapshotFor(unitId))
-  const digest = createHash('sha256').update(`created\nsheet\n${title}`, 'utf8').digest()
+  const profile = DOCUMENT_PROFILE_OF[seed.type]
+  const content = storedContent(seed.snapshotFor(unitId), profile)
+  const digest = createHash('sha256').update(`created\n${seed.type}\n${title}`, 'utf8').digest()
   const result = await client.query<{ id: string }>(
     `WITH document AS (
        INSERT INTO documents (space_id, type, title, created_by, unit_id, profile, format_version, sdk_version, folder_id)
-       VALUES ($1, 'sheet', $2, $3, $4, $5, $6, $7, $13) RETURNING id
+       VALUES ($1, $16, $2, $3, $4, $5, $6, $7, $13) RETURNING id
      ), content AS (
        INSERT INTO document_contents (document_id, snapshot, raw_bytes, stored_bytes, content_hash, resource_names)
        SELECT id, $8, $9, $10, $14, $15 FROM document
@@ -112,29 +124,32 @@ async function insertDocument(client: pg.Client, owner: TestUser, title: string,
        SELECT id, 1, 'created', $11, $12, $3, $14 FROM document
      )
      SELECT id FROM document`,
-    [spaceId, title, owner.id, unitId, DOCUMENT_PROFILE_OF.sheet, PLATFORM_FORMAT_VERSION, UNIVER_SDK_VERSION, content.snapshot, content.rawBytes, content.snapshot.length, randomUUID(), digest, folderId ?? null, content.contentHash, content.resourceNames],
+    [seed.spaceId, title, owner.id, unitId, profile, PLATFORM_FORMAT_VERSION, UNIVER_SDK_VERSION, content.snapshot, content.rawBytes, content.snapshot.length, randomUUID(), digest, seed.folderId ?? null, content.contentHash, content.resourceNames, seed.type],
   )
   return result.rows[0]?.id ?? ''
 }
 
 /**
  * 直接写库存一版新的内容（另一个人在别处保存，作为用例的前置数据）：内容与信封、修订号加一、一条修订记录，与经接口保存写出的一样
- * （修订记录的来源是一个新的标签页；没有页面的构建）。edit 就地改解析之后的快照；返回新的修订号。
- * 不经保存接口的理由在用它的地方（例如样本的 data: 图片过不了服务端的快照检查，measure-scene.ts）
+ * （修订记录的来源是一个新的标签页；没有页面的构建）。edit 就地改解析之后的快照；返回新的修订号。内容哈希与资源按库里这份文档的档案算
+ * （M6-P2 S5）。不经保存接口的理由在用它的地方（例如样本的 data: 图片过不了服务端的快照检查，measure-scene.ts）
  */
 export async function writeVersion(documentId: string, savedBy: TestUser, edit: (snapshot: Record<string, unknown>) => void): Promise<number> {
   return withDatabase(async (client) => {
     await client.query('BEGIN')
     try {
-      const current = (await client.query<{ revision: number, snapshot: Buffer }>(
-        'SELECT d.revision, c.snapshot FROM documents d JOIN document_contents c ON c.document_id = d.id WHERE d.id = $1 FOR UPDATE OF d, c',
+      const current = (await client.query<{ revision: number, profile: string, snapshot: Buffer }>(
+        'SELECT d.revision, d.profile, c.snapshot FROM documents d JOIN document_contents c ON c.document_id = d.id WHERE d.id = $1 FOR UPDATE OF d, c',
         [documentId],
       )).rows[0]
       if (current === undefined)
         throw new Error(`库里没有文档 ${documentId}`)
+      const profile = DOCUMENT_PROFILES.find(known => known === current.profile)
+      if (profile === undefined)
+        throw new Error(`文档 ${documentId} 的档案 ${current.profile} 不认得`)
       const snapshot = JSON.parse(zlib.gunzipSync(current.snapshot).toString('utf8')) as Record<string, unknown>
       edit(snapshot)
-      const content = storedContent(JSON.stringify(snapshot))
+      const content = storedContent(JSON.stringify(snapshot), profile)
       const revision = current.revision + 1
       await client.query(
         `UPDATE document_contents SET snapshot = $2, raw_bytes = $3, stored_bytes = $4, content_hash = $5, resource_names = $6, updated_at = now()
@@ -157,8 +172,17 @@ export async function writeVersion(documentId: string, savedBy: TestUser, edit: 
   })
 }
 
-export async function createDocument(owner: TestUser, title: string, snapshotFor?: SnapshotFor): Promise<string> {
-  return withDatabase(async client => insertDocument(client, owner, title, snapshotFor))
+/** 在作者的个人空间里写一份表格（快照默认是新建时的模板） */
+export async function createDocument(owner: TestUser, title: string, snapshotFor: SnapshotFor = sheetSnapshotFor): Promise<string> {
+  return withDatabase(async client => insertDocument(client, owner, title, { type: 'sheet', snapshotFor, spaceId: owner.personalSpaceId }))
+}
+
+/**
+ * 写一份文字文档（M6-P2 S5 spec §2）：默认在作者的个人空间，快照默认是 E2E 的文字文档样本（support/doc-samples.ts，SDK 保存的形状）。
+ * 服务端开放新建文字文档（S7）之前，E2E 只能这样得到文字文档；不为测试另开接口
+ */
+export async function createDocDocument(owner: TestUser, title: string, options: { readonly spaceId?: string, readonly snapshotFor?: SnapshotFor } = {}): Promise<string> {
+  return withDatabase(async client => insertDocument(client, owner, title, { type: 'doc', snapshotFor: options.snapshotFor ?? docSampleFor, spaceId: options.spaceId ?? owner.personalSpaceId }))
 }
 
 /** 一次写入 count 份文档，标题为"<前缀> 1"…"<前缀> count"（需要"加载更多"的用例：超过一页） */
@@ -166,7 +190,7 @@ export async function createDocuments(owner: TestUser, titlePrefix: string, coun
   await withDatabase(async (client) => {
     await client.query('BEGIN')
     for (let n = 1; n <= count; n += 1)
-      await insertDocument(client, owner, `${titlePrefix} ${n}`)
+      await insertDocument(client, owner, `${titlePrefix} ${n}`, { type: 'sheet', snapshotFor: sheetSnapshotFor, spaceId: owner.personalSpaceId })
     await client.query('COMMIT')
   })
 }
@@ -176,7 +200,7 @@ export async function createDocuments(owner: TestUser, titlePrefix: string, coun
  * folderId 为空时放在空间的根目录（M2-P4）
  */
 export async function createDocumentIn(spaceId: string, author: TestUser, title: string, options: { readonly snapshotFor?: SnapshotFor, readonly folderId?: string } = {}): Promise<string> {
-  return withDatabase(async client => insertDocument(client, author, title, options.snapshotFor ?? sheetSnapshotFor, spaceId, options.folderId))
+  return withDatabase(async client => insertDocument(client, author, title, { type: 'sheet', snapshotFor: options.snapshotFor ?? sheetSnapshotFor, spaceId, folderId: options.folderId }))
 }
 
 export type SpaceRole = 'admin' | 'editor' | 'viewer'

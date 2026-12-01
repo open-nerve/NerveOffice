@@ -11,8 +11,9 @@ import { FormulaDataModel } from '@univerjs/engine-formula'
 import { FRange, FWorksheet } from '@univerjs/sheets/facade'
 import { ContextMenuHostService, IContextMenuHostService } from '@univerjs/ui'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { IShortcutService } from '../internal-api/common-ui.ts'
 import { DOCS_FORMULA_BAR_EDITOR_UNIT_ID_KEY } from '../internal-api/index.ts'
-import { IEditorService, IShortcutService } from '../internal-api/ui.ts'
+import { IEditorService } from '../internal-api/ui.ts'
 import { installEditorProbe as install } from './e2e-probe.ts'
 
 vi.hoisted(() => {

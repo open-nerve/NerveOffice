@@ -16,7 +16,8 @@
 //   E2E 据此等到"这次操作已经处理完"（某条命令已被尝试、已被取消或已执行完），不用固定时长的等待；
 // - M0 的 Facade 入口用到的插件 Facade（./probe-facades.ts）：编辑器只引用它自己用到的 Facade（sheet-editor.ts，包体积），
 //   筛选、排序、图片、条件格式、数据验证、超链接、批注、查找替换的方法在各插件的 Facade 里。
-// 再两样（M2-P6 复核 F1、F2 之后，只读的快捷键回归用）：SDK 当前注册的全部快捷键（Facade 的 FShortcut 只能派发，列不出来），
+// 再两样（M2-P6 复核 F1、F2 之后，只读的快捷键回归用）：SDK 当前注册的全部快捷键（Facade 的 FShortcut 只能派发，列不出来；
+// ./probe-shortcuts.ts，M6-P2 S5 起与文字文档的探针共用），
 // 与编辑栏现在显示的文字（画在画布上，页面上读不出来）。
 // 还有页面里打包的链接地址判定（M3-P3 S2）：链接的改写器用的就是它（经 contracts 的 normalizeCellLinks），E2E 拿跨引擎的同一组用例
 // （contracts 的 link-address.test-support.ts）在三个浏览器里核对它的结果与 Node 相同。
@@ -32,38 +33,21 @@ import type { installSystemImageInput } from '../images/system-image-input.ts'
 import type { OpenCheck } from '../profile/open-check.ts'
 import type { FormulaMode } from '../profile/sheet-profile.ts'
 import type { ProbeCommand } from './command-log.ts'
+import type { ProbeShortcut } from './probe-shortcuts.ts'
 import { canonicalLink } from '@nerve-office/contracts'
 import { injectorOf } from '../internal-api/common.ts'
 import { DOCS_FORMULA_BAR_EDITOR_UNIT_ID_KEY } from '../internal-api/index.ts'
-import { contextMenuHosts, IEditorService, IShortcutService } from '../internal-api/ui.ts'
+import { contextMenuHosts, IEditorService } from '../internal-api/ui.ts'
 import { captureWorkbookData } from '../snapshot-capture-form.ts'
 import { startCommandLog } from './command-log.ts'
 import { createImageProbe } from './image-probe.ts'
+import { registeredShortcuts } from './probe-shortcuts.ts'
 import './probe-facades.ts'
 
 export type { ProbeCommand } from './command-log.ts'
+export type { ProbeShortcut } from './probe-shortcuts.ts'
 
 type Workbook = ReturnType<FUniver['createWorkbook']>
-
-type ShortcutItem = ReturnType<IShortcutService['getAllShortcuts']>[number]
-
-/**
- * SDK 注册的一个快捷键（快捷键服务 getAllShortcuts 的一项，只取 E2E 用到的字段）。绑定是 KeyCode 与修饰键（MetaKeys）的组合；
- * SDK 按页面的平台取其一：苹果的平台先看 mac，Windows 先看 win，Linux 先看 linux，都没有时用 binding（ui 的 shortcut.service.ts 的
- * _getBindingFromItem）。E2E 按同样的规则算出这个页面上要按的组合（tests/e2e/support/keyboard.ts）
- */
-export interface ProbeShortcut {
-  /** 按下时执行的命令 */
-  readonly id: string
-  readonly binding: number | undefined
-  readonly mac: number | undefined
-  readonly win: number | undefined
-  readonly linux: number | undefined
-  /** 同一个组合有几项时，先看优先级高的 */
-  readonly priority: number
-  /** 有没有前提条件：有的话只在满足时派发（例如单元格编辑器开着） */
-  readonly conditional: boolean
-}
 
 export interface EditorProbe {
   readonly images: ReturnType<typeof createImageProbe>
@@ -110,18 +94,6 @@ declare global {
   }
 }
 
-function toProbeShortcut(item: ShortcutItem): ProbeShortcut {
-  return {
-    id: item.id,
-    binding: item.binding,
-    mac: item.mac,
-    win: item.win,
-    linux: item.linux,
-    priority: item.priority ?? 0,
-    conditional: item.preconditions !== undefined || item.eventPreconditions !== undefined,
-  }
-}
-
 /** 文档正文的结尾：段落标记 \r 与节的标记 \n（空的编辑栏就是这两个字符） */
 const BODY_END = /\r\n$/
 
@@ -160,7 +132,7 @@ export function installEditorProbe({ univer, univerAPI, workbook, changes, formu
     // 与编辑器的捕获相同（含数组锚点形态，M5R-I-07）
     snapshot: () => captureWorkbookData(univer, workbook.save()),
     commands: log.commands,
-    shortcuts: () => injector.get(IShortcutService).getAllShortcuts().map(toProbeShortcut),
+    shortcuts: () => registeredShortcuts(univer),
     formulaBarText: () => readFormulaBar(injector.get(IEditorService)),
     canonicalLink,
     changeSeq: changes.changeSeq,

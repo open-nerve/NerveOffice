@@ -6,6 +6,7 @@ import type { LoggedCommand } from './content-compare.ts'
 import { canonicalContentText, DOCUMENT_PROFILES } from '@nerve-office/contracts'
 import { describe, expect, it, vi } from 'vitest'
 import { EXCLUDED_EXECUTION_OPTIONS } from '../change-tracking/change-classifier.ts'
+import { DOC_CHANGE_DETECTION_EXCLUDED_MUTATIONS } from '../profile/doc-profile.ts'
 import { CHANGE_DETECTION_EXCLUDED_MUTATIONS } from '../profile/sheet-profile.ts'
 import { canonicalJson, CONTENT_PROFILES, contentOf, documentChangeAttemptsIn, documentChangesIn, NOT_CHANGE_MUTATIONS, NOT_USER_CHANGE_FLAGS, sameContent } from './content-compare.ts'
 
@@ -146,9 +147,17 @@ describe('文字文档的内容（doc@1，M6-P1 S4 spec §5）', () => {
 })
 
 describe('命令日志里改文档的 mutation（与编辑器的变更检测同一个判定）', () => {
-  it('排除的执行标记与排除名单与编辑器的变更检测相同（change-classifier.ts、档案的 CHANGE_DETECTION_EXCLUDED_MUTATIONS）', () => {
+  it('排除的执行标记与各档案的排除名单与编辑器的变更检测相同（change-classifier.ts、两个档案的排除名单）', () => {
     expect(NOT_USER_CHANGE_FLAGS).toEqual([...EXCLUDED_EXECUTION_OPTIONS])
-    expect(NOT_CHANGE_MUTATIONS).toEqual(CHANGE_DETECTION_EXCLUDED_MUTATIONS)
+    expect(NOT_CHANGE_MUTATIONS).toEqual({ 'sheet@1': CHANGE_DETECTION_EXCLUDED_MUTATIONS, 'doc@1': DOC_CHANGE_DETECTION_EXCLUDED_MUTATIONS })
+  })
+
+  it('排除名单按档案（M6-P2 S5）：不传档案时按表格；文字文档只排除自己的那一条', () => {
+    const commands = [command({ id: 'sheet.operation.clear-drawing-transformer' }), command({ id: 'doc.operation.clear-drawing-transformer' })]
+    expect(documentChangesIn(commands, UNIT).map(item => item.id)).toEqual(['doc.operation.clear-drawing-transformer'])
+    expect(documentChangesIn(commands, UNIT, 'doc@1').map(item => item.id)).toEqual(['sheet.operation.clear-drawing-transformer'])
+    const attempts = commands.map(item => ({ ...item, phase: 'before' as const }))
+    expect(documentChangeAttemptsIn(attempts, UNIT, 'doc@1').map(item => item.id)).toEqual(['sheet.operation.clear-drawing-transformer'])
   })
 
   it('执行了的：本文档的、不带排除标记、不在排除名单里的 mutation；没有 unitId 的按本文档算', () => {

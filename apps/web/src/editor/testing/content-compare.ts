@@ -8,7 +8,8 @@
 // 两边一起收窄（M3-P3 审查 A5）：原来每一层都去空，把更深处语义不同的空值（例如筛选的"为空"条件 {val:""}）判成相同；
 // 现在 E2E 的"改动被拦住"与服务端用同一个口径，SDK 在更深的层级上不改内容地来回变化，E2E 先失败。
 // 口径按档案（M6-P1 S4）：与服务端一样，各档案只去掉自己的视图状态。不传档案时按表格——现有的自检与 E2E 都是表格；
-// 文字文档的自检与 E2E（P2 起）显式传 doc@1。漏传时用表格的口径比较文字文档，缩放的差别被当成内容变化，判断偏向“不同”，用例失败而不会误放行
+// 文字文档的自检与 E2E（P2 起）显式传 doc@1。漏传时用表格的口径比较文字文档，缩放的差别被当成内容变化，判断偏向“不同”，用例失败而不会误放行。
+// “改文档的 mutation”的排除名单同样按档案（M6-P2 S5）：漏传时文字文档清除图片变换框的那一条被算作修改，同样偏向失败
 
 /** 比较口径的档案：与 contracts 的 DOCUMENT_PROFILES 相同（这个文件不能引用 contracts，单元测试核对） */
 export const CONTENT_PROFILES = ['sheet@1', 'doc@1'] as const
@@ -101,26 +102,35 @@ export interface LoggedCommand {
 /** 执行选项里带这些标记的 mutation 不是用户的修改（与 change-tracking/change-classifier.ts 的 EXCLUDED_EXECUTION_OPTIONS 相同，单元测试核对） */
 export const NOT_USER_CHANGE_FLAGS: readonly string[] = ['onlyLocal', 'fromCollab', 'fromChangeset', 'fromFormula']
 
-/** 类型是 MUTATION、实际只清除界面上的图片变换框（与档案的 CHANGE_DETECTION_EXCLUDED_MUTATIONS 相同，单元测试核对） */
-export const NOT_CHANGE_MUTATIONS: readonly string[] = ['sheet.operation.clear-drawing-transformer']
+/**
+ * 类型是 MUTATION、实际只清除界面上的图片变换框，按档案（与 sheet-profile.ts 的 CHANGE_DETECTION_EXCLUDED_MUTATIONS、
+ * doc-profile.ts 的 DOC_CHANGE_DETECTION_EXCLUDED_MUTATIONS 相同，单元测试核对；M6-P2 S5 起按档案）
+ */
+export const NOT_CHANGE_MUTATIONS: Readonly<Record<ContentProfile, readonly string[]>> = {
+  'sheet@1': ['sheet.operation.clear-drawing-transformer'],
+  'doc@1': ['doc.operation.clear-drawing-transformer'],
+}
 
-/** 变更检测会认作修改的 mutation（本文档的、不带排除标记的、不在排除名单里的）在 phase 这一阶段的记录 */
-function changesIn<T extends LoggedCommand>(commands: readonly T[], phase: LoggedCommand['phase'], unitId: string): T[] {
+/** 变更检测会认作修改的 mutation（本文档的、不带排除标记的、不在这个档案的排除名单里的）在 phase 这一阶段的记录 */
+function changesIn<T extends LoggedCommand>(commands: readonly T[], phase: LoggedCommand['phase'], unitId: string, profile: ContentProfile): T[] {
   return commands.filter(command => command.phase === phase && command.kind === 'mutation'
     && (command.unitId === undefined || command.unitId === unitId)
     && !command.flags.some(flag => NOT_USER_CHANGE_FLAGS.includes(flag))
-    && !NOT_CHANGE_MUTATIONS.includes(command.id))
+    && !NOT_CHANGE_MUTATIONS[profile].includes(command.id))
 }
 
-/** 命令日志里执行了的、变更检测会认作修改的 mutation：只读时一条都不应该有（防火墙的不变量，M2-P3 设计 §3.3） */
-export function documentChangesIn<T extends LoggedCommand>(commands: readonly T[], unitId: string): T[] {
-  return changesIn(commands, 'executed', unitId)
+/**
+ * 命令日志里执行了的、变更检测会认作修改的 mutation：只读时一条都不应该有（防火墙的不变量，M2-P3 设计 §3.3）。
+ * 不传档案时按表格（同 contentOf）
+ */
+export function documentChangesIn<T extends LoggedCommand>(commands: readonly T[], unitId: string, profile: ContentProfile = 'sheet@1'): T[] {
+  return changesIn(commands, 'executed', unitId, profile)
 }
 
 /**
  * 尝试过的、变更检测会认作修改的 mutation（执行前的记录，被取消的也算）：就绪到 steady 之间一条都不应该有，
  * 否则就是进入只读时 SDK 试图改文档、被防火墙取消了（M2-P3 审查 B9）
  */
-export function documentChangeAttemptsIn<T extends LoggedCommand>(commands: readonly T[], unitId: string): T[] {
-  return changesIn(commands, 'before', unitId)
+export function documentChangeAttemptsIn<T extends LoggedCommand>(commands: readonly T[], unitId: string, profile: ContentProfile = 'sheet@1'): T[] {
+  return changesIn(commands, 'before', unitId, profile)
 }

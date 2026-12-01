@@ -4,3 +4,4 @@ export { closeImagePreview, imageServiceOverride, invalidateImageRendering } fro
 export type { IImageIoServiceParam } from '@univerjs/core'
 export { IImageIoService, ImageSourceType, ImageUploadStatusType, IURLImageService } from '@univerjs/core'
 export { IDocClipboardService } from '@univerjs/docs-ui'
+export { IMenuManagerService, IShortcutService } from '@univerjs/ui'

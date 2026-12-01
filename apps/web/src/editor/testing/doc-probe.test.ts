@@ -4,6 +4,10 @@ import type { FDocument } from '@univerjs/docs/facade'
 import type { CommandEvent } from '../change-tracking/command-event.ts'
 import { CommandType } from '@univerjs/core'
 import { afterEach, describe, expect, it } from 'vitest'
+import { IMenuManagerService, IShortcutService } from '../internal-api/common-ui.ts'
+import { DOC_TRANSITIONAL_COMMANDS, DOC_UNSUPPORTED_COMMANDS } from '../profile/doc-entry-guards.ts'
+import { DOC_HIDDEN_MENU_ITEMS } from '../profile/doc-ui-config.ts'
+import { DOC_READ_ONLY_GUARDED_COMMANDS } from '../read-only/doc-read-only.ts'
 import { installDocProbe } from './doc-probe.ts'
 
 const EVENTS = ['BeforeCommandExecute', 'CommandExecuted', 'BeforeUndo', 'BeforeRedo', 'Undo', 'Redo'] as const
@@ -82,5 +86,30 @@ describe('文字文档的 E2E 探针（M6-P2 S3 spec §4）', () => {
     const second = window.__nerveDocProbe
     removeFirst()
     expect(window.__nerveDocProbe).toBe(second)
+  })
+
+  it('隐藏与守卫的清单与编辑器装的是同一份（M6-P2 S5 spec §9）：只取 id', () => {
+    installDocProbe({ univer, univerAPI: fakeFacade().api, document: {} as FDocument, changeSeq: () => 0, openCheck: { ok: true } })
+    expect(window.__nerveDocProbe?.policy).toEqual({
+      hiddenMenus: DOC_HIDDEN_MENU_ITEMS.map(item => item.id),
+      unsupportedCommands: DOC_UNSUPPORTED_COMMANDS.map(command => command.id),
+      transitionalCommands: DOC_TRANSITIONAL_COMMANDS.map(command => command.id),
+      readOnlyCommands: DOC_READ_ONLY_GUARDED_COMMANDS.map(command => command.id),
+    })
+    expect(window.__nerveDocProbe?.policy.hiddenMenus).toContain('doc.menu.image')
+    expect(window.__nerveDocProbe?.policy.readOnlyCommands).toContain('ui.operation.open-feature-search')
+  })
+
+  it('快捷键与菜单项：每次调用时从这个实例的快捷键服务与菜单服务重新读取', () => {
+    let bold = 'doc.command.set-inline-format-bold'
+    const shortcuts = { getAllShortcuts: () => [{ id: bold, binding: 66, priority: 100, preconditions: () => true }] }
+    const menus = { getMenuByPositionKey: (position: string) => position === 'ribbon' ? [{ key: 'image', item: { id: 'doc.menu.image' } }] : [] }
+    const services = new Map<unknown, unknown>([[IShortcutService, shortcuts], [IMenuManagerService, menus]])
+    const real = { __getInjector: () => ({ get: (id: unknown) => services.get(id) }) } as unknown as Univer
+    installDocProbe({ univer: real, univerAPI: fakeFacade().api, document: {} as FDocument, changeSeq: () => 0, openCheck: { ok: true } })
+    expect(window.__nerveDocProbe?.shortcuts()).toEqual([{ id: bold, binding: 66, mac: undefined, win: undefined, linux: undefined, priority: 100, conditional: true }])
+    bold = 'doc.command.set-inline-format-italic'
+    expect(window.__nerveDocProbe?.shortcuts().map(item => item.id)).toEqual([bold])
+    expect(window.__nerveDocProbe?.menus()).toEqual([{ id: 'doc.menu.image', path: 'ribbon/image', hidden: false }])
   })
 })

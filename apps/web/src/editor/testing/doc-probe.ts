@@ -3,13 +3,47 @@
 // 挂在 window.__nerveDocProbe：与表格的 __nerveEditorProbe 同名而类型不同时，web 与 E2E 两份 tsconfig 都报 TS2717，表格的 spec 又直接读它
 // （spec §6）。内容：Univer 实例、Facade 与这份文档（FDocument，E2E 经它执行公开的编辑）、内存里的快照（与编辑器的捕获相同）、
 // 本地修改序号、打开自检的结果与装上之后的命令日志（./command-log.ts，与表格的探针共用）。
+// M6-P2 S5 另加（spec §9）：
+// - 已注册的菜单项（./menu-registry.ts）与快捷键（./probe-shortcuts.ts，与表格的探针共用）：隐藏清单的 id 是否真实存在、只读时的快捷键回归；
+// - 这一页的隐藏与守卫的清单（policy）：与编辑器装的是同一份（profile/doc-ui-config.ts、doc-entry-guards.ts、read-only/doc-read-only.ts），
+//   E2E 引用不到它们（它们引用 SDK 与语言包），经这里取，核对每一项在运行时存在、确实生效；
+// - docs-drawing 的 Facade（插入图片，只读入口清单的图片一项用）：编辑器自己不引用它。它只往 FDocument 上加方法、不注册插件与服务，
+//   随探针在就绪之后加载，已有的文档对象同样拿得到这些方法（同表格的 probe-facades.ts）。
 // 只引用文字文档与共用的部分，不连带表格的包
 import type { Univer } from '@univerjs/core'
 import type { FUniver } from '@univerjs/core/facade'
 import type { FDocument } from '@univerjs/docs/facade'
 import type { OpenCheck } from '../profile/open-check.ts'
 import type { ProbeCommand } from './command-log.ts'
+import type { ProbeMenuItem } from './menu-registry.ts'
+import type { ProbeShortcut } from './probe-shortcuts.ts'
+import { DOC_TRANSITIONAL_COMMANDS, DOC_UNSUPPORTED_COMMANDS } from '../profile/doc-entry-guards.ts'
+import { DOC_HIDDEN_MENU_ITEMS } from '../profile/doc-ui-config.ts'
+import { DOC_READ_ONLY_GUARDED_COMMANDS } from '../read-only/doc-read-only.ts'
 import { startCommandLog } from './command-log.ts'
+import { registeredMenus } from './menu-registry.ts'
+import { registeredShortcuts } from './probe-shortcuts.ts'
+import '@univerjs/docs-drawing/facade'
+
+/** 这一页的隐藏与守卫的清单（id），与编辑器装的是同一份 */
+export interface DocProbePolicy {
+  /** 隐藏的菜单项：M0 的 30 项、3 个右键子菜单父项与过渡期的各项（profile/doc-ui-config.ts） */
+  readonly hiddenMenus: readonly string[]
+  /** 不支持的命令：M0 的 15 个（profile/doc-entry-guards.ts） */
+  readonly unsupportedCommands: readonly string[]
+  /** 过渡期守卫的命令（同上） */
+  readonly transitionalCommands: readonly string[]
+  /** 只读时另外取消的命令（read-only/doc-read-only.ts） */
+  readonly readOnlyCommands: readonly string[]
+}
+
+/** 编辑器装的清单（只取 id） */
+const POLICY: DocProbePolicy = {
+  hiddenMenus: DOC_HIDDEN_MENU_ITEMS.map(item => item.id),
+  unsupportedCommands: DOC_UNSUPPORTED_COMMANDS.map(command => command.id),
+  transitionalCommands: DOC_TRANSITIONAL_COMMANDS.map(command => command.id),
+  readOnlyCommands: DOC_READ_ONLY_GUARDED_COMMANDS.map(command => command.id),
+}
 
 export interface DocEditorProbe {
   readonly univer: Univer
@@ -25,6 +59,12 @@ export interface DocEditorProbe {
   readonly openCheck: OpenCheck
   /** 装上探针之后的命令日志：序号大于 after 的各条（默认全部） */
   readonly commands: (after?: number) => readonly ProbeCommand[]
+  /** SDK 当前注册的全部快捷键（每次调用时重新读取） */
+  readonly shortcuts: () => readonly ProbeShortcut[]
+  /** 已注册的菜单项：功能区、右键菜单与浮动工具栏，展开子菜单（每次调用时重新读取） */
+  readonly menus: () => readonly ProbeMenuItem[]
+  /** 这一页的隐藏与守卫的清单 */
+  readonly policy: DocProbePolicy
 }
 
 declare global {
@@ -53,6 +93,9 @@ export function installDocProbe({ univer, univerAPI, document, changeSeq, openCh
     changeSeq,
     openCheck,
     commands: log.commands,
+    shortcuts: () => registeredShortcuts(univer),
+    menus: () => registeredMenus(univer),
+    policy: POLICY,
   }
   window.__nerveDocProbe = probe
   return () => {

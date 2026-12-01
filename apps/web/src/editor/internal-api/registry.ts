@@ -43,6 +43,8 @@ const READ_ONLY_SHORTCUTS_E2E = [
   '扫完之后再按一次一定派发的组合作哨兵）、内容不变、没有保存请求与页面错误、',
   '编辑栏显示的与当前单元格一致、没有弹出编辑类的面板（本机三个浏览器）；取不到快捷键的清单或读不出编辑栏时失败（开头另有读编辑栏的自检）',
 ].join('')
+/** 文字文档只读时的快捷键（M6-P2 S5）：探针经 probe-shortcuts.ts 列出快捷键 */
+const DOC_READ_ONLY_SHORTCUTS_E2E = 'E2E tests/e2e/specs/doc-editor/read-only.spec.ts（US-M6-12）：查看者打开文字文档，逐个按遍 SDK 注册的全部快捷键（按页面的平台取修饰键），内容不变、没有改文档的 mutation 执行、没有保存请求，守卫取消的都被取消，没有弹出编辑类的面板（本机三个浏览器）'
 /** 冻结线拖不动（P3 审查 B2）：单元测试与 E2E */
 const FREEZE_LOCK_REGRESSION = '单元测试 read-only/freeze-handles.test.ts、read-only-guard.test.ts；E2E tests/e2e/specs/editor/read-only.spec.ts"拖动冻结线"（只读时光标不是可拖动的 grab、没有 set-frozen、冻结不变；能编辑时的对照冻结确实改变）'
 /** 第 1 行、A 列的分隔线拖不动（DEF-027，M3-P2 S3）：单元测试与 E2E */
@@ -507,13 +509,13 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
   {
     name: 'IShortcutService',
     origin: '@univerjs/ui 的快捷键服务（Facade 之外；Facade 的 FShortcut 只能派发按键与停用快捷键，列不出已注册的快捷键）',
-    purpose: 'E2E 的探针（只在测试构建里，testing/e2e-probe.ts 的 shortcuts）：getAllShortcuts 列出 SDK 当前注册的全部快捷键，只读的快捷键回归逐个按遍，SDK 升级带来的新入口由它发现（M2-P6 复核 F1、F2 之后）；生产代码不用它',
+    purpose: 'E2E 的探针（只在测试构建里，testing/probe-shortcuts.ts，表格与文字文档的探针共用）：getAllShortcuts 列出 SDK 当前注册的全部快捷键，只读的快捷键回归逐个按遍，SDK 升级带来的新入口由它发现（M2-P6 复核 F1、F2 之后；文字文档 M6-P2 S5）；生产代码不用它。M6-P2 S5 起经不连带表格的界面出口（common-ui.ts）导出',
     evidence: [
       'M2-P6 复核 S4：审查者对全部已注册的快捷键（1.0.1 在苹果的平台上 143 项，按页面的平台归并成 78 种组合）在只读页上逐个按，发现"搜索功能"面板（F1）与快速求和（F2）。',
       'ui 的 services/shortcut/shortcut.service.ts（1.0.1 的 lib/es/index.js:1027-1030 getAllShortcuts 给出每一项；:1109 起 _getBindingFromItem 按平台取 mac、win、linux 或 binding；',
       'PlatformService 按 navigator.appVersion 判断平台，:953-959）',
     ].join(''),
-    regression: READ_ONLY_SHORTCUTS_E2E,
+    regression: `${READ_ONLY_SHORTCUTS_E2E}；${DOC_READ_ONLY_SHORTCUTS_E2E}`,
   },
   {
     name: 'contextMenuHosts',
@@ -598,5 +600,16 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
       '_uploadBase64ImagesInHtml 对它交回 null 的图片原样留下（:8975-8987，随后由 onBeforePaste 去掉）；类型见 lib/types/services/clipboard/clipboard.service.d.ts 的 IDocClipboardHook',
     ].join(''),
     regression: '单元测试 profile/doc-paste-policy.test.ts（纯文本的正文、上下文的图片、图片文件、摘掉钩子）、doc-editor.test.ts（创建文档之后装、销毁与加载失败时摘掉）；E2E tests/e2e/specs/doc-editor/guards.spec.ts 的粘贴（M6-P2 S5 第 3 批）',
+  },
+  {
+    name: 'IMenuManagerService',
+    origin: '@univerjs/ui 的菜单服务（Facade 之外；Facade 的 FMenu 只能新增菜单，列不出已注册的菜单项；经不连带表格的界面出口 common-ui.ts）',
+    purpose: '文字文档的 E2E 探针（只在测试构建里，testing/menu-registry.ts）：逐个位置取已注册的菜单，展开子菜单，交回每一项的 id、路径与是否隐藏。隐藏清单的 id 改名之后隐藏会悄悄失效，jsdom 里起不来界面插件，由 E2E 经它核对每个 id 在运行时存在、确实隐藏（M6-P2 S5 spec §9，P2 设计 §3.6）；生产代码不用它',
+    evidence: [
+      'ui 1.0.1 的 lib/es/index.js：MenuManagerService.getMenuByPositionKey 按位置名找到菜单的子树、_buildMenuSchema 逐项经注入器执行菜单项的工厂，',
+      '按菜单项的 id 取界面插件配置的 menu（找不到时按位置的键），有配置时 mergeMenuConfigs 把 hidden 合进 hidden$（:1507-1560、:507-533：已有 hidden$ 时经 switchMap 换成配置的值）；',
+      'M0-P5 的菜单审计同样读 hidden$ 订阅时同步给出的值（spikes/m0/src/harness/menu-audit.ts）',
+    ].join(''),
+    regression: '单元测试 testing/menu-registry.test.ts（展开子菜单、读出隐藏、不同步给出时为 null）；E2E tests/e2e/specs/doc-editor/guards.spec.ts 的运行时核对（隐藏清单的每一项都找得到、都已隐藏，编辑与阅读两种打开方式）',
   },
 ]
