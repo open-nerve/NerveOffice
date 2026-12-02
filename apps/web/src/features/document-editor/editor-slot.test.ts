@@ -35,6 +35,10 @@ interface FakeEditor {
   /** 之后的 dispose 要等 finishDispose 才销毁完（主线程模式下等正在算的一轮停下） */
   holdDispose: () => void
   finishDispose: () => void
+  /** 编辑器的视图变了（例如页面改了版面、视口把滚动夹小）：之后 viewState 交回它 */
+  moveTo: (view: TestView) => void
+  /** viewState 被调用的次数 */
+  viewReads: () => number
 }
 
 /** 第 n 个编辑器给出的视图状态 */
@@ -71,6 +75,8 @@ function fakeFactory() {
     const listeners = new Set<(stage: TestStage) => void>()
     let held = heldFromStart.has(index)
     let finish: () => void = () => {}
+    let view = viewStateOf(index)
+    let reads = 0
     const fake: FakeEditor = {
       access: options.access,
       snapshot: options.snapshot,
@@ -85,13 +91,20 @@ function fakeFactory() {
         held = true
       },
       finishDispose: () => finish(),
+      moveTo: (next) => {
+        view = next
+      },
+      viewReads: () => reads,
       editor: {
         lifecycle: () => stage,
         onLifecycle: (listener) => {
           listeners.add(listener)
           return () => listeners.delete(listener)
         },
-        viewState: () => fake.disposed ? undefined : viewStateOf(index),
+        viewState: () => {
+          reads += 1
+          return fake.disposed ? undefined : view
+        },
         dispose: async () => {
           fake.disposed = true
           if (held) {
@@ -448,5 +461,60 @@ describe('销毁要等时（M3-P4 设计 §3.14：主线程模式下先停下正
     context.factory.gate(1).release()
     expect(await replacing).toBeDefined()
     expect(context.factory.aliveAtCreate()).toEqual([0, 0])
+  })
+})
+
+describe('开始切换时留住视图状态（M6-P2 S5，需求方 2026-12-02 定）', () => {
+  it('留住之后再换编辑器：交给下一个的是留住时的那一份，不再现取；之后视图变了（例如页面改了版面、视口把滚动夹小）也不影响', async () => {
+    const context = setup()
+    const reader = await replaced(context, 'read', 'A')
+    context.slot.holdViewState()
+    const reads = reader.viewReads()
+    reader.moveTo({ index: 99 })
+    const writer = await replaced(context, 'edit', 'B')
+    expect(writer.viewState).toEqual(viewStateOf(0))
+    expect(reader.viewReads()).toBe(reads)
+  })
+
+  it('作废之后再换：照常现取', async () => {
+    const context = setup()
+    const reader = await replaced(context, 'read', 'A')
+    context.slot.holdViewState()
+    reader.moveTo({ index: 99 })
+    context.slot.dropHeldViewState()
+    const writer = await replaced(context, 'edit', 'B')
+    expect(writer.viewState).toEqual({ index: 99 })
+  })
+
+  it('留住的只用一次：换过之后再换，现取接上的那个编辑器的', async () => {
+    const context = setup()
+    await replaced(context, 'read', 'A')
+    context.slot.holdViewState()
+    const writer = await replaced(context, 'edit', 'B')
+    writer.moveTo({ index: 7 })
+    const reader = await replaced(context, 'read', 'C')
+    expect(reader.viewState).toEqual({ index: 7 })
+  })
+
+  it('再留一次不覆盖第一次（开始切换那一刻的最早）；没有接上的编辑器时什么也不留', async () => {
+    const context = setup()
+    context.slot.holdViewState()
+    const reader = await replaced(context, 'read', 'A')
+    expect(reader.viewState).toBeUndefined()
+    context.slot.holdViewState()
+    reader.moveTo({ index: 5 })
+    context.slot.holdViewState()
+    const writer = await replaced(context, 'edit', 'B')
+    expect(writer.viewState).toEqual(viewStateOf(0))
+  })
+
+  it('清空时用的也是留住的那一份：之后新建的照样恢复它', async () => {
+    const context = setup()
+    const reader = await replaced(context, 'read', 'A')
+    context.slot.holdViewState()
+    reader.moveTo({ index: 99 })
+    context.slot.clear()
+    const next = await replaced(context, 'read', 'A')
+    expect(next.viewState).toEqual(viewStateOf(0))
   })
 })

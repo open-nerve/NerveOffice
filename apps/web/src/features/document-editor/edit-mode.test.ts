@@ -15,6 +15,7 @@ import { fakeLeaseClock, settle } from '../../shared/outbox/fake-lease-clock.tes
 import { DEFAULT_AUTOSAVE_LIMITS } from './autosave.ts'
 import { HEARTBEAT_MS } from './edit-lease.ts'
 import { createEditMode } from './edit-mode.ts'
+import { deferred } from './editing-session.test-support.ts'
 import { memoryIssuedRequest } from './issued-request.test-support.ts'
 import { fakeBrowser } from './same-browser.test-support.ts'
 import { channelNameOf, sameBrowserFor } from './same-browser.ts'
@@ -110,6 +111,8 @@ interface FakeEditor {
   disposed: boolean
   /** 改一处：正文换成 body，修改序号加一 */
   readonly edit: (body: string) => void
+  /** 视图变了（例如页面改了版面、视口把滚动夹小）：之后 viewState 交回它 */
+  readonly moveView: (view: View) => void
 }
 
 function listen(listeners: Set<() => void>) {
@@ -134,6 +137,7 @@ function fakeFactory(events: string[]) {
     const index = created.length
     let content = input.snapshot
     let seq = 0
+    let view: View = { index }
     const changes = new Set<() => void>()
     const fake: FakeEditor = {
       input,
@@ -152,7 +156,7 @@ function fakeFactory(events: string[]) {
         settlePanels: async () => {},
         settleFormulas: async () => 'settled',
         capture: () => content,
-        viewState: () => fake.disposed ? undefined : { index },
+        viewState: () => fake.disposed ? undefined : view,
         dispose: async () => {
           fake.disposed = true
           events.push(`editor-dispose:${index}`)
@@ -166,6 +170,9 @@ function fakeFactory(events: string[]) {
         content = textOf(body)
         seq += 1
         changes.forEach(listener => listener())
+      },
+      moveView: (next) => {
+        view = next
       },
     }
     created.push(fake)
@@ -432,6 +439,64 @@ describe('编辑模式的通用核心：不带表格成员的编辑器与空扩�
     await context.time.advance(HEARTBEAT_MS * 2)
     expect(context.editLease.renew).not.toHaveBeenCalled()
     expect(listener).not.toHaveBeenCalled()
+  })
+})
+
+describe('视图状态在开始切换的那一刻取出（M6-P2 S5，需求方 2026-12-02 定）', () => {
+  it('进入编辑：开始进入时（页面挂屏障、改页头之前）就取出；之后旧编辑器的视图变了（WebKit 上视口随版面把滚动夹小），交给新编辑器的仍是那一刻的', async () => {
+    const answer = deferred<AcquiredEditLease>()
+    const context = setup({ editLease: { acquire: async () => answer.promise } })
+    await opened(context)
+    const reader = context.factory.last()
+    const entering = context.mode.enter()
+    expect(modeOf(context).kind).toBe('entering')
+    reader.moveView({ index: 42 })
+    answer.resolve(ACQUIRED)
+    await entering
+    expect(context.factory.last().input).toEqual({ access: 'edit', snapshot: LOADED.snapshot, viewState: { index: 0 } })
+  })
+
+  it('没进成（申请失败、回到阅读）：那一刻取出的作废；之后再进入，取的是再进入那一刻的', async () => {
+    const context = setup()
+    await opened(context)
+    const reader = context.factory.last()
+    context.editLease.acquire.mockRejectedValueOnce(new Error('网络中断'))
+    await context.mode.enter()
+    expect(modeOf(context)).toMatchObject({ kind: 'reading', canEdit: true, notice: { kind: 'enter-failed' } })
+    expect(context.factory.created).toHaveLength(1)
+    reader.moveView({ index: 55 })
+    await context.mode.enter()
+    expect(context.factory.last().input).toMatchObject({ access: 'edit', viewState: { index: 55 } })
+  })
+
+  it('退出编辑：开始退出时就取出；之后可编辑的编辑器的视图变了，交给只读编辑器的仍是那一刻的', async () => {
+    const released = deferred<void>()
+    const context = setup({ editLease: { release: async () => released.promise } })
+    await editing(context)
+    const writer = context.factory.last()
+    const exiting = context.mode.exit()
+    await settle()
+    expect(modeOf(context).kind).toBe('exiting')
+    writer.moveView({ index: 77 })
+    released.resolve()
+    await exiting
+    expect(context.factory.last().input).toMatchObject({ access: 'read', viewState: { index: 1 } })
+  })
+
+  it('失去编辑权：开始时就取出；页面收到“模式变了”的通知才改版面，这时视图随之变了，只读重建时用的仍是那一刻的', async () => {
+    const context = setup()
+    await editing(context)
+    const writer = context.factory.last()
+    writer.edit('本页的')
+    context.mode.subscribe(() => {
+      if (modeOf(context).kind === 'losing')
+        writer.moveView({ index: 88 })
+    })
+    context.editLease.renew.mockRejectedValue(DENIED)
+    await context.time.advance(HEARTBEAT_MS)
+    await settle()
+    expect(modeOf(context).kind).toBe('lost')
+    expect(context.factory.last().input).toMatchObject({ access: 'read', snapshot: textOf('本页的'), viewState: { index: 1 } })
   })
 })
 

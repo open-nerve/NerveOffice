@@ -60,6 +60,7 @@ import { createRecoveryReader } from '../../shared/local-drafts/recovery-reader.
 import { draftSessionPermitOf } from '../../shared/local-drafts/session-activation.ts'
 import { subscribeLocalSession } from '../../shared/local-drafts/session-events.ts'
 import { DEFAULT_AUTOSAVE_LIMITS, retryDelay } from './autosave.ts'
+import { switchingMode } from './edit-mode.ts'
 import { EditorAssemblyLoadError } from './editor-assembly-error.ts'
 import { createEditorImageAccess } from './image-access.ts'
 import { blockInteractions } from './interaction-barrier.ts'
@@ -457,11 +458,6 @@ function headingOf(document: DocumentDetail, userId: string): EditorHeading {
   return { documentId: document.id, title: document.title, space: document.space, accessVia: document.accessVia, canShare: document.permissions.canShare, canViewHistory: document.permissions.canViewHistory, userId }
 }
 
-/** 这些状态里编辑器在换（或正要换）：交互屏障挂着 */
-function switching(mode: EditModeState): boolean {
-  return mode.kind === 'opening' || mode.kind === 'entering' || mode.kind === 'exiting' || mode.kind === 'losing'
-}
-
 export function createEditorPage<Extension extends object, Extra extends object, ImageState extends ImageOperationState>(options: EditorPageOptions<Extension, Extra, ImageState>): EditorPage<Extension, Extra, ImageState> {
   const { documentId, surface, api, page, sessionChannel, clock } = options
   const listeners = new Set<() => void>()
@@ -731,7 +727,7 @@ export function createEditorPage<Extension extends object, Extra extends object,
       return
     }
     // 扩展挂屏障（表格：公式恢复挡住输入）：与切换中、正在新建同在一处判断，读的是编辑模式此刻的视图（S8 spec §2.4、§2.9 的 P5）
-    if (switching(view.mode) || view.surface === 'creating' || extension?.blocksInput() === true)
+    if (switchingMode(view.mode) || view.surface === 'creating' || extension?.blocksInput() === true)
       setSurface('loading')
     else if (view.surface === 'none')
       setSurface('failed')

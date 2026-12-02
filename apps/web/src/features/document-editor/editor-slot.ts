@@ -12,6 +12,9 @@
 // 等它结束再销毁，M3-P4 设计 §3.14）。槽位把每个销毁记下，新建之前等它们都销毁完——旧的实例还在销毁时不新建，同一个容器里不会
 // 同时有两个实例。等的期间 surface 已经是 creating（页面的交互屏障挡着旧的界面）。
 //
+// 视图状态（M6-P2 S5，需求方 2026-12-02 定）：编辑模式在开始切换的那一刻（页面挂交互屏障、改页头之前）先让槽位留住它（holdViewState），
+// replace 取下编辑器时用留住的那一份、不再现取；切换没走到重建就作废（dropHeldViewState）。等到重建时编辑器的视口可能已经随版面变了。
+//
 // 新建的编辑器先交回调用方（还没接上：surface 仍是 creating，页面的交互屏障挂着）：可编辑时调用方先建好保存的状态机，再 attach
 // （之后 surface 随编辑器的生命周期，就绪时页面撤掉屏障，Codex 评审 CX1）。交回之后、接上之前被新的 replace 或 clear 取代的，
 // 由这里销毁。
@@ -75,6 +78,14 @@ export interface EditorSlot<Editor, Stage extends string, Options> {
    * 之后的 replace 照样等它销毁完再新建
    */
   readonly clear: () => void
+  /**
+   * 开始切换的那一刻留住视图状态（M6-P2 S5，需求方 2026-12-02 定）：现在就从接上的编辑器取出，下一次取下它（replace、clear）时用这一份、
+   * 不再现取。页面开始切换时就挂上交互屏障、改页头，等到重建时编辑器的视口可能已经随版面变了（文字文档的滚动会被夹小）。
+   * 已经留住了不再取（留住的是最早的那一刻）；没有接上的编辑器时什么也不做
+   */
+  readonly holdViewState: () => void
+  /** 作废留住的视图状态（切换没有走到换编辑器，例如没拿到编辑权、回到阅读）：之后换编辑器时照常现取 */
+  readonly dropHeldViewState: () => void
 }
 
 /**
@@ -95,6 +106,8 @@ export function createEditorSlot<Editor extends SlotEditor<View, Stage>, View, S
    * 回退以只读重建时，用户的视图不丢）
    */
   let carried: View | undefined
+  /** 开始切换时留住的视图状态（holdViewState）：下一次取下接上的编辑器时用它、不再现取；用过或作废之后清空 */
+  let held: { readonly view: View } | undefined
   let surface: EditorSurface<Stage> = 'none'
   /** 已经开始销毁、还没销毁完的编辑器都销毁完时兑现（编辑器的 dispose 交回的 Promise 合在一起；从不失败） */
   let retiring: Promise<void> = Promise.resolve()
@@ -111,14 +124,18 @@ export function createEditorSlot<Editor extends SlotEditor<View, Stage>, View, S
     retiring = Promise.all([retiring, editor.dispose()]).then(() => undefined)
   }
 
-  /** 销毁现在的编辑器与交回了还没接上的那一个；交回现在的视图状态（没有接上的编辑器时是上一次取出的） */
+  /**
+   * 销毁现在的编辑器与交回了还没接上的那一个；交回现在的视图状态（开始切换时留住了就是留住的那一份，没有接上的编辑器时是上一次取出的）。
+   * 留住的只用这一次
+   */
   function takeDown(): View | undefined {
     if (attached !== undefined) {
-      carried = attached.editor.viewState()
+      carried = held === undefined ? attached.editor.viewState() : held.view
       attached.unwatch()
       retire(attached.editor)
       attached = undefined
     }
+    held = undefined
     if (handedOut !== undefined)
       retire(handedOut)
     handedOut = undefined
@@ -193,6 +210,15 @@ export function createEditorSlot<Editor extends SlotEditor<View, Stage>, View, S
       ticket += 1
       takeDown()
       setSurface('none')
+    },
+
+    holdViewState: () => {
+      if (attached !== undefined && held === undefined)
+        held = { view: attached.editor.viewState() }
+    },
+
+    dropHeldViewState: () => {
+      held = undefined
     },
   }
 }

@@ -414,6 +414,14 @@ export type EditModeState
     | { readonly kind: 'failed', readonly error: unknown }
     | { readonly kind: 'unavailable' }
 
+/**
+ * 这些状态里编辑器在换（或正要换）：页面挂上交互屏障（editor-page.ts）。从别的状态进入它们之前，槽位留住现在的视图状态（setMode，
+ * M6-P2 S5，需求方 2026-12-02 定）
+ */
+export function switchingMode(mode: EditModeState): boolean {
+  return mode.kind === 'opening' || mode.kind === 'entering' || mode.kind === 'exiting' || mode.kind === 'losing'
+}
+
 /** 编辑模式的视图里与类型无关的五项（M6-P1 S8 spec §1.3）；Stage 是编辑器的生命周期的阶段 */
 export interface EditModeBaseView<Stage extends string> {
   readonly localSave: LocalSaveView | undefined
@@ -1004,9 +1012,17 @@ export function createEditMode<Editor extends ModeEditor<View, Stage>, View, Sta
       listener()
   }
 
-  /** 换上新的状态：离开阅读时停止检查，从别的状态进入阅读时立即检查一次（阅读之内的变化不打断检查的节奏） */
+  /**
+   * 换上新的状态：离开阅读时停止检查，从别的状态进入阅读时立即检查一次（阅读之内的变化不打断检查的节奏）。
+   * 视图状态在开始切换的那一刻取出（M6-P2 S5，需求方 2026-12-02 定）：进入换编辑器的状态之前（页面随之挂上交互屏障、改页头，
+   * 编辑器的视口可能随版面变），槽位先从现在的编辑器留住它，重建时用这一份；回到不换编辑器的状态时作废（没走到重建，或者已经用过）
+   */
   function setMode(next: EditModeState): void {
     const wasReading = mode.kind === 'reading'
+    if (!switchingMode(mode) && switchingMode(next))
+      slot.holdViewState()
+    else if (!switchingMode(next))
+      slot.dropHeldViewState()
     mode = next
     if (next.kind !== 'reading')
       checks.stop()
