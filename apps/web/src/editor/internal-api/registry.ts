@@ -612,6 +612,14 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
     ].join(''),
     regression: '单元测试 testing/menu-registry.test.ts（展开子菜单、读出隐藏、不同步给出时为 null）；E2E tests/e2e/specs/doc-editor/guards.spec.ts 的运行时核对（隐藏清单的每一项都找得到、都已隐藏，编辑与阅读两种打开方式）',
   },
+  {
+    name: 'deleteFromDocBody',
+    origin: '@univerjs/core 公开导出的 updateAttributeByDelete（Facade 之外，经不连带表格的出口 common.ts）',
+    sdk: { '@univerjs/core': ['IDocumentBody', 'updateAttributeByDelete'] },
+    purpose: '文字文档加载时的规范（M6-P2 S6 spec §3，ED/doc-normalize.ts）：删去多余的分节符字符。SDK 删字用的同一个函数，dataStream 与全部带下标的列表一并改写、落在删去范围里的条目一并去掉，下标的语义与编辑器里删字一致；就地改写调用方拷贝的正文，不经命令、不进撤销栈',
+    evidence: '1.0.1 core 的 lib/es/index.js：updateAttributeByDelete 改写 renderedPageBreaks、textRuns、paragraphs、sectionBreaks、customBlocks、docxRawCustomBlocks、docxRawBlocks、docxExportExcludedRanges、tables、columnGroups、blockRanges、customRanges、customDecorations 与 dataStream（:16119-16159）；TextX.apply 的删除一步调用它（textXApply → deleteApply，:16400-16438）；M6-P2 S6 spec §2 的探查：M0 样本插入多余分节符再规范，逐字节回到原样',
+    regression: '单元测试 internal-api/doc-body.test.ts（字符与条目去掉、之后各类下标前移）、doc-normalize.test.ts（插入多余分节符再规范逐字节回到原样，真实 SDK 建好之后立即捕获与规范的结果相同）；E2E tests/e2e/specs/doc-editor/normalize.spec.ts（S6 第 3 批）',
+  },
   ...['docMainSelection', 'docMainViewport'].map(name => ({
     name,
     origin: '平台对文字文档的选区服务（@univerjs/docs 的 DocSelectionManagerService）与主视口（@univerjs/docs-ui 的 VIEWPORT_KEY.VIEW_MAIN，渲染服务 IRenderManagerService 里这份文档的场景）的窄封装（Facade 之外：docs-ui 的 FDocument 只有设选区；经不连带表格的界面出口 common-ui.ts）',

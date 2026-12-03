@@ -1,0 +1,166 @@
+// 文字文档加载时的规范（doc-normalize.ts，M6-P2 S6 spec §3）：版式改为 MODERN，去掉页眉页脚，去掉表格之外多余的分节符；
+// 规范之后的快照通过服务端的三条规则（判定与服务端共用 contracts 的 doc-sections.ts）
+import type { IDocumentData } from '@univerjs/core'
+import { DOC_MODERN_FLAVOR, docSectionBreaksAllowed, isDeepEmpty } from '@nerve-office/contracts'
+import { updateAttributeByInsert } from '@univerjs/core'
+import { describe, expect, it } from 'vitest'
+import M0_DOC_ALL from '../../../../packages/contracts/src/documents/testdata/m0-doc-all.json' with { type: 'json' }
+import { normalizeDocSnapshot } from './doc-normalize.ts'
+
+type Snapshot = Partial<IDocumentData>
+
+/** M0 经 SDK 保存的样本：MODERN、没有页眉页脚、一张表格（每格一个分节符，文末的没有条目） */
+function sample(): Snapshot {
+  return structuredClone(M0_DOC_ALL) as Snapshot
+}
+
+/** 在第 n 个段落结尾之后插入一个多余的分节符（SDK 插字用的 updateAttributeByInsert：之后的各类下标随之后移） */
+function withExtraBreak(snapshot: Snapshot, paragraph = 0): Snapshot {
+  const result = structuredClone(snapshot)
+  const body = result.body!
+  const at = (body.paragraphs ?? [])[paragraph]!.startIndex + 1
+  updateAttributeByInsert(body, { dataStream: '\n', sectionBreaks: [{ startIndex: 0, sectionId: `extra-${paragraph}` }] }, 1, at)
+  return result
+}
+
+/** 规范之后通过服务端的三条规则（版式、页眉页脚、分节符） */
+function expectNormal(snapshot: Snapshot): void {
+  expect(snapshot.documentStyle?.documentFlavor).toBe(DOC_MODERN_FLAVOR)
+  expect(isDeepEmpty(snapshot.headers) && isDeepEmpty(snapshot.footers)).toBe(true)
+  expect(docSectionBreaksAllowed(snapshot.body)).toBe(true)
+}
+
+describe('文字文档加载时的规范：已经合规的', () => {
+  it('M0 的样本不变，没有改动；交回的是拷贝，不改传进来的对象', () => {
+    const input = sample()
+    const result = normalizeDocSnapshot(input)
+    expect(result.changed).toBe(false)
+    expect(result.data).toEqual(sample())
+    expect(result.data).not.toBe(input)
+    expect(input).toEqual(sample())
+  })
+
+  it('规范两次与一次相同：第二次没有改动', () => {
+    const once = normalizeDocSnapshot(withExtraBreak({ ...sample(), documentStyle: { documentFlavor: 1 } })).data
+    const twice = normalizeDocSnapshot(once)
+    expect(twice.changed).toBe(false)
+    expect(twice.data).toEqual(once)
+  })
+})
+
+describe('文字文档加载时的规范：版式', () => {
+  it('不是 MODERN（旧的分页版式）：改为 MODERN，只改这一项', () => {
+    const input = sample()
+    input.documentStyle = { ...input.documentStyle, documentFlavor: 1 }
+    const result = normalizeDocSnapshot(input)
+    expect(result.changed).toBe(true)
+    expect(result.details.flavor).toBe(true)
+    expect(result.data).toEqual(sample())
+  })
+
+  it('没有 documentStyle 或没有版式：补上 MODERN', () => {
+    const missing = sample()
+    delete missing.documentStyle
+    expect(normalizeDocSnapshot(missing).data.documentStyle).toEqual({ documentFlavor: DOC_MODERN_FLAVOR })
+    const unset = sample()
+    unset.documentStyle = { marginTop: 50 }
+    expect(normalizeDocSnapshot(unset).data.documentStyle).toEqual({ marginTop: 50, documentFlavor: DOC_MODERN_FLAVOR })
+  })
+})
+
+describe('文字文档加载时的规范：页眉页脚', () => {
+  it('有页眉页脚：清空成 {}（SDK 保存的形态），documentStyle 里已有的页眉页脚 id 置为空串', () => {
+    const input = sample()
+    input.headers = { h1: { headerId: 'h1', body: { dataStream: '页眉\r\n', paragraphs: [{ startIndex: 2, paragraphId: 'p_h1' }] } } }
+    input.footers = { f1: { footerId: 'f1', body: { dataStream: '页脚\r\n', paragraphs: [{ startIndex: 2, paragraphId: 'p_f1' }] } } }
+    input.documentStyle = { ...input.documentStyle, defaultHeaderId: 'h1', firstPageFooterId: 'f1' }
+    const result = normalizeDocSnapshot(input)
+    expect(result.changed).toBe(true)
+    expect(result.details.headerFooter).toBe(true)
+    expect(result.data).toEqual(sample())
+  })
+
+  it('页眉页脚的 id 在 documentStyle 里没有的不补；分节符条目里的一并置空', () => {
+    const input = sample()
+    input.headers = { h1: { headerId: 'h1', body: { dataStream: '页眉\r\n' } } }
+    input.documentStyle = { documentFlavor: DOC_MODERN_FLAVOR }
+    input.body!.sectionBreaks![0] = { ...input.body!.sectionBreaks![0]!, defaultHeaderId: 'h1', evenPageFooterId: '' }
+    const result = normalizeDocSnapshot(input).data
+    expect(result.documentStyle).toEqual({ documentFlavor: DOC_MODERN_FLAVOR })
+    expect(result.body!.sectionBreaks![0]).toEqual({ ...sample().body!.sectionBreaks![0]!, defaultHeaderId: '', evenPageFooterId: '' })
+  })
+
+  it('深层为空的页眉页脚（服务端照样放行）不算改动，documentStyle 里留着的 id 也不动（不为它多一次保存）', () => {
+    const input = sample()
+    input.headers = { h1: {} } as unknown as Snapshot['headers']
+    input.documentStyle = { ...input.documentStyle, defaultHeaderId: 'h1' }
+    const result = normalizeDocSnapshot(input)
+    expect(result.changed).toBe(false)
+    expect(result.data.headers).toEqual({ h1: {} })
+    expect(result.data.documentStyle?.defaultHeaderId).toBe('h1')
+  })
+})
+
+describe('文字文档加载时的规范：分节符', () => {
+  it('表格之外多余的一个：删去这个字符（SDK 删字的同一个函数），逐字节回到原样本', () => {
+    const input = withExtraBreak(sample())
+    expect(docSectionBreaksAllowed(input.body)).toBe(false)
+    const result = normalizeDocSnapshot(input)
+    expect(result.changed).toBe(true)
+    expect(result.details.removedSectionBreaks).toBe(1)
+    expect(result.data).toEqual(sample())
+  })
+
+  it('多余的几个：都删去，逐字节回到原样本', () => {
+    const input = withExtraBreak(withExtraBreak(sample(), 2), 0)
+    const result = normalizeDocSnapshot(input)
+    expect(result.details.removedSectionBreaks).toBe(2)
+    expect(result.data).toEqual(sample())
+  })
+
+  it('表格里的与文末的保留：文末有条目的样本不变', () => {
+    const input = sample()
+    const end = input.body!.dataStream.length - 1
+    input.body!.sectionBreaks!.push({ startIndex: end, sectionId: 'end' })
+    const result = normalizeDocSnapshot(input)
+    expect(result.changed).toBe(false)
+    expect(result.data.body!.sectionBreaks!.at(-1)).toEqual({ startIndex: end, sectionId: 'end' })
+  })
+
+  it('写法不对的条目与下标上不是 \\n 的条目：只去掉条目，正文的字符一个也不删', () => {
+    const input = sample()
+    const stream = input.body!.dataStream
+    input.body!.sectionBreaks!.push(null as never, { startIndex: '3' as never, sectionId: 'string' }, { startIndex: 0, sectionId: 'not-a-break' }, { startIndex: stream.length + 4, sectionId: 'beyond' })
+    const result = normalizeDocSnapshot(input)
+    expect(result.changed).toBe(true)
+    expect(result.details).toMatchObject({ removedSectionBreaks: 0, droppedSectionEntries: 4 })
+    expect(result.data).toEqual(sample())
+  })
+
+  it('文末重复的条目：留第一个，其余只去掉条目', () => {
+    const input = sample()
+    const end = input.body!.dataStream.length - 1
+    input.body!.sectionBreaks!.push({ startIndex: end, sectionId: 'first' }, { startIndex: end, sectionId: 'again' })
+    const result = normalizeDocSnapshot(input)
+    expect(result.details).toMatchObject({ removedSectionBreaks: 0, droppedSectionEntries: 1 })
+    expect(result.data.body!.dataStream).toBe(sample().body!.dataStream)
+    expect(result.data.body!.sectionBreaks!.filter(item => item.startIndex === end)).toEqual([{ startIndex: end, sectionId: 'first' }])
+  })
+})
+
+describe('文字文档加载时的规范：三样都有', () => {
+  it('旧版式、页眉页脚、多余的分节符一起：规范之后通过三条规则，逐字节回到原样本', () => {
+    const input = withExtraBreak(sample(), 1)
+    input.documentStyle = { ...input.documentStyle, documentFlavor: 1, defaultHeaderId: 'h1' }
+    input.headers = { h1: { headerId: 'h1', body: { dataStream: '页眉\r\n' } } }
+    const result = normalizeDocSnapshot(input)
+    expect(result.details).toEqual({ flavor: true, headerFooter: true, removedSectionBreaks: 1, droppedSectionEntries: 0 })
+    expectNormal(result.data)
+    expect(result.data).toEqual(sample())
+  })
+
+  it('没有正文的快照：只规范版式与页眉页脚，不报错', () => {
+    const result = normalizeDocSnapshot({ id: 'x', documentStyle: { documentFlavor: 1 } })
+    expect(result.data).toEqual({ id: 'x', documentStyle: { documentFlavor: DOC_MODERN_FLAVOR } })
+  })
+})

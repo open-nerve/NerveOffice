@@ -128,6 +128,8 @@ export type { RevisionConflictDetails, RevisionSource, SaveContentQuery, SaveCon
 export { csvCreateLocation } from './documents/csv-create-location.ts'
 export { CSV_CREATE_PAGE_PATH, CSV_CREATE_PAGE_PATTERN, csvCreatePagePath } from './documents/csv-create-page.ts'
 export type { CsvCreateLocation } from './documents/csv-create-page.ts'
+export { classifyDocSectionBreaks, DOC_MODERN_FLAVOR, DOC_TABLE_END, DOC_TABLE_START, docSectionBreaksAllowed, docTableIntervals, isInsideDocTable } from './documents/doc-sections.ts'
+export type { DocSectionBreakKind } from './documents/doc-sections.ts'
 export { clearDocumentHistoryResponseSchema, documentHistoryDetailSchema, documentHistoryIdSchema, documentHistoryListResponseSchema, documentHistorySummarySchema, HISTORY_PAGE_SIZE, historyListQuerySchema, restoreDocumentHistoryRequestSchema } from './documents/document-history.ts'
 export type { ClearDocumentHistoryResponse, DocumentHistoryDetail, DocumentHistoryListResponse, DocumentHistorySummary, HistoryListQuery, RestoreDocumentHistoryRequest } from './documents/document-history.ts'
 export { DOCUMENT_PAGE_PATTERN, documentIdFromPagePath, documentPagePath } from './documents/document-page.ts'

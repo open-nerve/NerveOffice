@@ -4,6 +4,7 @@
 // common-ui.ts）。每一项在 registry.ts 登记；这个文件只写再导出。
 // injectorOf、IUndoRedoService、FIND_ADVANCED_LINK_SELECTOR 在 M6-P2 S5 由 index.ts 挪来（文字文档的只读守卫也用；
 // 表格与公式 Worker 改从这里引用，行为不变）
+export { deleteFromDocBody } from './doc-body.ts'
 export { FIND_ADVANCED_LINK_SELECTOR } from './dom-markers.ts'
 export { injectorOf } from './injector.ts'
 export { disposalSafeLocaleOverride } from './locale-service.ts'

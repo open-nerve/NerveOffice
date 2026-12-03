@@ -1594,8 +1594,8 @@ export default antfu(
           // 链接地址判定的跨引擎用例（M3-P3 设计 §3.2）：同一份表在 Node 的单元测试与三个浏览器的 E2E 里都跑（E2E 经探针调用页面里打包的
           // canonicalLink）。它是测试辅助，不经 contracts 的入口转出（生产代码引用不到它），这里只给 E2E 开这一个文件
           { from: { element: { type: 'e2e-tests' } }, allow: { to: { element: { type: 'contracts', fileInternalPath: LINK_ADDRESS_CASES_FILE } } } },
-          // M0 的文字文档样本（M6-P2 S3）：只给文字文档编辑器的单元测试开这一个文件
-          { from: { element: { type: 'web-editor', fileInternalPath: 'doc-editor.test.ts' } }, allow: { to: { element: { type: 'contracts', fileInternalPath: M0_DOC_SAMPLE_FILE } } } },
+          // M0 的文字文档样本（M6-P2 S3）：只给文字文档编辑器与加载时规范（M6-P2 S6）的单元测试开这一个文件
+          { from: { element: { type: 'web-editor', fileInternalPath: '{doc-editor,doc-normalize}.test.ts' } }, allow: { to: { element: { type: 'contracts', fileInternalPath: M0_DOC_SAMPLE_FILE } } } },
           // 后端：模块之间只经对方的 index.ts；一个模块只能引用自己的表定义；表定义之间经 index.ts 互相引用（外键）
           { from: { element: { type: 'api-module' } }, allow: { to: { element: { type: 'api-module', captured: { module: '{{from.element.captured.module}}' } } } } },
           { from: { element: { type: 'api-schema' } }, allow: { to: { element: { type: ['api-schema', 'contracts'], fileInternalPath: PUBLIC_ENTRY } } } },
