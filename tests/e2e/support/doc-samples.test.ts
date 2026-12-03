@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs'
 import { canonicalContentText, checkLinkRange, checkResources, DOC_MODERN_FLAVOR, docSectionBreaksAllowed, isDeepEmpty } from '@nerve-office/contracts'
 import { describe, expect, it } from 'vitest'
-import { BAD_LINK_PARAGRAPH, DOC_OUTLINE_HEADINGS, DOC_SAMPLE_SPOTS, DOC_SAMPLE_TEXT, docBadLinkFor, docExtraSectionBreakFor, docHeaderFooterFor, docOutlineSampleFor, docSampleFor, docTraditionalFor, EXTRA_SECTION_BREAK_AT, outlineBodyText } from './doc-samples.ts'
+import { BAD_LINK_PARAGRAPH, DOC_OUTLINE_HEADINGS, DOC_SAMPLE_SPOTS, DOC_SAMPLE_TEXT, docBadLinkFor, docBareSectionBreakFor, docExtraSectionBreakFor, docHeaderFooterFor, docOutlineSampleFor, docSampleFor, docTraditionalFor, EXTRA_SECTION_BREAK_AT, outlineBodyText } from './doc-samples.ts'
 
 /** M0 经 SDK 保存的原件（只读，作出处的核对） */
 const M0_SAMPLE = new URL('../../../spikes/m0/fixtures/doc/doc-text.json', import.meta.url)
@@ -111,6 +111,14 @@ describe('加载时规范与拒收的样本（M6-P2 S6 spec §6）：各在一�
       sectionBreaks: [],
     }
     expect(restored).toEqual(sample().body)
+  })
+
+  it('没有条目的多余分节符（DEF-089 的③）：与有条目的那份只差条目；服务端的 doc-section-break 照样不放行', () => {
+    const bare = JSON.parse(docBareSectionBreakFor('unit-1')) as Sample
+    const withEntry = JSON.parse(docExtraSectionBreakFor('unit-1')) as Sample
+    expect(bare.body.sectionBreaks).toEqual([])
+    expect({ ...bare.body, sectionBreaks: withEntry.body.sectionBreaks }).toEqual(withEntry.body)
+    expect(docSectionBreaksAllowed(bare.body)).toBe(false)
   })
 
   it('地址不被允许的链接：只有正文不同，链接在正文段落（第 4 段）里，地址被 doc@1 的链接规则拒收', () => {

@@ -1,6 +1,7 @@
 // US-M6-13 的页面部分（M6-P2 S6 spec §6）：不合规的文字文档存不进去。直接写库摆下不合规的文字文档（模拟缺陷或绕过客户端的请求）：
 // - 打开即阅读：旧版式、页眉页脚、多余分节符三份，显示的是规范后的内容——与合规的样本逐键相同，没有保存请求；
 // - 进入编辑：三样都有的那份规范了内容，页头说有未保存的修改；保存成功，服务器上的内容通过三条规则、与合规的样本相同；撤销撤不回规范；
+//   没有条目的多余分节符（DEF-089 的③，S9）同样规范、保存成功；
 // - 拒收：链接地址不被允许的一份（加载时的规范不管链接），进入编辑改一处、保存被服务端拒收，页面说出原因与段落。
 // 用到探针（只在测试构建里）：标签 @test-build
 import type { Page } from '@playwright/test'
@@ -9,7 +10,7 @@ import type { Watched } from '../../support/read-only.ts'
 import { DOC_MODERN_FLAVOR, docSectionBreaksAllowed, isDeepEmpty } from '@nerve-office/contracts'
 import { createDocDocument, createUser } from '../../support/database.ts'
 import { docSnapshot, executeDocCommand, focusDoc } from '../../support/doc-probe.ts'
-import { BAD_LINK_PARAGRAPH, docAllThreeFor, docBadLinkFor, docExtraSectionBreakFor, docHeaderFooterFor, docSampleFor, docTraditionalFor } from '../../support/doc-samples.ts'
+import { BAD_LINK_PARAGRAPH, docAllThreeFor, docBadLinkFor, docBareSectionBreakFor, docExtraSectionBreakFor, docHeaderFooterFor, docSampleFor, docTraditionalFor } from '../../support/doc-samples.ts'
 import { expect, test } from '../../support/fixtures.ts'
 import { watch } from '../../support/read-only.ts'
 import { loginThroughApi } from '../../support/session.ts'
@@ -90,6 +91,18 @@ test.describe('US-M6-13 不合规的文字文档：打开时规范，规范之�
     await executeDocCommand(page, 'univer.command.undo')
     expect(keysDifferingFromSample(JSON.parse(await docSnapshot(page)) as Snapshot), '撤销之后与合规的样本不同的键').toEqual([])
     await expect(saveStatus(page)).toHaveText('已保存到云端')
+  })
+
+  test('进入编辑：标题之后多一个没有条目的分节符（DEF-089 的③）规范之后有未保存的修改；保存成功，服务器上的内容通过三条规则、与合规的样本相同', async ({ page }) => {
+    const { author, documentId } = await authorWith('dnz-bare', docBareSectionBreakFor)
+    await loginThroughApi(page, author)
+    await openAndEnterEditing(page, documentId, 'steady')
+    expect(keysDifferingFromSample(JSON.parse(await docSnapshot(page)) as Snapshot), '编辑时显示的与合规的样本不同的键').toEqual([])
+    await expect(saveStatus(page), '规范删去了那个字符：打开就算有修改').toHaveText('有未保存的修改')
+    await saveAndWait(page)
+    const saved = (await savedContent(page, documentId)).snapshot as unknown as Snapshot
+    expect(rulesOf(saved), '服务器上的内容通过三条规则').toEqual(ALL_PASS)
+    expect(keysDifferingFromSample(saved), '服务器上的与合规的样本不同的键').toEqual([])
   })
 
   test('拒收：链接地址不被允许的文字文档（加载时的规范不管链接），进入编辑改一处、保存被服务端拒收，页面说出原因与段落', async ({ page }) => {

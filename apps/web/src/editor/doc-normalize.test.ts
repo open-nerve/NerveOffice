@@ -1,10 +1,10 @@
-// 文字文档加载时的规范（doc-normalize.ts，M6-P2 S6 spec §3）：版式改为 MODERN，去掉页眉页脚，去掉表格之外多余的分节符；
+// 文字文档加载时的规范（doc-normalize.ts，M6-P2 S6 spec §3、S9 spec §3.2）：版式改为 MODERN，去掉页眉页脚，去掉单元格之外多余的分节符；
 // 规范之后的快照通过服务端的三条规则（判定与服务端共用 contracts 的 doc-sections.ts）
 import type { IDocumentData } from '@univerjs/core'
-import { DOC_MODERN_FLAVOR, docSectionBreaksAllowed, isDeepEmpty } from '@nerve-office/contracts'
+import { analyzeDocSectionBreaks, DOC_MODERN_FLAVOR, DOC_TABLE_TOKENS, docSectionBreaksAllowed, isDeepEmpty } from '@nerve-office/contracts'
 import { describe, expect, it } from 'vitest'
 import M0_DOC_ALL from '../../../../packages/contracts/src/documents/testdata/m0-doc-all.json' with { type: 'json' }
-import { withExtraSectionBreak } from './doc-normalize.test-support.ts'
+import { withExtraSectionBreak, withInserted } from './doc-normalize.test-support.ts'
 import { normalizeDocSnapshot } from './doc-normalize.ts'
 
 type Snapshot = Partial<IDocumentData>
@@ -93,7 +93,7 @@ describe('文字文档加载时的规范：页眉页脚', () => {
 })
 
 describe('文字文档加载时的规范：分节符', () => {
-  it('表格之外多余的一个：删去这个字符（SDK 删字的同一个函数），逐字节回到原样本', () => {
+  it('单元格之外多余的一个：删去这个字符（SDK 删字的同一个函数），逐字节回到原样本', () => {
     const input = withExtraSectionBreak(sample())
     expect(docSectionBreaksAllowed(input.body)).toBe(false)
     const result = normalizeDocSnapshot(input)
@@ -109,7 +109,7 @@ describe('文字文档加载时的规范：分节符', () => {
     expect(result.data).toEqual(sample())
   })
 
-  it('表格里的与文末的保留：文末有条目的样本不变', () => {
+  it('单元格里的与文末的保留：文末有条目的样本不变', () => {
     const input = sample()
     const end = input.body!.dataStream.length - 1
     input.body!.sectionBreaks!.push({ startIndex: end, sectionId: 'end' })
@@ -126,6 +126,49 @@ describe('文字文档加载时的规范：分节符', () => {
     expect(result.changed).toBe(true)
     expect(result.details).toMatchObject({ removedSectionBreaks: 0, droppedSectionEntries: 4 })
     expect(result.data).toEqual(sample())
+  })
+
+  it('没有条目的多余分节符（DEF-089 的③）：照样删去这个字符，逐字节回到原样本', () => {
+    const input = withInserted(sample(), sample().body!.paragraphs![0]!.startIndex + 1, '\n')
+    expect(docSectionBreaksAllowed(input.body)).toBe(false)
+    const result = normalizeDocSnapshot(input)
+    expect(result.details).toMatchObject({ removedSectionBreaks: 1, droppedSectionEntries: 0 })
+    expect(result.data).toEqual(sample())
+  })
+
+  it('表格里、单元格之外的分节符（DEF-089 的②那种）：结构仍然对，删去这个字符', () => {
+    const input = withInserted(sample(), sample().body!.dataStream.indexOf(DOC_TABLE_TOKENS.tableStart) + 1, '\n')
+    expect(analyzeDocSectionBreaks(input.body).tablesWellFormed).toBe(true)
+    expect(docSectionBreaksAllowed(input.body)).toBe(false)
+    const result = normalizeDocSnapshot(input)
+    expect(result.details.removedSectionBreaks).toBe(1)
+    expect(result.data).toEqual(sample())
+  })
+
+  it('同一个分节符的重复条目（单元格里的也算）：留第一个，其余只去掉条目', () => {
+    const input = sample()
+    input.body!.sectionBreaks!.push({ ...input.body!.sectionBreaks![0]!, sectionId: 'again' })
+    const result = normalizeDocSnapshot(input)
+    expect(result.details).toMatchObject({ removedSectionBreaks: 0, droppedSectionEntries: 1 })
+    expect(result.data).toEqual(sample())
+  })
+
+  it('表格控制符的结构不对：分节符原样交回（服务端拒收、页面说明原因），版式照常规范', () => {
+    const tableStart = sample().body!.dataStream.indexOf(DOC_TABLE_TOKENS.tableStart)
+    const input = withExtraSectionBreak(withInserted(sample(), tableStart + 1, DOC_TABLE_TOKENS.rowStart))
+    input.documentStyle = { ...input.documentStyle, documentFlavor: 1 }
+    expect(analyzeDocSectionBreaks(input.body).tablesWellFormed).toBe(false)
+    const result = normalizeDocSnapshot(input)
+    expect(result.details).toEqual({ flavor: true, headerFooter: false, removedSectionBreaks: 0, droppedSectionEntries: 0 })
+    expect(result.data.body).toEqual(input.body)
+    expect(docSectionBreaksAllowed(result.data.body)).toBe(false)
+  })
+
+  it('文末不是分节符：分节符原样交回，不补', () => {
+    const input: Snapshot = { id: 'x', documentStyle: { documentFlavor: DOC_MODERN_FLAVOR }, body: { dataStream: '一\r\n二\r', paragraphs: [{ startIndex: 1, paragraphId: 'p1' }, { startIndex: 4, paragraphId: 'p2' }], sectionBreaks: [{ startIndex: 2, sectionId: 's1' }] } }
+    const result = normalizeDocSnapshot(input)
+    expect(result.changed).toBe(false)
+    expect(result.data).toEqual(input)
   })
 
   it('文末重复的条目：留第一个，其余只去掉条目', () => {

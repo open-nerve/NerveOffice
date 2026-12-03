@@ -122,76 +122,69 @@ describe('文字文档的版式、页眉页脚、脚注尾注、分节符与目�
     expect(content(doc({ headers: { h1: { headerId: 'h1' } }, notes: { n1: { noteId: 'n1' } } }))).toBe('doc-header-footer')
   })
 
-  describe('doc-section-break：表格之外至多一个分节符，有的话在文末', () => {
+  describe('doc-section-break：表格控制符的结构对，单元格之外的分节符恰好一个、在文末（判定在 contracts 的 doc-sections.ts，S9 spec §3.1）', () => {
     // dataStream 是“第一段\r第二段\r\n”，文末的 \n 在 8
-    it('没有分节符、文末一个都通过', () => {
+    it('文末一个，有没有条目都通过', () => {
       expect(content(doc())).toBe('ok')
       expect(content(doc({}, { sectionBreaks: [{ startIndex: 8 }] }))).toBe('ok')
     })
 
-    it('唯一的一个不在文末、表格之外有两个、文末的写了两次：不通过', () => {
+    it('条目写法不对（不指向 \\n、下标不是非负整数、不是对象）或重复（文末的也算）：不通过', () => {
       expect(content(doc({}, { sectionBreaks: [{ startIndex: 3 }] }))).toBe('doc-section-break')
       expect(content(doc({}, { sectionBreaks: [{ startIndex: 3 }, { startIndex: 8 }] }))).toBe('doc-section-break')
       expect(content(doc({}, { sectionBreaks: [{ startIndex: 8 }, { startIndex: 8 }] }))).toBe('doc-section-break')
-    })
-
-    // 表格在 dataStream 里的写法同 SDK（docs-ui 的 buildDocTableInsertBody，M0 的 doc-table 样本）：区间的起点是表格开始 \x1A，终点是表格结束 \x0F
-    // 之后的那个 \r；单元格是 \x1C\r\n\x1D，其中的 \n 是单元格的分节符。这里的输入只带表格开始与结束两个控制符、没有行与单元格的控制符，
-    // 够这条规则用：它只核对区间的两端（按控制符的完整结构判定见 DEF-089）。TABLE：下标 0 a、1 b、2 \x1A、3 \n、4 \x0F、5 \r、6 c、7 d、8 \n（文末）
-    const TABLE = 'ab\x1A\n\x0F\rcd\n'
-
-    it('表格里每个单元格各有一个（含区间的两端）：不算；表格之外照常数', () => {
-      const tables = [{ startIndex: 2, endIndex: 5, tableId: 't1' }]
-      expect(content(doc({}, { dataStream: TABLE, tables, sectionBreaks: [{ startIndex: 2 }, { startIndex: 4 }, { startIndex: 5 }] }))).toBe('ok')
-      expect(content(doc({}, { dataStream: TABLE, tables, sectionBreaks: [{ startIndex: 4 }, { startIndex: 8 }] }))).toBe('ok')
-      expect(content(doc({}, { dataStream: TABLE, tables, sectionBreaks: [{ startIndex: 4 }, { startIndex: 6 }] }))).toBe('doc-section-break')
-    })
-
-    it('表格的先后与重叠不影响判断（区间排序合并）', () => {
-      // 下标：0 \x1A、1 \n、2 \x1A、3 \x0F、4 \n、5 \x0F、6 \r、7 x、8 \x1A、9 \x0F、10 \r、11 y、12 \n（文末）。[0, 4] 与 [2, 6] 交叠，合并成 [0, 6]
-      const dataStream = '\x1A\n\x1A\x0F\n\x0F\rx\x1A\x0F\ry\n'
-      const tables = [{ startIndex: 8, endIndex: 10 }, { startIndex: 0, endIndex: 4 }, { startIndex: 2, endIndex: 6 }]
-      expect(content(doc({}, { dataStream, tables, sectionBreaks: [{ startIndex: 0 }, { startIndex: 3 }, { startIndex: 4 }, { startIndex: 6 }, { startIndex: 8 }, { startIndex: 10 }, { startIndex: 12 }] }))).toBe('ok')
-      expect(content(doc({}, { dataStream, tables, sectionBreaks: [{ startIndex: 7 }] }))).toBe('doc-section-break')
-    })
-
-    it('嵌套的表格：内表格在外表格的单元格里，外表格里排在内表格之后的分节符照样算表格里的（合并取两个终点之大），表格的先后不影响', () => {
-      // 下标：0 \x1A、1 \n、2 \x1A、3 \n、4 \x0F、5 \r、6 \n、7 \x0F、8 \r、9 x、10 \n（文末）。外表格 [0, 8] 包住内表格 [2, 5]（P1 复验的 Minor-2）
-      const dataStream = '\x1A\n\x1A\n\x0F\r\n\x0F\rx\n'
-      const tables = [{ startIndex: 0, endIndex: 8 }, { startIndex: 2, endIndex: 5 }]
-      for (const order of [tables, tables.toReversed()]) {
-        expect(content(doc({}, { dataStream, tables: order, sectionBreaks: [{ startIndex: 1 }, { startIndex: 3 }, { startIndex: 6 }, { startIndex: 10 }] }))).toBe('ok')
-        expect(content(doc({}, { dataStream, tables: order, sectionBreaks: [{ startIndex: 9 }] }))).toBe('doc-section-break')
-      }
-    })
-
-    it('写法不对的表格不算表格；写法不对的分节符按表格之外算', () => {
-      expect(content(doc({}, { dataStream: TABLE, tables: [{ startIndex: '2', endIndex: 5 }, null, { startIndex: 5, endIndex: 2 }], sectionBreaks: [{ startIndex: 4 }] }))).toBe('doc-section-break')
       expect(content(doc({}, { sectionBreaks: [{}] }))).toBe('doc-section-break')
       expect(content(doc({}, { sectionBreaks: ['x'] }))).toBe('doc-section-break')
       expect(content(doc({}, { sectionBreaks: [{ startIndex: 8.5 }] }))).toBe('doc-section-break')
     })
 
-    it('表格以 dataStream 里的控制符为准：起点不是表格开始（\\x1A）或终点的前一位不是表格结束（\\x0F）的区间不算表格，两端不落在控制符上的伪造区间藏不住分节符', () => {
-      // 正文里没有表格，tables 却声称有一个盖住第一段的表格（P1 审查 A 的 M-1）
-      expect(content(doc({}, { tables: [{ startIndex: 0, endIndex: 7, tableId: 't1' }], sectionBreaks: [{ startIndex: 3 }, { startIndex: 8 }] }))).toBe('doc-section-break')
-      // 只有一端是控制符
-      expect(content(doc({}, { dataStream: 'ab\x1A\nx\rcd\n', tables: [{ startIndex: 2, endIndex: 5 }], sectionBreaks: [{ startIndex: 3 }, { startIndex: 8 }] }))).toBe('doc-section-break')
-      expect(content(doc({}, { dataStream: 'abx\n\x0F\rcd\n', tables: [{ startIndex: 2, endIndex: 5 }], sectionBreaks: [{ startIndex: 3 }, { startIndex: 8 }] }))).toBe('doc-section-break')
-      // 两端都对：照常是表格
-      expect(content(doc({}, { dataStream: TABLE, tables: [{ startIndex: 2, endIndex: 5 }], sectionBreaks: [{ startIndex: 3 }, { startIndex: 8 }] }))).toBe('ok')
+    it('文末不是分节符、正文里多一个 \\n（没有条目也算）：不通过', () => {
+      expect(content(doc({}, { dataStream: '第一段\r第二段\r' }))).toBe('doc-section-break')
+      expect(content(doc({}, { dataStream: '第一段\r\n第二段\r\n', paragraphs: [{ startIndex: 3 }, { startIndex: 8 }] }))).toBe('doc-section-break')
     })
 
-    it('规模：十万个表格、每个表格里一个分节符，按排序二分判断（不随两者的乘积增长）', () => {
+    // 表格的写法同 SDK（docs-ui 的 buildDocTableInsertBody，M0 的 doc-table 样本）：表格开始 \x1A、行开始 \x1B，单元格是单元格开始 \x1C、
+    // 一个段落与一个分节符 \r\n、单元格结束 \x1D，行结束 \x0E、表格结束 \x0F
+    const CELL = '\x1C\r\n\x1D'
+    /** 一行两格。下标：0 \x1A、1 \x1B、2 \x1C、3 \r、4 \n、5 \x1D、6 \x1C、7 \r、8 \n、9 \x1D、10 \x0E、11 \x0F */
+    const TABLE = `\x1A\x1B${CELL}${CELL}\x0E\x0F`
+    /** 前面一段、表格、表格之后的段落与文末：12 \r、13 x、14 \r、15 \n（文末） */
+    const WITH_TABLE = `${TABLE}\rx\r\n`
+
+    it('SDK 写法的表格：单元格里的分节符（有没有条目）不算，表格之外照常数；tables 的条目不参与判断', () => {
+      expect(content(doc({}, { dataStream: WITH_TABLE, paragraphs: [], sectionBreaks: [{ startIndex: 4 }, { startIndex: 8 }] }))).toBe('ok')
+      expect(content(doc({}, { dataStream: WITH_TABLE, paragraphs: [], sectionBreaks: [{ startIndex: 4 }, { startIndex: 8 }, { startIndex: 15 }] }))).toBe('ok')
+      expect(content(doc({}, { dataStream: WITH_TABLE, paragraphs: [], tables: [{ startIndex: 0, endIndex: 12, tableId: 't1' }] }))).toBe('ok')
+      expect(content(doc({}, { dataStream: WITH_TABLE, paragraphs: [], tables: [{ startIndex: 3, endIndex: 5, tableId: 'bogus' }] }))).toBe('ok')
+      expect(content(doc({}, { dataStream: `${TABLE}\rx\r\n\r\n`, paragraphs: [] }))).toBe('doc-section-break')
+    })
+
+    it('嵌套的表格：内表格在外表格的单元格里，通过；不在单元格里不通过', () => {
+      expect(content(doc({}, { dataStream: `\x1A\x1B\x1C${TABLE}\r\n\x1D\x0E\x0F\r\n`, paragraphs: [] }))).toBe('ok')
+      expect(content(doc({}, { dataStream: `\x1A${TABLE}\x0F\r\n`, paragraphs: [] }))).toBe('doc-section-break')
+    })
+
+    it('DEF-089 的三种：盖住两表之间正文的伪造区间、自造的一对不带行与单元格的控制符、没有条目的 \\n，都不通过', () => {
+      const between = `${TABLE}\r中间\r\n${TABLE}\r\n`
+      const covered = between.indexOf('\n', between.indexOf('中间'))
+      expect(content(doc({}, { dataStream: between, paragraphs: [], tables: [{ startIndex: 0, endIndex: between.lastIndexOf('\x0F') + 1 }], sectionBreaks: [{ startIndex: covered }] }))).toBe('doc-section-break')
+      expect(content(doc({}, { dataStream: 'ab\x1A\n\x0F\rcd\n', paragraphs: [], tables: [{ startIndex: 2, endIndex: 5 }], sectionBreaks: [{ startIndex: 3 }, { startIndex: 8 }] }))).toBe('doc-section-break')
+      expect(content(doc({}, { dataStream: '第一段\r\n第二段\r\n', paragraphs: [{ startIndex: 3 }, { startIndex: 8 }], sectionBreaks: [{ startIndex: 9 }] }))).toBe('doc-section-break')
+    })
+
+    it('表格控制符的结构不对：单元格里没有分节符、行不在表格里、没有关闭，都不通过', () => {
+      expect(content(doc({}, { dataStream: '\x1A\x1B\x1C\r\x1D\x0E\x0F\r\n', paragraphs: [] }))).toBe('doc-section-break')
+      expect(content(doc({}, { dataStream: `\x1B${CELL}\x0E\r\n`, paragraphs: [] }))).toBe('doc-section-break')
+      expect(content(doc({}, { dataStream: `\x1A\x1B${CELL}\x0E\r\n`, paragraphs: [] }))).toBe('doc-section-break')
+    })
+
+    it('规模：十万个表格、每个单元格一个分节符，一遍扫完', () => {
       const count = 100_000
-      // 每个表格四个字符：\x1A、单元格的分节符 \n、\x0F、表格之后的 \r；区间是 [index * 4, index * 4 + 3]
-      const tables = Array.from({ length: count }, (_, index) => ({ startIndex: index * 4, endIndex: index * 4 + 3 }))
-      const sectionBreaks = Array.from({ length: count }, (_, index) => ({ startIndex: index * 4 + 1 }))
-      const dataStream = `${'\x1A\n\x0F\r'.repeat(count)}x\n`
-      // 逐对比较要一百亿次，远超默认时限；排序二分是几十毫秒
-      expect(content(doc({}, { dataStream, paragraphs: [], tables: tables.toReversed(), sectionBreaks: [...sectionBreaks, { startIndex: count * 4 + 1 }] }))).toBe('ok')
-      // 最后一个表格（count * 4 - 4 到 count * 4 - 1）之后、文末之前
-      expect(content(doc({}, { dataStream, paragraphs: [], tables, sectionBreaks: [...sectionBreaks, { startIndex: count * 4 }] }))).toBe('doc-section-break')
+      // 每份九个字符：一张一格的表格与表格之后的 \r；单元格的分节符在每份的第 4 位
+      const dataStream = `${`\x1A\x1B${CELL}\x0E\x0F\r`.repeat(count)}x\r\n`
+      const sectionBreaks = Array.from({ length: count }, (_, index) => ({ startIndex: index * 9 + 4 }))
+      expect(content(doc({}, { dataStream, paragraphs: [], sectionBreaks }))).toBe('ok')
+      expect(content(doc({}, { dataStream: `${dataStream.slice(0, -3)}\nx\r\n`, paragraphs: [], sectionBreaks }))).toBe('doc-section-break')
     })
   })
 

@@ -1,7 +1,8 @@
 // 文字文档（doc@1）的服务端规则（M6-P1 S3、S4 spec §3，00 号计划书 §11.2，M6 总设计 §6.2）：纯函数、不抛出，遍历一律迭代。
 // - 结构（docStructure）：顶层是对象、id、body 与 dataStream，正文里几个列表与顶层几项对象的种类；
 // - 结构之后、资源之前（checkDocContent，按这个先后，第一条不满足的就是结果）：版式只收 MODERN；页眉页脚、脚注尾注为空；
-//   表格之外至多文末一个分节符（判定在 contracts 的 doc-sections.ts，与客户端加载时的规范共用，M6-P2 S6）；没有目录块的区间；
+//   表格控制符的结构对、单元格之外只有文末一个分节符（判定在 contracts 的 doc-sections.ts，与客户端加载时的规范共用，M6-P2 S6、S9）；
+//   没有目录块的区间；
 // - 链接（checkDocLinks）：正文的 customRanges 逐个区间按 contracts 的 checkLinkRange，位置是区间起点所在的段落。页眉页脚与脚注尾注
 //   已要求为空，只看正文；
 // - 资源与正文的交叉核对（checkDocResources，规则 resource-mismatch）：SDK 加载时链接资源覆盖正文的地址、图片资源覆盖正文的图片，
@@ -82,7 +83,8 @@ function hasTableOfContents(body: Readonly<Record<string, unknown>>): boolean {
  * - doc-header-footer：headers、footers 不在或深层为空（documentStyle 里页眉页脚的 id 不单独判：样本里是空串）；
  * - doc-notes：notes、footnotes、endnotes 不在或深层为空。noteSettings 不判：它除了编号的设置，还能带分隔符等几段正文（Univer 的
  *   INoteSettings），这些正文只在有脚注尾注时排版，而脚注尾注已要求为空；P2 定稿 doc@1 时核实它们会不会显示（P1 审查 A 的 M-2，DEF-090）；
- * - doc-section-break：表格之外至多文末一个分节符，见 contracts 的 docSectionBreaksAllowed（与客户端加载时的规范共用，M6-P2 S6）；
+ * - doc-section-break：表格控制符的结构对，单元格之外的分节符恰好一个、在文末，条目都写对，见 contracts 的 docSectionBreaksAllowed
+ *   （与客户端加载时的规范共用，M6-P2 S6；按控制符的完整结构判定，S9、DEF-089）；
  *   doc-toc：见 hasTableOfContents
  */
 export function checkDocContent(checked: CheckedStructure): RuleCheck<ProfileContentRule> {

@@ -1,16 +1,17 @@
-import type { DocSectionBreakKind } from '@nerve-office/contracts'
 // 文字文档加载时的规范（M6-P2 S6 spec §3，P2 设计 §3.7，总设计 §2.2 第 10 条）：建文档之前用纯函数把快照规范成 doc@1 收的样子，
 // 阅读与编辑显示的都是规范后的内容；不经命令、不进撤销栈。对应服务端的三条规则：
 // - doc-flavor：版式改为 MODERN，只改这一项（同 docs-ui 的 SwitchDocModeCommand）；
 // - doc-header-footer：页眉页脚不是深层为空时清空成 {}（SDK 保存的形态），documentStyle 与保留下来的分节符条目里已有、不是空串的
 //   页眉页脚 id 一并置为空串（不新加键）；本来就深层为空时 id 不动（服务端照样放行，不为它多一次保存）；
-// - doc-section-break：表格之外、不在文末的分节符，下标上确实是 \n 的，删去这一个字符——经 SDK 删字的同一个函数（internal-api 的
-//   deleteFromDocBody），各类下标与编辑器里删字时一致；写法不对的、下标上不是 \n 的、文末重复的，只去掉条目，正文的字符一个也不删。
-//   归类按原始下标做（与服务端共用 contracts 的 classifyDocSectionBreaks），删字从后往前，前面的下标不受影响。
+// - doc-section-break（S9 spec §3.2，DEF-089）：表格控制符的结构对、文末是分节符时，单元格之外、不在文末的 \n 不论有没有条目都删去
+//   这一个字符——经 SDK 删字的同一个函数（internal-api 的 deleteFromDocBody），各类下标与编辑器里删字时一致，它的条目随字符一起去掉；
+//   重复的、写法不对的（不指向 \n）条目只去掉条目，正文的字符一个也不删。结构不对或文末不是分节符时分节符原样交回，保存时由服务端拒收、
+//   页面说明原因（同下一段）：控制符不在这里修。归类按原始下标做（与服务端共用 contracts 的 analyzeDocSectionBreaks），删字从后往前，
+//   前面的下标不受影响。
 // 脚注尾注、目录块、链接与资源不在这里规范：保存时由服务端拒收、页面说明原因（spec §3.6）。正常流程里不规范的数据只可能来自缺陷或绕过
 // 客户端的请求
 import type { IDocumentBody, IDocumentData, ISectionBreak } from '@univerjs/core'
-import { classifyDocSectionBreaks, DOC_MODERN_FLAVOR, isDeepEmpty } from '@nerve-office/contracts'
+import { analyzeDocSectionBreaks, DOC_MODERN_FLAVOR, isDeepEmpty } from '@nerve-office/contracts'
 import { deleteFromDocBody } from './internal-api/common.ts'
 
 /** core 的 IHeaderAndFooterBase：documentStyle 与每个分节符条目上的六个页眉页脚 id */
@@ -24,9 +25,9 @@ export interface DocNormalizationDetails {
   readonly flavor: boolean
   /** 页眉页脚清空了 */
   readonly headerFooter: boolean
-  /** 删去的多余分节符（字符与条目） */
+  /** 删去的多余分节符（字符，连同它的条目） */
   readonly removedSectionBreaks: number
-  /** 只去掉的条目（写法不对、下标上不是 \n、文末重复） */
+  /** 只去掉的条目（写法不对、下标上不是 \n、重复） */
   readonly droppedSectionEntries: number
 }
 
@@ -69,33 +70,22 @@ function normalizeHeaderFooter(data: Snapshot): boolean {
   return true
 }
 
-/** 分节符：按共用的归类留下、删去或只去掉条目；交回删去的与只去掉条目的个数 */
+/** 分节符（见文件头）：结构对、文末是分节符时删去多余的字符，去掉重复与写法不对的条目；交回删去的字符与只去掉的条目的个数 */
 function normalizeSectionBreaks(body: IDocumentBody | undefined): { removed: number, dropped: number } {
-  const entries = body?.sectionBreaks
-  if (body === undefined || entries === undefined)
+  if (body === undefined || typeof body.dataStream !== 'string')
     return { removed: 0, dropped: 0 }
-  const kinds: readonly DocSectionBreakKind[] = classifyDocSectionBreaks(body)
-  const kept: ISectionBreak[] = []
-  const deletions: number[] = []
-  let endKept = false
-  entries.forEach((entry, position) => {
-    const kind = kinds[position]
-    if (kind === 'table') {
-      kept.push(entry)
-    }
-    else if (kind === 'end' && !endKept) {
-      endKept = true
-      kept.push(entry)
-    }
-    else if (kind === 'extra' && body.dataStream[entry.startIndex] === '\n') {
-      // 留在列表里，删字时由 SDK 连同字符一起去掉
-      kept.push(entry)
-      deletions.push(entry.startIndex)
-    }
-  })
+  const { tablesWellFormed, outside, kinds } = analyzeDocSectionBreaks(body)
+  if (!tablesWellFormed || outside.at(-1) !== body.dataStream.length - 1)
+    return { removed: 0, dropped: 0 }
+  const entries = body.sectionBreaks ?? []
+  // 多余的（extra）留在列表里，删字时由 SDK 连同字符一起去掉
+  const kept: ISectionBreak[] = entries.filter((_, position) => kinds[position] === 'cell' || kinds[position] === 'end' || kinds[position] === 'extra')
   const dropped = entries.length - kept.length
-  body.sectionBreaks = kept
-  for (const index of deletions.sort((a, b) => b - a))
+  if (dropped > 0)
+    body.sectionBreaks = kept
+  // 从后往前删：outside 是递增的，去掉文末那一个之后倒过来
+  const deletions = outside.slice(0, -1).reverse()
+  for (const index of deletions)
     deleteFromDocBody(body, index, 1)
   return { removed: deletions.length, dropped }
 }

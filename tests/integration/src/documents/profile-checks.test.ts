@@ -143,6 +143,23 @@ describe('US-M6-13 保存：上报的档案与文档的档案（DEF-055）', () 
     expect(parseExact(saveContentResponseSchema, await saved.json())).toMatchObject({ revision: 2, unchanged: false })
     expect((await rowOf(document.id)).revision).toBe(2)
   })
+
+  it('分节符按控制符的完整结构判定（M6-P2 S9，DEF-089）：盖住两表之间正文的伪造区间、自造的一对控制符、没有条目的分节符各 422', async () => {
+    const document = await amyDocument('doc')
+    // SDK 写法的一格表格：表格开始、行开始、单元格开始，单元格里的段落与分节符，单元格结束、行结束、表格结束
+    const table = '\x1A\x1B\x1C\r\n\x1D\x0E\x0F'
+    const between = `${table}\r中间\r\n${table}\r\n`
+    const bodies = [
+      { dataStream: between, paragraphs: [], tables: [{ startIndex: 0, endIndex: between.lastIndexOf('\x0F') + 1, tableId: 't1' }], sectionBreaks: [{ startIndex: between.indexOf('\n', between.indexOf('中间')) }] },
+      { dataStream: '第一段\r\x1A\n\x0F\r\n', paragraphs: [{ startIndex: 3 }, { startIndex: 7 }], tables: [{ startIndex: 4, endIndex: 7, tableId: 't1' }], sectionBreaks: [{ startIndex: 5 }] },
+      { dataStream: '第一段\r\n第二段\r\n', paragraphs: [{ startIndex: 3 }, { startIndex: 8 }] },
+    ]
+    for (const body of bodies) {
+      expect(await errorOf(await save(document, docBytes(document.unitId, {}, body), DOC_CLIENT)))
+        .toEqual({ status: 422, code: 'SNAPSHOT_INVALID', details: { rule: 'doc-section-break' } })
+    }
+    expect((await rowOf(document.id)).revision).toBe(1)
+  })
 })
 
 describe('US-M6-13 另存为副本：上报的档案对照这类文档在服务端的档案（DEF-055）', () => {

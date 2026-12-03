@@ -164,23 +164,29 @@ export function docHeaderFooterFor(unitId: string): string {
 export const EXTRA_SECTION_BREAK_AT = 5
 
 /**
- * 标题之后多一个分节符（表格之外、不在文末）：服务端规则 doc-section-break。插入一个字符，之后的段落与文字样式的下标都加一
- * （样本的文字样式都在正文段落里，不跨插入的位置；E2E 不依赖 SDK，按这几类列表手工改写，打开之后应当逐字节回到合规的样本）
+ * 标题之后多一个分节符（单元格之外、不在文末）：服务端规则 doc-section-break。插入一个字符，之后的段落与文字样式的下标都加一
+ * （样本的文字样式都在正文段落里，不跨插入的位置；E2E 不依赖 SDK，按这几类列表手工改写，打开之后应当逐字节回到合规的样本）。
+ * entry 为假时不写条目，只有 dataStream 里的字符（DEF-089 的③，M6-P2 S9）
  */
-function extraSectionBreak(snapshot: SampleSnapshot): SampleSnapshot {
+function extraSectionBreak(snapshot: SampleSnapshot, entry = true): SampleSnapshot {
   const { body } = snapshot
   const at = EXTRA_SECTION_BREAK_AT
   const shift = (index: number): number => index >= at ? index + 1 : index
   body.dataStream = `${body.dataStream.slice(0, at)}\n${body.dataStream.slice(at)}`
   body.paragraphs = body.paragraphs.map(paragraph => ({ ...paragraph, startIndex: shift(paragraph.startIndex) }))
   body.textRuns = body.textRuns.map(run => ({ ...run, st: shift(run.st), ed: shift(run.ed) }))
-  body.sectionBreaks = [{ startIndex: at, sectionId: 'extra' }]
+  body.sectionBreaks = entry ? [{ startIndex: at, sectionId: 'extra' }] : []
   return snapshot
 }
 
 /** 标题之后多一个分节符：服务端规则 doc-section-break */
 export function docExtraSectionBreakFor(unitId: string): string {
   return JSON.stringify(extraSectionBreak(sampleSnapshot(unitId)))
+}
+
+/** 标题之后多一个没有条目的分节符（只有 dataStream 里的字符，DEF-089 的③）：服务端规则 doc-section-break */
+export function docBareSectionBreakFor(unitId: string): string {
+  return JSON.stringify(extraSectionBreak(sampleSnapshot(unitId), false))
 }
 
 /** 三样都有（旧版式、页眉页脚、多余的分节符）：规范之后应当逐字节回到合规的样本 */
