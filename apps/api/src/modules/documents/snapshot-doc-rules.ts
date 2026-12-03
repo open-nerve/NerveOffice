@@ -81,8 +81,10 @@ function hasTableOfContents(body: Readonly<Record<string, unknown>>): boolean {
  * 结构之后、资源之前的五条（SNAPSHOT_RULES 的先后）：
  * - doc-flavor：documentStyle.documentFlavor 是 MODERN（缺少也拒绝）；
  * - doc-header-footer：headers、footers 不在或深层为空（documentStyle 里页眉页脚的 id 不单独判：样本里是空串）；
- * - doc-notes：notes、footnotes、endnotes 不在或深层为空。noteSettings 不判：它除了编号的设置，还能带分隔符等几段正文（Univer 的
- *   INoteSettings），这些正文只在有脚注尾注时排版，而脚注尾注已要求为空；P2 定稿 doc@1 时核实它们会不会显示（P1 审查 A 的 M-2，DEF-090）；
+ * - doc-notes：notes、footnotes、endnotes 不在或深层为空。noteSettings 不判，里面的链接也不查：它除了编号的设置，还能带分隔符等几段
+ *   正文（Univer 的 INoteSettings），这些正文只在有脚注尾注时排版，而脚注尾注已要求为空。M6-P2 S9 在三个浏览器上实测：带这几段正文与
+ *   链接区间的文字文档，阅读时画出来的与不带的逐像素相同，保存时 SDK 原样带回（P1 审查 A 的 M-2，DEF-090；E2E note-settings.spec.ts
+ *   长期锁定，升级 SDK 时一起回归）；
  * - doc-section-break：表格控制符的结构对，单元格之外的分节符恰好一个、在文末，条目都写对，见 contracts 的 docSectionBreaksAllowed
  *   （与客户端加载时的规范共用，M6-P2 S6；按控制符的完整结构判定，S9、DEF-089）；
  *   doc-toc：见 hasTableOfContents

@@ -118,6 +118,22 @@ describe('文字文档的版式、页眉页脚、脚注尾注、分节符与目�
     expect(content(doc({ notes: { n1: {} }, footnotes: {}, endnotes: [], noteSettings: { footnote: { numberFormat: 'decimal' } } }))).toBe('ok')
   })
 
+  it('noteSettings 的分隔符、续接分隔符与续接说明带正文与链接区间也放行（M6-P2 S9，DEF-090：没有脚注尾注时 SDK 不排它们，三个浏览器实测不显示）', () => {
+    const decoration = (url: string): Record<string, unknown> => ({
+      dataStream: '分隔符\r\n',
+      paragraphs: [{ startIndex: 3 }],
+      sectionBreaks: [{ startIndex: 4 }],
+      customRanges: [{ ...link(0, url), endIndex: 2 }],
+    })
+    const noteSettings = {
+      footnote: { separator: decoration('https://example.com/'), continuationSeparator: decoration('javascript:alert(1)'), continuationNotice: decoration('https://example.com/') },
+      endnote: { separator: decoration('https://example.com/'), continuationSeparator: decoration('https://example.com/'), continuationNotice: decoration('javascript:alert(1)') },
+    }
+    // 链接检查只看正文的 customRanges：这里的地址不被允许也放行，因为它们不显示、点不到（note-settings.spec.ts 长期锁定这一点）
+    expect(content(doc({ noteSettings }))).toBe('ok')
+    expect(links(doc({ noteSettings }))).toEqual({ rule: 'ok' })
+  })
+
   it('页眉页脚先于脚注尾注：两样都有时是 doc-header-footer', () => {
     expect(content(doc({ headers: { h1: { headerId: 'h1' } }, notes: { n1: { noteId: 'n1' } } }))).toBe('doc-header-footer')
   })
