@@ -2,9 +2,10 @@
 import type { ProbeCapture } from '../../support/outbox-probe.ts'
 import { createUser, revisionOf } from '../../support/database.ts'
 import { expect, test } from '../../support/fixtures.ts'
+import { holdLegacyDatabaseOnCurrentPage } from '../../support/legacy-storage.ts'
 import { readLocalDisk } from '../../support/local-draft.ts'
 import { recoverySnapshot, seedRecovery } from '../../support/local-recovery.ts'
-import { holdSdkLegacyDatabase, openLogoutPreview } from '../../support/logout.ts'
+import { openLogoutPreview } from '../../support/logout.ts'
 import { probePipeline, writerOf } from '../../support/outbox-probe.ts'
 import { loginThroughApi } from '../../support/session.ts'
 import { createSheetThroughApi, savedContent } from '../../support/sheet.ts'
@@ -18,8 +19,8 @@ test.describe('公开退出与另一页迟到捕获', { tag: '@test-build' }, ()
       const key = { userId: owner.id, documentId }
       const snapshot = recoverySnapshot((await savedContent(page, documentId)).text, '退出前已捕获内容')
       const seeded = await seedRecovery(page, key, snapshot)
-      // 冻结的是编辑器页：照 SDK 的写法占住旧库，同真实编辑器页求值 SDK 时一样（P2 之后探针页不再求值 SDK，见 holdSdkLegacyDatabase）
-      await holdSdkLegacyDatabase(page)
+      // 冻结的是编辑器页：照 SDK 的写法占住旧库，同真实编辑器页求值 SDK 时一样（P2 之后探针页不再求值 SDK，见 holdLegacyDatabaseOnCurrentPage）
+      await holdLegacyDatabaseOnCurrentPage(page)
       const { id, ready } = await probePipeline(page, 'create', { host })
       expect(ready.kind).toBe('ready')
       await probePipeline(page, 'setKey', id, 'probe')

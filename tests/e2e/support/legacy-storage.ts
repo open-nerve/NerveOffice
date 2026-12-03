@@ -84,12 +84,17 @@ export async function remainingLegacyKeys(page: Page) {
   })
 }
 
-/** 模拟仍开着的旧版页面：保留真实连接，不在 versionchange 时自动关闭。关闭页面即释放。 */
-export async function holdLegacyDatabase(page: Page): Promise<void> {
-  await page.goto('/api/health/ready')
-  await page.evaluate(async () => {
+/**
+ * 在当前页面照 SDK 的写法占住旧库：ui 包的本机存储驱动在模块求值时就用 v1 打开它、升级时建 `kv`，从不关闭，也不处理 versionchange（ADR-010）。
+ * 这里同样一直开着、收到 versionchange 不关，只记下收到过（sawLegacyDeletion）；页面导航离开或关闭时才释放。
+ * 真实的编辑器页引入了 SDK，就这样一直占着它，退出时删库被挡住、如实交回 pending（ADR-020）。M6-P2 S4 起编辑器页的入口不再静态引入 SDK
+ * （选中类型之后才引入那一类的编辑器），不带文档身份的探针页（`/editor.html?outboxProbe`）因此不再“顺带”占着它，
+ * 用例要模拟冻结的编辑器页时在那一页上调用（分支 CI #115，需求方 2026-12-03 决定）
+ */
+export async function holdLegacyDatabaseOnCurrentPage(page: Page): Promise<void> {
+  await page.evaluate(async (name) => {
     await new Promise<void>((resolve, reject) => {
-      const open = indexedDB.open('UniverLocalStorage')
+      const open = indexedDB.open(name, 1)
       open.onupgradeneeded = () => open.result.createObjectStore('kv')
       open.onerror = () => reject(open.error)
       open.onsuccess = () => {
@@ -101,7 +106,13 @@ export async function holdLegacyDatabase(page: Page): Promise<void> {
         resolve()
       }
     })
-  })
+  }, LEGACY_SDK_DB)
+}
+
+/** 模拟仍开着的旧版页面：在不引入 SDK 的同源页面上占住旧库（holdLegacyDatabaseOnCurrentPage）。关闭页面即释放。 */
+export async function holdLegacyDatabase(page: Page): Promise<void> {
+  await page.goto('/api/health/ready')
+  await holdLegacyDatabaseOnCurrentPage(page)
 }
 
 export async function sawLegacyDeletion(page: Page): Promise<boolean> {
