@@ -1,7 +1,7 @@
 // 编辑器页的操作与核对（P4 设计 §3.10）。
 // Univer 把表格画在画布上，单元格没有可访问的元素：选中单元格只能按位置点击画布，位置按模板的默认行高、列宽与表头的大小算；
 // 内容按接口取回的快照核对（服务器上保存的才算数）。页头、按钮与提示照常按角色与名称定位。
-import type { SaveContentResponse } from '@nerve-office/contracts'
+import type { CreatableDocumentType, SaveContentResponse } from '@nerve-office/contracts'
 import type { Locator, Page, Request, Route } from '@playwright/test'
 import { gunzipSync } from 'node:zlib'
 import { revisionFromEtag, saveContentResponseSchema, SHEET_TEMPLATE } from '@nerve-office/contracts'
@@ -533,14 +533,19 @@ export function cellOf(snapshot: Workbook, a1: string, sheetId = snapshot.sheetO
   return snapshot.sheets[sheetId]?.cellData[row]?.[column]
 }
 
-/** 经接口新建一份表格（不经界面） */
-export async function createSheetThroughApi(page: Page, title?: string): Promise<string> {
+/** 经接口新建一份文档（不经界面）：表格或文字文档（M6-P2 S7 起） */
+export async function createDocumentThroughApi(page: Page, type: CreatableDocumentType, title?: string): Promise<string> {
   const session = await page.request.get('/api/auth/session')
   const { csrfToken } = await session.json() as { csrfToken: string }
   const response = await page.request.post('/api/documents', {
-    data: { type: 'sheet', requestId: crypto.randomUUID(), ...(title === undefined ? {} : { title }) },
+    data: { type, requestId: crypto.randomUUID(), ...(title === undefined ? {} : { title }) },
     headers: { 'origin': e2eOrigin(), 'x-csrf-token': csrfToken },
   })
   expect(response.status(), await response.text()).toBe(201)
   return (await response.json() as { id: string }).id
+}
+
+/** 经接口新建一份表格（不经界面） */
+export async function createSheetThroughApi(page: Page, title?: string): Promise<string> {
+  return createDocumentThroughApi(page, 'sheet', title)
 }

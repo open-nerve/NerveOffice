@@ -7,6 +7,7 @@ const TEMPLATE_JSON = JSON.stringify(DOC_TEMPLATE)
 
 /** 按宽松的形状读模板：模板由更新脚本生成（as const），各次生成的键可能不同，这里只认下面用到的几项 */
 interface LooseTemplate {
+  readonly locale?: string
   readonly body: {
     readonly dataStream: string
     readonly paragraphs: readonly { readonly startIndex: number }[]
@@ -30,8 +31,9 @@ describe('文字文档的模板快照（M6-P2 设计 §3.5）', () => {
     expect(Object.keys(JSON.parse(snapshot) as object)).toEqual(Object.keys(DOC_TEMPLATE))
   })
 
-  it('空白的文字文档：正文只有一个空段落、文末一个分节符；版式 MODERN、没有页眉页脚（服务端 doc@1 的版式、页眉页脚与分节规则都放行）', () => {
+  it('空白的文字文档：正文只有一个空段落、文末一个分节符；版式 MODERN、没有页眉页脚（服务端 doc@1 的版式、页眉页脚与分节规则都放行）；语言 zhCN（同表格的模板）', () => {
     const template = JSON.parse(TEMPLATE_JSON) as LooseTemplate
+    expect(template.locale).toBe('zhCN')
     expect(template.body.dataStream).toBe('\r\n')
     expect(template.body.paragraphs.map(paragraph => paragraph.startIndex)).toEqual([0])
     expect((template.body.sectionBreaks ?? []).map(sectionBreak => sectionBreak.startIndex)).toEqual([1])
