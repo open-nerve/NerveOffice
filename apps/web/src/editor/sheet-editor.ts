@@ -76,7 +76,7 @@ import { installLinkInputPolicy } from './profile/link-input-policy.ts'
 import { installLinkPolicy } from './profile/link-policy.ts'
 import { SHEET_ZH_CN } from './profile/locale.ts'
 import { checkCreated, recheckReady } from './profile/open-check.ts'
-import { CHANGE_DETECTION_EXCLUDED_MUTATIONS, SHEET_PROFILE_ID, sheetPluginEntries } from './profile/sheet-profile.ts'
+import { CHANGE_DETECTION_EXCLUDED_MUTATIONS, SHEET_PLUGIN_GROUPS, SHEET_PROFILE_ID, sheetPluginEntries } from './profile/sheet-profile.ts'
 import { installReadOnlyGuard } from './read-only/read-only-guard.ts'
 import { SheetEditorLoadError } from './sheet-editor-error.ts'
 import { captureWorkbookData } from './snapshot-capture-form.ts'
@@ -326,7 +326,7 @@ async function mount(options: CreateSheetEditorOptions, snapshot: WorkbookSnapsh
   // 测试构建：档案故障开关（M3-P4 设计 §3.14，testing/profile-fault.ts）。注册哪些插件必须在注册之前决定，所以在创建任何东西之前引入；
   // 生产构建里 MODE 是 production，这个分支与开关的分块都被去掉（门禁 artifacts 按来源核对）。只能动态引入（lint，与探针同一个理由）
   const pluginEntries = import.meta.env.MODE === 'e2e'
-    ? (await importTesting(async () => import('./testing/profile-fault.ts'))).sheetPluginEntriesUnderFault(location.search)
+    ? (await importTesting(async () => import('./testing/profile-fault.ts'))).pluginEntriesUnderFault(location.search, SHEET_PLUGIN_GROUPS, sheetPluginEntries)
     : sheetPluginEntries
   const { container, access } = options
   const recalculate = options.recalculate === true

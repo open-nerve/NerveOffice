@@ -61,6 +61,7 @@ function staticClosure(root: string, entry: string): Closure {
 
 const DOC_EDITOR = 'apps/web/src/editor/doc-editor.ts'
 const DOC_PROBE = 'apps/web/src/editor/testing/doc-probe.ts'
+const PROFILE_FAULT = 'apps/web/src/editor/testing/profile-fault.ts'
 
 describe('文字文档编辑器的分块不带表格与公式的包（M6-P2 S3）', () => {
   it('从 doc-editor.ts 走得到的文件引用的包里没有 sheets*、engine-formula、rpc；每一条相对引用都认得出', () => {
@@ -79,6 +80,7 @@ describe('文字文档编辑器的分块不带表格与公式的包（M6-P2 S3�
       'apps/web/src/editor/images/platform-image-io.ts',
     ]))
     expect(closure.files).not.toContain(DOC_PROBE)
+    expect(closure.files).not.toContain(PROFILE_FAULT)
     expect(closure.packages).toEqual(expect.arrayContaining(['@univerjs/docs', '@univerjs/docs-ui', '@univerjs/protocol']))
   })
 
@@ -87,6 +89,13 @@ describe('文字文档编辑器的分块不带表格与公式的包（M6-P2 S3�
     expect(closure.unresolved).toEqual([])
     expect(closure.packages.filter(name => SHEET_PACKAGE.test(name))).toEqual([])
     expect(closure.files).toContain('apps/web/src/editor/testing/command-log.ts')
+  })
+
+  it('测试构建的档案故障开关（profile-fault.ts，M6-P2 S9）不引用任何档案与包：两类编辑器各自交来档案的组', () => {
+    const closure = staticClosure(REPO_ROOT, PROFILE_FAULT)
+    expect(closure.unresolved).toEqual([])
+    expect(closure.files).toEqual([PROFILE_FAULT])
+    expect(closure.packages).toEqual([])
   })
 })
 

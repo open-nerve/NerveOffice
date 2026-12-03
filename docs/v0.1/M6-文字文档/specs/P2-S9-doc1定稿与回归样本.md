@@ -103,9 +103,10 @@
 
 ### 5.1 样本
 
-- **来源**：M0 的 7 份文字文档样本，与 v03 的清单相同，原样另存到 E2E 的 support 目录；单元测试逐字节核对与 `spikes/m0/fixtures/doc/` 的原件相同。
-- **收敛的形态**：新增工具 `update:doc-samples`（`tests/e2e/tools/`，经 `run.py` 按 template 登记，只用 Chromium），复用 `template-convergence.ts`：每份样本经接口建文档、经编辑器页打开、进入编辑、保存，上传的与打开的相同才算收敛，最多 5 轮。结果写进一份 JSON，id 与图片地址写成占位。
+- **来源**：M0 的 7 份文字文档样本，与 v03 的清单相同，另存到 E2E 的 support 目录（`support/doc-roundtrip/m0/`）；单元测试核对与 `spikes/m0/fixtures/doc/` 的原件相同：紧凑的写法逐字节相同。只差空白：手写的 `minimal` 原件缩进 4 格，仓库的 JSON 格式（lint）要求 2 格，另存的按格式改了缩进（实施时的调整）。
+- **收敛的形态**：新增工具 `update:doc-samples`（`tests/e2e/tools/`，经 `run.py` 按 template 登记，只用 Chromium），复用 `template-convergence.ts`：每份样本经接口建文档、经编辑器页打开、进入编辑、保存，上传的与打开的相同才算收敛，最多 5 轮。结果写进一份 JSON（`support/doc-roundtrip/converged.json`），unitId 与图片地址写成占位。unitId 除了顶层的 `id`，还在图片的 `unitId`、`subUnitId` 与图片资源里，一并换。
 - **图片**：用例与工具都先经 `uploadAsset` 上传图片，再把样本里的地址换成平台地址（顶层 `drawings` 与图片资源里转义的那一份一并换，同 API 的样本测试），比较时换回占位。
+- **建文档的方式**（实施时的调整）：图片的引用由保存建立（`document_asset_links` 不直接写库，同表格的图片用例），所以样本一律经接口新建、再按真实的租约与保存协议存进去（`saveAssetSnapshot`，上报文字文档的页面格式 `doc@1`），修订号是 2；不带图片的几份也这样建。
 - **与 M0 原件的差异**：单元测试比较收敛的形态与原件：
   - 正文的字符、段落与文字的样式、列表、表格、链接区间、图片与资源（空值等价归一化之后，同 M0 v03）逐项相同；
   - 其余有差异的路径必须都在这份样本的基线清单里（SDK 1.0.1 补上的默认项、id 等，同 M0 的 `v03-baselines.ts`），清单在测试里写明。
@@ -113,11 +114,12 @@
 
 ### 5.2 回归用例（`specs/doc-editor/roundtrip.spec.ts`，不用探针，三个浏览器，容器 E2E 也跑）
 
-每份样本一条，以收敛的形态建文档（图片换成本次上传的平台地址）：
+每份样本一条，以收敛的形态建文档（图片换成本次上传的平台地址，修订号 2，见 §5.1）：
 
 - 能编辑的人打开、进入编辑：没有未保存的修改，即加载时的规范不改动、打开不算修改；能进入编辑，说明打开自检通过。
-- 显式保存：上传的与收敛的形态逐字节相同（id 与图片地址换回占位之后）；服务端答复内容相同，修订号仍是 1。
+- 显式保存：上传的与收敛的形态逐字节相同（id 与图片地址换回占位之后），也与服务器上存的相同；服务端答复内容相同，修订号不变（2）。
 - 重新载入页面、再进入编辑、再保存：结果相同（二次保存稳定）。
+  - 实施时的调整：重新载入之前先经公开的“退出编辑”保存并释放，核对服务端已释放。macOS WebKit 的 OPFS 隔离装了路由，编辑时刷新，keepalive 的释放被取消，新页面只有“在此编辑”，要等租约到期（90 秒）才有“编辑”。这与 `support/sheet.ts` 的 `leaveEditor` 是同一个理由；刷新时的尽力释放由编辑权的独立故事核对。
 - 查看者以阅读打开：没有保存请求，没有页面错误。
 
 ### 5.3 档案完整性（A17）
@@ -125,7 +127,7 @@
 - **运行时的 hook 等于白名单**：§5.2 每次打开都经过打开自检，能进入编辑就说明两者一致。
 - **插件没加载全时不能编辑**（测试构建，`specs/doc-editor/open-check.spec.ts`）：
   - 故障开关 `testing/profile-fault.ts` 改为按档案取插件组，文字文档的组见 `doc-profile.ts`（core、drawing、hyperlink、find-replace）；文字文档编辑器在测试构建里同表格一样动态引入它，生产构建里没有它（artifacts 门禁照旧按来源认出 `editor/testing/`）。
-  - 用例：带图片的样本，地址加 `profileFault=drawing` 打开：只能查看，提示编辑器没有完整载入，上报 `DOC_DRAWING_PLUGIN` 的 `profile-missing-hook` 与 `resource-missing`；点“重新加载”之后同样。带链接的样本用 `profileFault=hyperlink` 再做一条。
+  - 用例：带图片的样本，地址加 `profileFault=drawing` 打开：只能查看，提示编辑器没有完整载入，上报 `DOC_DRAWING_PLUGIN` 的 `profile-missing-hook` 与 `resource-missing`（修订号 2，页面格式 `doc@1`）；点“重新加载”之后同样。带链接的样本用 `profileFault=hyperlink` 再做一条。
 - 资源缩水的快照被服务端拒绝：P1 的资源规则已有单元与集成测试，本 Step 不重复。
 
 ## 6. 定稿：ADR-028

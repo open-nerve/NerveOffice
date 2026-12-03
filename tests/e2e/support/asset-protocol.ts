@@ -1,4 +1,5 @@
 // 图片公开协议的真实上传、主动重读与浏览器解码；不代替 P2 的 SDK 图片入口验收。
+import type { ClientFormat } from '@nerve-office/contracts'
 import type { Page, Response } from '@playwright/test'
 import { Buffer } from 'node:buffer'
 import { randomUUID } from 'node:crypto'
@@ -9,18 +10,18 @@ import { clientFormatQuery, CURRENT_CLIENT } from './client-format.ts'
 import { e2eOrigin } from './environment.ts'
 import { expect } from './fixtures.ts'
 
-/** 新建文档经真实租约/保存协议建立图片引用；不直接布置 document_asset_links。 */
-export async function saveAssetSnapshot(page: Pick<Page, 'request'>, documentId: string, raw: string): Promise<void> {
+/** 新建文档经真实租约/保存协议建立图片引用；不直接布置 document_asset_links。client 是上报的页面（默认表格的，文字文档用 CURRENT_DOC_CLIENT） */
+export async function saveAssetSnapshot(page: Pick<Page, 'request'>, documentId: string, raw: string, client: ClientFormat = CURRENT_CLIENT): Promise<void> {
   const { csrfToken } = await (await page.request.get('/api/auth/session')).json() as { csrfToken: string }
   const common = { 'origin': e2eOrigin(), 'x-csrf-token': csrfToken }
   const clientInstanceId = randomUUID()
   const leasePath = `/api/documents/${documentId}/edit-lease`
-  const response = await page.request.post(leasePath, { headers: common, data: { clientInstanceId, ...CURRENT_CLIENT } })
+  const response = await page.request.post(leasePath, { headers: common, data: { clientInstanceId, ...client } })
   expect(response.status(), await response.text()).toBe(201)
   const lease = acquiredEditLeaseSchema.parse(await response.json())
   const authorized = { ...common, [EDIT_LEASE_HEADER]: lease.token }
   try {
-    const query = new URLSearchParams({ ...clientFormatQuery(), clientInstanceId, writeEpoch: String(lease.writeEpoch), baseRevision: '1', requestId: randomUUID(), localSeq: '1' })
+    const query = new URLSearchParams({ ...clientFormatQuery(client), clientInstanceId, writeEpoch: String(lease.writeEpoch), baseRevision: '1', requestId: randomUUID(), localSeq: '1' })
     const saved = await page.request.put(`/api/documents/${documentId}/content?${query.toString()}`, { headers: { ...authorized, 'content-type': 'application/gzip' }, data: gzipSync(Buffer.from(raw)) })
     expect(saved.status(), await saved.text()).toBe(200)
     expect(saveContentResponseSchema.parse(await saved.json())).toMatchObject({ revision: 2, unchanged: false })

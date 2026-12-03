@@ -5,7 +5,7 @@
 //    建文档之前做，阅读与编辑显示的都是规范后的内容，不经命令、不进撤销栈）；容器写上打开方式（editor-instance.ts 的 EDITOR_ACCESS_ATTRIBUTE），销毁时去掉；
 // 2. 资源守卫（只看文字文档的 hook）与 Univer（editor-instance.ts：身份替换、销毁之后不抛错的语言服务、资源守卫；语言包 DOC_ZH_CN）；
 // 3. 本实例的图片服务（images/platform-image-io.ts：读取用页面交来的许可，没有许可时安全关闭，读取与上传都不进行）；
-//    按 doc@1 档案注册插件（图片服务交给 Drawing）；FUniver.newAPI；
+//    按 doc@1 档案注册插件（图片服务交给 Drawing；测试构建里经档案故障开关 testing/profile-fault.ts，地址点名的组不注册）；FUniver.newAPI；
 // 4. 创建文档之前装上监听：入口守卫（profile/doc-entry-guards.ts，S5：第一个执行前订阅者，取消时说明）、
 //    只读时的只读守卫（read-only/doc-read-only.ts，S5：防火墙、撤销重做的拦截，与变更计数同一份判定）、
 //    变更计数（change-tracking/change-counter.ts；编辑时规范改动了内容就从 1 起，随第一次捕获保存，阅读时只显示、从 0 起）、
@@ -15,7 +15,7 @@
 // 6. 刚建好时第一次打开自检（profile/open-check.ts）；挂上粘贴只收纯文本的钩子（profile/doc-paste-policy.ts，S5）；
 //    只读时整份文档设为只读（没设成报 read-only-failed）；等渲染完成
 //    （READY_TIMEOUT_MS），只读时清空本文档的撤销栈；就绪之后再核对一次 hook 集合与加载问题；
-// 7. 测试构建：装上探针（testing/doc-probe.ts，window.__nerveDocProbe），只能动态引入（lint），生产构建里这个分支与分块都被去掉。
+// 7. 测试构建：装上探针（testing/doc-probe.ts，window.__nerveDocProbe）。探针与故障开关都只能动态引入（lint），生产构建里这两个分支与分块都被去掉。
 // 任何一步失败都按相反的顺序销毁已经创建的一切并抛出（加载的各个阶段抛 DocEditorLoadError，带原因；其余意外的错误原样抛出），
 // 页面显示"编辑器加载失败"。打开自检的失败不是加载失败：编辑器照常返回，结果在 openCheck 上，能不能编辑由编辑器页决定。
 // 建好之后：重建时交来的视图状态（doc-view-state.ts，S5）等主视口排好再恢复选区与滚动位置，不挡创建、不让创建失败，编辑器销毁时停下。
@@ -55,7 +55,7 @@ import { watchLifecycle } from './lifecycle-watch.ts'
 import { installDocEntryGuards } from './profile/doc-entry-guards.ts'
 import { DOC_ZH_CN } from './profile/doc-locale.ts'
 import { installDocPastePolicy } from './profile/doc-paste-policy.ts'
-import { DOC_CHANGE_DETECTION_EXCLUDED_MUTATIONS, DOC_PROFILE_ID, docPluginEntries } from './profile/doc-profile.ts'
+import { DOC_CHANGE_DETECTION_EXCLUDED_MUTATIONS, DOC_PLUGIN_GROUPS, DOC_PROFILE_ID, docPluginEntries } from './profile/doc-profile.ts'
 import { checkCreated, recheckReady } from './profile/open-check.ts'
 import { installDocReadOnlyGuard } from './read-only/doc-read-only.ts'
 // Facade 只引用用到的部分（包体积）：createDocument、FDocument.save 在 docs；docs-ui 给 FDocument 补上 setSelection（E2E 经探针用）；
@@ -146,7 +146,7 @@ function createDocument(univerAPI: FUniver, snapshot: DocumentSnapshot): FDocume
 }
 
 /**
- * 引入测试构建的模块（探针）：没引入成（分块没下载下来，多半是整页跳转取消了还在路上的加载）按编辑器建不起来处理，页面据此认出它是加载失败
+ * 引入测试构建的模块（档案故障开关、探针）：没引入成（分块没下载下来，多半是整页跳转取消了还在路上的加载）按编辑器建不起来处理，页面据此认出它是加载失败
  * （与表格的 importTesting 相同）。只在测试构建的分支里用到，生产构建里随那个分支一起去掉
  */
 async function importTesting<T>(load: () => Promise<T>): Promise<T> {
@@ -160,6 +160,11 @@ async function importTesting<T>(load: () => Promise<T>): Promise<T> {
 
 /** 按顺序创建、等到就绪；每创建一样就在 cleanup 里登记它的销毁，失败时由调用方统一销毁 */
 async function mount(options: CreateDocEditorOptions, snapshot: DocumentSnapshot, normalized: boolean, cleanup: CleanupStack): Promise<MountedDocEditor> {
+  // 测试构建：档案故障开关（testing/profile-fault.ts，同表格；M6-P2 S9，A17）。注册哪些插件必须在注册之前决定，所以在创建任何东西之前引入；
+  // 生产构建里 MODE 是 production，这个分支与开关的分块都被去掉（门禁 artifacts 按来源核对）。只能动态引入（lint，与探针同一个理由）
+  const pluginEntries = import.meta.env.MODE === 'e2e'
+    ? (await importTesting(async () => import('./testing/profile-fault.ts'))).pluginEntriesUnderFault(location.search, DOC_PLUGIN_GROUPS, docPluginEntries)
+    : docPluginEntries
   const { container, access } = options
   container.setAttribute(EDITOR_ACCESS_ATTRIBUTE, access)
   cleanup.defer(() => container.removeAttribute(EDITOR_ACCESS_ATTRIBUTE))
@@ -188,7 +193,7 @@ async function mount(options: CreateDocEditorOptions, snapshot: DocumentSnapshot
     liveSources,
   })
   cleanup.defer(images.dispose)
-  for (const entry of docPluginEntries({ container, access, imageOverride: images.override }))
+  for (const entry of pluginEntries({ container, access, imageOverride: images.override }))
     entry.register(univer)
   const univerAPI = FUniver.newAPI(univer)
 
