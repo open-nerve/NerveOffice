@@ -173,13 +173,15 @@ test.describe('US-M6-12 查看者与阅读中的编辑者只能看文字文档�
     await expect(find.getByRole('textbox', { name: '输入替换内容' })).toHaveCount(0)
     await find.getByRole('button', { name: 'Close' }).click()
     await expect(find).toBeHidden()
-    // 替换的快捷键：苹果的平台上也是 Control+H（find-replace 的 find-replace.shortcut.ts，mac 绑定的是 MAC_CTRL）
+    // 替换的快捷键：苹果的平台上也是 Control+H（find-replace 的 find-replace.shortcut.ts，mac 绑定的是 MAC_CTRL）。
+    // 重做按各平台都有的 Ctrl/Cmd+Y：Cmd+Shift+Z 只注册在苹果的平台（ui 的 shared-shortcut.controller.ts），Linux 上按 Control+Shift+Z，
+    // SDK 收不到任何命令（分支 CI #115）。苹果平台的那一个由下面“逐个按遍 SDK 注册的全部快捷键”的用例按到
     await focusDoc(page)
     for (const [label, act, id] of [
       ['替换', async () => page.keyboard.press('Control+H'), 'ui.operation.open-replace-dialog'],
       ['功能搜索', async () => executeDocCommand(page, 'ui.operation.open-feature-search'), 'ui.operation.open-feature-search'],
       ['撤销', async () => pressUniverShortcut(page, 'Z'), 'univer.command.undo'],
-      ['重做', async () => pressUniverShortcut(page, 'Shift+Z'), 'univer.command.redo'],
+      ['重做', async () => pressUniverShortcut(page, 'Y'), 'univer.command.redo'],
     ] as const) {
       mark = await docCommandMark(page)
       await act()

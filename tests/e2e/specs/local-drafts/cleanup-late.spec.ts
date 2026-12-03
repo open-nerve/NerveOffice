@@ -4,7 +4,7 @@ import { createUser, revisionOf } from '../../support/database.ts'
 import { expect, test } from '../../support/fixtures.ts'
 import { readLocalDisk } from '../../support/local-draft.ts'
 import { recoverySnapshot, seedRecovery } from '../../support/local-recovery.ts'
-import { openLogoutPreview } from '../../support/logout.ts'
+import { holdSdkLegacyDatabase, openLogoutPreview } from '../../support/logout.ts'
 import { probePipeline, writerOf } from '../../support/outbox-probe.ts'
 import { loginThroughApi } from '../../support/session.ts'
 import { createSheetThroughApi, savedContent } from '../../support/sheet.ts'
@@ -18,6 +18,8 @@ test.describe('公开退出与另一页迟到捕获', { tag: '@test-build' }, ()
       const key = { userId: owner.id, documentId }
       const snapshot = recoverySnapshot((await savedContent(page, documentId)).text, '退出前已捕获内容')
       const seeded = await seedRecovery(page, key, snapshot)
+      // 冻结的是编辑器页：照 SDK 的写法占住旧库，同真实编辑器页求值 SDK 时一样（P2 之后探针页不再求值 SDK，见 holdSdkLegacyDatabase）
+      await holdSdkLegacyDatabase(page)
       const { id, ready } = await probePipeline(page, 'create', { host })
       expect(ready.kind).toBe('ready')
       await probePipeline(page, 'setKey', id, 'probe')
@@ -31,7 +33,7 @@ test.describe('公开退出与另一页迟到捕获', { tag: '@test-build' }, ()
       const logout = await context.newPage()
       await openLogoutPreview(logout)
       await logout.getByRole('button', { name: '清理本机草稿并退出' }).click()
-      // 探针页保留真实 SDK 模块旧库连接；不能为了让清理成功而提前关掉待验证的旧宿主。
+      // 探针页占着 SDK 的旧库连接；不能为了让清理成功而提前关掉待验证的旧宿主。
       await expect(logout.getByText('服务器上的登录已结束。', { exact: true })).toBeVisible()
       await expect(logout.getByText('本机数据尚未全部清理。请关闭其它正在使用本站的标签页后重试。', { exact: true })).toBeVisible()
       const retry = logout.getByRole('button', { name: '重试未完成步骤', exact: true })
