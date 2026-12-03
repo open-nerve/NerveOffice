@@ -858,7 +858,7 @@ describe('DocumentContentService.save："公式待更新"（M3-P3 设计 §3.8�
 })
 
 describe('DocumentContentService.save：上报的档案与文档的档案（DEF-055，M6-P1 S5 设计 §3.4）', () => {
-  /** 一份文字文档（P1 还不能新建，直接摆进假仓储），艾米持有它的租约 */
+  /** 一份文字文档（直接摆进假仓储，内容由测试给出），艾米持有它的租约 */
   function docDocument(store: FakeStore) {
     const document = store.addDocument({ type: 'doc', profile: 'doc@1', revision: 1 })
     store.contents.set(document.id, legacyContent('{}'))

@@ -17,7 +17,7 @@ export interface DocumentOptions {
   readonly unitId?: string
   /** 放在哪个文件夹里（M2-P4）；默认空间的根目录 */
   readonly folderId?: string
-  /** 文档的类型：默认表格；文字文档（M6-P1 起有类型，P2 才能经接口新建）的快照是 docSnapshotFor 的最小文档 */
+  /** 文档的类型：默认表格；文字文档（M6-P1 起有类型，M6-P2 S7 起也能经接口新建）的快照是 docSnapshotFor 的最小文档 */
   readonly type?: DocumentType
   /** 文字文档的快照（M6-P2 S6）：默认 docSnapshotFor 的最小文档；摆一份不合规的（直接写库，模拟缺陷或绕过客户端的请求）时给出 */
   readonly docSnapshot?: Record<string, unknown>

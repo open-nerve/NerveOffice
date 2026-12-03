@@ -31,11 +31,12 @@ describe('文档类型与档案（M6 加上文字文档）', () => {
     expect(DEFAULT_DOCUMENT_TITLES.doc).toBe('未命名文字文档')
   })
 
-  it('可新建的类型 P1 只有表格：文字文档的新建模板在 P2 随编辑器生成，之前新建请求不收 doc', () => {
-    expect(CREATABLE_DOCUMENT_TYPES).toEqual(['sheet'])
+  it('可新建的类型：表格与文字文档（M6-P2 S7，文字文档的新建模板随编辑器生成）；新建请求不收别的类型', () => {
+    expect(CREATABLE_DOCUMENT_TYPES).toEqual(['sheet', 'doc'])
     for (const type of CREATABLE_DOCUMENT_TYPES)
       expect(DOCUMENT_TYPES).toContain(type)
-    expect(createDocumentRequestSchema.safeParse({ type: 'doc', requestId: '0199a2c4-1f2e-4a3b-8c4d-5e6f7a8b9c0d' }).success).toBe(false)
+    expect(createDocumentRequestSchema.safeParse({ type: 'doc', requestId: '0199a2c4-1f2e-4a3b-8c4d-5e6f7a8b9c0d' }).success).toBe(true)
+    expect(createDocumentRequestSchema.safeParse({ type: 'slides', requestId: '0199a2c4-1f2e-4a3b-8c4d-5e6f7a8b9c0d' }).success).toBe(false)
   })
 })
 

@@ -7,10 +7,10 @@ export const DOCUMENT_TYPES = ['sheet', 'doc'] as const
 export type DocumentType = (typeof DOCUMENT_TYPES)[number]
 
 /**
- * 可以新建的类型（M6-P1 设计 §3.2）：新建要用经编辑器页生成的模板，文字文档的模板在 M6-P2 随编辑器一起生成，
- * 在那之前新建请求只收表格。已有的文字文档（测试夹具）照常读取、保存
+ * 可以新建的类型（M6-P1 设计 §3.2）：新建要用经编辑器页生成的模板（表格 sheet-template.ts、文字文档 doc-template.ts）。
+ * 文字文档的模板在 M6-P2 S7 随编辑器生成，从那时起两种都能新建
  */
-export const CREATABLE_DOCUMENT_TYPES = ['sheet'] as const satisfies readonly DocumentType[]
+export const CREATABLE_DOCUMENT_TYPES = ['sheet', 'doc'] as const satisfies readonly DocumentType[]
 export type CreatableDocumentType = (typeof CREATABLE_DOCUMENT_TYPES)[number]
 
 /**

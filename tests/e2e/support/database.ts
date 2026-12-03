@@ -1,5 +1,5 @@
 // E2E 的测试数据：直接写库（没有创建成员的接口；需要一次建很多份文档的列表用例也直接写库）。每个测试建自己的账户，测试之间互不影响。
-// 文档按类型写（M6-P2 S5 spec §2）：表的 type、档案、请求摘要与默认的快照随类型；文字文档在服务端开放新建（S7）之前也只能这样得到
+// 文档按类型写（M6-P2 S5 spec §2）：表的 type、档案、请求摘要与默认的快照随类型；要指定快照的文字文档（样本、不合规的）这样摆下
 import type { DocumentProfile, DocumentType } from '@nerve-office/contracts'
 import { Buffer } from 'node:buffer'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
@@ -179,7 +179,7 @@ export async function createDocument(owner: TestUser, title: string, snapshotFor
 
 /**
  * 写一份文字文档（M6-P2 S5 spec §2）：默认在作者的个人空间，快照默认是 E2E 的文字文档样本（support/doc-samples.ts，SDK 保存的形状）。
- * 服务端开放新建文字文档（S7）之前，E2E 只能这样得到文字文档；不为测试另开接口
+ * 要指定快照（带内容的样本、不合规的）时用它；经产品新建的文字文档走接口或界面（M6-P2 S7）
  */
 export async function createDocDocument(owner: TestUser, title: string, options: { readonly spaceId?: string, readonly snapshotFor?: SnapshotFor } = {}): Promise<string> {
   return withDatabase(async client => insertDocument(client, owner, title, { type: 'doc', snapshotFor: options.snapshotFor ?? docSampleFor, spaceId: options.spaceId ?? owner.personalSpaceId }))

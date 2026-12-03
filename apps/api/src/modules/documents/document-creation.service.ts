@@ -6,7 +6,7 @@ import type { RevisionRow } from './document-revisions.repository.ts'
 import { Buffer } from 'node:buffer'
 import { randomUUID } from 'node:crypto'
 import zlib from 'node:zlib'
-import { DEFAULT_DOCUMENT_TITLES, DOCUMENT_PROFILE_OF, PLATFORM_FORMAT_VERSION, sheetSnapshotFor, UNIVER_SDK_VERSION } from '@nerve-office/contracts'
+import { DEFAULT_DOCUMENT_TITLES, docTemplateSnapshotFor, DOCUMENT_PROFILE_OF, PLATFORM_FORMAT_VERSION, sheetSnapshotFor, UNIVER_SDK_VERSION } from '@nerve-office/contracts'
 import { Injectable } from '@nestjs/common'
 import { AppError } from '../../shared/errors/app-error.ts'
 import { AuditService } from '../audit/index.ts'
@@ -36,8 +36,8 @@ export interface CreateDocumentCommand {
   readonly folderId?: string | undefined
 }
 
-/** 各可新建类型的模板快照：换上文档的 unitId 之后的 JSON 文本（P4 设计 §3.4）。文字文档的模板在 M6-P2 随编辑器生成 */
-const TEMPLATES: Readonly<Record<CreatableDocumentType, (unitId: string) => string>> = { sheet: sheetSnapshotFor }
+/** 各可新建类型的模板快照：换上文档的 unitId 之后的 JSON 文本（P4 设计 §3.4；文字文档的模板 M6-P2 设计 §3.5） */
+const TEMPLATES: Readonly<Record<CreatableDocumentType, (unitId: string) => string>> = { sheet: sheetSnapshotFor, doc: docTemplateSnapshotFor }
 
 /** 新文档的内容：模板换上 unitId 之后 gzip 压缩的字节，连同它的规范化哈希与非空的资源名（M3-P3 设计 §3.1） */
 interface TemplateContent {

@@ -3,7 +3,7 @@
 // - 保存：上报的档案与文档的档案不同时 409 CLIENT_OUTDATED（format），排在访问判断与 DOCUMENT_TOO_NEW 之后，看不到的照样 404；
 //   不缩水按文档的档案；
 // - 另存为副本：上报的档案对照这类文档在服务端的档案（不比文档行里存的），回滚之后照样能存副本（审查 A7）；信封记服务端的档案。
-// 文字文档在 P1 还不能经接口新建，直接写库摆下（support/documents.ts 的 type: 'doc'）
+// 文字文档直接写库摆下（support/documents.ts 的 type: 'doc'）：快照由测试给出，能摆下不合规的
 import type { ClientFormat } from '@nerve-office/contracts'
 import type { TestAccount } from '../support/accounts.ts'
 import type { TestApp } from '../support/api-app.ts'

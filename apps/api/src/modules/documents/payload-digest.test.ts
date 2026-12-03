@@ -9,6 +9,11 @@ describe('负载摘要', () => {
     expect(createdPayloadDigest('sheet', '周报')).toHaveLength(32)
   })
 
+  it('新建的摘要带类型：同一个标题，文字文档与表格的不同（M6-P2 S7：同一个 requestId 换了类型是另一个请求）', () => {
+    expect(createdPayloadDigest('doc', '周报')).toEqual(createHash('sha256').update('created\ndoc\n周报').digest())
+    expect(createdPayloadDigest('doc', '周报')).not.toEqual(createdPayloadDigest('sheet', '周报'))
+  })
+
   it('新建到指定的空间：末尾加上空间 id；没有指定时与 M1 相同', () => {
     const spaceId = '0199a2c4-1f2e-7a3b-8c4d-5e6f7a8b9c0e'
     expect(createdPayloadDigest('sheet', '周报', spaceId)).toEqual(createHash('sha256').update(`created\nsheet\n周报\n${spaceId}`).digest())
