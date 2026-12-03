@@ -115,6 +115,7 @@ export function DocumentList({ spaceId, folderId, targetSpaces, openId, openTrig
             documentId={document.id}
             hasDraft={drafts.has(document.id)}
             title={document.title}
+            type={document.type}
             details={(
               <>
                 {messages.documents.typeName(document.type)}

@@ -64,6 +64,14 @@ describe('US-M2-10 "与我共享"页', () => {
     expect(screen.queryByText(/\//)).toBeNull()
   })
 
+  it('每条的图标按类型（M6-P2 S7，与空间的文档列表同一个行）：文字文档的是 file-text，表格的是 file-spreadsheet', async () => {
+    loggedIn({ [sharedKey()]: () => json(200, { items: [{ ...IN_TEAM, type: 'doc' }, IN_PERSONAL], nextCursor: null }) })
+    renderApp('/shared')
+    const [doc, sheet] = within(await screen.findByRole('list', { name: '分享给我的文档' })).getAllByRole('listitem') as [HTMLElement, HTMLElement]
+    expect(within(doc).getByRole('link').querySelector('svg')).toHaveClass('lucide-file-text')
+    expect(within(sheet).getByRole('link').querySelector('svg')).toHaveClass('lucide-file-spreadsheet')
+  })
+
   it('自己的个人空间写"我的空间"（契约里个人空间只给所有者，不给存的名称）', async () => {
     loggedIn({ [sharedKey()]: () => json(200, { items: [shared('0199a2c4-0000-7000-8000-0000000000d3', '我的表', { space: { id: SESSION.personalSpace.id, type: 'personal', owner: { id: SESSION.user.id, username: 'amy', displayName: '艾米' } } })], nextCursor: null }) })
     renderApp('/shared')

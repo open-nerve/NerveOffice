@@ -465,7 +465,7 @@ describe('US-M1-11 lint 规则的自测：按需加载的页面不进平台页�
         [importTexts('../../shared/i18n/zh-cn/admin.ts', 'adminMessages'), 'apps/web/src/features/members/members-page.tsx'],
         [importTexts('../shared/i18n/zh-cn/members.ts', 'membersMessages'), WEB_FILE],
         [`export type { trashMessages } from '../../shared/i18n/zh-cn/trash.ts'\n`, PLATFORM_ENTRY],
-        [importTexts('../../shared/i18n/zh-cn/editor.ts', 'editorMessages'), 'apps/web/src/features/documents/new-sheet-button.tsx'],
+        [importTexts('../../shared/i18n/zh-cn/editor.ts', 'editorMessages'), 'apps/web/src/features/documents/new-document-buttons.tsx'],
         [importTexts('../shared/i18n/zh-cn/editor.ts', 'editorMessages'), 'apps/web/src/editor/sheet-editor.ts'],
         // 分享对话框的文案：入口所在的文件（平台页面的首屏、编辑器页的页头）与"与我共享"页都不行
         [importTexts('../../shared/i18n/zh-cn/sharing.ts', 'sharingMessages'), 'apps/web/src/features/documents/share-entry.tsx'],

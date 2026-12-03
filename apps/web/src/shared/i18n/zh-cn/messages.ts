@@ -2,7 +2,7 @@
 // 这个文件是平台页面首屏用到的部分（经 shared/i18n/index.ts 给出）：页框、登录与账户、空间页与整理、错误与按错误码的提示、人名。
 // 只给按需加载的页面用的文案按功能各放一个文件（同目录的 admin.ts、members.ts、colleagues.ts、trash.ts、search.ts），
 // 编辑器页的在 editor.ts：各功能按路径引用自己那份，不进平台页面的首屏（M2-P6 复核第二批；lint 的模块边界限定谁能引用）
-import type { ErrorCode, LinkInvalidReason, OneTimeLinkPurpose, ResponseDocumentType, SpaceRole, SpaceType, UserStatus } from '@nerve-office/contracts'
+import type { CreatableDocumentType, ErrorCode, LinkInvalidReason, OneTimeLinkPurpose, ResponseDocumentType, SpaceRole, SpaceType, UserStatus } from '@nerve-office/contracts'
 import { FOLDER_MAX_DEPTH } from '@nerve-office/contracts'
 
 /**
@@ -102,6 +102,11 @@ const DOCUMENT_TYPE_NAMES: Record<ResponseDocumentType, string> = {
   sheet: '表格',
   doc: '文字文档',
   unknown: '未知类型',
+}
+
+/** 新建某一类的按钮（M6-P2 S7）："新建表格"、"新建文字文档"；新建的说明里请人再点时也照它称呼 */
+function newDocumentText(type: CreatableDocumentType): string {
+  return `新建${DOCUMENT_TYPE_NAMES[type]}`
 }
 
 const SPACE_TYPE_NAMES: Record<SpaceType, string> = { personal: '个人空间', team: '团队空间' }
@@ -327,19 +332,20 @@ export const messages = {
     loadingMore: '正在加载…',
     typeName: (type: ResponseDocumentType) => DOCUMENT_TYPE_NAMES[type],
     updatedAt: (time: string) => `更新于 ${time}`,
-    create: '新建表格',
+    // 新建按类型（M6-P2 S7）：按钮与各条说明里的名称按类型拼出，表格的文字与按类型之前逐字相同；"正在新建…"与"打开它"两类共用
+    create: newDocumentText,
     createCsv: '从 CSV 新建',
     creating: '正在新建…',
-    createFailed: (reason: string) => `新建表格失败：${reason}`,
+    createFailed: (type: CreatableDocumentType, reason: string) => `${newDocumentText(type)}失败：${reason}`,
     // 结果未知（M2-P6 复核 M1）：带着 requestId，再点沿用同一个，服务端不会建出第二份。列表随即刷新，没能刷新时另说（第四批）
-    createOutcomeUnknown: (reason: string, refreshed: boolean) => `没能确认表格是否已经建好（${reason}）。${listRefreshed(refreshed)}；再点"新建表格"不会重复新建。`,
+    createOutcomeUnknown: (type: CreatableDocumentType, reason: string, refreshed: boolean) => `没能确认${DOCUMENT_TYPE_NAMES[type]}是否已经建好（${reason}）。${listRefreshed(refreshed)}；再点"${newDocumentText(type)}"不会重复新建。`,
     // 结果未知之后服务端认出那个 requestId 已经用掉了：上一次多半已经建好
-    createdEarlier: (refreshed: boolean) => `上一次新建可能已经建好（当时没能确认结果），${listRefreshed(refreshed)}：先在列表里找找它；还要另建一份时再点"新建表格"。`,
+    createdEarlier: (type: CreatableDocumentType, refreshed: boolean) => `上一次新建可能已经建好（当时没能确认结果），${listRefreshed(refreshed)}：先在列表里找找它；还要另建一份时再点"${newDocumentText(type)}"。`,
     // 服务端说这是重放（M2-P6 复核第二批 S-1）：结果未知的那一次其实已经建好了，这次没有再建；它可能已经改了名、换了位置。
     // 不直接打开它：很久以后想另建一份时，打开的会是改过名的那一份。这件事随之了结，再点就是新建一份
-    createdReplayed: (title: string) => `上一次新建其实已经完成（当时没能确认结果），这次没有再建一份：就是「${title}」。还要另建一份时，再点"新建表格"。`,
+    createdReplayed: (type: CreatableDocumentType, title: string) => `上一次新建其实已经完成（当时没能确认结果），这次没有再建一份：就是「${title}」。还要另建一份时，再点"${newDocumentText(type)}"。`,
     openReplayed: '打开它',
-    createDenied: (reason: string) => `没能新建表格：${reason}`,
+    createDenied: (type: CreatableDocumentType, reason: string) => `没能${newDocumentText(type)}：${reason}`,
   },
   /** 文件夹、行内的整理操作与回收站的入口（M2-P4） */
   organize: {

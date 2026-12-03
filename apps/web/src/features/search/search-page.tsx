@@ -2,7 +2,6 @@ import type { SearchResult } from '@nerve-office/contracts'
 import type { RefObject } from 'react'
 import { documentPagePath, searchKeywordSchema } from '@nerve-office/contracts'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
-import { FileSpreadsheet } from 'lucide-react'
 import { useEffect, useMemo, useRef } from 'react'
 import { useSearchParams } from 'react-router'
 import { describeError } from '../../shared/api/index.ts'
@@ -14,6 +13,7 @@ import { SEARCH_QUERY_PARAM } from '../../shared/lib/space-paths.ts'
 import { useDocumentTitle } from '../../shared/lib/use-document-title.ts'
 import { useDraftMarkers } from '../../shared/lib/use-draft-markers.ts'
 import { useFirstLoadRetry } from '../../shared/lib/use-first-load-retry.ts'
+import { DocumentTypeIcon } from '../../shared/ui/document-type-icon.tsx'
 import { Alert, AlertDescription, Button, RetryButton, Skeleton } from '../../shared/ui/index.ts'
 import { RefreshProblem } from '../../shared/ui/refresh-problem.tsx'
 import { SpaceLabel } from '../../shared/ui/space-label.tsx'
@@ -29,19 +29,21 @@ const FOCUS_RING = 'outline-none focus-visible:ring-3 focus-visible:ring-ring/50
 const LIST_SELECTOR = '[data-search-results]'
 
 /**
- * 一条结果：标题是打开编辑器页的链接，下面是它在哪里与更新时间。所在的空间：团队空间是名称，自己的个人空间是"我的空间"，
- * 别人的个人空间（凭单独授权命中，M2-P5）按所有者的人名呈现（人名组件），不用个人空间存的名称（规范 §2.4）；
- * 后面是从空间根目录到它所在文件夹的路径（凭授权命中的一条没有：看不到空间的目录结构）
+ * 一条结果：标题是打开编辑器页的链接，下面是它的类型、在哪里与更新时间；图标与类型按文档的类型（M6-P2 S7，同空间的文档列表）。
+ * 所在的空间：团队空间是名称，自己的个人空间是"我的空间"，别人的个人空间（凭单独授权命中，M2-P5）按所有者的人名呈现（人名组件），
+ * 不用个人空间存的名称（规范 §2.4）；后面是从空间根目录到它所在文件夹的路径（凭授权命中的一条没有：看不到空间的目录结构）
  */
 function ResultItem({ result, viewerId, hasDraft }: { readonly result: SearchResult, readonly viewerId: string | undefined, readonly hasDraft: boolean }) {
   return (
     <li>
       {/* 编辑器页是另一个入口：普通的链接，整页打开 */}
       <a href={documentPagePath(result.id)} className="flex items-center gap-3 px-4 py-3 outline-none hover:bg-muted/50 focus-visible:ring-3 focus-visible:ring-ring/50">
-        <FileSpreadsheet className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
+        <DocumentTypeIcon type={result.type} />
         <span className="flex min-w-0 flex-col">
           <span className="truncate font-medium">{result.title}</span>
           <span className="truncate text-xs text-muted-foreground">
+            {messages.documents.typeName(result.type)}
+            {' · '}
             <SpaceLabel space={result.space} viewerId={viewerId} />
             {text.folderPath(result.folderPath)}
             {' · '}

@@ -345,6 +345,36 @@ describe('US-M2-05 空间页：页内的操作被拒绝之后，页头按新的�
   })
 })
 
+describe('US-M6-01 新建文字文档：空间页', () => {
+  it('建在这个空间里', async () => {
+    const created = { id: '0199a2c4-0000-7000-8000-0000000000d9', title: '未命名文字文档', type: 'doc', createdAt: '2026-09-29T01:00:00.000Z', updatedAt: '2026-09-29T01:00:00.000Z', spaceId: TEAM_ID, space: { id: TEAM_ID, type: 'team', name: '市场部' }, folderId: null, accessVia: 'space', revision: 1, profile: 'doc@1', formatVersion: 1, sdkVersion: '1.0.1', formulasPending: false, permissions: { canEdit: true, canViewHistory: true, canClearHistory: false, canRename: true, canMoveWithinSpace: true, canMoveAcrossSpaces: false, canCopy: true, canDelete: true, canShare: false, canTakeOver: false }, replayed: false }
+    const api = loggedIn(team(), { 'POST /api/documents': () => json(201, created) })
+    const app = renderApp(`/spaces/${TEAM_ID}`)
+    fireEvent.click(await screen.findByRole('button', { name: '新建文字文档' }))
+    await waitFor(() => expect(app.page.visits).toEqual([`assign /documents/${created.id}?edit=new`]))
+    expect(api.requests.find(request => request.key === 'POST /api/documents')?.body).toMatchObject({ type: 'doc', spaceId: TEAM_ID })
+  })
+
+  it('查看者与归档的空间：同样没有新建文字文档', async () => {
+    loggedIn(ARCHIVED)
+    renderApp(`/spaces/${TEAM_ID}`)
+    expect(await screen.findByText('这个空间已归档，只能查看。')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '新建文字文档' })).toBeNull()
+  })
+
+  it('得到 403（空间刚被归档）：页头的说明按类型写"没能新建文字文档"、接住焦点；两个新建按钮都随之消失', async () => {
+    deniedInPage(ARCHIVED)
+    const button = await screen.findByRole('button', { name: '新建文字文档' })
+    button.focus()
+    fireEvent.click(button)
+    expect(await screen.findByText('这个空间已归档，只能查看。')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '新建文字文档' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '新建表格' })).toBeNull()
+    const notice = screen.getByText('没能新建文字文档：空间已归档，只能查看').closest('[tabindex="-1"]')
+    await waitFor(() => expect(document.activeElement).toBe(notice))
+  })
+})
+
 const BEN = { id: '0199a2c4-0000-7000-8000-00000000000b', username: 'ben', displayName: '本' }
 const CAT = { id: '0199a2c4-0000-7000-8000-00000000000c', username: 'cat', displayName: '凯特' }
 

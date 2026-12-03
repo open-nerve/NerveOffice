@@ -5,11 +5,12 @@ import type { SessionChannel } from '../shared/lib/session-channel.ts'
 import type { FakeApi, Handler } from '../shared/testing/fake-api.test-support.ts'
 import type { RenderedApp } from './render-app.test-support.tsx'
 import { onlineManager } from '@tanstack/react-query'
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { z } from 'zod'
 import { SESSION_QUERY_KEY } from '../features/auth/index.ts'
 import { apiRequest } from '../shared/api/index.ts'
+import { connectionState } from '../shared/lib/connection-state.ts'
 import { apiError, installFakeApi, json } from '../shared/testing/fake-api.test-support.ts'
 import { documentsKey, spaceRoutes } from '../shared/testing/spaces.test-support.ts'
 import { currentPath, renderApp, sessionBus } from './render-app.test-support.tsx'
@@ -605,6 +606,16 @@ describe('US-M1-03 个人空间的文档列表', () => {
     expect(await screen.findByRole('link', { name: /文档 1/ })).toHaveAttribute('href', `/documents/${document(1).id}`)
   })
 
+  it('图标按类型（M6-P2 S7）：文字文档的图标是 file-text、详情是"文字文档 · 更新于…"；表格的照旧是 file-spreadsheet', async () => {
+    installFakeApi({ ...LOGGED_IN, [DOCS]: () => json(200, { items: [{ ...document(1), type: 'doc' }, document(2)], nextCursor: null }) })
+    renderApp('/')
+    const [doc, sheet] = within(await screen.findByRole('list', { name: '文档列表' })).getAllByRole('listitem') as [HTMLElement, HTMLElement]
+    expect(within(doc).getByRole('link').querySelector('svg')).toHaveClass('lucide-file-text')
+    expect(doc).toHaveTextContent(/文档 1文字文档 · 更新于 2026年9月26日/)
+    expect(within(sheet).getByRole('link').querySelector('svg')).toHaveClass('lucide-file-spreadsheet')
+    expect(sheet).toHaveTextContent(/文档 2表格 · 更新于 2026年9月26日/)
+  })
+
   it('空列表：明确的说明', async () => {
     installFakeApi({ ...LOGGED_IN, ...NO_DOCUMENTS })
     renderApp('/')
@@ -715,6 +726,88 @@ describe('US-M1-04 新建表格', () => {
     const ids = api.requests.filter(request => request.key === 'POST /api/documents').map(request => (request.body as { requestId: string }).requestId)
     expect(ids[1]).toBe(ids[0])
     expect(ids[2]).not.toBe(ids[0])
+  })
+})
+
+describe('US-M6-01 新建文字文档', () => {
+  const created = { ...document(9), type: 'doc', title: '未命名文字文档', spaceId: SESSION.personalSpace.id, space: { id: SESSION.personalSpace.id, type: 'personal' }, folderId: null, accessVia: 'space', revision: 1, profile: 'doc@1', formatVersion: 1, sdkVersion: '1.0.1', formulasPending: false, permissions: { canEdit: true, canViewHistory: true, canClearHistory: true, canRename: true, canMoveWithinSpace: true, canMoveAcrossSpaces: true, canCopy: true, canDelete: true, canShare: true, canTakeOver: true }, replayed: false }
+
+  /** 发出的新建请求：类型与 requestId，按发出的先后 */
+  function createRequests(api: FakeApi): { readonly type: string, readonly requestId: string }[] {
+    return api.requests.filter(request => request.key === 'POST /api/documents').map(request => request.body as { type: string, requestId: string })
+  }
+
+  it('页头并列"新建表格"与"新建文字文档"（先表格）；点"新建文字文档"带 requestId 发出 doc 的请求，建好之后整页打开编辑器页、直接进入编辑', async () => {
+    const api = installFakeApi({ ...LOGGED_IN, ...NO_DOCUMENTS, 'POST /api/documents': () => json(201, created) })
+    const app = renderApp('/')
+    const sheet = await screen.findByRole('button', { name: '新建表格' })
+    const doc = screen.getByRole('button', { name: '新建文字文档' })
+    expect(sheet.compareDocumentPosition(doc)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    fireEvent.click(doc)
+    await waitFor(() => expect(app.page.visits).toEqual([`assign /documents/${created.id}?edit=new`]))
+    expect(api.requests.find(request => request.key === 'POST /api/documents')?.body).toEqual({ type: 'doc', requestId: expect.stringMatching(/^[\da-f-]{36}$/) as unknown, spaceId: SESSION.personalSpace.id })
+    // 页面正在离开：被点的那一个保持进行中
+    expect(screen.getByRole('button', { name: '正在新建…' })).toHaveAttribute('aria-disabled', 'true')
+  })
+
+  it('两类各记一本账：表格结果未知之后点"新建文字文档"，用的是另一个 requestId（沿用表格的会被服务端判为 REQUEST_ID_CONFLICT）；再点"新建表格"仍沿用表格原来的', async () => {
+    const api = installFakeApi({ ...LOGGED_IN, ...NO_DOCUMENTS, 'POST /api/documents': networkFailure })
+    renderApp('/')
+    fireEvent.click(await screen.findByRole('button', { name: '新建表格' }))
+    expect(await screen.findByText('没能确认表格是否已经建好（网络连接失败，请检查网络后重试）。列表已刷新；再点"新建表格"不会重复新建。')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '新建文字文档' }))
+    expect(await screen.findByText('没能确认文字文档是否已经建好（网络连接失败，请检查网络后重试）。列表已刷新；再点"新建文字文档"不会重复新建。')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '新建表格' }))
+    await waitFor(() => expect(requestCount(api, 'POST /api/documents')).toBe(3))
+    const [sheet, doc, sheetAgain] = createRequests(api)
+    expect([sheet?.type, doc?.type, sheetAgain?.type]).toEqual(['sheet', 'doc', 'sheet'])
+    expect(doc?.requestId).not.toBe(sheet?.requestId)
+    expect(sheetAgain?.requestId).toBe(sheet?.requestId)
+  })
+
+  it('失败的说明按类型：结果未知时说没能确认文字文档是否已经建好、再点"新建文字文档"不会重复新建（沿用同一个 requestId）；确定失败时说"新建文字文档失败"', async () => {
+    const api = installFakeApi({ ...LOGGED_IN, ...NO_DOCUMENTS, 'POST /api/documents': networkFailure })
+    renderApp('/')
+    fireEvent.click(await screen.findByRole('button', { name: '新建文字文档' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('没能确认文字文档是否已经建好（网络连接失败，请检查网络后重试）。列表已刷新；再点"新建文字文档"不会重复新建。')
+    api.on('POST /api/documents', () => apiError(400, 'REQUEST_INVALID'))
+    fireEvent.click(screen.getByRole('button', { name: '新建文字文档' }))
+    await waitFor(() => expect(requestCount(api, 'POST /api/documents')).toBe(2))
+    expect(await screen.findByRole('alert')).toHaveTextContent('新建文字文档失败：请求的内容不合法，请检查后重试')
+    const [first, second] = createRequests(api)
+    expect([first?.type, second?.type]).toEqual(['doc', 'doc'])
+    expect(second?.requestId).toBe(first?.requestId)
+  })
+
+  it('一次只新建一份：表格进行中、建好正在离开时，"新建文字文档"同样标为不可用，点它不发请求（否则多建一份、两次跳转相争）', async () => {
+    const pending = deferred()
+    const api = installFakeApi({ ...LOGGED_IN, ...NO_DOCUMENTS, 'POST /api/documents': pending.handler })
+    const app = renderApp('/')
+    fireEvent.click(await screen.findByRole('button', { name: '新建表格' }))
+    await screen.findByRole('button', { name: '正在新建…' })
+    expect(screen.getByRole('button', { name: '新建文字文档' })).toHaveAttribute('aria-disabled', 'true')
+    fireEvent.click(screen.getByRole('button', { name: '新建文字文档' }))
+    pending.resolve(json(201, { ...created, type: 'sheet', title: '未命名表格', profile: 'sheet@1' }))
+    await waitFor(() => expect(app.page.visits).toEqual([`assign /documents/${created.id}?edit=new`]))
+    expect(screen.getByRole('button', { name: '新建文字文档' })).toHaveAttribute('aria-disabled', 'true')
+    fireEvent.click(screen.getByRole('button', { name: '新建文字文档' }))
+    await settle()
+    expect(createRequests(api).map(request => request.type)).toEqual(['sheet'])
+  })
+
+  it('离线：两个新建按钮都标为不可用，"需要联网"的说明两者共用一行（不并排出现两行）', async () => {
+    installFakeApi({ ...LOGGED_IN, ...NO_DOCUMENTS })
+    renderApp('/')
+    const sheet = await screen.findByRole('button', { name: '新建表格' })
+    const doc = screen.getByRole('button', { name: '新建文字文档' })
+    act(() => connectionState.setBrowserOnline(false))
+    expect(sheet).toHaveAttribute('aria-disabled', 'true')
+    expect(doc).toHaveAttribute('aria-disabled', 'true')
+    // 内容区的"新建文件夹"另有一行；与新建按钮在一处的只有一行，两个按钮共用
+    const notes = screen.getAllByText('此操作需要联网，连接恢复后可继续。').filter(note => note.parentElement?.contains(sheet) === true || note.parentElement?.contains(doc) === true)
+    expect(notes).toHaveLength(1)
+    expect(notes[0]?.parentElement).toContainElement(sheet)
+    expect(notes[0]?.parentElement).toContainElement(doc)
   })
 })
 

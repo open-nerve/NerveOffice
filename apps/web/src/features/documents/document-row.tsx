@@ -1,17 +1,18 @@
 // 列表里的一份文档与它的行内操作（M2-P4 设计 §3.7）：空间的文档列表与"与我共享"共用（Codex 对抗评审 CX3），不各写一份。
 // 只凭单独授权的人进不去源空间的文档列表，原来没有复制与改名的界面入口；US-M2-08 承诺"能读源文档、在目标空间有新建权限即可复制"。
+import type { ResponseDocumentType } from '@nerve-office/contracts'
 import type { QueryKey } from '@tanstack/react-query'
 import type { ReactNode, RefObject } from 'react'
 import type { GoneTexts, OrganizeNotice } from './item-actions.tsx'
 import type { TargetSpaces } from './target-spaces.ts'
 import { documentPagePath, documentTitleSchema, historyPagePath } from '@nerve-office/contracts'
 import { useQuery } from '@tanstack/react-query'
-import { FileSpreadsheet } from 'lucide-react'
 import { useId } from 'react'
 import { Link } from 'react-router'
 import { messages } from '../../shared/i18n/index.ts'
 import { useRequestIdLedger } from '../../shared/lib/request-id-ledger.ts'
 import { problemOf } from '../../shared/lib/validation.ts'
+import { DocumentTypeIcon } from '../../shared/ui/document-type-icon.tsx'
 import { Button, buttonVariants } from '../../shared/ui/index.ts'
 import { copyDocument, deleteDocument, documentQueryOptions, moveDocument, updateDocument } from './documents-api.ts'
 import { ItemActions } from './item-actions.tsx'
@@ -122,6 +123,8 @@ function DocumentPanel({ panelId, documentId, title, spaceId, targetSpaces, onDo
 }
 
 export interface DocumentRowProps extends DocumentPanelProps {
+  /** 文档的类型：图标按它取（M6-P2 S7）；响应里没见过的类型是 unknown */
+  readonly type: ResponseDocumentType
   /** 标题下面的一行（类型、所属的空间、更新时间等），由列表给出 */
   readonly details: ReactNode
   readonly hasDraft: boolean
@@ -134,13 +137,13 @@ export interface DocumentRowProps extends DocumentPanelProps {
 /**
  * 列表里的一份文档：标题是打开编辑器页的链接（另一个入口，整页打开，P4 设计 §3.7.4），右边是"操作 <标题>"，展开时在下面显示操作面板
  */
-export function DocumentRow({ details, hasDraft, open, openTriggerRef, onToggle, ...panel }: DocumentRowProps) {
+export function DocumentRow({ type, details, hasDraft, open, openTriggerRef, onToggle, ...panel }: DocumentRowProps) {
   const panelId = useId()
   return (
     <li>
       <div className="flex items-center gap-3 px-4 py-3">
         <a href={documentPagePath(panel.documentId)} className="flex min-w-0 flex-1 items-center gap-3 outline-none hover:bg-muted/50 focus-visible:ring-3 focus-visible:ring-ring/50">
-          <FileSpreadsheet className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
+          <DocumentTypeIcon type={type} />
           <span className="flex min-w-0 flex-col">
             <span className="truncate font-medium">{panel.title}</span>
             <span className="text-xs text-muted-foreground">{details}</span>
