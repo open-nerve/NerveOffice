@@ -7,7 +7,7 @@
 // 用到探针（只在测试构建里）：调用方的用例打上 @test-build
 import type { Page } from '@playwright/test'
 import type { DocEntryOutcome, DocEntryOutcomes } from '../../../apps/web/src/editor/testing/doc-read-only-entries.ts'
-import type { TestUser } from './database.ts'
+import type { SnapshotFor, TestUser } from './database.ts'
 import { DOC_FACADE_ENTRIES, DOC_UI_OUTCOMES } from '../../../apps/web/src/editor/testing/doc-read-only-entries.ts'
 import { createDocDocument, createTeamSpace, createUser } from './database.ts'
 import { docCommandMark, docCommands, docContentOf, docSnapshot, expectDocUnchanged, focusDoc, runDocFacade, setDocSelection, waitForDocCommand } from './doc-probe.ts'
@@ -23,13 +23,13 @@ export interface DocScene {
   readonly documentId: string
 }
 
-/** 系统管理员建团队空间，作者是空间管理员，查看者是查看者；作者在空间里有一份写好样本的文字文档 */
-export async function docScene(prefix: string): Promise<DocScene> {
+/** 系统管理员建团队空间，作者是空间管理员，查看者是查看者；作者在空间里有一份写好样本的文字文档（snapshotFor 省略时是 docSampleFor） */
+export async function docScene(prefix: string, snapshotFor?: SnapshotFor): Promise<DocScene> {
   const admin = await createUser(`${prefix}-admin`, '系统管理员', { systemRole: 'admin' })
   const author = await createUser(`${prefix}-author`, '作者')
   const viewer = await createUser(`${prefix}-viewer`, '查看者')
   const space = await createTeamSpace('文字文档样本', admin, [[author, 'admin'], [viewer, 'viewer']])
-  const documentId = await createDocDocument(author, '文字文档样本', { spaceId: space.id })
+  const documentId = await createDocDocument(author, '文字文档样本', { spaceId: space.id, ...(snapshotFor === undefined ? {} : { snapshotFor }) })
   return { author, viewer, spaceId: space.id, documentId }
 }
 

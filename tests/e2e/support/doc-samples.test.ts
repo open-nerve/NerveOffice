@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs'
 import { canonicalContentText, checkLinkRange, checkResources, DOC_MODERN_FLAVOR, docSectionBreaksAllowed, isDeepEmpty } from '@nerve-office/contracts'
 import { describe, expect, it } from 'vitest'
-import { BAD_LINK_PARAGRAPH, DOC_SAMPLE_SPOTS, DOC_SAMPLE_TEXT, docBadLinkFor, docExtraSectionBreakFor, docHeaderFooterFor, docSampleFor, docTraditionalFor, EXTRA_SECTION_BREAK_AT } from './doc-samples.ts'
+import { BAD_LINK_PARAGRAPH, DOC_OUTLINE_HEADINGS, DOC_SAMPLE_SPOTS, DOC_SAMPLE_TEXT, docBadLinkFor, docExtraSectionBreakFor, docHeaderFooterFor, docOutlineSampleFor, docSampleFor, docTraditionalFor, EXTRA_SECTION_BREAK_AT, outlineBodyText } from './doc-samples.ts'
 
 /** M0 经 SDK 保存的原件（只读，作出处的核对） */
 const M0_SAMPLE = new URL('../../../spikes/m0/fixtures/doc/doc-text.json', import.meta.url)
@@ -120,5 +120,69 @@ describe('加载时规范与拒收的样本（M6-P2 S6 spec §6）：各在一�
     const paragraphEnds = snapshot.body.paragraphs.map(paragraph => paragraph.startIndex)
     expect(paragraphEnds.findIndex(end => end >= (link?.startIndex ?? Number.NaN))).toBe(BAD_LINK_PARAGRAPH)
     expect(checkLinkRange(link)).toEqual({ ok: false, rule: 'link-address' })
+  })
+})
+
+describe('大纲用的长文档（M6-P2 S8，US-M6-08）', () => {
+  interface OutlineParagraph {
+    readonly startIndex: number
+    readonly paragraphId: string
+    readonly paragraphStyle?: { readonly namedStyleType: number, readonly headingId: string, readonly outlineLevel?: number }
+  }
+  interface OutlineSample {
+    readonly body: {
+      readonly dataStream: string
+      readonly paragraphs: readonly OutlineParagraph[]
+      readonly customBlocks: readonly unknown[]
+      readonly customRanges: readonly unknown[]
+      readonly textRuns: readonly unknown[]
+      readonly tables: readonly unknown[]
+      readonly sectionBreaks: readonly unknown[]
+      readonly customDecorations: readonly unknown[]
+    }
+  }
+  const outline = JSON.parse(docOutlineSampleFor('unit-1')) as OutlineSample
+
+  /** 段落的文字（不含结尾的 \r） */
+  function textOf(paragraph: OutlineParagraph, index: number): string {
+    const start = index === 0 ? 0 : (outline.body.paragraphs[index - 1]?.startIndex ?? Number.NaN) + 1
+    return outline.body.dataStream.slice(start, paragraph.startIndex)
+  }
+
+  it('只有正文与样本不同；正文的键与样本相同，过得了 doc@1 的前提：没有分节符、图片、表格与链接，资源同样本，能算出规范化的内容', () => {
+    const base = sample() as unknown as Record<string, unknown>
+    const snapshot = outline as unknown as Record<string, unknown>
+    expect(Object.keys(base).filter(key => JSON.stringify(snapshot[key]) !== JSON.stringify(base[key]))).toEqual(['body'])
+    expect(Object.keys(outline.body)).toEqual(Object.keys(sample().body))
+    expect([outline.body.customBlocks, outline.body.customRanges, outline.body.tables, outline.body.sectionBreaks, outline.body.textRuns, outline.body.customDecorations]).toEqual([[], [], [], [], [], []])
+    expect(outline.body.dataStream.endsWith('\r\n')).toBe(true)
+    expect([...outline.body.dataStream.replace(/\r/g, '').replace(/\n$/, '')].filter(char => char < ' ')).toEqual([])
+    expect(() => canonicalContentText(docOutlineSampleFor('unit-1'), 'doc@1')).not.toThrow()
+  })
+
+  it('每段的 startIndex 是它结尾的 \\r，段落 id 各不相同；标题、副标题与一到五级标题各一段，带各不相同的 headingId，一到五级的 outlineLevel 是 0–4；其余是没有样式的正文', () => {
+    const { paragraphs, dataStream } = outline.body
+    expect(paragraphs.every(paragraph => dataStream[paragraph.startIndex] === '\r')).toBe(true)
+    expect(paragraphs.map(paragraph => paragraph.startIndex)).toEqual([...dataStream].flatMap((char, index) => char === '\r' ? [index] : []))
+    expect(new Set(paragraphs.map(paragraph => paragraph.paragraphId)).size).toBe(paragraphs.length)
+    const headings = paragraphs.flatMap((paragraph, index) => paragraph.paragraphStyle === undefined ? [] : [{ text: textOf(paragraph, index), ...paragraph.paragraphStyle }])
+    expect(headings.map(({ text, namedStyleType, outlineLevel }) => ({ text, namedStyleType, outlineLevel }))).toEqual([
+      { text: DOC_OUTLINE_HEADINGS.title, namedStyleType: 2, outlineLevel: undefined },
+      { text: DOC_OUTLINE_HEADINGS.subtitle, namedStyleType: 3, outlineLevel: undefined },
+      ...DOC_OUTLINE_HEADINGS.levels.map((text, level) => ({ text, namedStyleType: 4 + level, outlineLevel: level })),
+    ])
+    expect(new Set(headings.map(heading => heading.headingId)).size).toBe(headings.length)
+    expect(headings.every(heading => /^\w{6}$/.test(heading.headingId))).toBe(true)
+  })
+
+  it('正文各段不同、在标题之间与文末各有几段：最后一个标题之后也有正文；第 3 段正文在副标题与一级标题之间', () => {
+    const texts = outline.body.paragraphs.map((paragraph, index) => textOf(paragraph, index))
+    const bodies = outline.body.paragraphs.filter(paragraph => paragraph.paragraphStyle === undefined).map(paragraph => texts[outline.body.paragraphs.indexOf(paragraph)])
+    expect(new Set(bodies).size).toBe(bodies.length)
+    expect(texts.at(-1)).toBe(outlineBodyText(bodies.length))
+    const at = texts.indexOf(outlineBodyText(3))
+    expect(at).toBeGreaterThan(texts.indexOf(DOC_OUTLINE_HEADINGS.subtitle))
+    expect(at).toBeLessThan(texts.indexOf(DOC_OUTLINE_HEADINGS.levels[0]))
+    expect(outline.body.dataStream.split(outlineBodyText(3))).toHaveLength(2)
   })
 })

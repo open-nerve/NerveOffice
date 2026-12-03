@@ -201,3 +201,53 @@ export function docBadLinkFor(unitId: string): string {
   snapshot.body.customRanges = [{ rangeId: 'bad-link', rangeType: HYPERLINK_RANGE_TYPE, startIndex: start, endIndex: start + 3, properties: { url: ['java', 'script:alert(1)'].join('') } }]
   return JSON.stringify(snapshot)
 }
+
+// ---- 大纲用的长文档（M6-P2 S8，US-M6-08）----
+
+/** 大纲样本里的标题：标题、副标题与一到五级标题各一段（副标题不进大纲：SDK 的大纲只列标题与一到五级） */
+export const DOC_OUTLINE_HEADINGS = {
+  title: '大纲样本',
+  subtitle: '副标题不在大纲里',
+  /** 一到五级标题，按先后 */
+  levels: ['第一章 总则', '第一节 范围', '一、适用对象', '（一）团队成员', '1. 新加入的成员'],
+} as const
+
+/** 每个标题之后、文末各有几段正文：每段约两行，几段合起来比一屏高，点大纲的每一项都要滚动，最后一个标题也滚得到顶 */
+const OUTLINE_BODY_PARAGRAPHS = 12
+
+/** 大纲样本的第 n 段正文（从 1 起，各段不同；第一到十二段在副标题与一级标题之间） */
+export function outlineBodyText(n: number): string {
+  return `第 ${n} 段正文：这一段只用来把文档撑长，让大纲里的每一项都在屏幕之外，点它时编辑器要滚过去才看得到。这里没有标题，大纲里也不列它。`
+}
+
+/**
+ * 大纲用的长文档：在样本（docSampleFor）上换掉正文，其余不变（同样过得了 doc@1 的服务端规则，打开不算有修改）。
+ * 标题与一到五级标题带 SDK 设标题时写下的 headingId（docs-ui 的 SetParagraphNamedStyleCommand：随机 6 位），一到五级另有 outlineLevel（0–4），
+ * 副标题也有 headingId 但不进大纲。大纲按 headingId 找段落：样本（docSampleFor）里 M0 的标题没有 headingId，点哪一项都跳到第一个没有它的段落，
+ * 不能用来核对跳转
+ */
+export function docOutlineSampleFor(unitId: string): string {
+  const snapshot = JSON.parse(docSampleFor(unitId)) as { body: Record<string, unknown> }
+  let dataStream = ''
+  let bodyCount = 0
+  const paragraphs: { startIndex: number, paragraphId: string, paragraphStyle?: Record<string, unknown> }[] = []
+  const add = (text: string, paragraphStyle?: Record<string, unknown>): void => {
+    dataStream += `${text}\r`
+    paragraphs.push({ startIndex: dataStream.length - 1, paragraphId: `para_outline${String(paragraphs.length).padStart(3, '0')}`, ...(paragraphStyle === undefined ? {} : { paragraphStyle }) })
+  }
+  const addBody = (): void => {
+    for (let index = 0; index < OUTLINE_BODY_PARAGRAPHS; index += 1) {
+      bodyCount += 1
+      add(outlineBodyText(bodyCount))
+    }
+  }
+  add(DOC_OUTLINE_HEADINGS.title, { namedStyleType: 2, headingId: 'olTitl' })
+  add(DOC_OUTLINE_HEADINGS.subtitle, { namedStyleType: 3, headingId: 'olSubt' })
+  DOC_OUTLINE_HEADINGS.levels.forEach((text, level) => {
+    addBody()
+    add(text, { namedStyleType: 4 + level, headingId: `olLvl${level + 1}`, outlineLevel: level })
+  })
+  addBody()
+  snapshot.body = { dataStream: `${dataStream}\n`, customBlocks: [], customRanges: [], paragraphs, textRuns: [], tables: [], sectionBreaks: [], customDecorations: [] }
+  return JSON.stringify(snapshot)
+}
