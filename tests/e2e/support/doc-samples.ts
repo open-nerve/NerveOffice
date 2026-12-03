@@ -4,8 +4,11 @@
 // - 正文是只读入口要找的几段（spec §8，apps/web/src/editor/testing/doc-read-only-entries.ts）：标题、副标题、一级标题，带加粗、斜体等格式的
 //   正文段落，“居中段落”（居中）、“右对齐段落”（右对齐），二到五级标题与一个空段落；
 // - 不带图片、表格与链接：插入与修改它们是 P3、P4 的事，带图片的回归样本在 S9；
-// - 能过 doc@1 的服务端规则（版式 MODERN、没有页眉页脚、没有分节符与目录）：进入再退出编辑会保存，S6 之前还没有加载时规范。
+// - 能过 doc@1 的服务端规则（版式 MODERN、没有页眉页脚、没有分节符与目录）：加载时的规范（M6-P2 S6）不改它，打开不算有修改。
+//   S6 另有几份各在一处不合规的样本（文件末尾：旧版式、页眉页脚、多余的分节符、地址不被允许的链接）。
 // 快照的 id 换成这份文档的 unitId；段落的 paragraphId 原样保留（SDK 打开时不改它们）
+
+import { HYPERLINK_RANGE_TYPE } from '@nerve-office/contracts'
 
 /** 样本里只读入口要找的几段（正文里的文字） */
 export const DOC_SAMPLE_TEXT = {
@@ -116,4 +119,85 @@ export function docSampleFor(unitId: string): string {
     settings: {},
     resources: RESOURCES,
   })
+}
+
+// ---- 加载时规范与拒收的样本（M6-P2 S6 spec §6）：各在一处与合规的样本不同，直接写库（模拟缺陷或绕过客户端的请求）----
+
+/** 合规样本的快照（对象）：下面几个在它上面改 */
+interface SampleSnapshot {
+  documentStyle: Record<string, unknown>
+  headers: Record<string, unknown>
+  footers: Record<string, unknown>
+  body: { dataStream: string, paragraphs: { startIndex: number }[], textRuns: { st: number, ed: number }[], sectionBreaks: unknown[], customRanges: unknown[] }
+}
+
+function sampleSnapshot(unitId: string): SampleSnapshot {
+  return JSON.parse(docSampleFor(unitId)) as SampleSnapshot
+}
+
+/** 改成旧的分页版式（documentFlavor 1，TRADITIONAL） */
+function traditional(snapshot: SampleSnapshot): SampleSnapshot {
+  snapshot.documentStyle.documentFlavor = 1
+  return snapshot
+}
+
+/** 旧的分页版式：服务端规则 doc-flavor */
+export function docTraditionalFor(unitId: string): string {
+  return JSON.stringify(traditional(sampleSnapshot(unitId)))
+}
+
+/** 加上页眉页脚，documentStyle 里的默认页眉页脚指向它们 */
+function headerFooter(snapshot: SampleSnapshot): SampleSnapshot {
+  snapshot.headers = { h1: { headerId: 'h1', body: { dataStream: '页眉\r\n', paragraphs: [{ startIndex: 2, paragraphId: 'p_h1' }] } } }
+  snapshot.footers = { f1: { footerId: 'f1', body: { dataStream: '页脚\r\n', paragraphs: [{ startIndex: 2, paragraphId: 'p_f1' }] } } }
+  snapshot.documentStyle.defaultHeaderId = 'h1'
+  snapshot.documentStyle.defaultFooterId = 'f1'
+  return snapshot
+}
+
+/** 带页眉页脚：服务端规则 doc-header-footer */
+export function docHeaderFooterFor(unitId: string): string {
+  return JSON.stringify(headerFooter(sampleSnapshot(unitId)))
+}
+
+/** 多余的分节符插在第一段（标题）的段落结尾之后：dataStream 里的下标 */
+export const EXTRA_SECTION_BREAK_AT = 5
+
+/**
+ * 标题之后多一个分节符（表格之外、不在文末）：服务端规则 doc-section-break。插入一个字符，之后的段落与文字样式的下标都加一
+ * （样本的文字样式都在正文段落里，不跨插入的位置；E2E 不依赖 SDK，按这几类列表手工改写，打开之后应当逐字节回到合规的样本）
+ */
+function extraSectionBreak(snapshot: SampleSnapshot): SampleSnapshot {
+  const { body } = snapshot
+  const at = EXTRA_SECTION_BREAK_AT
+  const shift = (index: number): number => index >= at ? index + 1 : index
+  body.dataStream = `${body.dataStream.slice(0, at)}\n${body.dataStream.slice(at)}`
+  body.paragraphs = body.paragraphs.map(paragraph => ({ ...paragraph, startIndex: shift(paragraph.startIndex) }))
+  body.textRuns = body.textRuns.map(run => ({ ...run, st: shift(run.st), ed: shift(run.ed) }))
+  body.sectionBreaks = [{ startIndex: at, sectionId: 'extra' }]
+  return snapshot
+}
+
+/** 标题之后多一个分节符：服务端规则 doc-section-break */
+export function docExtraSectionBreakFor(unitId: string): string {
+  return JSON.stringify(extraSectionBreak(sampleSnapshot(unitId)))
+}
+
+/** 三样都有（旧版式、页眉页脚、多余的分节符）：规范之后应当逐字节回到合规的样本 */
+export function docAllThreeFor(unitId: string): string {
+  return JSON.stringify(extraSectionBreak(headerFooter(traditional(sampleSnapshot(unitId)))))
+}
+
+/** 地址不被允许的链接落在第几段（从 0 起）：正文段落 */
+export const BAD_LINK_PARAGRAPH = 3
+
+/**
+ * 正文段落里一个地址不被允许的链接（脚本协议）：服务端规则 link-address，位置是这一段。加载时的规范不管链接，保存时由服务端拒收
+ * （spec §3.6）；样本的链接资源照旧是空的
+ */
+export function docBadLinkFor(unitId: string): string {
+  const snapshot = sampleSnapshot(unitId)
+  const start = snapshot.body.dataStream.indexOf(DOC_SAMPLE_TEXT.body)
+  snapshot.body.customRanges = [{ rangeId: 'bad-link', rangeType: HYPERLINK_RANGE_TYPE, startIndex: start, endIndex: start + 3, properties: { url: ['java', 'script:alert(1)'].join('') } }]
+  return JSON.stringify(snapshot)
 }
