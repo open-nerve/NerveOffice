@@ -131,6 +131,20 @@ export function isSelftestScenario(value: string): value is SelftestScenario {
 }
 
 /**
+ * 文字文档的页面自检场景（M6-P2 S10 spec §3）：表格的名单（SELFTEST_SCENARIOS）由表格的 kit 认领，这份由文字文档的 kit 认领
+ * （两类的 kit 在知道文档类型之前按地址里的场景认领，名单不能重叠：S10 spec §2.1）。
+ * doc-read-only：查看者阅读；doc-format：作者在编辑时用各入口设格式、撤销重做、保存；doc-enter-exit：与 doc-format 共用文档，
+ * 重新打开核对、进入编辑打字、退出保存、阅读的核对与切换耗时；doc-composition：组字期间不捕获、组字结束之后照常保存
+ */
+export const DOC_SELFTEST_SCENARIOS = ['doc-read-only', 'doc-format', 'doc-enter-exit', 'doc-composition'] as const
+
+export type DocSelftestScenario = (typeof DOC_SELFTEST_SCENARIOS)[number]
+
+export function isDocSelftestScenario(value: string): value is DocSelftestScenario {
+  return (DOC_SELFTEST_SCENARIOS as readonly string[]).includes(value)
+}
+
+/**
  * enter-exit 在编辑时改的那一格（"数据"表 K45，从 0 开始是第 44 行、第 10 列；只读入口的清单不碰它）与写进去的值：
  * 驱动脚本与 E2E 核对服务器上的那份文档恰好多了一个修订、内容里有它
  */

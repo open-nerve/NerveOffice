@@ -3,7 +3,7 @@
 import type { SelftestReport } from './selftest-report.ts'
 import { DOCUMENT_PAGE_PATTERN, documentPagePath } from '@nerve-office/contracts'
 import { describe, expect, it } from 'vitest'
-import { decodeSelftestReport, encodeSelftestReport, isProbeScenario, isSelftestScenario, NEXT_PARAM, nextProblem, parseSelftestReport, PROBE_SCENARIOS, reportUrl, RESULT_PARAM, RUNS_MAX, RUNS_PARAM, runsOfValue, SELFTEST_PARAM, SELFTEST_REPORT_FORMAT, selftestEditorUrl, selftestPassed, SelftestReportError } from './selftest-report.ts'
+import { decodeSelftestReport, DOC_SELFTEST_SCENARIOS, encodeSelftestReport, isDocSelftestScenario, isProbeScenario, isSelftestScenario, NEXT_PARAM, nextProblem, parseSelftestReport, PROBE_SCENARIOS, reportUrl, RESULT_PARAM, RUNS_MAX, RUNS_PARAM, runsOfValue, SELFTEST_PARAM, SELFTEST_REPORT_FORMAT, selftestEditorUrl, selftestPassed, SelftestReportError } from './selftest-report.ts'
 
 function report(overrides: Partial<SelftestReport> = {}): SelftestReport {
   return {
@@ -170,5 +170,12 @@ describe('页面自检的结果：什么算通过', () => {
     expect(['read-only', 'read-only-formulas', 'edit-chrome', 'enter-exit', 'hidden-save', 'takeover-holder', 'takeover-taker', 'refresh-save'].every(isSelftestScenario)).toBe(true)
     expect(isSelftestScenario('editing')).toBe(false)
     expect(isSelftestScenario('takeover')).toBe(false)
+  })
+
+  it('文字文档的场景另有名单（M6-P2 S10 spec §2.1）：四个，与表格的名单不重叠，两份名单各自认领', () => {
+    expect(DOC_SELFTEST_SCENARIOS).toEqual(['doc-read-only', 'doc-format', 'doc-enter-exit', 'doc-composition'])
+    expect(DOC_SELFTEST_SCENARIOS.every(isDocSelftestScenario)).toBe(true)
+    expect(DOC_SELFTEST_SCENARIOS.some(isSelftestScenario)).toBe(false)
+    expect(['read-only', 'enter-exit', 'composition', 'crash-recovery', 'doc', ''].some(isDocSelftestScenario)).toBe(false)
   })
 })

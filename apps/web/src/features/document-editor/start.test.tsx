@@ -255,6 +255,41 @@ describe('测试构建里的先后（S8 spec §3.3）', () => {
     }
   })
 
+  it('地址里的自检场景交给 kit 的自检加载器认领（M6-P2 S10 spec §2.1），认领的挂接在载入之前挂上', async () => {
+    vi.stubEnv('MODE', 'e2e')
+    window.history.replaceState(null, '', `${DOCUMENT_PAGE}?selftest=doc-format`)
+    const watch = vi.fn()
+    const selftest = vi.fn(async (_scenario: string) => watch)
+    const mounted = await act(async () => startEditorPage(elements(), kitOf({ selftest })))
+    try {
+      await mounted?.loaded
+      expect(selftest).toHaveBeenCalledExactlyOnceWith('doc-format')
+      expect(watch).toHaveBeenCalledOnce()
+      expect(watch.mock.invocationCallOrder[0]).toBeLessThan(h.load.mock.invocationCallOrder[0] ?? 0)
+    }
+    finally {
+      act(() => mounted?.dispose())
+    }
+  })
+
+  it('没有哪类文档认领这个场景：照常载入，经加载失败的上报说明是哪个场景（自检不运行）', async () => {
+    vi.stubEnv('MODE', 'e2e')
+    vi.stubGlobal('reportError', vi.fn())
+    window.history.replaceState(null, '', `${DOCUMENT_PAGE}?selftest=nobody-claims`)
+    const selftest = vi.fn(async (_scenario: string) => undefined)
+    const mounted = await act(async () => startEditorPage(elements(), kitOf({ selftest })))
+    try {
+      await mounted?.loaded
+      expect(selftest).toHaveBeenCalledExactlyOnceWith('nobody-claims')
+      expect(h.load).toHaveBeenCalledOnce()
+      expect(reportError).toHaveBeenCalledOnce()
+      expect(String(vi.mocked(reportError).mock.calls[0]?.[0])).toContain('没有哪类文档认得页面自检的场景“nobody-claims”')
+    }
+    finally {
+      act(() => mounted?.dispose())
+    }
+  })
+
   it('kit 的测试钩子没引入成：照常组装，没有那两样，不上报', async () => {
     vi.stubEnv('MODE', 'e2e')
     vi.stubGlobal('reportError', vi.fn())

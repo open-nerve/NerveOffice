@@ -82,8 +82,11 @@ export interface EditorPageKit<Extension extends object, Extra extends object, I
   readonly isLoadFailure: (error: unknown) => boolean
   /** 测试构建：引入自动保存的控制与交接日志，交回 install(window)（组装之前装上） */
   readonly testHooks?: () => Promise<((target: Window) => InstalledTestHooks) | undefined>
-  /** 测试构建：引入页面自检的挂接，交回 watchForSelftest（载入之前挂上） */
-  readonly selftest?: () => Promise<SelftestWatch | undefined>
+  /**
+   * 测试构建：这类文档认得地址里的自检场景时，引入页面自检的挂接，交回 watchForSelftest（载入之前挂上）；不认得时交回 undefined
+   * （M6-P2 S10 spec §2.1：两类的 kit 各自认领，合成时同一个场景只能有一类认领）
+   */
+  readonly selftest?: (scenario: string) => Promise<SelftestWatch | undefined>
 }
 
 /** 页面的可见性：document.visibilityState 与 visibilitychange */
@@ -298,8 +301,8 @@ function assemble<Extension extends EditorChromeMembers<Extra, ImageState>, Extr
   // 测试构建、地址带 selftest 时：页面自检（真实 Safari 的复核，M3-P2 设计 §3.5）。先等挂接引入、挂上，再开始载入（M3-P5 审查 B8）：页面错误的收集
   // 要在会话与内容的请求回来之前挂上，"收不到交接消息"的那一页（takeover-holder-deaf）要在编辑器页第一次打开交接频道之前换上吞消息的频道——
   // 频道在建编辑模式时就打开（订阅交接请求），那时会话、详情与内容都已回来；原来先发起载入、再引入挂接，靠挂接的小分块先回来，不是保证的先后。
-  // 挂接由 kit 的 selftest 引入（S8c：它在表格编辑器里；不能挂在选中装配上——那在载入详情之后）。
-  // 引入失败照常载入（自检随之没有结果，错误交给浏览器的错误报告）。生产构建里 MODE 是 production，这个分支与 kit 里自检的分块都被去掉（门禁 artifacts 核对）
+  // 挂接由 kit 的 selftest 按地址里的场景认领、引入（S8c：不能挂在选中装配上——那在载入详情之后；M6-P2 S10：两类各自认领自己的场景）。
+  // 引入失败、没有哪类认领时照常载入（自检随之没有结果，原因交给浏览器的错误报告）。生产构建里 MODE 是 production，这个分支与 kit 里自检的分块都被去掉（门禁 artifacts 核对）
   let disposed = false
   const selftestAbort = import.meta.env.MODE === 'e2e' ? new AbortController() : undefined
   const load = async (): Promise<void> => {
@@ -309,12 +312,18 @@ function assemble<Extension extends EditorChromeMembers<Extra, ImageState>, Extr
     onLoadStarted()
     await page.load()
   }
-  const selftest = import.meta.env.MODE === 'e2e' && new URLSearchParams(window.location.search).has('selftest') ? kit.selftest : undefined
-  const loaded = selftest !== undefined
-    ? selftest().then(
+  const scenario = import.meta.env.MODE === 'e2e' ? new URLSearchParams(window.location.search).get('selftest') : null
+  const selftest = scenario === null ? undefined : kit.selftest
+  const loaded = scenario !== null && selftest !== undefined
+    ? selftest(scenario).then(
         (watchForSelftest): void | Promise<void> => {
-          if (!disposed)
-            return watchForSelftest?.(page, elements, reloadDiagnostics, selftestAbort?.signal)
+          if (disposed)
+            return
+          if (watchForSelftest === undefined) {
+            reportLoadFailure(new Error(`没有哪类文档认得页面自检的场景“${scenario}”：照常载入，自检不运行`))
+            return
+          }
+          return watchForSelftest(page, elements, reloadDiagnostics, selftestAbort?.signal)
         },
         (error: unknown) => {
           if (!disposed)

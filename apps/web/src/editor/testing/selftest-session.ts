@@ -1,5 +1,7 @@
 // 页面自检的一次运行（M3-P2 设计 §3.5；M3-P4 S1 从 ./selftest.ts 拆出来，两组场景共用）：编辑器页交给自检的（host）、一项检查怎么记、
 // 命令日志的几个查询、内容的差别与页头的按钮。场景在 ./selftest.ts（只读与进入、退出编辑）与 ./selftest-capture.ts（捕获时机的复核）。
+// M6-P2 S10（spec §3）：与文档类型无关的部分——host 的公共字段（SelftestPageHost）、一次运行的检查、计时、时限与隐藏的时刻（SelftestRun）、
+// 记一项检查、页头的按钮、等切换、读服务器上的文档——表格与文字文档的自检共用，表格的 SelftestHost、Session 在其上扩展，行为不变。
 // 只在测试构建里（editor/testing/，随自检的分块动态引入）
 import type { EditorProbe, ProbeCommand } from './e2e-probe.ts'
 import type { OutboxReviewApi } from './outbox-review-api.ts'
@@ -63,8 +65,11 @@ export interface SelftestReloadSave {
   status?: number | 'failed'
 }
 
-/** 编辑器页交给自检的（挂接在页面开始载入时就收集页面错误与可见性，到 steady 之后才引入自检） */
-export interface SelftestHost {
+/**
+ * 编辑器页交给自检的、与文档类型无关的部分（挂接在页面开始载入时就收集页面错误与可见性，到 steady 之后才引入自检）。
+ * 两类文档的挂接都给（M6-P2 S10 spec §3）：等待与页面日志在会话层（features/document-editor/testing/selftest-page.ts）
+ */
+export interface SelftestPageHost {
   readonly documentId: string
   readonly surface: HTMLElement
   readonly chrome: HTMLElement
@@ -86,6 +91,10 @@ export interface SelftestHost {
   readonly ignoredNotices: () => readonly string[]
   /** 第一次载入的时刻（见 SelftestFirstLoad） */
   readonly firstLoad: () => SelftestFirstLoad
+}
+
+/** 表格的挂接（features/sheet-editor/selftest-hook.ts）另给的：刷新时在途的保存、本机保存与暂停的两个场景、生产的发件箱 */
+export interface SelftestHost extends SelftestPageHost {
   readonly reloadSaves?: (() => readonly SelftestReloadSave[]) | undefined
   /** 仅新的持久暂停场景：在 page.load 之前安装的真实 Worker 观察与同源阶段报告。 */
   readonly localPause?: LocalPauseSelftest | undefined
@@ -181,15 +190,9 @@ export async function withTimeout<T>(work: Promise<T>, timeoutMs: number): Promi
   }
 }
 
-/** 一次自检：探针、Facade、打开时的快照与记下的检查结果 */
-export interface Session {
-  readonly host: SelftestHost
-  /** 当前的编辑器（探针与它的 Facade）：enter-exit 每次切换之后换上新的那一个（adoptEditor） */
-  probe: EditorProbe
-  api: SelftestApi
-  unitId: string
-  /** 比较的基准：打开时（自检开始时）的内存快照；enter-exit 退出编辑之后换成那时的 */
-  opened: string
+/** 一次自检里与文档类型无关的部分（M6-P2 S10 spec §3）：记下的检查结果与计时、总时限、页面被隐藏的时刻 */
+export interface SelftestRun {
+  readonly host: SelftestPageHost
   readonly checks: SelftestCheck[]
   /** 计时（enter-exit 的切换；捕获时机的场景里每次捕获的时间线） */
   readonly timings: SelftestTiming[]
@@ -199,6 +202,17 @@ export interface Session {
   readonly budgetMs: number
   /** 页面被隐藏的时刻（自检开始之后第一次）：之后的检查不再做 */
   hiddenAt?: string
+}
+
+/** 表格的一次自检：探针、Facade、打开时的快照与几个场景另记的 */
+export interface Session extends SelftestRun {
+  readonly host: SelftestHost
+  /** 当前的编辑器（探针与它的 Facade）：enter-exit 每次切换之后换上新的那一个（adoptEditor） */
+  probe: EditorProbe
+  api: SelftestApi
+  unitId: string
+  /** 比较的基准：打开时（自检开始时）的内存快照；enter-exit 退出编辑之后换成那时的 */
+  opened: string
   formulaValues?: Record<string, unknown>
   /** 交接的场景走了哪条路与时间线（M3-P5，selftest-report.ts 的 path、timeline） */
   path?: string
@@ -209,7 +223,7 @@ export interface Session {
   readonly runs: number | undefined
 }
 
-export async function check(session: Session, id: string, run: () => Promise<string>, timeoutMs = CHECK_TIMEOUT_MS): Promise<boolean> {
+export async function check(session: SelftestRun, id: string, run: () => Promise<string>, timeoutMs = CHECK_TIMEOUT_MS): Promise<boolean> {
   const started = performance.now()
   if (started > session.deadline) {
     session.checks.push({ id, pass: false, detail: `没有做：这个场景的检查超过了总时限（${Math.round(session.budgetMs / 1000)} 秒）`, ms: 0 })
@@ -290,11 +304,11 @@ export function differences(baseline: string, current: string): string {
 }
 
 /** 页头里看得见的、名称恰好是 name 的按钮 */
-export function chromeButton(session: Session, name: string): HTMLElement | undefined {
+export function chromeButton(session: SelftestRun, name: string): HTMLElement | undefined {
   return byRole('button', { name, root: session.host.chrome }).find(isVisible)
 }
 
-export function describeView(session: Session): string {
+export function describeView(session: SelftestRun): string {
   const view = session.host.view()
   return `页面 ${view.mode ?? '没有状态'}，编辑器 ${view.surface}，容器上是 ${session.host.surface.getAttribute('data-editor-access') ?? '没有编辑器'}`
 }
@@ -309,7 +323,7 @@ export const SWITCH_TIMEOUT_MS = 60_000
  * 先等切换开始（页面进入过程中的状态 passing：entering、exiting；页头的处理是异步的，退出编辑先确认会话，点下去的那一刻还没开始）；
  * 之后离开了过程中的状态却没有到 target 时不再等：进入没有成功、退出时保存失败、失去编辑权
  */
-export async function untilSwitched(session: Session, target: 'editing' | 'reading', passing: 'entering' | 'exiting'): Promise<void> {
+export async function untilSwitched(session: SelftestRun, target: 'editing' | 'reading', passing: 'entering' | 'exiting'): Promise<void> {
   const access = target === 'editing' ? 'edit' : 'read'
   const mode = (): string | undefined => session.host.view().mode
   if (!await waitFor(() => mode() === passing || mode() === target, SIGNAL_TIMEOUT_MS))

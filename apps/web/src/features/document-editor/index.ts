@@ -20,4 +20,4 @@ export type { CreateSlotEditor, EditorSlot, EditorSurface } from './editor-slot.
 export type { OpenCheckContext } from './open-check-report.ts'
 // 快照被拒的说明（M6-P2 S4 spec §5）：两类文档的页头插槽都用它
 export { snapshotProblem } from './snapshot-problem.ts'
-export type { EditorPageElements, EditorPageKit, EditorPageMount } from './start.tsx'
+export type { EditorPageElements, EditorPageKit, EditorPageMount, SelftestWatch } from './start.tsx'

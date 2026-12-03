@@ -1,6 +1,7 @@
 // 表格的启动装配（kit，M6-P1 S8c，S8 spec §3.3、§3.6）：装配表只有表格；编辑器的加载失败只认适配层的 SheetEditorLoadError；
 // 两个测试构建的加载器只在测试构建里（MODE 是 e2e）引入、交回东西，别的构建里交回 undefined、不引入；
-// 测试钩子装的先后是自动保存的控制、交接日志，两个各自引入，一个没引入成不影响另一个。
+// 测试钩子装的先后是自动保存的控制、交接日志，两个各自引入，一个没引入成不影响另一个；
+// 自检的加载器把地址里的场景交给挂接认领（M6-P2 S10 spec §2.1），认不认领由挂接判断（名单由 selftest-hook.test.ts 核对）。
 // 组装处怎样用 kit（先后、停止、上报）由 document-editor/start.test.tsx 核对
 import type { ImageInputState } from '../../editor/index.ts'
 import type { EditorChromeMembers, startEditorPage } from '../document-editor/index.test-support.ts'
@@ -22,6 +23,7 @@ const h = vi.hoisted(() => {
   const installed: string[] = []
   const control = { tuning: undefined, observe: undefined, attach: undefined }
   const observe = (): void => {}
+  const watch = vi.fn()
   return {
     imported,
     installed,
@@ -36,7 +38,9 @@ const h = vi.hoisted(() => {
       installed.push('handover-log')
       return { observe }
     }),
-    watch: vi.fn(),
+    watch,
+    /** 挂接的认领：认得的场景交回 watch，别的交回 undefined */
+    watchOf: vi.fn((scenario: string) => scenario === 'read-only' ? watch : undefined),
   }
 })
 
@@ -55,7 +59,7 @@ beforeEach(() => {
   })
   vi.doMock('./selftest-hook.ts', () => {
     h.imported.push('selftest-hook')
-    return { watchForSelftest: h.watch }
+    return { selftestWatchOf: h.watchOf }
   })
 })
 
@@ -94,8 +98,9 @@ describe('表格的启动装配（kit）', () => {
   it('加载器只在测试构建里有：别的构建里交回 undefined，测试构建的模块一个也不引入', async () => {
     expect(import.meta.env.MODE).not.toBe('e2e')
     await expect(sheetEditorPageKit.testHooks?.()).resolves.toBeUndefined()
-    await expect(sheetEditorPageKit.selftest?.()).resolves.toBeUndefined()
+    await expect(sheetEditorPageKit.selftest?.('read-only')).resolves.toBeUndefined()
     expect(h.imported).toEqual([])
+    expect(h.watchOf).not.toHaveBeenCalled()
     expect(h.installControl).not.toHaveBeenCalled()
     expect(h.installLog).not.toHaveBeenCalled()
   })
@@ -123,10 +128,12 @@ describe('表格的启动装配（kit）', () => {
     expect(installed).toEqual({ autosaveControl: undefined, handoverTrace: h.observe })
   })
 
-  it('测试构建里：自检的加载器交回页面自检的挂接', async () => {
+  it('测试构建里：自检的加载器把场景交给挂接认领，认领了交回页面自检的挂接，不认领交回 undefined（M6-P2 S10 spec §2.1）', async () => {
     vi.stubEnv('MODE', 'e2e')
-    await expect(sheetEditorPageKit.selftest?.()).resolves.toBe(h.watch)
+    await expect(sheetEditorPageKit.selftest?.('read-only')).resolves.toBe(h.watch)
     expect(h.imported).toEqual(['selftest-hook'])
+    await expect(sheetEditorPageKit.selftest?.('doc-format')).resolves.toBeUndefined()
+    expect(h.watchOf.mock.calls).toEqual([['read-only'], ['doc-format']])
     expect(h.watch).not.toHaveBeenCalled()
   })
 })

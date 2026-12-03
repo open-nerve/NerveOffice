@@ -617,6 +617,14 @@ describe('US-M1-09 生产构建里没有测试构建的模块：按来源认（M
     expect(checkTestOnlyArtifacts(['assets/formula-mode-Dx1.js', 'assets/formula-D2.js', 'assets/my-formula-mode-x.js']).map(v => v.subject)).toEqual(['assets/formula-mode-Dx1.js'])
   })
 
+  it('页面自检的挂接里与类型无关的部分（M6-P2 S10 spec §2.2）：来源在 features/document-editor/testing/ 下，按来源认；会话层的生产模块与名字相近的都不算', () => {
+    expect(isTestOnlySource('src/features/document-editor/testing/selftest-page.ts')).toBe(true)
+    for (const module of ['src/features/document-editor/start.tsx', 'src/features/document-editor/editor-page.ts', 'src/features/document-editor/testing-like.ts'])
+      expect(isTestOnlySource(module), module).toBe(false)
+    expect(checkTestOnlySources({ 'assets/editor-a.js': { name: 'editor', modules: ['src/features/document-editor/start.tsx', 'src/features/document-editor/testing/selftest-page.ts'] } }, ['assets/editor-a.js']).map(v => v.rule))
+      .toEqual(['artifacts/test-only-source'])
+  })
+
   it('恢复身份诊断的源码合入生产块或独立成块均拒绝', () => {
     expect(checkTestOnlySources({ 'assets/editor-a.js': { name: 'editor', modules: ['src/features/document-editor/recovery/testing/reload-diagnostics.ts'] } }, ['assets/editor-a.js']).map(v => v.rule)).toEqual(['artifacts/test-only-source'])
     expect(checkTestOnlyArtifacts(['assets/reload-diagnostics-a.js']).map(v => v.rule)).toEqual(['artifacts/test-only'])

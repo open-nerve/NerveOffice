@@ -1,4 +1,5 @@
-// 两份 kit 合成一份（M6-P2 S4 spec §2.4）：装配表取并集、同一类型出现两次抛错；加载失败的判别取或；测试构建的两个加载器至多一份给出
+// 两份 kit 合成一份（M6-P2 S4 spec §2.4）：装配表取并集、同一类型出现两次抛错；加载失败的判别取或；测试构建的 testHooks 至多一份给出。
+// 页面自检的挂接（S10 spec §2.1）按地址里的场景认领：两份都给时同时问两份，只有一份认领用它，都认领同一个场景抛错，都不认领没有挂接
 import type { DocumentType } from '@nerve-office/contracts'
 import type { EditorPageAssembly, ImageOperationState } from './editor-page.ts'
 import type { EditorPageKit, InstalledTestHooks, SelftestWatch } from './start.tsx'
@@ -72,8 +73,45 @@ describe('两份 kit 合成一份（M6-P2 S4 spec §2.4）', () => {
     expect(without).not.toHaveProperty('selftest')
   })
 
-  it.each(['testHooks', 'selftest'] as const)('两份都给了 %s：抛错（只能有一份）', (loader) => {
-    const loaders = loader === 'testHooks' ? { testHooks: hooks } : { selftest }
-    expect(() => mergeEditorPageKits(firstKit(loaders), secondKit(loaders))).toThrow(loader)
+  it('两份都给了 testHooks：抛错（只能有一份）', () => {
+    expect(() => mergeEditorPageKits(firstKit({ testHooks: hooks }), secondKit({ testHooks: hooks }))).toThrow('testHooks')
+  })
+})
+
+describe('页面自检的挂接按场景认领（M6-P2 S10 spec §2.1）', () => {
+  const firstWatch: SelftestWatch = () => {}
+  const secondWatch: SelftestWatch = () => {}
+  /** 认得 names 里的场景时交回 watch 的加载器，记下被问过的场景 */
+  function claiming(names: readonly string[], watch: SelftestWatch) {
+    const asked: string[] = []
+    const loader = async (scenario: string): Promise<SelftestWatch | undefined> => {
+      asked.push(scenario)
+      return names.includes(scenario) ? watch : undefined
+    }
+    return { loader, asked }
+  }
+
+  it('两份都给：同时问两份，认领的那一份交回它的挂接；都不认领时没有挂接', async () => {
+    const first = claiming(['read-only'], firstWatch)
+    const second = claiming(['doc-format'], secondWatch)
+    const merged = mergeEditorPageKits(firstKit({ selftest: first.loader }), secondKit({ selftest: second.loader }))
+    await expect(merged.selftest?.('read-only')).resolves.toBe(firstWatch)
+    await expect(merged.selftest?.('doc-format')).resolves.toBe(secondWatch)
+    await expect(merged.selftest?.('没有这个场景')).resolves.toBeUndefined()
+    expect(first.asked).toEqual(['read-only', 'doc-format', '没有这个场景'])
+    expect(second.asked).toEqual(['read-only', 'doc-format', '没有这个场景'])
+  })
+
+  it('两份都认领同一个场景：抛错（组装的错误，不静默取其中一份），说明是哪个场景', async () => {
+    const merged = mergeEditorPageKits(firstKit({ selftest: claiming(['read-only'], firstWatch).loader }), secondKit({ selftest: claiming(['read-only'], secondWatch).loader }))
+    await expect(merged.selftest?.('read-only')).rejects.toThrow('read-only')
+  })
+
+  it('一份引入挂接失败：照样失败（不当作没有认领）', async () => {
+    const failing = async (): Promise<SelftestWatch | undefined> => {
+      throw new Error('分块没有引入')
+    }
+    const merged = mergeEditorPageKits(firstKit({ selftest: failing }), secondKit({ selftest: claiming(['doc-format'], secondWatch).loader }))
+    await expect(merged.selftest?.('doc-format')).rejects.toThrow('分块没有引入')
   })
 })

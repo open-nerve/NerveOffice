@@ -3,7 +3,8 @@
 //   M6-P2 S4 起两类的 kit 在编辑器页的组合处（entries/editor/editor-kit.ts）合成一份，合成的装配表正好是能打开的类型由它的测试核对；
 // - 编辑器的加载失败：适配层的 SheetEditorLoadError（页面开始离开之后不报，见会话层 start.tsx 的 loadFailureReporter）；
 // - 测试构建的两个加载器：自动保存的控制（editor/testing/autosave-control.ts，M3-P4 设计 §3.14）与交接日志（editor/testing/handover-log.ts，
-//   M3-P5 设计 §3.13 的观察钩子），组装之前装上；页面自检的挂接（selftest-hook.ts，M3-P2 设计 §3.5），载入之前挂上。两个加载器都在函数里面按
+//   M3-P5 设计 §3.13 的观察钩子），组装之前装上；页面自检的挂接（selftest-hook.ts，M3-P2 设计 §3.5），载入之前挂上——M6-P2 S10 起按地址里的
+//   场景认领（spec §2.1）：挂接认得这个场景才交回它，不认得交回 undefined（文字文档的场景由文字文档的 kit 认领）。两个加载器都在函数里面按
 //   import.meta.env.MODE === 'e2e' 判断，import() 写在判断成立的分支里：生产构建靠常量折叠去掉这两块（门禁 artifacts 按来源、按分块名、
 //   禁用关键字三道核对），别的构建里交回 undefined。两个钩子各自引入，一个没引入成不影响另一个；install(window) 时先装自动保存的控制、
 //   再装交接日志（原来组装处的先后）。
@@ -39,9 +40,9 @@ export const sheetEditorPageKit: EditorPageKit<SheetEditorPageMembers, SheetEdit
     }
     return undefined
   },
-  async selftest() {
+  async selftest(scenario) {
     if (import.meta.env.MODE === 'e2e')
-      return (await import('./selftest-hook.ts')).watchForSelftest
+      return (await import('./selftest-hook.ts')).selftestWatchOf(scenario)
     return undefined
   },
 }

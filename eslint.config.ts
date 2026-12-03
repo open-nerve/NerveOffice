@@ -1553,14 +1553,15 @@ export default antfu(
           // 真实 Safari 的页面自检（M3-P2 设计 §3.5）：编辑器的 testing/ 只在测试构建里，这里只开三个口子——
           // E2E 引用与自检共用的文件（SELFTEST_SHARED_FILES：清单、比较口径、结果的格式，都不引用别的模块）；
           // 自检的入口页（entries/selftest）引用结果的格式（登录失败时同样交出结果）；
-          // 编辑器页的挂接（sheet-editor 的 selftest-hook.ts，start.tsx 只在测试构建里动态引入它）动态引入自检模块
+          // 编辑器页的挂接（sheet-editor 的 selftest-hook.ts，start.tsx 只在测试构建里动态引入它）动态引入自检模块；M6-P2 S10（spec §2）起挂接按地址里的
+          // 场景认领，静态引用场景的名单（selftest-report.ts，它不引用任何模块；挂接本身只在测试构建里、只被 kit 动态引入，不进生产构建）
           { from: { element: { type: 'e2e-tests' } }, allow: { to: { element: { type: 'web-editor', fileInternalPath: SELFTEST_SHARED_FILES } } } },
           // 清理前只读观测只引用零依赖的诊断格式，不把编辑器页实现带进 Node 驱动。
           { from: { element: { type: 'web-feature', captured: { feature: 'document-editor' }, fileInternalPath: 'recovery/testing/reload-diagnostics.ts' } }, allow: { to: { element: { type: 'web-editor', fileInternalPath: 'testing/selftest-reload-diagnostics.ts' } } } },
           { from: { element: { type: 'web-entry', captured: { entry: 'selftest' } } }, allow: { to: { element: { type: 'web-editor', fileInternalPath: 'testing/selftest-report.ts' } } } },
           {
             from: { element: { type: 'web-feature', captured: { feature: 'sheet-editor' }, fileInternalPath: ['selftest-hook.ts', 'selftest-hook.test.ts'] } },
-            allow: { to: { element: { type: 'web-editor', fileInternalPath: 'testing/selftest.ts' } } },
+            allow: { to: { element: { type: 'web-editor', fileInternalPath: ['testing/selftest.ts', 'testing/selftest-report.ts'] } } },
           },
           // 测试构建的自动保存控制（M3-P4 设计 §3.14）与交接日志（M3-P5 设计 §3.13）：表格的启动装配（sheet-editor 的 start.tsx，M6-P1 S8c 起是 kit 的
           // testHooks 加载器）只在测试构建里动态引入它们
@@ -1688,6 +1689,12 @@ export default antfu(
               to: { element: { type: 'web-feature', captured: { feature: 'document-editor' }, fileInternalPath: '**/testing/**' } },
               dependency: { nodeKind: 'dynamic-import' },
             },
+          },
+          // 页面自检的挂接里与类型无关的部分（等 steady、页面日志、放行离开提示）在会话层的 testing/selftest-page.ts（M6-P2 S10 spec §2.2）：
+          // 挂接静态引用它（挂接本身只在测试构建里、只被 kit 动态引入，静态引用不会进生产构建；门禁 artifacts 按来源核对）
+          {
+            from: { element: { type: 'web-feature', captured: { feature: 'sheet-editor' }, fileInternalPath: 'selftest-hook.ts' } },
+            allow: { to: { element: { type: 'web-feature', captured: { feature: 'document-editor' }, fileInternalPath: 'testing/selftest-page.ts' } } },
           },
           // 会话层的启动（start.tsx 的 startEditorPage，M6-P1 S8c，S8 spec §3.3）是组合处专用的窄入口：只有编辑器页的入口直接引用它，
           // 会话层的公开入口只转出它的类型。表格编辑器（P2 起还有文字文档编辑器）照旧只经公开入口取会话层的部件，模块图里不多出页面外壳

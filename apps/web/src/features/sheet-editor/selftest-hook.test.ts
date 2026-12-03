@@ -1,12 +1,15 @@
 // 页面自检的挂接（selftest-hook.ts）：页面到 steady 才引入自检、只跑一次；载入失败、等不到就绪时同样交给自检（它把原因带回去）；
 // 页面错误、console.error 与可见性从挂上起就收集，浏览器的 ResizeObserver 通知另记。M3-P2 起打开即阅读：要在编辑时跑的场景先进入编辑。
+// M6-P2 S10（spec §2）：kit 按地址里的场景认领，表格认领原来的全部（SELFTEST_SCENARIOS 与 crash-recovery），文字文档的场景不认领；
+// 等待与页面日志抽到会话层（document-editor/testing/selftest-page.ts），这里的用例经表格的挂接照旧核对它们，断言不变。
 import type { SelftestHost } from '../../editor/testing/selftest.ts'
 import type { EditModeState, EditorPageLoad } from '../document-editor/index.ts'
 import type { SheetEditorPage, SheetEditorPageView } from './sheet-editor-page.ts'
 import { EDIT_LEASE_HEADER } from '@nerve-office/contracts'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { DOC_SELFTEST_SCENARIOS, SELFTEST_SCENARIOS } from '../../editor/testing/selftest-report.ts'
 import { deferred } from '../document-editor/index.test-support.ts'
-import { deafenHandoverChannel, handoverViewOf, watchForSelftest } from './selftest-hook.ts'
+import { claimsSelftestScenario, deafenHandoverChannel, handoverViewOf, selftestWatchOf, watchForSelftest } from './selftest-hook.ts'
 
 const run = vi.hoisted(() => vi.fn(async (_host: SelftestHost) => undefined))
 const prepare = vi.hoisted(() => ({ pause: vi.fn(), save: vi.fn() }))
@@ -74,6 +77,22 @@ async function hostOfFirstRun(): Promise<SelftestHost> {
     throw new Error('自检没有被调用')
   return host
 }
+
+describe('表格的挂接认领的场景（M6-P2 S10 spec §2.1）', () => {
+  it('认领表格的全部场景与崩溃恢复（crash-recovery），交回同一个挂接', () => {
+    for (const scenario of [...SELFTEST_SCENARIOS, 'crash-recovery']) {
+      expect(claimsSelftestScenario(scenario), scenario).toBe(true)
+      expect(selftestWatchOf(scenario), scenario).toBe(watchForSelftest)
+    }
+  })
+
+  it('文字文档的场景与不认识的不认领：交回 undefined', () => {
+    for (const scenario of [...DOC_SELFTEST_SCENARIOS, 'editing', 'crash', '']) {
+      expect(claimsSelftestScenario(scenario), scenario).toBe(false)
+      expect(selftestWatchOf(scenario), scenario).toBeUndefined()
+    }
+  })
+})
 
 describe('页面自检的挂接', () => {
   it('已经取消的挂载不安装任何收集包装或计时器', async () => {
