@@ -119,6 +119,30 @@ describe('US-M6-13 保存：上报的档案与文档的档案（DEF-055）', () 
       .toEqual({ status: 422, code: 'SNAPSHOT_INVALID', details: { rule: 'resource-missing' } })
     expect((await rowOf(document.id)).revision).toBe(2)
   })
+
+  it('加载时规范对应的三条规则（M6-P2 S6）：库里有一份不合规的；旧的分页版式、带页眉页脚、表格之外多余的分节符各 422（指出规则）；规范之后的样子保存成功', async () => {
+    const unitId = 'doc-normalize-unit'
+    const headers = { h1: { headerId: 'h1', body: { dataStream: '页眉\r\n', paragraphs: [{ startIndex: 2, paragraphId: 'p_h1' }] } } }
+    // 第一段之后多一个分节符（下标 4），之后的段落随之后移
+    const extraBreak = { dataStream: '第一段\r\n第二段\r\n', paragraphs: [{ startIndex: 3 }, { startIndex: 8 }], sectionBreaks: [{ startIndex: 4, sectionId: 's1' }] }
+    const broken = docSnapshotFor(unitId, { documentStyle: { documentFlavor: 1, defaultHeaderId: 'h1', defaultFooterId: '' }, headers }, extraBreak)
+    const document = await seedDocument(database, { spaceId: amy.personalSpaceId, createdBy: amy.id, title: '不合规的', type: 'doc', unitId, docSnapshot: broken })
+
+    expect(await errorOf(await save(document, docBytes(unitId, { documentStyle: { documentFlavor: 1, defaultHeaderId: '', defaultFooterId: '' } }), DOC_CLIENT)))
+      .toEqual({ status: 422, code: 'SNAPSHOT_INVALID', details: { rule: 'doc-flavor' } })
+    expect(await errorOf(await save(document, docBytes(unitId, { headers }), DOC_CLIENT)))
+      .toEqual({ status: 422, code: 'SNAPSHOT_INVALID', details: { rule: 'doc-header-footer' } })
+    expect(await errorOf(await save(document, docBytes(unitId, {}, extraBreak), DOC_CLIENT)))
+      .toEqual({ status: 422, code: 'SNAPSHOT_INVALID', details: { rule: 'doc-section-break' } })
+    expect((await rowOf(document.id)).revision).toBe(1)
+
+    // 客户端加载时的规范（apps/web 的 doc-normalize.ts）：版式改为 MODERN，清空页眉页脚、id 置空，删去那个分节符——得到的就是两段的最小文档
+    // （规范的单元测试核对过这一步）。它通过三条规则，保存成第 2 版
+    const saved = await save(document, docBytes(unitId), DOC_CLIENT)
+    expect(saved.status, await saved.clone().text()).toBe(200)
+    expect(parseExact(saveContentResponseSchema, await saved.json())).toMatchObject({ revision: 2, unchanged: false })
+    expect((await rowOf(document.id)).revision).toBe(2)
+  })
 })
 
 describe('US-M6-13 另存为副本：上报的档案对照这类文档在服务端的档案（DEF-055）', () => {

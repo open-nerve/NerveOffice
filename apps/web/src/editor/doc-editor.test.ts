@@ -1,3 +1,4 @@
+import type { IDocumentData } from '@univerjs/core'
 import type { MockInstance } from 'vitest'
 // 文字文档编辑器（M6-P2 S3 spec §5）：jsdom 里真实的 Univer core 与 doc@1 的数据插件（Docs、Drawing、DocsDrawing、DocsHyperLink；
 // 界面与查找替换在 jsdom 里起不来），另加渲染引擎：docs 的插入文字命令要取渲染管理服务（不启动界面，也不画）。
@@ -13,6 +14,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import M0_DOC_ALL from '../../../../packages/contracts/src/documents/testdata/m0-doc-all.json' with { type: 'json' }
 import { DocEditorLoadError } from './doc-editor-error.ts'
 import { createDocEditor } from './doc-editor.ts'
+import { withExtraSectionBreak, withHeaderFooter, withTraditionalFlavor } from './doc-normalize.test-support.ts'
+import { normalizeDocSnapshot } from './doc-normalize.ts'
 import { readDocViewState, restoreDocViewStateWhenReady } from './doc-view-state.ts'
 import { EDITOR_ACCESS_ATTRIBUTE, READY_TIMEOUT_MS } from './editor-instance.ts'
 import { injectorOf } from './internal-api/common.ts'
@@ -480,5 +483,57 @@ describe('文字文档编辑器：视图状态（M6-P2 S5 spec §10）', () => {
     expect(editor.viewState()).toBeUndefined()
     expect(readDocViewState).toHaveBeenCalledOnce()
     expect(reported).not.toHaveBeenCalled()
+  })
+})
+
+describe('文字文档编辑器：加载时的规范（M6-P2 S6 spec §4）', () => {
+  const BASE = M0_DOC_ALL as Partial<IDocumentData>
+
+  /** 打开之后立即捕获的快照与期望的逐键相同（各个顶层键的 JSON 一样，spec §2 的“逐字节相同”） */
+  function expectSameSnapshot(captured: string, expected: object): void {
+    const actual = JSON.parse(captured) as Record<string, unknown>
+    const want = expected as Record<string, unknown>
+    const keys = [...new Set([...Object.keys(actual), ...Object.keys(want)])].sort()
+    expect(keys.filter(key => JSON.stringify(actual[key]) !== JSON.stringify(want[key]))).toEqual([])
+  }
+
+  for (const [name, make] of [
+    ['旧的分页版式', () => withTraditionalFlavor(BASE)],
+    ['带页眉页脚', () => withHeaderFooter(BASE)],
+    ['多余的分节符', () => withExtraSectionBreak(BASE)],
+  ] as const) {
+    it(`${name}：用规范后的快照建文档，打开之后立即捕获与规范的结果相同（真实 SDK）；编辑时变更计数从 1 起，随第一次捕获保存`, async () => {
+      const broken = make()
+      const { editor } = await open('edit', JSON.stringify(broken))
+      try {
+        expectSameSnapshot(editor.capture(), normalizeDocSnapshot(broken).data)
+        expect(editor.changeSeq()).toBe(1)
+      }
+      finally {
+        await editor.dispose()
+      }
+    })
+  }
+
+  it('阅读时：同样显示规范后的内容，变更计数从 0 起（只显示、不保存）', async () => {
+    const broken = withTraditionalFlavor(withHeaderFooter(withExtraSectionBreak(BASE)))
+    const { editor } = await open('read', JSON.stringify(broken))
+    try {
+      expectSameSnapshot(editor.capture(), normalizeDocSnapshot(broken).data)
+      expect(editor.changeSeq()).toBe(0)
+    }
+    finally {
+      await editor.dispose()
+    }
+  })
+
+  it('已经合规（M0 样本）：编辑时变更计数照旧从 0 起', async () => {
+    const { editor } = await open('edit')
+    try {
+      expect(editor.changeSeq()).toBe(0)
+    }
+    finally {
+      await editor.dispose()
+    }
   })
 })

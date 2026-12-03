@@ -1,13 +1,15 @@
 // 文字文档编辑器（M6-P2 S3，P2 设计 §3.3）：这份文字文档的快照在 Univer 里怎么编辑、怎么捕获。请求、保存状态与界面由编辑器页负责（S4 装配）。
 // 写法照表格编辑器（sheet-editor.ts）：一页一份文档、整页加载与卸载；能不能编辑在创建时决定（access）；阅读与编辑之间一律重建。
 // 顺序（S3 spec §3.2）：
-// 1. 解析快照（不合格报 snapshot-invalid，什么都不建）；容器写上打开方式（editor-instance.ts 的 EDITOR_ACCESS_ATTRIBUTE），销毁时去掉；
+// 1. 解析快照（不合格报 snapshot-invalid，什么都不建）；加载时的规范（doc-normalize.ts，S6：版式改为 MODERN、去掉页眉页脚与多余的分节符，
+//    建文档之前做，阅读与编辑显示的都是规范后的内容，不经命令、不进撤销栈）；容器写上打开方式（editor-instance.ts 的 EDITOR_ACCESS_ATTRIBUTE），销毁时去掉；
 // 2. 资源守卫（只看文字文档的 hook）与 Univer（editor-instance.ts：身份替换、销毁之后不抛错的语言服务、资源守卫；语言包 DOC_ZH_CN）；
 // 3. 本实例的图片服务（images/platform-image-io.ts：读取用页面交来的许可，没有许可时安全关闭，读取与上传都不进行）；
 //    按 doc@1 档案注册插件（图片服务交给 Drawing）；FUniver.newAPI；
 // 4. 创建文档之前装上监听：入口守卫（profile/doc-entry-guards.ts，S5：第一个执行前订阅者，取消时说明）、
 //    只读时的只读守卫（read-only/doc-read-only.ts，S5：防火墙、撤销重做的拦截，与变更计数同一份判定）、
-//    变更计数（change-tracking/change-counter.ts）、生命周期（不装 IMAGE() 的限制：文字文档不注册公式引擎）、
+//    变更计数（change-tracking/change-counter.ts；编辑时规范改动了内容就从 1 起，随第一次捕获保存，阅读时只显示、从 0 起）、
+//    生命周期（不装 IMAGE() 的限制：文字文档不注册公式引擎）、
 //    组合输入（页面自己的界面里的不算），加载过程中的命令也看得到；
 // 5. 取出快照里的资源（打开自检的"之前"一侧：SDK 会改动交给它的对象）；createDocument，核对 unitId；
 // 6. 刚建好时第一次打开自检（profile/open-check.ts）；挂上粘贴只收纯文本的钩子（profile/doc-paste-policy.ts，S5）；
@@ -41,6 +43,7 @@ import { createChangeCounter } from './change-tracking/change-counter.ts'
 import { createCleanupStack } from './cleanup-stack.ts'
 import { watchComposition } from './composition-watch.ts'
 import { DocEditorLoadError } from './doc-editor-error.ts'
+import { normalizeDocSnapshot } from './doc-normalize.ts'
 import { readDocViewState, restoreDocViewStateWhenReady } from './doc-view-state.ts'
 import { parseDocumentSnapshot } from './document-snapshot.ts'
 import { createEditorUniver, EDITOR_ACCESS_ATTRIBUTE, READY_TIMEOUT_MS } from './editor-instance.ts'
@@ -156,7 +159,7 @@ async function importTesting<T>(load: () => Promise<T>): Promise<T> {
 }
 
 /** 按顺序创建、等到就绪；每创建一样就在 cleanup 里登记它的销毁，失败时由调用方统一销毁 */
-async function mount(options: CreateDocEditorOptions, snapshot: DocumentSnapshot, cleanup: CleanupStack): Promise<MountedDocEditor> {
+async function mount(options: CreateDocEditorOptions, snapshot: DocumentSnapshot, normalized: boolean, cleanup: CleanupStack): Promise<MountedDocEditor> {
   const { container, access } = options
   container.setAttribute(EDITOR_ACCESS_ATTRIBUTE, access)
   cleanup.defer(() => container.removeAttribute(EDITOR_ACCESS_ATTRIBUTE))
@@ -201,7 +204,8 @@ async function mount(options: CreateDocEditorOptions, snapshot: DocumentSnapshot
   if (readOnly !== undefined)
     cleanup.defer(readOnly.dispose)
   // 创建文档之前装上：加载过程中执行的命令也看得到
-  const changes = createChangeCounter(univerAPI, classifier)
+  // 编辑时加载的规范改动了内容：从 1 起计，随第一次捕获保存（S6 spec §4）；阅读时只显示
+  const changes = createChangeCounter(univerAPI, classifier, { initialSeq: access === 'edit' && normalized ? 1 : 0 })
   cleanup.defer(changes.dispose)
   const lifecycle = watchLifecycle({ univerAPI })
   cleanup.defer(lifecycle.dispose)
@@ -265,12 +269,15 @@ function docViewAccess(univer: Univer, fDocument: FDocument): DocViewAccess {
 }
 
 export async function createDocEditor(options: CreateDocEditorOptions): Promise<DocEditor> {
-  const snapshot = parseDocumentSnapshot(options.snapshot)
+  const parsed = parseDocumentSnapshot(options.snapshot)
+  // 加载时的规范（S6 spec §3、§4）：用规范后的快照建文档
+  const normalization = normalizeDocSnapshot(parsed.data)
+  const snapshot: DocumentSnapshot = { unitId: parsed.unitId, data: normalization.data }
   const cleanup = createCleanupStack()
   let mounted: MountedDocEditor
   let view: DocViewAccess
   try {
-    mounted = await mount(options, snapshot, cleanup)
+    mounted = await mount(options, snapshot, normalization.changed, cleanup)
     view = docViewAccess(mounted.univer, mounted.fDocument)
     // 测试构建：就绪之后装上 E2E 的探针。生产构建里 MODE 是 production，这个分支与探针的分块都被去掉；只能这样动态引入（lint）。
     // 探针的视图状态读屏幕上的现状（不是下面交给会话层的那个读法：恢复完成之前它交回待恢复的一份），E2E 才看得出恢复成没成

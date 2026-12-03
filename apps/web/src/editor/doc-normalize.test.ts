@@ -2,9 +2,9 @@
 // 规范之后的快照通过服务端的三条规则（判定与服务端共用 contracts 的 doc-sections.ts）
 import type { IDocumentData } from '@univerjs/core'
 import { DOC_MODERN_FLAVOR, docSectionBreaksAllowed, isDeepEmpty } from '@nerve-office/contracts'
-import { updateAttributeByInsert } from '@univerjs/core'
 import { describe, expect, it } from 'vitest'
 import M0_DOC_ALL from '../../../../packages/contracts/src/documents/testdata/m0-doc-all.json' with { type: 'json' }
+import { withExtraSectionBreak } from './doc-normalize.test-support.ts'
 import { normalizeDocSnapshot } from './doc-normalize.ts'
 
 type Snapshot = Partial<IDocumentData>
@@ -12,15 +12,6 @@ type Snapshot = Partial<IDocumentData>
 /** M0 经 SDK 保存的样本：MODERN、没有页眉页脚、一张表格（每格一个分节符，文末的没有条目） */
 function sample(): Snapshot {
   return structuredClone(M0_DOC_ALL) as Snapshot
-}
-
-/** 在第 n 个段落结尾之后插入一个多余的分节符（SDK 插字用的 updateAttributeByInsert：之后的各类下标随之后移） */
-function withExtraBreak(snapshot: Snapshot, paragraph = 0): Snapshot {
-  const result = structuredClone(snapshot)
-  const body = result.body!
-  const at = (body.paragraphs ?? [])[paragraph]!.startIndex + 1
-  updateAttributeByInsert(body, { dataStream: '\n', sectionBreaks: [{ startIndex: 0, sectionId: `extra-${paragraph}` }] }, 1, at)
-  return result
 }
 
 /** 规范之后通过服务端的三条规则（版式、页眉页脚、分节符） */
@@ -41,7 +32,7 @@ describe('文字文档加载时的规范：已经合规的', () => {
   })
 
   it('规范两次与一次相同：第二次没有改动', () => {
-    const once = normalizeDocSnapshot(withExtraBreak({ ...sample(), documentStyle: { documentFlavor: 1 } })).data
+    const once = normalizeDocSnapshot(withExtraSectionBreak({ ...sample(), documentStyle: { documentFlavor: 1 } })).data
     const twice = normalizeDocSnapshot(once)
     expect(twice.changed).toBe(false)
     expect(twice.data).toEqual(once)
@@ -103,7 +94,7 @@ describe('文字文档加载时的规范：页眉页脚', () => {
 
 describe('文字文档加载时的规范：分节符', () => {
   it('表格之外多余的一个：删去这个字符（SDK 删字的同一个函数），逐字节回到原样本', () => {
-    const input = withExtraBreak(sample())
+    const input = withExtraSectionBreak(sample())
     expect(docSectionBreaksAllowed(input.body)).toBe(false)
     const result = normalizeDocSnapshot(input)
     expect(result.changed).toBe(true)
@@ -112,7 +103,7 @@ describe('文字文档加载时的规范：分节符', () => {
   })
 
   it('多余的几个：都删去，逐字节回到原样本', () => {
-    const input = withExtraBreak(withExtraBreak(sample(), 2), 0)
+    const input = withExtraSectionBreak(withExtraSectionBreak(sample(), 2), 0)
     const result = normalizeDocSnapshot(input)
     expect(result.details.removedSectionBreaks).toBe(2)
     expect(result.data).toEqual(sample())
@@ -150,13 +141,29 @@ describe('文字文档加载时的规范：分节符', () => {
 
 describe('文字文档加载时的规范：三样都有', () => {
   it('旧版式、页眉页脚、多余的分节符一起：规范之后通过三条规则，逐字节回到原样本', () => {
-    const input = withExtraBreak(sample(), 1)
+    const input = withExtraSectionBreak(sample(), 1)
     input.documentStyle = { ...input.documentStyle, documentFlavor: 1, defaultHeaderId: 'h1' }
     input.headers = { h1: { headerId: 'h1', body: { dataStream: '页眉\r\n' } } }
     const result = normalizeDocSnapshot(input)
     expect(result.details).toEqual({ flavor: true, headerFooter: true, removedSectionBreaks: 1, droppedSectionEntries: 0 })
     expectNormal(result.data)
     expect(result.data).toEqual(sample())
+  })
+
+  it('两段的最小文档（集成测试 profile-checks.test.ts 摆的那份）：三样都有，规范之后就是合规的两段', () => {
+    const minimal = (body: Record<string, unknown>, rest: Record<string, unknown> = {}): Snapshot => ({
+      id: 'doc-normalize-unit',
+      body: { dataStream: '第一段\r第二段\r\n', paragraphs: [{ startIndex: 3 }, { startIndex: 7 }], sectionBreaks: [], tables: [], customRanges: [], customBlocks: [], textRuns: [], ...body },
+      documentStyle: { documentFlavor: DOC_MODERN_FLAVOR, defaultHeaderId: '', defaultFooterId: '' },
+      headers: {},
+      footers: {},
+      ...rest,
+    }) as unknown as Snapshot
+    const broken = minimal(
+      { dataStream: '第一段\r\n第二段\r\n', paragraphs: [{ startIndex: 3 }, { startIndex: 8 }], sectionBreaks: [{ startIndex: 4, sectionId: 's1' }] },
+      { documentStyle: { documentFlavor: 1, defaultHeaderId: 'h1', defaultFooterId: '' }, headers: { h1: { headerId: 'h1', body: { dataStream: '页眉\r\n', paragraphs: [{ startIndex: 2, paragraphId: 'p_h1' }] } } } },
+    )
+    expect(normalizeDocSnapshot(broken).data).toEqual(minimal({}))
   })
 
   it('没有正文的快照：只规范版式与页眉页脚，不报错', () => {

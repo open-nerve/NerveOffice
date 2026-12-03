@@ -19,6 +19,8 @@ export interface DocumentOptions {
   readonly folderId?: string
   /** 文档的类型：默认表格；文字文档（M6-P1 起有类型，P2 才能经接口新建）的快照是 docSnapshotFor 的最小文档 */
   readonly type?: DocumentType
+  /** 文字文档的快照（M6-P2 S6）：默认 docSnapshotFor 的最小文档；摆一份不合规的（直接写库，模拟缺陷或绕过客户端的请求）时给出 */
+  readonly docSnapshot?: Record<string, unknown>
 }
 
 /**
@@ -64,7 +66,7 @@ export async function createDocument(database: TestDatabase, options: DocumentOp
 export async function seedDocument(database: TestDatabase, options: DocumentOptions): Promise<SeededDocument> {
   const unitId = options.unitId ?? randomUUID()
   const type = options.type ?? 'sheet'
-  const raw = Buffer.from(type === 'doc' ? JSON.stringify(docSnapshotFor(unitId)) : sheetSnapshotFor(unitId), 'utf8')
+  const raw = Buffer.from(type === 'doc' ? JSON.stringify(options.docSnapshot ?? docSnapshotFor(unitId)) : sheetSnapshotFor(unitId), 'utf8')
   const snapshot = zlib.gzipSync(raw)
   const digest = createHash('sha256').update(`created\n${type}\n${options.title}`, 'utf8').digest()
   return database.query(async (client) => {
