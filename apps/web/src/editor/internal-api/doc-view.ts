@@ -6,6 +6,9 @@
 //   （越界时视口自己夹到最远处）。没有渲染单元（例如 jsdom 里没注册界面插件）时没有主视口。
 //   排好了没有问渲染单元里 docs-ui 的回滚控制器（DocBackScrollRenderController.isViewportReady：画布有了大小、文档的位置算好了），
 //   Facade 设选区用的是同一个判断：“渲染完成”时画布刚挂到页面上，视口还没排好（M6-P2 S5 第 4 批实测）。
+//   让画布跟上容器：渲染单元的引擎按容器调整一次尺寸（engine-render 的 Engine.resize：读容器的尺寸，没变时什么也不做）。
+//   引擎自己跟容器要经 ResizeObserver 与不带超时的 requestIdleCallback，页面忙时晚约 1 秒；恢复视图状态时页面正改页头，等不起
+//   （doc-view-state.ts 的“等版面稳定”）。
 // 都不抛出预期之内的“没有”：服务、渲染单元或视口不在时交回 undefined
 import type { Univer } from '@univerjs/core'
 import { DocSelectionManagerService } from '@univerjs/docs'
@@ -32,6 +35,8 @@ export interface DocMainViewport {
   /** 当时的位置（每次调用时现读） */
   readonly position: () => DocScrollPosition
   readonly scrollTo: (position: DocScrollPosition) => void
+  /** 画布现在就跟上容器的尺寸（容器没变时什么也不做） */
+  readonly fitContainer: () => void
 }
 
 /** 这份文档正文里的主选区：没有选区、选区服务不在，或者选区在页眉页脚里时为 undefined */
@@ -60,6 +65,9 @@ export function docMainViewport(univer: Univer, unitId: string): DocMainViewport
     position: () => ({ x: viewport.viewportScrollX, y: viewport.viewportScrollY }),
     scrollTo: (position) => {
       viewport.scrollToViewportPos({ viewportScrollX: position.x, viewportScrollY: position.y })
+    },
+    fitContainer: () => {
+      render.engine.resize()
     },
   }
 }

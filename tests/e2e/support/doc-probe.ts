@@ -52,6 +52,7 @@ interface DocEditorProbe {
   readonly menus: () => readonly DocProbeMenuItem[]
   readonly policy: DocProbePolicy
   readonly viewState: () => DocProbeViewState | undefined
+  readonly viewportReady: () => boolean
 }
 
 declare global {
@@ -199,6 +200,15 @@ export async function docPolicy(page: Page): Promise<DocProbePolicy> {
 export async function docViewState(page: Page): Promise<DocProbeViewState | undefined> {
   await docProbeIn(page)
   return page.evaluate(() => window.__nerveDocProbe?.viewState())
+}
+
+/**
+ * 主视口排好了没有（SDK 自己的判断：画布有了大小、正文的位置算好了；没排好时正文画在看不见的地方，页面上正文区域空白）。
+ * 交互屏障一撤掉就该已排好（UR-044，docs-ui 补丁：原来要等容器下一次变尺寸，Chromium 上重建之后空白约 1 秒）
+ */
+export async function docViewportReady(page: Page): Promise<boolean> {
+  await docProbeIn(page)
+  return page.evaluate(() => window.__nerveDocProbe?.viewportReady() === true)
 }
 
 /** 这个编辑器的打开自检的结果 */

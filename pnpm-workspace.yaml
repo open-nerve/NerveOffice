@@ -30,7 +30,8 @@ patchedDependencies:
   # ADR-022：单元格元素缓存走平台鉴权与实例登记；取消不回退原 URL，先登记再等待读取。
   # DEF-081：浮图锚点按工作表绝对坐标换算，视口的滚动与缩放不进入存下的锚点。
   '@univerjs/core@1.0.1': patches/@univerjs__core@1.0.1.patch
-  # ADR-010、UR-039：恢复输入焦点时修复留在旧控件的原生光标，保留现有选区和 IME。
+  # ADR-010、UR-039：恢复输入焦点时修复留在旧控件的原生光标，保留现有选区和 IME；UR-041：链接悬停按语义去重；
+  # UR-044：文字文档的尺寸控制器开始订阅时补算一次正文位置（它晚于挂画布那次尺寸通知登记）。
   '@univerjs/docs-ui@1.0.1': patches/@univerjs__docs-ui@1.0.1.patch
   # ADR-022：浮图初次加载及桌面/移动更新统一走实例 IO，迟到结果检查来源和场景存活。
   '@univerjs/drawing-ui@1.0.1': patches/@univerjs__drawing-ui@1.0.1.patch

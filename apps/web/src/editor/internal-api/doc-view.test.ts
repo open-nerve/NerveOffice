@@ -43,9 +43,13 @@ describe('正文里的主选区', () => {
 
 describe('主视口的滚动', () => {
   /** 假的渲染服务：这份文档的渲染单元的场景里有一个主视口；controller 给出时，渲染单元里有 docs-ui 的回滚控制器 */
-  function renderWith(viewport: object | undefined, controller?: { readonly isViewportReady: () => boolean }): { getRenderUnitById: (unitId: string) => object | undefined, asked: string[] } {
+  function renderWith(viewport: object | undefined, controller?: { readonly isViewportReady: () => boolean }): { getRenderUnitById: (unitId: string) => object | undefined, asked: string[], resized: () => number } {
     const asked: string[] = []
+    let resized = 0
     const unit = {
+      engine: { resize: () => {
+        resized += 1
+      } },
       scene: { getViewport: (key: string) => {
         asked.push(key)
         return viewport
@@ -57,8 +61,17 @@ describe('主视口的滚动', () => {
         return controller
       },
     }
-    return { asked, getRenderUnitById: unitId => unitId === UNIT ? unit : undefined }
+    return { asked, getRenderUnitById: unitId => unitId === UNIT ? unit : undefined, resized: () => resized }
   }
+
+  it('让画布跟上容器：这份文档的引擎按容器调整一次尺寸（尺寸没变时引擎自己什么也不做）', () => {
+    const viewport = { viewportScrollX: 0, viewportScrollY: 0, scrollToViewportPos: vi.fn() }
+    const render = renderWith(viewport)
+    const main = docMainViewport(univerWith(new Map([[IRenderManagerService, render]])), UNIT)
+    expect(render.resized()).toBe(0)
+    main?.fitContainer()
+    expect(render.resized()).toBe(1)
+  })
 
   it('从这份文档的渲染单元的场景里取主视口（viewMain）：读内容坐标的滚动位置，滚动经 scrollToViewportPos', () => {
     const viewport = { viewportScrollX: 12, viewportScrollY: 340, scrollToViewportPos: vi.fn() }

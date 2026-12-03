@@ -1,5 +1,5 @@
 diff --git a/lib/cjs/index.js b/lib/cjs/index.js
-index 71c91a2f47aa6a7c5bb8702dbaed8835c7a0a138..f0fd621cd05f8e0d73385264286cb23781de4880 100644
+index 71c91a2f47aa6a7c5bb8702dbaed8835c7a0a138..aa8763e191de0def9a364b6e67b3a2b85c9d6ea9 100644
 --- a/lib/cjs/index.js
 +++ b/lib/cjs/index.js
 @@ -3483,6 +3483,17 @@ let DocSelectionRenderService = class DocSelectionRenderService extends _univerj
@@ -62,8 +62,18 @@ index 71c91a2f47aa6a7c5bb8702dbaed8835c7a0a138..f0fd621cd05f8e0d73385264286cb237
  		}));
  	}
  	_initResetDirty() {
+@@ -25430,6 +25453,9 @@ let DocResizeRenderController = class DocResizeRenderController extends _univerj
+ 	_initResize() {
+ 		this.disposeWithMe((0, _univerjs_core.fromEventSubject)(this._context.engine.onTransformChange$).pipe((0, rxjs.throttleTime)(0, rxjs.animationFrameScheduler)).subscribe(() => this._refreshLayoutAndSelection()));
+ 		this.disposeWithMe(this._sidebarService.sidebarOptions$.pipe((0, rxjs.observeOn)(rxjs.animationFrameScheduler)).subscribe(() => this._refreshLayoutAndSelection()));
++		// The docs UI registers this controller in onRendered, after the UI plugin mounted the canvas and emitted its
++		// initial resize. Position the pages once now instead of waiting for the next container resize (UR-044).
++		this._refreshLayoutAndSelection();
+ 	}
+ 	_refreshLayoutAndSelection() {
+ 		if (this._disposed) return;
 diff --git a/lib/es/index.js b/lib/es/index.js
-index 2f6b43020902d1c3ea8b8e5bd41cdc07e04b3e51..4542a96a386a075a0f0808c17f6efc9dae21db5c 100644
+index 2f6b43020902d1c3ea8b8e5bd41cdc07e04b3e51..7cf35906aea5aed4904874edd072c7168f767adb 100644
 --- a/lib/es/index.js
 +++ b/lib/es/index.js
 @@ -3455,6 +3455,17 @@ let DocSelectionRenderService = class DocSelectionRenderService extends RxDispos
@@ -126,3 +136,13 @@ index 2f6b43020902d1c3ea8b8e5bd41cdc07e04b3e51..4542a96a386a075a0f0808c17f6efc9d
  		}));
  	}
  	_initResetDirty() {
+@@ -25402,6 +25425,9 @@ let DocResizeRenderController = class DocResizeRenderController extends Disposab
+ 	_initResize() {
+ 		this.disposeWithMe(fromEventSubject(this._context.engine.onTransformChange$).pipe(throttleTime(0, animationFrameScheduler)).subscribe(() => this._refreshLayoutAndSelection()));
+ 		this.disposeWithMe(this._sidebarService.sidebarOptions$.pipe(observeOn(animationFrameScheduler)).subscribe(() => this._refreshLayoutAndSelection()));
++		// The docs UI registers this controller in onRendered, after the UI plugin mounted the canvas and emitted its
++		// initial resize. Position the pages once now instead of waiting for the next container resize (UR-044).
++		this._refreshLayoutAndSelection();
+ 	}
+ 	_refreshLayoutAndSelection() {
+ 		if (this._disposed) return;

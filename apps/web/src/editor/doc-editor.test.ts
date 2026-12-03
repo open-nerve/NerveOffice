@@ -431,6 +431,7 @@ describe('文字文档编辑器：视图状态（M6-P2 S5 spec §10）', () => {
     expect(view?.ready()).toBe(false)
     expect(view?.scroll()).toBeUndefined()
     expect(view?.selection()).toBeUndefined()
+    expect(() => view?.fitContainer()).not.toThrow()
     await editor.dispose()
     expect(options?.cancelled()).toBe(true)
     expect(reported).not.toHaveBeenCalled()

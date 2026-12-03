@@ -1,7 +1,7 @@
 // 文字文档的视图状态（doc-view-state.ts，M6-P2 S5 spec §10）：重建之前取出、重建之后恢复滚动位置与正文里的主选区
 import type { DocViewAccess, DocViewState } from './doc-view-state.ts'
 import { describe, expect, it, vi } from 'vitest'
-import { readDocViewState, restoreDocViewState, restoreDocViewStateWhenReady, VIEWPORT_READY_MAX_FRAMES } from './doc-view-state.ts'
+import { readDocViewState, restoreDocViewState, restoreDocViewStateWhenReady, VIEWPORT_READY_MAX_FRAMES, VIEWPORT_SETTLE_MAX_FRAMES } from './doc-view-state.ts'
 
 /** 正文“abc\r\n”的长度：光标最远在 \r 之前（偏移 3） */
 const BODY_LENGTH = 5
@@ -23,6 +23,9 @@ function fakeView(overrides: Partial<DocViewAccess> = {}): FakeView {
     },
     scrollTo: (position) => {
       calls.push(`scroll ${position.x},${position.y}`)
+    },
+    fitContainer: () => {
+      calls.push('fit')
     },
     bodyLength: () => BODY_LENGTH,
     ...overrides,
@@ -205,5 +208,139 @@ describe('文字文档的视图状态：等主视口排好再恢复', () => {
     await expect(restoreDocViewStateWhenReady(view, STATE, { nextFrame: frames().next, cancelled: () => false, report })).resolves.toBe('failed')
     expect(view.calls).toEqual([])
     expect(report.mock.calls[0]?.[0]).toMatchObject({ message: '恢复视图状态时出错（等主视口排好），停在默认视图', cause: failure })
+  })
+})
+
+describe('文字文档的视图状态：恢复之后等版面稳定', () => {
+  /**
+   * 主视口的最远滚动位置随版面变：页面改了页头、容器变了尺寸，要等画布跟上容器（fitContainer）才生效。
+   * relayout 在测试排好的那一帧之后生效（模拟页面接上编辑器、改了页头）
+   */
+  function settlingView(initialMax: number) {
+    let max = initialMax
+    let pendingMax: number | undefined
+    let position = { x: 0, y: 0 }
+    let selection: { start: number, end: number } | undefined = { start: 1, end: 2 }
+    const calls: string[] = []
+    const view: DocViewAccess = {
+      ready: () => true,
+      selection: () => selection,
+      scroll: () => position,
+      select: (next) => {
+        selection = next
+        calls.push(`select ${next.start}-${next.end}`)
+      },
+      scrollTo: (target) => {
+        position = { x: target.x, y: Math.min(target.y, max) }
+        calls.push(`scroll ${position.y}`)
+      },
+      fitContainer: () => {
+        calls.push('fit')
+        if (pendingMax !== undefined)
+          max = pendingMax
+      },
+      bodyLength: () => BODY_LENGTH,
+    }
+    return {
+      view,
+      calls,
+      relayout: (nextMax: number) => {
+        pendingMax = nextMax
+      },
+      userScroll: (y: number) => {
+        position = { x: 0, y }
+      },
+      userSelect: (next: { start: number, end: number }) => {
+        selection = next
+      },
+    }
+  }
+
+  /** 假的帧：第 n 帧（从 1 数）之前先做 at 里登记的事 */
+  function framesWith(at: Readonly<Record<number, () => void>> = {}) {
+    let count = 0
+    return {
+      next: async () => {
+        count += 1
+        at[count]?.()
+      },
+      count: () => count,
+    }
+  }
+
+  it('滚动被暂时的视口夹住（页面还没改好页头、画布还高）：之后每帧先让画布跟上容器、再滚到目标，到了就停', async () => {
+    const s = settlingView(0)
+    const frame = framesWith({ 2: () => s.relayout(300) })
+    await expect(restoreDocViewStateWhenReady(s.view, STATE, { nextFrame: frame.next, cancelled: () => false, report: vi.fn() })).resolves.toBe('restored')
+    expect(s.view.scroll()).toEqual({ x: 0, y: 240 })
+    expect(frame.count()).toBe(2)
+    expect(s.calls).toEqual(['select 1-3', 'scroll 0', 'fit', 'scroll 0', 'fit', 'scroll 240'])
+  })
+
+  it('已经到了目标：不再等，也不碰画布', async () => {
+    const s = settlingView(300)
+    const frame = framesWith()
+    await expect(restoreDocViewStateWhenReady(s.view, STATE, { nextFrame: frame.next, cancelled: () => false, report: vi.fn() })).resolves.toBe('restored')
+    expect(frame.count()).toBe(0)
+    expect(s.calls).toEqual(['select 1-3', 'scroll 240'])
+  })
+
+  it('这期间用户滚动了（位置不是恢复留下的）：用户接手，停下、不再滚', async () => {
+    const s = settlingView(0)
+    const frame = framesWith({ 1: () => s.userScroll(50) })
+    await expect(restoreDocViewStateWhenReady(s.view, STATE, { nextFrame: frame.next, cancelled: () => false, report: vi.fn() })).resolves.toBe('restored')
+    expect(s.view.scroll()).toEqual({ x: 0, y: 50 })
+    expect(s.calls).toEqual(['select 1-3', 'scroll 0'])
+  })
+
+  it('这期间用户改了选区（点了别处、移了光标）：用户接手，停下', async () => {
+    const s = settlingView(0)
+    const frame = framesWith({ 1: () => s.userSelect({ start: 0, end: 0 }) })
+    await expect(restoreDocViewStateWhenReady(s.view, STATE, { nextFrame: frame.next, cancelled: () => false, report: vi.fn() })).resolves.toBe('restored')
+    expect(s.calls).toEqual(['select 1-3', 'scroll 0'])
+  })
+
+  it(`目标一直到不了（例如内容变短了）：最多再等 ${VIEWPORT_SETTLE_MAX_FRAMES} 帧，停在最远处，不报告`, async () => {
+    const s = settlingView(100)
+    const report = vi.fn()
+    const frame = framesWith()
+    await expect(restoreDocViewStateWhenReady(s.view, STATE, { nextFrame: frame.next, cancelled: () => false, report })).resolves.toBe('restored')
+    expect(frame.count()).toBe(VIEWPORT_SETTLE_MAX_FRAMES)
+    expect(s.view.scroll()).toEqual({ x: 0, y: 100 })
+    expect(report).not.toHaveBeenCalled()
+  })
+
+  it('等的时候编辑器销毁了：停下', async () => {
+    const s = settlingView(0)
+    let disposed = false
+    const frame = framesWith({ 1: () => {
+      disposed = true
+    } })
+    await expect(restoreDocViewStateWhenReady(s.view, STATE, { nextFrame: frame.next, cancelled: () => disposed, report: vi.fn() })).resolves.toBe('cancelled')
+    expect(s.calls).toEqual(['select 1-3', 'scroll 0'])
+  })
+
+  it('恢复时已经意外出错（已报告）：不再等版面稳定，不重复报告', async () => {
+    const s = settlingView(0)
+    const report = vi.fn()
+    const view: DocViewAccess = { ...s.view, select: () => {
+      throw new Error('设不上')
+    } }
+    const frame = framesWith()
+    await expect(restoreDocViewStateWhenReady(view, STATE, { nextFrame: frame.next, cancelled: () => false, report })).resolves.toBe('failed')
+    expect(frame.count()).toBe(0)
+    expect(report).toHaveBeenCalledOnce()
+  })
+
+  it('让画布跟上容器时意外出错：报告，停在当时的位置', async () => {
+    const s = settlingView(0)
+    const failure = new Error('画布不在了')
+    const report = vi.fn()
+    const view: DocViewAccess = { ...s.view, fitContainer: () => {
+      throw failure
+    } }
+    await expect(restoreDocViewStateWhenReady(view, STATE, { nextFrame: framesWith().next, cancelled: () => false, report })).resolves.toBe('failed')
+    expect(view.scroll()).toEqual({ x: 0, y: 0 })
+    expect(report.mock.calls[0]?.[0]).toMatchObject({ message: '恢复视图状态时出错（等版面稳定），停在当时的位置', cause: failure })
   })
 })

@@ -257,6 +257,9 @@ function docViewAccess(univer: Univer, fDocument: FDocument): DocViewAccess {
     scrollTo: (position) => {
       docMainViewport(univer, unitId)?.scrollTo(position)
     },
+    fitContainer: () => {
+      docMainViewport(univer, unitId)?.fitContainer()
+    },
     bodyLength: () => fDocument.getBody().dataStream.length,
   }
 }
@@ -274,7 +277,7 @@ export async function createDocEditor(options: CreateDocEditorOptions): Promise<
     if (import.meta.env.MODE === 'e2e') {
       const { installDocProbe } = await importTesting(async () => import('./testing/doc-probe.ts'))
       const { univer, univerAPI, fDocument, changes, openCheck } = mounted
-      cleanup.defer(installDocProbe({ univer, univerAPI, document: fDocument, changeSeq: changes.changeSeq, openCheck, viewState: () => readDocViewState(view) }))
+      cleanup.defer(installDocProbe({ univer, univerAPI, document: fDocument, changeSeq: changes.changeSeq, openCheck, viewState: () => readDocViewState(view), viewportReady: () => view.ready() }))
     }
   }
   catch (error) {

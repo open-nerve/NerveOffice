@@ -64,6 +64,7 @@ M0 各 Phase、M1、M2 与 M3 发现、需要报告给 Univer 上游的问题，
 | [UR-041](UR-041-link-popup-stale-edit-owner.md) | 进入单元格编辑后旧链接菜单仍可修改已提交模型，覆盖未提交正文 | M5-P3-S6 | 用户批准局部修正；SDK、三浏览器、Linux/ARM64 对照与 full05/container03 通过，最终同 SHA CI 及阶段关闭待完成 | 公开 issue | 草稿 | — |
 | [UR-042](UR-042-sheet-anchor-viewport-offset.md) | 视口滚动或缩放之后插入、移动浮图，存下的终点锚点随视口偏移 | M5-P8-S6 | core 补丁修正（DEF-081，已关闭）；真实 SDK 回归 8 项先失败后通过，正式入口浏览器故事在本机 Chromium、分支 CI 的 Linux 四个浏览器与生产容器、托管 Mac 的三个浏览器都通过 | 公开 issue | 草稿 | — |
 | [UR-043](UR-043-generic-html-paragraphs.md) | 一般来源的 HTML 粘贴进表格时忽略段落边界：相邻段落直接拼接，只有 `<br>` 另起一行 | M5-P8-S6 | 不修补，按已知限制登记（DEF-082，需求方 2026-11-10 决定）；真实 Safari、Chrome 原件与源码核对，最小复现待在 SDK 默认配置下补跑 | 公开 issue | 草稿 | — |
+| [UR-044](UR-044-doc-resize-misses-mount.md) | 文字文档的尺寸控制器随 onRendered 登记，错过挂画布时那一次尺寸通知，正文要等容器再变一次尺寸才摆对 | M6-P2（S5 之后） | docs-ui 补丁修正（需求方 2026-12-02 决定）：控制器开始订阅时补算一次；真实 SDK 单元 1 条先失败后通过，浏览器用例补丁前 Chromium 失败、补丁后本机三个浏览器通过 | 公开 issue | 草稿 | — |
 
 ## 提交之前要确认的事
 

@@ -8,7 +8,8 @@
 // - 粘贴与拖放：网页内容（带格式、链接、图片、表格、标题与列表）、纯文字与图片文件粘贴不进来（SDK 在发出命令之前按权限拒绝），
 //   拖进来的什么都不改，不向第三方发请求、不上传；
 // - 逐个按遍 SDK 注册的全部快捷键（同表格的 read-only-shortcuts.spec.ts，通用部分在 support/shortcut-sweep.ts）；
-// - 进入再退出编辑：编辑器以只读重建，内容一致，滚动位置与选区恢复（spec §10，阅读时用滚轮滚下去一段），重建之后 8 个入口照样改不了。
+// - 进入再退出编辑：编辑器以只读重建，内容一致，滚动位置与选区恢复（spec §10，阅读时用滚轮滚下去一段），重建之后 8 个入口照样改不了；
+//   打开、进入、退出时交互屏障一撤掉，正文就已排好（UR-044，docs-ui 补丁）。
 // 文字文档的 SDK 拦下操作时弹出的是消息（sonner 的 toast），不是对话框：同一个目标 3 秒内只弹一次（ui 1.0.1 的 ErrorController），
 // 所以只在第一次拒绝之后核对提示的说法，逐项的结论按命令日志（确定的信号）判断。
 // 用到探针（只在测试构建里）：标签 @test-build，外部模式测生产镜像时按标签排除（playwright.config.ts）
@@ -17,7 +18,7 @@ import type { DocProbeViewState } from '../../support/doc-probe.ts'
 import type { DocScene } from '../../support/doc-read-only.ts'
 import type { Combo, PressObservation, Surfaces } from '../../support/shortcut-sweep.ts'
 import { DOC_PROTECTION_WORDING, DOC_READ_ONLY_TEXT } from '../../../../apps/web/src/editor/testing/doc-read-only-entries.ts'
-import { docCanvas, docChangeAttempts, docChanges, docCommandMark, docCommands, docContentOf, docPolicy, docShortcuts, docSnapshot, docUnitIdOf, docViewState, executeDocCommand, expectDocUnchanged, focusDoc, setDocSelection, waitForDocCommand } from '../../support/doc-probe.ts'
+import { docCanvas, docChangeAttempts, docChanges, docCommandMark, docCommands, docContentOf, docPolicy, docShortcuts, docSnapshot, docUnitIdOf, docViewportReady, docViewState, executeDocCommand, expectDocUnchanged, focusDoc, setDocSelection, waitForDocCommand } from '../../support/doc-probe.ts'
 import { DOC_ENTRIES, docScene, dropOntoDoc, expectDocEntriesChange, expectDocEntriesUnchanged, pasteIntoDoc, richTransfer } from '../../support/doc-read-only.ts'
 import { DOC_SAMPLE_TEXT } from '../../support/doc-samples.ts'
 import { expect, test } from '../../support/fixtures.ts'
@@ -26,7 +27,7 @@ import { grantClipboard } from '../../support/read-only-checks.ts'
 import { LOOK_ONCE, nextFrames, watch } from '../../support/read-only.ts'
 import { startTargetServer } from '../../support/servers.ts'
 import { loginThroughApi } from '../../support/session.ts'
-import { EDITOR_SURFACE, EDITOR_TEST_TIMEOUT, enterEditButton, enterEditing, exitEditing, openAndEnterEditing, openReader, savedContent, saveStatus, SHORTCUT_SWEEP_TIMEOUT } from '../../support/sheet.ts'
+import { EDITOR_SURFACE, EDITOR_TEST_TIMEOUT, enterEditButton, enterEditing, exitEditing, openAndEnterEditing, openReader, savedContent, saveStatus, SHORTCUT_SWEEP_TIMEOUT, waitForEditor } from '../../support/sheet.ts'
 import { attemptOf, combosOf, dismissNotifications, expectDispatched, expectSkippedOnlyUnreachable, recordKeydowns, sentinelOf, surfaces, TOAST } from '../../support/shortcut-sweep.ts'
 
 // 打开编辑器的用例：整份 spec 放宽时限（support/sheet.ts 里有实测数字与理由）；按遍快捷键的一条另用 SHORTCUT_SWEEP_TIMEOUT
@@ -241,18 +242,27 @@ test.describe('US-M6-12 查看者与阅读中的编辑者只能看文字文档�
     }
   })
 
-  test('进入再退出编辑：编辑器以只读重建，内容与打开时一致，滚动位置与选区恢复，对象权限的资源仍为空；重建之后 8 个入口照样改不了', async ({ page, context, browserName }) => {
+  test('进入再退出编辑：编辑器以只读重建，交互屏障一撤掉正文就已排好，内容与打开时一致，滚动位置与选区恢复，对象权限的资源仍为空；重建之后 8 个入口照样改不了', async ({ page, context, browserName }) => {
     await grantClipboard(context, browserName)
     const s = await docScene('dro-rebuild')
     const watched = watch(page, s.documentId)
-    await openAsReadingEditor(page, s)
+    // 打开、进入、退出都先只等到交互屏障撤掉（ready），这时正文就该已排好（UR-044：原来要等容器下一次变尺寸，Chromium 上空白约 1 秒）
+    await loginThroughApi(page, s.author)
+    await openReader(page, s.documentId, 'ready')
+    expect(await docViewportReady(page), '打开、交互屏障撤掉时正文已排好').toBe(true)
+    await waitForEditor(page, 'steady')
+    await expect(enterEditButton(page)).toBeVisible()
     const opened = await docSnapshot(page)
     const placed = await placeView(page)
-    await enterEditing(page, 'steady')
+    await enterEditing(page, 'ready')
+    expect(await docViewportReady(page), '进入编辑、交互屏障撤掉时正文已排好').toBe(true)
+    await waitForEditor(page, 'steady')
     expectSameView(await docViewState(page), placed, '进入编辑之后')
     expect(docContentOf(await docSnapshot(page)), '进入编辑之后的内容与阅读时相同').toEqual(docContentOf(opened))
     expect(permissionResource(await docSnapshot(page))).toBe('[]')
-    await exitEditing(page, 'steady')
+    await exitEditing(page, 'ready')
+    expect(await docViewportReady(page), '退出编辑、交互屏障撤掉时正文已排好').toBe(true)
+    await waitForEditor(page, 'steady')
     expectSameView(await docViewState(page), placed, '退出编辑之后')
     const rebuilt = await docSnapshot(page)
     expect(docContentOf(rebuilt), '退出编辑之后的内容与打开时相同').toEqual(docContentOf(opened))
