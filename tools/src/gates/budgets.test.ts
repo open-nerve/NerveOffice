@@ -83,8 +83,8 @@ describe('US-M1-11 首屏 JS 的体积预算', () => {
     expect(checkBudgets(MANIFEST, [budget('index.html', 35_000), editorBudget], [formulaBudget], OUTPUT).violations).toEqual([])
   })
 
-  it('平台首屏保留 180 KiB，三入口共享关系限为 3 个文件；编辑器页的入口只算类型未知时的首屏（M6-P2 S4）；历史首屏与完整闭包分别计量', () => {
-    expect(ENTRY_BUDGETS.find(entry => entry.entry === 'index.html')).toMatchObject({ maxInitialFiles: 3, maxGzipBytes: 180 * 1024 })
+  it('平台首屏 182 KiB（M6-P2 react-router 8.5.3 的安全升级，需求方 2026-12-03 决定），三入口共享关系限为 3 个文件；编辑器页的入口只算类型未知时的首屏（M6-P2 S4）；历史首屏与完整闭包分别计量', () => {
+    expect(ENTRY_BUDGETS.find(entry => entry.entry === 'index.html')).toMatchObject({ maxInitialFiles: 3, maxGzipBytes: 182 * 1024 })
     expect(ENTRY_BUDGETS.find(entry => entry.entry === 'editor.html')).toMatchObject({ label: '编辑器页（类型未知时）', maxGzipBytes: 300 * 1024 })
     expect(ENTRY_BUDGETS.find(entry => entry.entry === 'history-preview.html')).toMatchObject({ maxGzipBytes: 2350 * 1024, maxReachableGzipBytes: 3300 * 1024 })
   })

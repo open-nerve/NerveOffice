@@ -162,9 +162,10 @@ export const AUDIT_EXCEPTIONS: readonly AuditException[] = []
  * 共用的模块转出时（第二批找出的那种回退），入口会多出两个小块（实测 4 个文件），体积只多约 1.6 KiB、还在预算之内，lint 也只拦得住
  * 经 shared/api/index.ts 转出这一条路，这里从结果上兜住。M5-P4 的独立预览形成第三组合理共享关系，
  * 上限调整为 3；平台体积上限不变，预览完整可达 JS 另设上限，并禁止引入本机草稿 Worker。
+ * M6-P2 为 react-router 的安全升级把平台的体积上限由 180 KiB 放到 182 KiB（需求方 2026-12-03 决定，ADR-008）。
  */
 export const ENTRY_BUDGETS: readonly EntryBudget[] = [
-  { entry: 'index.html', label: '平台页面', maxGzipBytes: 180 * 1024, maxInitialFiles: 3, reason: '原 180 KiB 不变；M5-P4 新增独立预览后为入口、三个页面共用、平台与编辑器共用三块。保持预览不引入草稿运行时，沿自动分块；设计与基线对照见 P4-S3 复核' },
+  { entry: 'index.html', label: '平台页面', maxGzipBytes: 182 * 1024, maxInitialFiles: 3, reason: 'M5-P4 新增独立预览后为入口、三个页面共用、平台与编辑器共用三块。保持预览不引入草稿运行时，沿自动分块；设计与基线对照见 P4-S3 复核。M6-P2：react-router 8.4.0 有两条高危通告，升到 8.5.3 之后首屏由 179.75 KiB 增至 181.12 KiB（增量全在 react-router 本身），原 180 KiB 放不下；需求方 2026-12-03 决定放到 182 KiB' },
   { entry: 'editor.html', label: '编辑器页（类型未知时）', maxGzipBytes: 300 * 1024, reason: 'M6-P2 S4：编辑器按类型在取到文档信息之后才引入（各类的首屏见 LAZY_PAGE_BUDGETS），入口只剩会话层、各类的轻 kit 与新建表格页的轻启动；实测 248.0 KiB（React、会话层、contracts 与 zod 等，没有 Univer 的包；第三批 246.6 KiB，第四批加上文字文档的轻 kit、合成 kit 与两类共用的快照被拒说明），预算比实测多约 21%。原表格编辑器页的 2350 KiB（M1-P4 实测 1991 KiB）移到表格编辑器页的那一项' },
   { entry: 'history-preview.html', label: '历史只读预览', maxGzipBytes: 2350 * 1024, maxReachableGzipBytes: 3300 * 1024, reason: 'M5-P4-S3：首屏沿编辑器 2350 KiB；全可达 JS 另设 3300 KiB（初测 3060 KiB，旧编辑器已有约 1 MiB 延迟语言包）。不运行编辑会话或草稿维护' },
 ]
