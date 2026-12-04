@@ -3,7 +3,8 @@
 // 带上文档 id、两个挂载点、随页面变化的 view 与从挂上起收集的页面日志；挂载已经取消时什么也不装、不跑。
 // 与类型无关的等待与页面日志在会话层（document-editor/testing/selftest-page.ts），由表格的挂接的用例逐项核对，这里核对文字文档的接线
 import type { SelftestPageHost } from '../../editor/testing/doc-selftest.ts'
-import type { EditorPage, EditorPageLoad } from '../document-editor/index.ts'
+import type { EditorPageLoad } from '../document-editor/index.test-support.ts'
+import type { EditorPage } from '../document-editor/index.ts'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DOC_SELFTEST_SCENARIOS, SELFTEST_SCENARIOS } from '../../editor/testing/selftest-report.ts'
 import { DOC_EDITING_SCENARIOS, docSelftestWatchOf, watchForDocSelftest } from './selftest-hook.ts'

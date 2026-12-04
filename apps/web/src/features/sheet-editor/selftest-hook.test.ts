@@ -3,7 +3,8 @@
 // M6-P2 S10（spec §2）：kit 按地址里的场景认领，表格认领原来的全部（SELFTEST_SCENARIOS 与 crash-recovery），文字文档的场景不认领；
 // 等待与页面日志抽到会话层（document-editor/testing/selftest-page.ts），这里的用例经表格的挂接照旧核对它们，断言不变。
 import type { SelftestHost } from '../../editor/testing/selftest.ts'
-import type { EditModeState, EditorPageLoad } from '../document-editor/index.ts'
+import type { EditorPageLoad } from '../document-editor/index.test-support.ts'
+import type { EditModeState } from '../document-editor/index.ts'
 import type { SheetEditorPage, SheetEditorPageView } from './sheet-editor-page.ts'
 import { EDIT_LEASE_HEADER } from '@nerve-office/contracts'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
