@@ -25,9 +25,10 @@ class LsofDiagnosticSampleTests(unittest.TestCase):
         text = str(caught.exception)
         return json.loads(text.split("：", 1)[1]), text
 
+    # Darwin accepts its fileport spelling "fp." (test_short_paths); everywhere else it stays a rejected FD.
     def test_rejected_fd_is_preserved_without_accepting_its_format(self):
         for value in ('fp.', '*123', ' '):
-            with self.subTest(value=value):
+            with self.subTest(value=value), patch("sys.platform", "linux"):
                 details, _ = self.diagnostic(f'p123\nf{value}\ntREG\nn/other/private\n')
                 self.assertEqual(details['incompleteRecordCount'], 3)
                 sample = details['incompleteRecords'][0]
@@ -37,7 +38,8 @@ class LsofDiagnosticSampleTests(unittest.TestCase):
                 self.assertEqual(sample.get('fdSha256'), hashlib.sha256(value.encode()).hexdigest())
 
     def test_rejected_fd_samples_remain_distinct_bounded_and_redacted(self):
-        count, samples = lsof_incomplete_records('p123\nffp.\ntREG\nn/a\nf*123\ntREG\nn/a\n')
+        with patch("sys.platform", "linux"):
+            count, samples = lsof_incomplete_records('p123\nffp.\ntREG\nn/a\nf*123\ntREG\nn/a\n')
         self.assertEqual(count, 6)
         self.assertEqual(len(samples), 6)
         for value in ('*' + '1' * 1000, '/private/SECRET', 'SECRET=' * 30):
@@ -49,7 +51,8 @@ class LsofDiagnosticSampleTests(unittest.TestCase):
             self.assertNotIn('SECRET', text)
 
     def test_rejected_fd_diagnostic_does_not_cross_process_boundary(self):
-        _, samples = lsof_incomplete_records('p123\nffp.\ntREG\nn/a\np124\ntREG\nn/b\n')
+        with patch("sys.platform", "linux"):
+            _, samples = lsof_incomplete_records('p123\nffp.\ntREG\nn/a\np124\ntREG\nn/b\n')
         later = [s for s in samples if s['pid'] == 124]
         self.assertTrue(later)
         self.assertTrue(all(s.get('fdRaw') is None for s in later))

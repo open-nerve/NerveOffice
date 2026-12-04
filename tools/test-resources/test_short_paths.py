@@ -566,6 +566,37 @@ class HandleDiagnosticTests(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     open_paths(self.repo)
 
+    def test_actual_mac_fileport_is_an_open_file(self):
+        # Darwin's lsof lists a fileport (a descriptor wrapped in a Mach port) as FD "fp.". Seen in the hosted
+        # Mac stream after opening real Safari (M6-P2 S10, Mac #14); fileport_makeport reproduces this shape.
+        output = "p438\nffp.\ntREG\nn/other/state.db\n"
+        answer = subprocess.CompletedProcess(["lsof"], 0, output.encode(), b"")
+        with self.configured_query({}, platform="darwin", answer=answer):
+            self.assertEqual(lsof_incomplete_records(output), (0, []))
+            self.assertEqual(open_paths(self.repo), [])
+
+    def test_mac_fileport_inside_owned_root_still_counts_as_open(self):
+        name = str(self.repo / "held.txt")
+        answer = subprocess.CompletedProcess(["lsof"], 0, f"p438\nffp.\ntREG\nn{name}\n".encode(), b"")
+        with self.configured_query({}, platform="darwin", answer=answer):
+            self.assertEqual(open_paths(self.repo), [name])
+
+    def test_fileport_spelling_is_exact_and_darwin_only(self):
+        # A bare "fp" is an ordinary letter-led FD name (like cwd, txt) and was never rejected; only the dotted spellings matter.
+        cases = [("linux", "fp."), ("freebsd", "fp.")] + [("darwin", value) for value in ("fp..", "xfp.", "fp.1", "FP.", "fp. ", ".fp.")]
+        for platform, value in cases:
+            answer = subprocess.CompletedProcess(["lsof"], 0, f"p438\nf{value}\ntREG\nn/other/state.db\n".encode(), b"")
+            with self.subTest(platform=platform, value=value), self.configured_query({}, platform=platform, answer=answer):
+                with self.assertRaises(RuntimeError):
+                    open_paths(self.repo)
+
+    def test_mac_fileport_names_are_validated_like_other_files(self):
+        for name in ("", "/other/state.db (stat: Permission denied)", "can't identify protocol"):
+            answer = subprocess.CompletedProcess(["lsof"], 0, f"p438\nffp.\ntREG\nn{name}\n".encode(), b"")
+            with self.subTest(name=name), self.configured_query({}, platform="darwin", answer=answer):
+                with self.assertRaises(RuntimeError):
+                    open_paths(self.repo)
+
     @contextlib.contextmanager
     def configured_query(self, environment, platform="linux", release=None, answer=None):
         if answer is None:
