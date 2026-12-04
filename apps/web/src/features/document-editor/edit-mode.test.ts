@@ -113,6 +113,11 @@ interface FakeEditor {
   readonly edit: (body: string) => void
   /** 视图变了（例如页面改了版面、视口把滚动夹小）：之后 viewState 交回它 */
   readonly moveView: (view: View) => void
+  /**
+   * 开一个单元格编辑（表格：键入了 body、还没按回车）。提交（等同回车）时正文换成 body、修改序号加一，视图换成 committed
+   * （选区下移；跨表引用时回到公式所在的表）
+   */
+  readonly openCell: (body: string, committed: View) => void
 }
 
 function listen(listeners: Set<() => void>) {
@@ -138,21 +143,34 @@ function fakeFactory(events: string[]) {
     let content = input.snapshot
     let seq = 0
     let view: View = { index }
+    let cell: { readonly body: string, readonly committed: View } | undefined
     const changes = new Set<() => void>()
+    const inputs = new Set<() => void>()
     const fake: FakeEditor = {
       input,
       disposed: false,
       editor: {
         changeSeq: () => seq,
         onChange: listen(changes),
-        uncommittedInput: () => 'none',
-        onUncommittedInputChange: listen(new Set()),
+        // 与表格编辑器相同：单元格里键入了、还没提交，算还没写进模型的输入
+        uncommittedInput: () => cell === undefined ? 'none' : 'pending',
+        onUncommittedInputChange: listen(inputs),
         formulasSettled: () => true,
         onFormulaProgress: listen(new Set()),
         composing: () => false,
         onCompositionChange: listen(new Set()),
-        isCellEditing: () => false,
-        commitCellEditing: async () => true,
+        isCellEditing: () => cell !== undefined,
+        commitCellEditing: async () => {
+          if (cell !== undefined) {
+            content = textOf(cell.body)
+            seq += 1
+            view = cell.committed
+            cell = undefined
+            inputs.forEach(listener => listener())
+            changes.forEach(listener => listener())
+          }
+          return true
+        },
         settlePanels: async () => {},
         settleFormulas: async () => 'settled',
         capture: () => content,
@@ -173,6 +191,10 @@ function fakeFactory(events: string[]) {
       },
       moveView: (next) => {
         view = next
+      },
+      openCell: (body, committed) => {
+        cell = { body, committed }
+        inputs.forEach(listener => listener())
       },
     }
     created.push(fake)
@@ -497,6 +519,31 @@ describe('视图状态在开始切换的那一刻取出（M6-P2 S5，需求方 2
     await settle()
     expect(modeOf(context).kind).toBe('lost')
     expect(context.factory.last().input).toMatchObject({ access: 'read', snapshot: textOf('本页的'), viewState: { index: 1 } })
+  })
+
+  // M6-P2 S11 审查 B M-1（需求方 2026-12-04 定：表格回到 M6 之前的结果）：开始切换时单元格还开着，提交（等同回车）会移动视图，
+  // 交给下一个的是提交之后的
+  it('退出编辑时单元格还开着（没按回车）：退出先提交，交给只读编辑器的是提交之后的视图', async () => {
+    const context = setup()
+    await editing(context)
+    const writer = context.factory.last()
+    writer.openCell('本页的', { index: 31 })
+    await context.mode.exit()
+    expect(modeOf(context).kind).toBe('reading')
+    expect(await savedSnapshots(context)).toEqual([textOf('本页的')])
+    expect(context.factory.last().input).toMatchObject({ access: 'read', viewState: { index: 31 } })
+  })
+
+  it('失去编辑权时单元格还开着：捕获之前先提交，只读重建时用提交之后的视图', async () => {
+    const context = setup()
+    await editing(context)
+    const writer = context.factory.last()
+    writer.openCell('本页的', { index: 32 })
+    context.editLease.renew.mockRejectedValue(DENIED)
+    await context.time.advance(HEARTBEAT_MS)
+    await settle()
+    expect(modeOf(context)).toMatchObject({ kind: 'lost', inputLeft: false })
+    expect(context.factory.last().input).toMatchObject({ access: 'read', snapshot: textOf('本页的'), viewState: { index: 32 } })
   })
 })
 

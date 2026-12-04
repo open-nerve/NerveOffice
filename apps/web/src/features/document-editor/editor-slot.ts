@@ -1,7 +1,7 @@
 // 编辑器槽位（M3-P2 设计 §3.1；审查 A1）：编辑器页里"现在是哪一个编辑器"的唯一持有者——当前接上的编辑器、它的进展（surface）
 // 与在途的那一次创建都在这里，阅读与编辑的状态机（edit-mode.ts）的每一次重建都经它。
-// M6-P1 S7（S6 spec §5.3）：搬进共用编辑会话层，按编辑器的类型泛型化。槽位对编辑器只要求四样（SlotEditor）：取出视图状态、销毁、
-// 生命周期的阶段与订阅；创建的选项由使用方定义，槽位原样交给工厂，replace 不给选项时交出建槽位时给的 defaultOptions（通常是空对象）。
+// M6-P1 S7（S6 spec §5.3）：搬进共用编辑会话层，按编辑器的类型泛型化。槽位对编辑器只要求五样（SlotEditor）：取出视图状态、销毁、
+// 生命周期的阶段与订阅，以及单元格编辑开着没有（M6-P2 S11，见下）；创建的选项由使用方定义，槽位原样交给工厂，replace 不给选项时交出建槽位时给的 defaultOptions（通常是空对象）。
 // 表格的选项（强制重算、公式的模式）与"重算只在为真时带上"的规整在 sheet-editor/sheet-editor-slot.ts。
 //
 // 不变量：同一个容器里至多一个编辑器、至多一次创建在途。Univer 按容器共用一个 React root（@univerjs/design 的 helper/react-dom.ts
@@ -14,6 +14,8 @@
 //
 // 视图状态（M6-P2 S5，需求方 2026-12-02 定）：编辑模式在开始切换的那一刻（页面挂交互屏障、改页头之前）先让槽位留住它（holdViewState），
 // replace 取下编辑器时用留住的那一份、不再现取；切换没走到重建就作废（dropHeldViewState）。等到重建时编辑器的视口可能已经随版面变了。
+// 例外（M6-P2 S11 审查 B M-1，需求方 2026-12-04 定）：留住时表格的单元格还开着、取下时已经提交了，就现取提交之后的视图——退出编辑与
+// 失去编辑权都先提交（等同回车：选区下移，跨表引用时回到公式所在的表），表格回到 M6 之前的结果。文字文档没有单元格编辑，不受影响。
 //
 // 新建的编辑器先交回调用方（还没接上：surface 仍是 creating，页面的交互屏障挂着）：可编辑时调用方先建好保存的状态机，再 attach
 // （之后 surface 随编辑器的生命周期，就绪时页面撤掉屏障，Codex 评审 CX1）。交回之后、接上之前被新的 replace 或 clear 取代的，
@@ -27,10 +29,12 @@ export type EditorAccess = 'edit' | 'read'
 
 /**
  * 槽位对编辑器的要求（编辑器是它的超集，例如表格编辑器 SheetEditor）：取出视图状态（换编辑器时交给下一个）；销毁（交回的 Promise
- * 在真正销毁完时兑现）；生命周期的阶段与它的订阅（接上之后 surface 随它）
+ * 在真正销毁完时兑现）；生命周期的阶段与它的订阅（接上之后 surface 随它）；单元格编辑开着没有（留住视图时用，见 holdViewState）
  */
 export interface SlotEditor<View, Stage extends string> {
   readonly viewState: () => View
+  /** 单元格编辑器开着（表格：键入了、还没提交或放弃）；文字文档恒为 false */
+  readonly isCellEditing: () => boolean
   readonly dispose: () => Promise<void>
   readonly lifecycle: () => Stage
   readonly onLifecycle: (listener: (stage: Stage) => void) => () => void
@@ -81,7 +85,8 @@ export interface EditorSlot<Editor, Stage extends string, Options> {
   /**
    * 开始切换的那一刻留住视图状态（M6-P2 S5，需求方 2026-12-02 定）：现在就从接上的编辑器取出，下一次取下它（replace、clear）时用这一份、
    * 不再现取。页面开始切换时就挂上交互屏障、改页头，等到重建时编辑器的视口可能已经随版面变了（文字文档的滚动会被夹小）。
-   * 已经留住了不再取（留住的是最早的那一刻）；没有接上的编辑器时什么也不做
+   * 已经留住了不再取（留住的是最早的那一刻）；没有接上的编辑器时什么也不做。
+   * 留住时单元格编辑还开着、取下时已经提交了：用提交之后现取的那一份（提交等同回车，会移动视图；M6-P2 S11，需求方 2026-12-04 定）
    */
   readonly holdViewState: () => void
   /** 作废留住的视图状态（切换没有走到换编辑器，例如没拿到编辑权、回到阅读）：之后换编辑器时照常现取 */
@@ -106,8 +111,11 @@ export function createEditorSlot<Editor extends SlotEditor<View, Stage>, View, S
    * 回退以只读重建时，用户的视图不丢）
    */
   let carried: View | undefined
-  /** 开始切换时留住的视图状态（holdViewState）：下一次取下接上的编辑器时用它、不再现取；用过或作废之后清空 */
-  let held: { readonly view: View } | undefined
+  /**
+   * 开始切换时留住的视图状态（holdViewState）与那时单元格编辑开着没有：下一次取下接上的编辑器时用它、不再现取（那时开着、之后提交了的除外）；
+   * 用过或作废之后清空
+   */
+  let held: { readonly view: View, readonly cellEditing: boolean } | undefined
   let surface: EditorSurface<Stage> = 'none'
   /** 已经开始销毁、还没销毁完的编辑器都销毁完时兑现（编辑器的 dispose 交回的 Promise 合在一起；从不失败） */
   let retiring: Promise<void> = Promise.resolve()
@@ -126,11 +134,12 @@ export function createEditorSlot<Editor extends SlotEditor<View, Stage>, View, S
 
   /**
    * 销毁现在的编辑器与交回了还没接上的那一个；交回现在的视图状态（开始切换时留住了就是留住的那一份，没有接上的编辑器时是上一次取出的）。
-   * 留住的只用这一次
+   * 留住时单元格编辑开着、现在已经提交了的，现取提交之后的。留住的只用这一次
    */
   function takeDown(): View | undefined {
     if (attached !== undefined) {
-      carried = held === undefined ? attached.editor.viewState() : held.view
+      const committedSinceHeld = held?.cellEditing === true && !attached.editor.isCellEditing()
+      carried = held === undefined || committedSinceHeld ? attached.editor.viewState() : held.view
       attached.unwatch()
       retire(attached.editor)
       attached = undefined
@@ -214,7 +223,7 @@ export function createEditorSlot<Editor extends SlotEditor<View, Stage>, View, S
 
     holdViewState: () => {
       if (attached !== undefined && held === undefined)
-        held = { view: attached.editor.viewState() }
+        held = { view: attached.editor.viewState(), cellEditing: attached.editor.isCellEditing() }
     },
 
     dropHeldViewState: () => {
