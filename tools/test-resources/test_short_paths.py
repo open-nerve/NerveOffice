@@ -1,6 +1,7 @@
 """Managed KiB fixtures only; no browser, database, container or VM is started."""
 import json
 import contextlib
+import hashlib
 import io
 import os
 from pathlib import Path
@@ -453,6 +454,39 @@ class HandleDiagnosticTests(unittest.TestCase):
     def test_nofd_outside_owned_root_is_incomplete_even_with_zero_exit(self):
         self.assert_incomplete_query_preserves(
             b"p156\nfNOFD\nn/proc/156/fd (opendir: Permission denied)\n", "NOFD")
+
+    def test_lsof_fd_information_errors_are_incomplete(self):
+        # lsof(8): FD "err" is an "FD information error (see NAME column)": lsof could not read that process's
+        # descriptors, so the process was not inspected. macOS lsof names it "FD info error: ...", "FILEPORT info
+        # error: ..." and so on (M6-P2 S11). Whatever the platform, type or name, the query is incomplete.
+        names = ("FD info error: Operation not permitted", "FILEPORT info error: Operation not permitted",
+                 "thread info error: Invalid argument", "GLOBAL-STDOUT-SECRET")
+        for platform in ("darwin", "linux"):
+            for name in names:
+                for type_field in ("", "tunknown\n"):
+                    output = f"p438\nferr\n{type_field}n{name}\n".encode()
+                    with self.subTest(platform=platform, name=name, typed=bool(type_field)), patch("sys.platform", platform):
+                        self.assert_incomplete_query_preserves(output, "inspection-error")
+
+    def test_lsof_fd_information_error_sample_keeps_its_class(self):
+        # Only lsof's fixed spellings with the C-locale errno texts are shown; any other name keeps its length and hash.
+        secret = "FD info error: GLOBAL-STDOUT-SECRET"
+        output = f"p438\nferr\nnFD info error: Operation not permitted\nferr\nn{secret}\n"
+        with patch("sys.platform", "darwin"):
+            count, samples = lsof_incomplete_records(output)
+        self.assertEqual(count, 2)
+        self.assertEqual([(s["pid"], s["fd"], s["reason"], s["operation"]) for s in samples], [(438, "err", "inspection-error", "info")] * 2)
+        self.assertEqual([(s["name"], s["nameRedacted"]) for s in samples],
+                         [("FD info error: Operation not permitted", False), ("<info-error>", True)])
+        self.assertEqual((samples[1]["nameBytes"], samples[1]["nameSha256"]), (len(secret), hashlib.sha256(secret.encode()).hexdigest()))
+
+    def test_hosted_allowance_treats_fd_information_errors_like_nofd(self):
+        # The hosted Linux allowance (DEF-080) already skips NOFD and other inspection errors; err joins that class
+        # and nothing else about the allowance changes (a record without a type is still counted there).
+        typed = "p438\nferr\ntunknown\nnFD info error: Operation not permitted\n"
+        self.assertEqual(lsof_incomplete_records(typed, allow_unresolved=True), (0, []))
+        untyped = "p438\nferr\nnFD info error: Operation not permitted\n"
+        self.assertEqual([s["reason"] for s in lsof_incomplete_records(untyped, allow_unresolved=True)[1]], ["missing-type-field"])
 
     def test_per_fd_readlink_failure_is_incomplete_without_nofd_or_stderr(self):
         self.assert_incomplete_query_preserves(

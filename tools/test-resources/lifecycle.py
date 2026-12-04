@@ -204,6 +204,16 @@ def lsof_query_command():
 # inside the inspected root, and other names are not compared, as for any descriptor. Off Darwin it stays rejected.
 DARWIN_FILEPORT_FD = "fp."
 
+# lsof(8) writes FD "err" for an "FD information error (see NAME column)": it could not read that process's
+# descriptors (macOS names it "FD info error: ...", "FILEPORT info error: ..." and so on), so the process was not
+# inspected. On any platform and whatever the type or name, this is an inspection error (M6-P2 S11); like NOFD it is
+# skipped only where inspection errors are (the hosted Linux allowance).
+LSOF_FD_INFORMATION_ERROR = "err"
+# Diagnostics show such a name only in macOS lsof's fixed spellings with the C-locale errno texts that are shown
+# elsewhere; any other name keeps only its length and hash, like unknown error text after a path.
+LSOF_INFO_ERROR_NAME = re.compile(r"(?:FD|FILEPORT|thread|region) info error: "
+                                  r"(?:No such file or directory|Permission denied|Operation not permitted|Stale file handle)")
+
 
 def lsof_incomplete_records(output, service_pids=(), *, allow_unresolved=False):
     """Validate p/f/t/n before filtering; names may contain lsof errors, not paths."""
@@ -240,6 +250,9 @@ def lsof_incomplete_records(output, service_pids=(), *, allow_unresolved=False):
             marker = next((suffix for suffix in (" (deleted)", " (revoked)") if prefix.endswith(suffix)), "")
             shown_name = "/memfd:<redacted>" if name.startswith("/memfd:") else "<absolute-path>"
             shown_name += marker + (" " + annotation[0].lstrip() if annotation else "")
+        elif name is not None and descriptor == LSOF_FD_INFORMATION_ERROR and LSOF_INFO_ERROR_NAME.fullmatch(name) is None:
+            redacted = True
+            shown_name = "<info-error>"
         shown_bytes = os.fsencode(shown_name) if shown_name is not None else None
         raw_type = os.fsencode(file_type) if file_type is not None else None
         sample = {"pid": pid, "fd": descriptor, "reason": reason, "operation": operation,
@@ -270,6 +283,8 @@ def lsof_incomplete_records(output, service_pids=(), *, allow_unresolved=False):
             problem("missing-type-field")
         if descriptor == "NOFD":
             problem("NOFD", "opendir")
+        elif descriptor == LSOF_FD_INFORMATION_ERROR:
+            problem("inspection-error", "info")
         elif name is None:
             problem("missing-name-field")
         elif name == "":
