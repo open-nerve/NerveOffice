@@ -266,7 +266,7 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
       '只记资源名、种类与异常的构造器名；另给出这一类单元（创建守卫时给定的类型）的 hook 名（档案完整性）与逐个 hook 的 toJson（资源比较与 serialize-threw）。依赖的约定：',
       '(1) 资源管理服务在注入器创建时就被资源加载服务取走，只能在构造 Univer 时覆盖；(2) 两条加载路径——单元加入时的 loadResources 与之后注册的 hook 经 register$ 的 loadHookResource——',
       '调的都是登记进来的 hook（getAllResourceHooks 与 register$ 交出的都是交给 registerPluginResource 的那一个）；(3) loadResources 跳过空串，晚注册的路径照样把空串交给 parseJson；',
-      '(4) SDK 自己吞掉 parseJson、onLoad 的异常，只记日志；(5) 保存输出的正是 business 含 UNIVER_SHEET 的各 hook 的 toJson(unitId)；',
+      '(4) SDK 自己吞掉 parseJson、onLoad 的异常，只记日志；(5) 保存输出的正是 business 含这一类单元（创建守卫时给定的类型：表格 UNIVER_SHEET，文字文档 UNIVER_DOC，M6-P2 S3）的各 hook 的 toJson(unitId)；',
       '(6) 表格的十个 hook 都在 createWorkbook() 同步返回之前注册并加载完（6 个在 Starting 走 loadResources，4 个在 Ready 走晚注册），之后不再注册；',
       '(7) 各 hook 的 parseJson 返回 JSON 值（JSON.parse 的结果或 {}，无环的普通对象与数组），"吞成空值"用深层为空判断才成立',
     ].join(''),
@@ -625,7 +625,7 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
     origin: '平台对文字文档的选区服务（@univerjs/docs 的 DocSelectionManagerService）与主视口（@univerjs/docs-ui 的 VIEWPORT_KEY.VIEW_MAIN，渲染服务 IRenderManagerService 里这份文档的场景）的窄封装（Facade 之外：docs-ui 的 FDocument 只有设选区；经不连带表格的界面出口 common-ui.ts）',
     // doc-view.ts：取服务与视口；injector.ts：参数与返回值的类型
     sdk: { '@univerjs/core': ['Injector', 'Univer'], '@univerjs/docs': ['DocSelectionManagerService'], '@univerjs/docs-ui': ['DocBackScrollRenderController', 'VIEWPORT_KEY'], '@univerjs/engine-render': ['IRenderManagerService'] },
-    purpose: '文字文档的视图状态（M6-P2 S5 spec §10，doc-view-state.ts）：阅读与编辑之间重建编辑器时，重建之前读出正文里的主选区（标为当前的一个，页眉页脚里的不算）与主视口的滚动位置（内容坐标），等主视口排好（isViewportReady）之后经 Facade 设选区、经主视口的 scrollToViewportPos 滚回原处（越界时视口自己夹住）；被暂时的视口夹住时（页面接上编辑器之后改页头、容器变了尺寸），经渲染单元引擎的 resize 让画布现在就跟上容器、再滚到目标（不等引擎自己的空闲回调）。只交出这两样的读写，不把服务交出去；服务、渲染单元或视口不在时交回 undefined',
+    purpose: '文字文档的视图状态（M6-P2 S5 spec §10，doc-view-state.ts）：阅读与编辑之间重建编辑器时，重建之前读出正文里的主选区（标为当前的一个，没有时取第一个；页眉页脚里的不算）与主视口的滚动位置（内容坐标），等主视口排好（isViewportReady）之后经 Facade 设选区、经主视口的 scrollToViewportPos 滚回原处（越界时视口自己夹住）；被暂时的视口夹住时（页面接上编辑器之后改页头、容器变了尺寸），经渲染单元引擎的 resize 让画布现在就跟上容器、再滚到目标（不等引擎自己的空闲回调）。只交出这两样的读写，不把服务交出去；服务、渲染单元或视口不在时交回 undefined',
     evidence: [
       '1.0.1 docs 的 lib/es/index.js：DocSelectionManagerService.getTextRanges(params) 按 unitId 与 subUnitId 取这份文档的选区（:82-145，选区项带 isActive 与 segmentId）；',
       'docs-ui 的 lib/es/index.js：VIEWPORT_KEY.VIEW_MAIN 是 viewMain（:36-37），DocBackScrollRenderController 读同一个视口的 viewportScrollX/Y、视口被别处滚动时取消下一帧的滚到选区，isViewportReady 判断视口排好了没有（:11624 起；Facade 设选区用同一个判断）；',

@@ -10,7 +10,7 @@
 //   parse-swallowed（非空的输入解析成深层为空的值）、load-threw（onLoad 抛错）。"非空"与"空"按 contracts 的 hasResourceContent、
 //   isDeepEmpty，与资源比较同一个口径。只记资源名、种类与异常的构造器名，不记 message（JSON.parse 的报错带着输入的片段）；
 // - 另外给出这一类单元（business 含创建守卫时给定的单元类型：表格 UNIVER_SHEET、文字文档 UNIVER_DOC，M6-P2 S3）的 hook 名，以及逐个 hook 调 toJson 的捕获（各自 try/catch，抛错的记 serialize-threw）：
-//   与保存时 FWorkbook.save() → saveUnit → getResourcesByType 同一个口径，只是不让一项抛错拖垮整份捕获。
+//   与保存时 FWorkbook.save()、FDocument.save() → saveUnit → getResourcesByType 同一个口径，只是不让一项抛错拖垮整份捕获。
 // 能不能编辑由编辑器页决定，这里只报告（profile/open-check.ts 合成结果）。依赖的 SDK 行为与回归用例见 registry.ts 的这一项
 import type { OpenCheckFailure, ResourceOutput } from '@nerve-office/contracts'
 import type { DependencyOverride, IDisposable, IResourceHook, UniverInstanceType } from '@univerjs/core'

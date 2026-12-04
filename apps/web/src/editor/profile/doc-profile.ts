@@ -4,7 +4,7 @@
 // 资源的白名单与规则在 contracts（documents/profile-resources.ts，服务端的快照检查共用）：各组按那里的名称声明资源
 // （写错名字类型检查不通过），单元测试核对各组声明的合起来等于白名单。
 // 插件按组注册，组内与组间的顺序照插件档案（官方 preset 的写法）。不注册：公式引擎（文字文档启用的插件都不依赖它，M0-P5）、
-// 目录块（大纲侧栏代替）、排版 Worker（DEF-007，M6-P2 S9 再定）、network、遥测、评论，以及移动端的插件。
+// 目录块（大纲侧栏代替）、排版 Worker（DEF-007：M6-P2 S9 定为 doc@1 不启用，ADR-028 §3）、network、遥测、评论，以及移动端的插件。
 // 界面的配置按这次的打开方式（EditorAccess）组合：只读时一开始就以只读的界面创建，与表格相同；隐藏的菜单在 doc-ui-config.ts，命令守卫在 doc-entry-guards.ts（S5）。
 // 影响数据的配置：版式 MODERN 由加载时的规范保证（S6）；图片限四种格式，由图片输入把关（插入在 P4）；不配置 objectPermissionTypes。
 // 这个文件只引用文字文档与共用的包，内部 API 只经不连带表格的出口（internal-api/common.ts）：文字文档的分块不带表格的包

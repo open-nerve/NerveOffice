@@ -1,6 +1,6 @@
 // 文字文档的视图状态要读写的两处（M6-P2 S5 spec §10；ED/doc-view-state.ts 用）：Facade 没有读选区、读写滚动的方法（docs-ui 的
 // FDocument 只有设选区）。只交出视图状态用到的窄接口，不把服务交出去：
-// - 正文里的主选区：docs 的选区服务（DocSelectionManagerService）按这份文档取（unitId 与 subUnitId 都是文档的 id），取标为当前的一个；
+// - 正文里的主选区：docs 的选区服务（DocSelectionManagerService）按这份文档取（unitId 与 subUnitId 都是文档的 id），取标为当前的一个，没有时取第一个；
 //   在页眉页脚里的不算（segmentId 不为空；平台的 MODERN 版式没有页眉页脚）；
 // - 主视口（docs-ui 的 VIEWPORT_KEY.VIEW_MAIN）：这份文档的渲染单元的场景里取，读 viewportScrollX/Y（内容坐标），写 scrollToViewportPos
 //   （越界时视口自己夹到最远处）。没有渲染单元（例如 jsdom 里没注册界面插件）时没有主视口。
