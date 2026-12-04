@@ -43,6 +43,20 @@ describe('载入前核对文字文档快照的基本结构', () => {
     expect((error as DocEditorLoadError).reason).toBe('snapshot-invalid')
   })
 
+  // 正文里的几个列表在时都得是数组（同服务端 doc@1 的结构）：加载时的规范与 SDK 逐项读它们，不是数组时原来抛未归类的 TypeError（S11 审查 A M-3）
+  it.each(['paragraphs', 'sectionBreaks', 'tables', 'customRanges', 'customBlocks'])('body.%s 在时不是数组：按 snapshot-invalid 失败', (key) => {
+    for (const value of [{}, 'x', 1, null]) {
+      const error = failureOf(JSON.stringify({ ...VALID, body: { ...VALID.body, [key]: value } }))
+      expect(error, JSON.stringify(value)).toBeInstanceOf(DocEditorLoadError)
+      expect((error as DocEditorLoadError).reason).toBe('snapshot-invalid')
+    }
+  })
+
+  it('正文里的几个列表不在、或者是数组（空的也行）：照常取出', () => {
+    const lists = { paragraphs: [{ startIndex: 2 }], sectionBreaks: [{ startIndex: 3 }], tables: [], customRanges: [], customBlocks: [] }
+    expect(parseDocumentSnapshot(JSON.stringify({ ...VALID, body: { ...VALID.body, ...lists } })).unitId).toBe('doc-1')
+  })
+
   it('解析失败时保留原来的错误', () => {
     expect((failureOf('{') as Error).cause).toBeInstanceOf(SyntaxError)
   })
