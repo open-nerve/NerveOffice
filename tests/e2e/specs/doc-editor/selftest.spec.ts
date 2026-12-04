@@ -63,22 +63,52 @@ async function runStep(page: Page, step: SelftestStep, testInfo: TestInfo): Prom
   return report
 }
 
-/** 结果的要点：场景、页面怎么打开的、有没有检查、问题（页面上的检查之外，驱动脚本另外核对的）与服务器上的文档 */
+/** 结果的要点：场景、页面怎么打开的、做了哪些检查（按先后）、问题（页面上的检查之外，驱动脚本另外核对的）与服务器上的文档 */
 async function summaryOf(report: SelftestReport, step: SelftestStep): Promise<unknown> {
   return {
     scenario: report.scenario,
     page: report.page,
-    hasChecks: report.checks.length > 0,
+    checks: report.checks.map(check => check.id),
     problems: problemsOf(report),
     server: (await serverProblemsOf(step)).problems,
   }
+}
+
+/** 阅读时（查看者，或者作者退出编辑之后）的那一组检查：doc-selftest.ts 的 checkReading，8 个入口里 Facade 的 4 个按 DOC_FACADE_ENTRIES 的先后 */
+const READING_CHECKS: readonly string[] = [
+  'chrome.toolbar.absent',
+  'context-menu.unmounted',
+  'context-menu.absent',
+  'entry.typing',
+  'notice.wording',
+  'entry.delete',
+  'entry.paste',
+  'entry.bold',
+  'facade.heading',
+  'facade.list',
+  'facade.table',
+  'facade.image',
+  'shortcut.undo-redo',
+  'notice.no-protection',
+  'content.final',
+]
+
+/**
+ * 每个场景都通过时做了的检查，按先后（S11 审查 C M-3）：只看“有检查、没有问题”时，误删或提前 return 掉一项，自检照样通过；
+ * 名单钉在这里，场景改了要同步。doc-format 的五项格式按 doc-selftest-edits.ts 的 DOC_FORMAT_EDITS 的先后
+ */
+const PASSED_CHECKS: Readonly<Record<string, readonly string[]>> = {
+  'doc-read-only': ['page.read-only', 'open.server-content', 'open.no-change-attempts', ...READING_CHECKS, 'server.unchanged'],
+  'doc-format': ['page.editing', 'chrome.toolbar.present', 'context-menu.mounted', 'format.bold', 'format.italic', 'format.heading', 'format.list', 'format.indent', 'save.button', 'switch.exit'],
+  'doc-enter-exit': ['page.reading', 'open.saved-formats', 'switch.enter', 'edit.type', 'switch.exit', 'exit.content', ...READING_CHECKS],
+  'doc-composition': ['page.editing', 'composition.doc-while-composing', 'composition.capture-after-end'],
 }
 
 /** 按只读打开的场景：查看者的 doc-read-only，与作者的 doc-enter-exit（它从阅读开始，自己点“编辑”“退出编辑”） */
 const READING_SCENARIOS: ReadonlySet<string> = new Set(['doc-read-only', 'doc-enter-exit'])
 
 function passed(step: SelftestStep): unknown {
-  return { scenario: step.scenario, page: { state: 'ready', readOnly: READING_SCENARIOS.has(step.scenario) }, hasChecks: true, problems: [], server: [] }
+  return { scenario: step.scenario, page: { state: 'ready', readOnly: READING_SCENARIOS.has(step.scenario) }, checks: PASSED_CHECKS[step.scenario], problems: [], server: [] }
 }
 
 test.describe('文字文档的页面自检（真实 Safari 复核用，M6-P2 S10）在 Playwright 的浏览器里每项都通过', { tag: '@test-build' }, () => {
