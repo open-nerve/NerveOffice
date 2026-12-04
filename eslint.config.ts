@@ -1551,6 +1551,12 @@ export default antfu(
             from: { element: { type: 'web-feature', captured: { feature: 'doc-editor' } } },
             allow: { to: { element: { type: 'web-editor', fileInternalPath: 'doc.ts' } } },
           },
+          // 轻 kit 只引类型（S11 审查 B M-3）：放在上一条后面覆盖它，值引用在写的时候就报，不等入口闭包的测试与构建后的核对
+          {
+            from: { element: { type: 'web-feature', captured: { feature: 'doc-editor' }, fileInternalPath: 'start.ts' } },
+            disallow: { to: { element: { type: 'web-editor', fileInternalPath: 'doc.ts' } }, dependency: { kind: 'value' } },
+            message: '文字文档的轻 kit（doc-editor 的 start.ts）只引 editor/doc.ts 的类型：值引用会把文字文档编辑器与 Univer 带进编辑器页入口的静态闭包（M6-P2 S4 spec §3）',
+          },
           // 真实 Safari 的页面自检（M3-P2 设计 §3.5）：编辑器的 testing/ 只在测试构建里，这里只开三个口子——
           // E2E 引用与自检共用的文件（SELFTEST_SHARED_FILES：清单、比较口径、结果的格式，都不引用别的模块）；
           // 自检的入口页（entries/selftest）引用结果的格式（登录失败时同样交出结果）；

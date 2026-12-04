@@ -65,7 +65,7 @@ describe('US-M1-11 lint 规则的自测：谁能引用编辑器（P4 设计 §3.
 
   it('文字文档的公开入口（doc.ts）只给文字文档的功能；文字文档的功能不能引用表格的 index.ts 与适配层的内部文件', async () => {
     const importDoc = (path: string): string => `import { createDocEditor } from '${path}'\nexport const f = createDocEditor\n`
-    for (const file of ['apps/web/src/features/doc-editor/assembly.ts', 'apps/web/src/features/doc-editor/doc-editor-page.ts', 'apps/web/src/features/doc-editor/start.ts'])
+    for (const file of ['apps/web/src/features/doc-editor/assembly.ts', 'apps/web/src/features/doc-editor/doc-editor-page.ts'])
       expect(await rulesFor(importDoc('../../editor/doc.ts'), file), file).not.toContain('boundaries/dependencies')
     // 表格编辑器、历史预览、别的功能、平台的应用层与编辑器页的入口都不能引用它（编辑器页的入口经文字文档的轻 kit 按需引入）
     for (const file of ['apps/web/src/features/sheet-editor/sheet-editor-page.ts', 'apps/web/src/features/history-preview/start.tsx', WEB_FEATURE_FILE])
@@ -75,6 +75,17 @@ describe('US-M1-11 lint 规则的自测：谁能引用编辑器（P4 设计 §3.
     // 文字文档的功能经别的路径都不行：表格的 index.ts、适配层的内部文件
     expect(await rulesFor('import { createSheetEditor } from \'../../editor/index.ts\'\nexport const f = createSheetEditor\n', 'apps/web/src/features/doc-editor/assembly.ts')).toContain('boundaries/dependencies')
     expect(await rulesFor(importDoc('../../editor/doc-editor.ts'), 'apps/web/src/features/doc-editor/assembly.ts')).toContain('boundaries/dependencies')
+  })
+
+  it('文字文档的轻 kit（doc-editor 的 start.ts）只引 doc.ts 的类型：值引用报错，只引类型照常（S11 审查 B M-3）', async () => {
+    const valueImport = 'import { createDocEditor } from \'../../editor/doc.ts\'\nexport const f = createDocEditor\n'
+    const typeImport = 'import type { ImageInputState } from \'../../editor/doc.ts\'\nexport type State = ImageInputState\n'
+    const report = await lint(valueImport, 'apps/web/src/features/doc-editor/start.ts')
+    expect(report.rules).toContain('boundaries/dependencies')
+    expect(report.messages.join('\n')).toContain('只引 editor/doc.ts 的类型')
+    expect(await rulesFor(typeImport, 'apps/web/src/features/doc-editor/start.ts')).not.toContain('boundaries/dependencies')
+    // 只收紧这一个文件：分块里的文件照常能值引用
+    expect(await rulesFor(valueImport, 'apps/web/src/features/doc-editor/assembly.ts')).not.toContain('boundaries/dependencies')
   })
 }, LINT_TIMEOUT)
 
