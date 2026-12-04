@@ -199,8 +199,9 @@ def lsof_query_command():
 
 # Darwin's lsof lists a fileport (a descriptor wrapped in a Mach port and passed between processes) with this FD.
 # Observed in the hosted Mac stream after opening real Safari (M6-P2 S10, Mac #14) and reproduced with
-# fileport_makeport: an ordinary file record (t, then the full path in n). Its type and name are validated like
-# any other descriptor and its path still counts as open inside the inspected root. Off Darwin it stays rejected.
+# fileport_makeport: an ordinary record (t, then n), the full path for a file or directory, "->0x..." for a pipe
+# or socketpair. Its type and name are validated like any other descriptor; an absolute path still counts as open
+# inside the inspected root, and other names are not compared, as for any descriptor. Off Darwin it stays rejected.
 DARWIN_FILEPORT_FD = "fp."
 
 

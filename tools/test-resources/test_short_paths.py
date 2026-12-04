@@ -590,6 +590,17 @@ class HandleDiagnosticTests(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     open_paths(self.repo)
 
+    def test_mac_fileport_of_directories_pipes_and_sockets_is_checked_like_other_descriptors(self):
+        # Seen with fileport_makeport on the process itself (increment review of 7d8e12e4): a fileport can also wrap
+        # a directory, a pipe or a socket, and lsof prints the same type and name as for an ordinary descriptor.
+        # Names that are not absolute paths are not compared with the inspected root, as for any other descriptor.
+        output = ("p438\nffp.\ntDIR\nn/other/dir\nffp.\ntPIPE\nn->0x1f2e3d4c5b6a7980\n"
+                  "ffp.\ntunix\nn->0x0123456789abcdef\nffp.\ntunix\nns.sock\n")
+        answer = subprocess.CompletedProcess(["lsof"], 0, output.encode(), b"")
+        with self.configured_query({}, platform="darwin", answer=answer):
+            self.assertEqual(lsof_incomplete_records(output), (0, []))
+            self.assertEqual(open_paths(self.repo), [])
+
     def test_mac_fileport_names_are_validated_like_other_files(self):
         for name in ("", "/other/state.db (stat: Permission denied)", "can't identify protocol"):
             answer = subprocess.CompletedProcess(["lsof"], 0, f"p438\nffp.\ntREG\nn{name}\n".encode(), b"")
