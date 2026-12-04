@@ -52,7 +52,7 @@ createSheetEditor({ container, snapshot, access, viewState? }): Promise<SheetEdi
 - **视图状态**（阅读与编辑一律重建，ADR-015 的修订）：`SheetEditor.viewState()` 取出当前工作表、主视口左上角可见的行列（含冻结的口径）与主选区；`createSheetEditor` 的可选 `viewState` 在就绪之后恢复。全部经公开的 Facade（`FWorkbook`、`FWorksheet`、`FRange` 的方法与 sheets-ui 补进的滚动方法），不用内部 API；恢复的都是操作（`SetWorksheetActiveOperation`、`SetSelectionsOperation`、滚动），只读时照常。取不出来、工作表不在了或选区超出范围就跳过那一项（回到默认视图），Facade 意外出错时上报、编辑器照常可用。编辑器的容器带 `data-editor-access`（`read`、`edit`）。
 - **内部 API 加 2 项**（只读守卫，ADR-015 决策第 9 条与第 5 条）：`HeaderResizeRenderController`（DEF-027：在它的拦截点上注册总是不允许的拦截器）、`FIND_ADVANCED_LINK_SELECTOR`（DEF-028：查找面板里"高级查找"那一块的 DOM 标记）。登记表、lint 的受限符号与自测同步。
 - **入口守卫按参数判断**（DEF-035 的旁支）：`isGuardedCommand(id, params)`——清单里的命令按 id 取消；`doc.command.inner-paste` 带图片（`doc.drawings` 有项，或正文有图片的锚点 `customBlocks`；看不懂的参数按带图片算）时取消：编辑栏在编辑时粘贴图片文件或带 `<img>` 的 HTML，会把图片写进单元格。整次粘贴取消（参数由 SDK 组装，改写它要依赖它的结构），M5 开放图片时重新评估。
-- **测试构建**：`testing/` 加真实 Safari 的页面自检（`selftest.ts`、`selftest-dom.ts`，由编辑器页的挂接在测试构建、地址带 `selftest` 时动态引入）与四份和 E2E、驱动脚本共用的文件（`read-only-entries.ts`、`content-compare.ts`、`selftest-report.ts`、`switch-timing.ts`，不引用任何模块——静态与动态的 `import()` 都不许，lint 的 `SELFTEST_SHARED_FILES`，复验 C3）；入口页 `selftest.html` 只在测试构建里（自给自足，ADR-008）。**生产构建里没有它们由门禁 `artifacts` 按模块来源核对**（审查 B2）：构建插件 `apps/web/build/module-sources.ts` 写出 `.vite/module-sources.json`（每个脚本由哪些模块组成，主构建与公式 Worker 都记；作为元数据不扫描、`.vite/` 不对外托管），来源在 `src/editor/testing/`、`src/entries/selftest/`、`src/entries/csp-probe/`、`features/sheet-editor/selftest-hook.ts`、`selftest.html`、`csp-probe.html` 的模块一律算测试专用——分块改名、被并进别的分块、被生产代码直接动态引入都认得出（`artifacts/test-only-source`）；产物里有清单没记下的脚本、没有清单都报错（`artifacts/unlisted-script`、`artifacts/missing-module-sources`）；分块名与禁用关键字（`__nerveEditorProbe`、自检结果的格式标识、`__nerveSwitchTiming`）作兜底。
+- **测试构建**：`testing/` 加真实 Safari 的页面自检（`selftest.ts`、`selftest-dom.ts`，由编辑器页的挂接在测试构建、地址带 `selftest` 时动态引入）与四份和 E2E、驱动脚本共用的文件（`read-only-entries.ts`、`content-compare.ts`、`selftest-report.ts`、`switch-timing.ts`，不引用任何模块——静态与动态的 `import()` 都不许，lint 的 `SELFTEST_SHARED_FILES`，复验 C3）；入口页 `selftest.html` 只在测试构建里（自给自足，ADR-008）。**生产构建里没有它们由门禁 `artifacts` 按模块来源核对**（审查 B2）：构建插件 `apps/web/build/module-sources.ts` 写出 `.vite/module-sources.json`（每个脚本由哪些模块组成，主构建与公式 Worker 都记；作为元数据不扫描、`.vite/` 不对外托管），来源在 `src/editor/testing/`、`src/entries/selftest/`、`src/entries/csp-probe/`、`features/sheet-editor/selftest-hook.ts`、`selftest.html`、`csp-probe.html` 的模块一律算测试专用——分块改名、被并进别的分块、被生产代码直接动态引入都认得出（`artifacts/test-only-source`）；产物里有清单没记下的脚本、没有清单都报错（`artifacts/unlisted-script`、`artifacts/missing-module-sources`）；分块名与禁用关键字（`__nerveEditorProbe`、自检结果的格式标识、`__nerveSwitchTiming`）作兜底。之后加入的来源与分块名以 `tools/src/gates/artifacts.ts` 的 `TEST_ONLY_SOURCES`、`TEST_ONLY_ARTIFACTS` 为准，M6-P2 S10 的见文末“M6-P2 S5、S6、S10 的补充”。
 
 ## M3-P3 的补充
 
@@ -323,16 +323,16 @@ M5-P7 在真实 Chromium 中复现：无文件的普通表格快捷键粘贴与�
 
 托管 Mac 第 5 轮的 Chrome 片里，只读界面用例在作者一侧“右键之后等两帧只看一次”的对照失败：菜单比两帧晚约 150 毫秒才渲染（P8 实施记录“第 5 轮产物的核对与原因”）。需求方 2026-11-11 决定改成不靠时间窗的判定：只读时“右键不弹出菜单”以 SDK 没有挂上右键菜单为准，能编辑时等菜单真的弹出。
 
-- **读法**：`internal-api/context-menu.ts` 的 `contextMenuHosts(univer)` 经注入器取 `IContextMenuHostService`（`@univerjs/ui`，经 `ui.ts` 导出），读私有字段 `_menuMap` 的键。
+- **读法**：`internal-api/context-menu.ts` 的 `contextMenuHosts(univer)` 经注入器取 `IContextMenuHostService`（`@univerjs/ui`），读私有字段 `_menuMap` 的键。当时经 `ui.ts` 导出；M6-P2 S10 起改经不连带表格的界面出口 `common-ui.ts`，`IContextMenuHostService` 不再由任何出口导出（见文末“M6-P2 S5、S6、S10 的补充”）。
 - **为什么能这样判定**：
   - `AnchoredContextMenu` 挂上时登记自己的 hostId，卸下时注销。
   - 单元格的菜单（`desktop-context-menu`）只在界面插件的 `contextMenu` 为真时由 Workbench 渲染；工作表标签的菜单（`sheetbar-tabs-context-menu-` 加 6 位随机后缀）同样看这个开关。
   - 只读档案给 `contextMenu: false`，两个都不挂。
-- **使用范围**：只给测试构建：E2E 探针的 `contextMenus()` 与页面自检；生产代码不用。字段不在或不是 `Map` 时抛错（SDK 升级改了登记方式），不当作“没有菜单”放行。
+- **使用范围**：只给测试构建：E2E 探针的 `contextMenus()` 与页面自检（M6-P2 S10 起文字文档的探针与页面自检同样用它，看正文的右键菜单）；生产代码不用。字段不在或不是 `Map` 时抛错（SDK 升级改了登记方式），不当作“没有菜单”放行。
 - **回归**：
   - `context-menu.test.ts` 用真实的 `ContextMenuHostService` 核对登记、注销与缺少字段时抛错。
   - `read-only.spec.ts` 的“界面没有编辑入口”：只读时两个都不在，能编辑时两个都在、右键确实弹出。
-  - `selftest.spec.ts` 的页面自检（`context-menu.mounted` / `unmounted`）。
+  - `selftest.spec.ts` 的页面自检（`context-menu.mounted` / `unmounted`）；文字文档的页面自检 `doc-editor/selftest.spec.ts`（同名的两项）。
 - **移除条件**：SDK 公开“挂着哪些右键菜单”的读法（或只读档案下右键菜单的公开状态）之后，改用公开接口。
 
 ## M6-P2 S3 的补充：不连带表格的两个出口（2026-11-27）
@@ -342,7 +342,7 @@ M5-P7 在真实 Chromium 中复现：无文件的普通表格快捷键粘贴与�
 - **新增两个出口**：`internal-api/common.ts`（非界面）与 `common-ui.ts`（界面）。它们只再导出 `@univerjs/core`、`drawing`、`docs`、`docs-ui`、`engine-render`、`ui` 的符号，以及同目录里只引用这几个包的封装。S3 挪过来的：
   - `common.ts`：`createResourceLoadGuard`、`disposalSafeLocaleOverride`、`memoryLocalStorageOverride`、`IAuthzIoService`；
   - `common-ui.ts`：`imageServiceOverride`、`invalidateImageRendering`、`closeImagePreview`、`IImageIoService`、`IURLImageService`、`ImageSourceType`、`ImageUploadStatusType` 与类型 `IImageIoServiceParam`。
-  - 每个符号只在一个出口导出，表格那边的引用跟着改路径；`index.ts`、`ui.ts` 留给表格（含公式 Worker）。别的符号等用到时再挪，例如 `injectorOf` 只有测试在 internal-api 之外引用，留在 `index.ts`。
+  - 每个符号只在一个出口导出，表格那边的引用跟着改路径；`index.ts`、`ui.ts` 留给表格（含公式 Worker）。别的符号等用到时再挪，例如 `injectorOf` 当时只有测试在 internal-api 之外引用，留在 `index.ts`（S5 起文字文档的生产代码也用它，挪到 `common.ts`，见文末“M6-P2 S5、S6、S10 的补充”）。
 - **规则**：
   - `nerve/editor-internal-api-exits` 认四个出口；
   - 登记表与它的测试覆盖四个出口，一一对应、扫描 `@univerjs/*` 引用的规则不变；
@@ -360,7 +360,7 @@ M5-P7 在真实 Chromium 中复现：无文件的普通表格快捷键粘贴与�
 | 入口 | 内容 | 谁可以引用 |
 |---|---|---|
 | `index.ts` | 表格编辑器，内容不变 | 表格编辑器、历史预览的组装入口、编辑器页的入口 |
-| `doc.ts` | `createDocEditor`，以及类型 `DocEditor`、`ImageInputState`、`EditorLifecycle`：只转出文字文档的功能实际用到的名字 | 文字文档的功能：值引用只在分块的根 `assembly.ts`，轻 kit 只引类型 |
+| `doc.ts` | `createDocEditor`，以及类型 `DocEditor`、`ImageInputState`、`EditorLifecycle`（S5 加 `DocViewState`）：只转出文字文档的功能实际用到的名字 | 文字文档的功能：值引用只在分块的根 `assembly.ts`，轻 kit 只引类型 |
 | `load-errors.ts` | `SheetEditorLoadError`、`DocEditorLoadError` 与两个原因的类型。只转出两个错误类型的模块，它们都不引用别的模块 | 两类的轻 kit（表格的 `start.tsx`，文字文档的 `start.ts` 与它的测试），组合处的测试 `editor-kit.test.ts` |
 
 - 编辑器页的入口在知道类型之前就要认出两类编辑器的加载失败，所以两个错误单独成一个入口，不连带编辑器。
@@ -388,3 +388,21 @@ M5-P7 在真实 Chromium 中复现：无文件的普通表格快捷键粘贴与�
 - 靠近文末的滚动目标因此被暂时的视口夹住（样本在阅读时整篇放得下，被夹到 0）。补丁之前恢复恰好排在那次空闲回调之后，没有暴露。
 - 做法：恢复之后滚动还没到目标时，每帧先让画布跟上容器，再滚到目标；到了就停。用户滚动或改了选区（位置、选区不是恢复留下的）说明用户接手了，也停；编辑器销毁或等满 180 帧时停，目标真的到不了（例如内容变短了）时停在最远处，不报告。
 - 新的内部 API 用法：`docMainViewport` 增加 `fitContainer`，调这份文档渲染单元引擎的 `resize()`（engine-render 的 `Engine.resize`：读容器的尺寸，没变时直接返回）。登记表 `docMainSelection`/`docMainViewport` 一条随之更新用途与出处。只在恢复之后、滚动还没到目标时调用，不改 SDK。
+
+## M6-P2 S5、S6、S10 的补充：文字文档新用的内部 API 与出口的挪动（2026-12-04）
+
+S11 整个 Phase 的审查（A M-1、C M-4）指出：S5、S6、S10 的内部 API 变动只记在登记表里，这里没跟上。登记表（`registry.ts`）与它的测试本身是完整的，下面是对照。
+
+- **新增的几项**（都经不连带表格的出口，见 S3 的补充）：
+  - `IDocClipboardService`（`@univerjs/docs-ui`，`common-ui.ts`，S5）：文字文档的粘贴只收纯文本（P2 的过渡期，P4 换成粘贴清洗）。`addClipboardHook` 挂上 `profile/doc-paste-policy.ts` 的钩子，随编辑器销毁时摘掉。
+  - `IMenuManagerService`（`@univerjs/ui`，`common-ui.ts`，S5）：只给测试构建。文字文档的 E2E 探针（`testing/menu-registry.ts`）逐个位置取已注册的菜单，核对隐藏清单的每个 id 在运行时存在、确实隐藏；生产代码不用。
+  - `deleteFromDocBody`（core 公开导出的 `updateAttributeByDelete` 的封装，`common.ts`，S6）：加载时的规范删去多余的分节符字符，与编辑器里删字同一个函数，不经命令、不进撤销栈。
+  - 视图状态用的 `docMainSelection`、`docMainViewport`（`common-ui.ts`，S5，`doc-view-state.ts`）：阅读与编辑之间重建编辑器时，读出正文里的主选区（标为当前的一个，没有时取第一个；页眉页脚里的不算）与主视口的滚动位置，等主视口排好之后经 Facade 设选区、滚回原处；S6 之前加的 `fitContainer` 见上一段补充。
+- **从表格的出口挪到不连带表格的出口**（每个符号仍只在一个出口导出，表格那边的引用跟着改路径）：
+  - 到 `common.ts`（S5）：`injectorOf`（文字文档的生产代码也用：只读守卫取 `IUndoRedoService`，粘贴钩子取 `IDocClipboardService`）、`IUndoRedoService`（文字文档的只读守卫清空撤销栈）、`FIND_ADVANCED_LINK_SELECTOR`（文字文档的查找面板是同一个组件，只读时同样藏起“替换 / 高级查找”）；
+  - 到 `common-ui.ts`：`IShortcutService`（S5，表格与文字文档的探针共用的快捷键清单）、`contextMenuHosts`（S10，文字文档的探针与页面自检看正文的右键菜单）。
+- **文字文档的页面自检**（S10，测试构建）：
+  - 四个场景（`doc-read-only`、`doc-format`、`doc-enter-exit`、`doc-composition`）。自检本身不引用内部 API，经文字文档的探针取状态（正文的右键菜单经 `contextMenuHosts`），不新增内部 API；
+  - 校准是 `tests/e2e/specs/doc-editor/selftest.spec.ts`，钉住每个场景通过时的检查项名单（S11 审查 C M-3）；
+  - 真实 Safari 经驱动脚本跑这四步，托管 Mac 的 safari job 先探测、能跑才跑。
+- **门禁 artifacts**：测试专用的来源加了会话层的 `features/document-editor/testing/`（挂接里与类型无关的部分，S10 第一批）与文字文档的挂接 `features/doc-editor/selftest-hook.ts`（第二批）；分块名兜底加了 `doc-selftest`、`doc-read-only-entries`。

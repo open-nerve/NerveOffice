@@ -182,7 +182,7 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
     origin: '@univerjs/core 的 Univer.__getInjector()（平台的封装）',
     // injector.ts：参数与返回值的类型
     sdk: { '@univerjs/core': ['Injector', 'Univer'] },
-    purpose: '取 Facade 没有暴露的服务：IFunctionService、IActiveDirtyManagerService，Worker 里的 LifecycleService，只读守卫的 IPermissionService、IUndoRedoService、IDrawingManagerService、IRenderManagerService（冻结线与行列调整的控制器）、IEditorService、IContextService，文字文档的只读守卫的 IUndoRedoService（M6-P2 S5），以及 E2E 的探针（只在测试构建里）的 IShortcutService、IEditorService 与 contextMenuHosts 读的 IContextMenuHostService。M6-P2 S5 起经不连带表格的出口（common.ts）导出',
+    purpose: '取 Facade 没有暴露的服务：IFunctionService、IActiveDirtyManagerService，Worker 里的 LifecycleService，只读守卫的 IPermissionService、IUndoRedoService、IDrawingManagerService、IRenderManagerService（冻结线与行列调整的控制器）、IEditorService、IContextService，文字文档的只读守卫的 IUndoRedoService 与粘贴钩子的 IDocClipboardService（M6-P2 S5，生产代码），以及 E2E 的探针（只在测试构建里）的 IShortcutService、IEditorService、contextMenuHosts 读的 IContextMenuHostService 与文字文档的菜单核对（testing/menu-registry.ts）的 IMenuManagerService。M6-P2 S5 起经不连带表格的出口（common.ts）导出',
     evidence: 'M0-P3 报告 §7"取服务"；M0 的 create-editor.ts 经它取各项内部服务；P4 探针 (a)–(f) 全程使用',
     regression: 'E2E（S4）编辑器能打开并就绪：任何一处取服务失败都会按加载失败处理；单元测试 install-image-policy.test.ts、calculation-trigger.test.ts 核对取的是哪项服务',
   },
