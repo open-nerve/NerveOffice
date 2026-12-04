@@ -792,21 +792,46 @@ describe('按需引入这一类的分块（M6-P2 S4 spec §2）', () => {
     expect(h.events).toEqual([])
   })
 
-  it('内容读取失败：按内容的失败说明；引入的失败不上报，也不成为未处理的拒绝', async () => {
+  it('内容读取失败（引入已经开始）：按内容的失败说明；引入的失败不上报，也不成为未处理的拒绝', async () => {
     let failLoad: () => void = () => {}
+    let failContent: () => void = () => {}
     const h = setup({
       load: async () => new Promise((_done, fail) => {
         failLoad = () => fail(new TypeError('Importing a module script failed.'))
       }),
-      api: { content: async () => {
-        throw new ApiError(500, 'INTERNAL', '服务端出错')
-      } },
+      api: { content: async () => new Promise<LoadedContent>((_done, fail) => {
+        failContent = () => fail(new ApiError(500, 'INTERNAL', '服务端出错'))
+      }) },
     })
-    await h.page.load()
+    const loading = h.page.load()
+    await settle()
+    expect(h.events).toEqual(['load'])
+    failContent()
+    await loading
     expect(h.page.view().load).toMatchObject({ kind: 'failed' })
     failLoad()
     await settle()
     expect(h.reportError).not.toHaveBeenCalled()
     expect(h.page.view().load).toMatchObject({ kind: 'failed' })
+  })
+
+  it('内容先读取失败：之后才到的详情不再引入这一类的分块（S11 审查 B M-2：页面已经失败，下载白费）', async () => {
+    let answerDetail: () => void = () => {}
+    const h = setup({
+      api: {
+        document: async () => new Promise<DocumentDetail>((done) => {
+          answerDetail = () => done(DETAIL)
+        }),
+        content: async () => {
+          throw new ApiError(500, 'INTERNAL', '服务端出错')
+        },
+      },
+    })
+    await h.page.load()
+    expect(h.page.view().load).toMatchObject({ kind: 'failed' })
+    answerDetail()
+    await settle()
+    expect(h.events).toEqual([])
+    expect(h.reportError).not.toHaveBeenCalled()
   })
 })

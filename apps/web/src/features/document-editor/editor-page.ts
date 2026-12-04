@@ -1227,9 +1227,15 @@ export function createEditorPage<Extension extends object, Extra extends object,
         if (checkWhenLoaded)
           void recheckSession()
         readRound = checksStarted
-        // 详情一到就选装配、引入这一类的分块，与读内容并行（M6-P2 S4 spec §2.2）；已经卸载了就不再引入
+        // 详情一到就选装配、引入这一类的分块，与读内容并行（M6-P2 S4 spec §2.2）；已经卸载了、内容已经读失败了（页面随即失败，
+        // S11 审查 B M-2）就不再引入
         const detail = api.document(documentId)
-        ;[document, content, selected] = await Promise.all([detail, api.content(documentId), detail.then(found => disposed ? undefined : selectAssembly(found, options.assemblies))])
+        let contentFailed = false
+        const contentRead = api.content(documentId).catch((error: unknown) => {
+          contentFailed = true
+          throw error
+        })
+        ;[document, content, selected] = await Promise.all([detail, contentRead, detail.then(found => disposed || contentFailed ? undefined : selectAssembly(found, options.assemblies))])
       }
       catch (error) {
         if (!disposed) {
