@@ -4,14 +4,14 @@
 //   或选中（同只读用例），每一项落在样本（support/doc-samples.ts）里不同的地方，保存下来的是全部改动；
 // - 每一项（support/doc-format.ts 的 expectUiStep）：等这一步的命令执行完，核对写进文档的值（SDK 保存的形状，例如粗体 bl、颜色 cl.rgb、
 //   段落的 namedStyleType），点功能区的“撤销”回到之前、“重做”回到之后；
-// - 段落设置侧栏在撤销、重做之后会整个重建（见 expectParagraphStep）：每一步等它重建完，下一步才去点侧栏；
+// - 段落设置侧栏在撤销、重做之后会整个重建（见 expectParagraphStep）：每一步等重做引起的那次重建完，下一步才去点侧栏；
 // - 每个用例最后保存、重新打开：保存的与内存里的相同，重开之后与保存的相同；
 // - 三个浏览器跑同一份断言，写进文档的值是同一组常量。
 // 用到探针（只在测试构建里）：标签 @test-build
 import type { Page } from '@playwright/test'
 import type { DocBody, UiStep } from '../../support/doc-format.ts'
 import { caretPoint, chooseFromRibbon, docRibbonItem, expectSavedAndReopened, expectUiStep, LINE_INSET, paragraphOf, stylesOf } from '../../support/doc-format.ts'
-import { focusDoc, setDocSelection } from '../../support/doc-probe.ts'
+import { docCommandMark, docCommands, focusDoc, setDocSelection } from '../../support/doc-probe.ts'
 import { docScene } from '../../support/doc-read-only.ts'
 import { DOC_SAMPLE_TEXT } from '../../support/doc-samples.ts'
 import { expect, test } from '../../support/fixtures.ts'
@@ -123,21 +123,51 @@ function sidebarRow(page: Page, label: string) {
   return paragraphSidebar(page).getByText(label, { exact: true }).locator('xpath=..')
 }
 
-/** 记在侧栏旧的一份上的属性（只用来等它被换掉） */
-const BEFORE_REBUILD = 'data-e2e-before-rebuild'
+/** 页面里记下段落设置侧栏每次重建的时刻的数组（window 上的名字） */
+const REBUILDS = '__e2eParagraphRebuilds'
 
 /**
- * 侧栏里的一步（expectUiStep），撤销重做之后等侧栏重建完。docs-ui 的段落设置侧栏（ParagraphSettingIndex）在别的命令改了正文之后
- * 防抖 300 毫秒、换 key 把整个侧栏重建一遍；撤销、重做写正文的 trigger 是撤销与重做的命令，不是段落设置的命令，所以每一步的最后都会重建，
- * 重建时已经点开的下拉菜单随旧的一份关掉（2026-12-03 诊断：Chrome 上重做之后约 300 毫秒重建，正好关掉下一步刚点开的行距规则菜单）。
- * 这一步开始前在“行距”那一行上做个记号，撤销重做之后等记号随旧的一份离开页面，下一步再去点侧栏
+ * 侧栏打开之后开始记它的重建：“行距”那一行换了一个元素就是重建了一次，记下页面里的 performance.now()（与命令日志的 at 同一个钟）。
+ * 观察整页的增删，只在记下的那一行离开页面之后才重新找
+ */
+async function watchParagraphRebuilds(page: Page): Promise<void> {
+  await page.evaluate((key) => {
+    const row = (): Element | null => {
+      const sidebar = [...document.querySelectorAll('[data-u-comp="sidebar"]')].find(element => element.textContent.includes('段落设置'))
+      const label = sidebar === undefined ? undefined : [...sidebar.querySelectorAll('*')].find(element => element.childElementCount === 0 && element.textContent.trim() === '行距')
+      return label?.parentElement ?? null
+    }
+    const times: number[] = []
+    let current = row()
+    if (current === null)
+      throw new Error('段落设置侧栏里没有“行距”那一行')
+    new MutationObserver(() => {
+      if (current?.isConnected === true)
+        return
+      const next = row()
+      if (next !== null && next !== current) {
+        times.push(performance.now())
+        current = next
+      }
+    }).observe(document.body, { childList: true, subtree: true })
+    Object.assign(window, { [key]: times })
+  }, REBUILDS)
+}
+
+/**
+ * 侧栏里的一步（expectUiStep），之后等重做引起的那次重建完。docs-ui 的段落设置侧栏（ParagraphSettingIndex）在别的命令改了正文之后
+ * 防抖 300 毫秒（每次重新计时）、换 key 把整个侧栏重建一遍；撤销、重做写正文的 trigger 是撤销与重做的命令，不是段落设置的命令，所以每一步
+ * 的最后都会重建，重建时已经点开的下拉菜单随旧的一份关掉（2026-12-03 诊断：Chrome 上重做之后约 300 毫秒重建，正好关掉下一步刚点开的
+ * 行距规则菜单）。撤销与重做相隔超过 300 毫秒时（慢的机器上），重做之前就已经重建过一次，所以以重做的时刻为界（S11 审查 D M-1）：
+ * 等到晚于重做的那次重建，下一步再去点侧栏
  */
 async function expectParagraphStep(page: Page, step: UiStep): Promise<void> {
-  await sidebarRow(page, '行距').evaluate((row, name) => {
-    row.setAttribute(name, '')
-  }, BEFORE_REBUILD)
+  const mark = await docCommandMark(page)
   await expectUiStep(page, step)
-  await expect(paragraphSidebar(page).locator(`[${BEFORE_REBUILD}]`), `${step.label}：撤销重做之后侧栏重建完`).toHaveCount(0)
+  const redo = (await docCommands(page, mark)).filter(command => command.phase === 'executed' && command.id === 'univer.command.redo').at(-1)
+  if (redo === undefined)
+    throw new Error(`${step.label}：命令日志里没有执行了的重做`)
+  await expect.poll(async () => page.evaluate(([key, after]) => ((window as unknown as Record<string, readonly number[] | undefined>)[key] ?? []).some(time => time > after), [REBUILDS, redo.at] as const), { message: `${step.label}：重做之后侧栏重建完` }).toBe(true)
 }
 
 test.describe('US-M6-02 设置文字与段落格式', { tag: '@test-build' }, () => {
@@ -210,6 +240,7 @@ test.describe('US-M6-02 设置文字与段落格式', { tag: '@test-build' }, ()
     await page.mouse.click(point.x + 1, point.y + LINE_INSET, { button: 'right' })
     await page.getByText('段落设置', { exact: true }).click()
     await expect(paragraphSidebar(page)).toBeVisible()
+    await watchParagraphRebuilds(page)
     let expected: Record<string, unknown> = {}
     for (const field of PARAGRAPH_FIELDS) {
       await test.step(`${field.label} ${field.value}`, async () => {
