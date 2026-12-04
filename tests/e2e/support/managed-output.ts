@@ -66,6 +66,15 @@ export function requireManagedReport(path: string): void {
   requireInside(path, managedOutputPath())
 }
 
+/** 本轮的台账（run.py 写的 run.json）：照 managedOutputPath 核对归属与状态之后，交回解析出的内容（真实 Safari 的探测核对会话保护在运行，M6-P2 S10） */
+export function managedRunManifest(): unknown {
+  managedOutputPath()
+  const scratch = process.env.NERVE_TEST_SCRATCH
+  if (scratch === undefined)
+    throw new Error('请通过测试资源运行器执行')
+  return JSON.parse(readFileSync(join(dirname(scratch), 'run.json'), 'utf8')) as unknown
+}
+
 /** Unix socket 的路径长度有限，短根由运行器单独预登记，不能借用任意 /tmp 目录。 */
 export function managedVmTemporaryRoot(): string {
   managedOutputPath()

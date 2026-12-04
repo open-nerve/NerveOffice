@@ -4,6 +4,8 @@
 // 生产容器 E2E 不在 Mac 上跑（Linux CI 照旧覆盖，需求方 2026-11-10 裁决接受 Mac 上不跑这部分，DEF-074）。
 // plan.test.ts 只在 plan 层证明两片等价；这里解析工作流本身，与 plan.ts、E2E 的浏览器表、开发库的编排核对，并拦下让检查悄悄少跑的写法
 // （与 ci-workflow.test.ts 用同一套判断，S4 独立审查 I-1）。
+// M6-P2 S10 起另有 safari job：先探测托管 Mac 能不能跑真实 Safari 的页面自检，能跑就跑文字文档的四步（S10 spec §6）。门禁两片的断言不变，
+// 只作用于 verify 与 e2e；safari job 的接线另核对（safariJobProblems），起数据库、换 python3、不起 Docker、本机模式、收尾的探测与上传与门禁两片同样要求。
 import type { Step } from './workflow.test-support.ts'
 import { describe, expect, it } from 'vitest'
 import { parse } from 'yaml'
@@ -35,6 +37,17 @@ const DATABASE_SETUP_FRAGMENTS: readonly string[] = [
   // eslint-disable-next-line no-template-curly-in-string -- shell 的参数展开原文，不是模板字符串
   'test "${version%% *}" = "$POSTGRES_VERSION"',
 ]
+
+/** 执行门禁的两个 job：各有一步 pnpm verify，两片合起来是本机完整门禁 */
+const GATE_JOBS: readonly string[] = ['verify', 'e2e']
+/** 真实 Safari 的 job（M6-P2 S10 spec §6）：先探测，能跑就跑文字文档的四步 */
+const SAFARI_JOB = 'safari'
+/** E2E 的包：safari:probe、safari:selftest 两个脚本在它的 package.json 里 */
+const E2E_PACKAGE = 'tests/e2e/package.json'
+/** 自检跑的文字文档四步（S10 spec §5；tests/e2e/support/selftest-plan.ts 的 DOC_SELFTEST_STEPS） */
+const DOC_STEPS = 'doc-read-only,doc-format,doc-enter-exit,doc-composition'
+/** 自检按探测的结论执行 */
+const PROBE_USABLE = 'steps.probe.outputs.usable == \'true\''
 
 const workflow = parseWorkflow(readText(WORKFLOW))
 
@@ -116,14 +129,103 @@ function checkingStep(id: string): { index: number, step: Step } {
   return { index: indexes[0]!, step: steps[indexes[0]!]! }
 }
 
+/** 一步执行的 E2E 包脚本：run 恰好一行 pnpm --filter @nerve-office/e2e run <脚本> <参数…>；不是时 undefined */
+function e2eScriptOf(step: Step): { readonly script: string, readonly args: readonly string[] } | undefined {
+  const lines = (step.run ?? '').split('\n').map(line => line.trim()).filter(line => line !== '')
+  const words = lines.length === 1 ? (lines[0] ?? '').split(/\s+/) : []
+  if (words.slice(0, 4).join(' ') !== 'pnpm --filter @nerve-office/e2e run')
+    return undefined
+  return { script: words[4] ?? '', args: words.slice(5) }
+}
+
+/** safari job 里探测与自检两步（各恰好一步） */
+function safariSteps(): { readonly probe: { index: number, step: Step }, readonly selftest: { index: number, step: Step } } {
+  const steps = workflow.jobs[SAFARI_JOB]?.steps ?? []
+  const find = (script: string): { index: number, step: Step } => {
+    const indexes = steps.flatMap((step, index) => e2eScriptOf(step)?.script === script ? [index] : [])
+    expect(indexes, `${SAFARI_JOB} 恰好有一步 ${script}`).toHaveLength(1)
+    return { index: indexes[0]!, step: steps[indexes[0]!]! }
+  }
+  return { probe: find('safari:probe'), selftest: find('safari:selftest') }
+}
+
+/**
+ * 一个 job 里做事的几步：门禁的 job 是执行检查的那一步，safari job 是探测与自检（经 run.py 按 native 登记，照本机模式运行）。
+ * 起数据库、记录开始时的环境在第一步之前，记录结束时的环境在最后一步之后
+ */
+function workSteps(id: string): readonly { index: number, step: Step }[] {
+  if (id !== SAFARI_JOB)
+    return [checkingStep(id)]
+  const { probe, selftest } = safariSteps()
+  return [probe, selftest]
+}
+
+function e2eScripts(): Readonly<Record<string, string>> {
+  return z.object({ scripts: z.record(z.string(), z.string()) }).loose().parse(JSON.parse(readText(E2E_PACKAGE))).scripts
+}
+
+/** 包脚本最后一段经 run.py 按 native 登记运行 node safari/<文件>（前面可以先构建）；不是时交回说明 */
+function nativeRunProblem(name: string, command: string | undefined, file: string): string | undefined {
+  if (command === undefined)
+    return `${E2E_PACKAGE} 里没有 ${name}`
+  const last = command.split('&&').at(-1)?.trim() ?? ''
+  return last.endsWith(`python3 ../../tools/test-resources/run.py native -- node safari/${file}`)
+    ? undefined
+    : `${name} 要经 run.py 按 native 登记运行 node safari/${file}（实际最后一段是 ${last}）`
+}
+
+/**
+ * safari job 的接线（M6-P2 S10 spec §6）：在托管的 Apple 芯片 Mac 上，先探测（id 为 probe，总是执行），能跑才跑自检（if 按探测的输出），
+ * 自检带 --front、跑文字文档的四步；两个包脚本都经 run.py 按 native 登记（会话保护守着桌面会话），别的步骤不绕过它们直接跑驱动。
+ * 交回不对之处的说明，对时为空
+ */
+function safariJobProblems(text: string, scripts: Readonly<Record<string, string>> = e2eScripts()): string[] {
+  const job = parseWorkflow(text).jobs[SAFARI_JOB]
+  if (job === undefined)
+    return [`没有 ${SAFARI_JOB} job`]
+  const problems: string[] = []
+  if (job['runs-on'] !== RUNNER)
+    problems.push(`${SAFARI_JOB} 要在 ${RUNNER} 上运行`)
+  const runs = job.steps.map((step, index) => ({ step, index, run: e2eScriptOf(step) }))
+  const probes = runs.filter(item => item.run?.script === 'safari:probe')
+  const selftests = runs.filter(item => item.run?.script === 'safari:selftest')
+  const probe = probes[0]
+  const selftest = selftests[0]
+  if (probes.length !== 1 || selftests.length !== 1 || probe === undefined || selftest === undefined)
+    return [...problems, `探测与自检要各恰好一步（实际 ${probes.length} 步、${selftests.length} 步）`]
+  if (probe.step.id !== 'probe')
+    problems.push('探测那一步的 id 要是 probe：自检按 steps.probe.outputs.usable 执行')
+  if (probe.step.if !== undefined)
+    problems.push('探测总是执行，不带 if')
+  if (selftest.index < probe.index)
+    problems.push('自检要在探测之后')
+  if (selftest.step.if !== PROBE_USABLE)
+    problems.push(`自检要按探测的结论执行（if: ${PROBE_USABLE}），实际是 ${String(selftest.step.if)}`)
+  const args = selftest.run?.args ?? []
+  if (!args.includes('--front'))
+    problems.push('自检要带 --front：探测是在前台量的')
+  if (!args.includes('--steps') || args[args.indexOf('--steps') + 1] !== DOC_STEPS)
+    problems.push(`自检跑文字文档的四步：--steps ${DOC_STEPS}`)
+  for (const [name, file] of [['safari:probe', 'probe.ts'], ['safari:selftest', 'selftest.ts']] as const) {
+    const problem = nativeRunProblem(name, scripts[name], file)
+    if (problem !== undefined)
+      problems.push(problem)
+  }
+  for (const { step, index } of runs) {
+    if (index !== probe.index && index !== selftest.index && /safari[/:]|run\.py/.test(step.run ?? ''))
+      problems.push(`${stepLabel(SAFARI_JOB, step)}：探测与自检只经 safari:probe、safari:selftest 两个包脚本`)
+  }
+  return problems
+}
+
 describe('M5-P8 托管 Mac 的接线：照开发机的方式跑本机完整门禁（DEF-074）', () => {
   it('只由推送本 Phase 的唯一分支与手动触发运行：不随 main 推送、不定时，不改 ci.yml 的原六项', () => {
     expect(workflow.on.push?.branches).toEqual([PHASE_BRANCH])
     expect(Object.keys(workflow.on).sort()).toEqual(['push', 'workflow_dispatch'])
   })
 
-  it('两个 job 都在托管的 Apple 芯片 Mac 上运行：只管 Apple 芯片，Intel 版不在范围内（需求方 2026-11-07）', () => {
-    expect(Object.keys(workflow.jobs)).toEqual(['verify', 'e2e'])
+  it('门禁两片与 safari job 都在托管的 Apple 芯片 Mac 上运行：只管 Apple 芯片，Intel 版不在范围内（需求方 2026-11-07）', () => {
+    expect(Object.keys(workflow.jobs)).toEqual([...GATE_JOBS, SAFARI_JOB])
     for (const [id, job] of Object.entries(workflow.jobs))
       expect(job['runs-on'], id).toBe(RUNNER)
   })
@@ -170,13 +272,13 @@ describe('M5-P8 托管 Mac 的接线：照开发机的方式跑本机完整门�
    * 同一版本、同样的账号、库名、初始化参数与端口提供（测试连库的地址与开发机相同，不另设连接串）。认证照开发库：本机套接字免密、TCP 要密码；
    * 装出来的版本与开发库不同时在这一步失败，不带着别的版本往下跑
    */
-  it('每个 job 在检查之前起一次 PostgreSQL：版本、账号、库名、初始化参数与端口取自开发库的编排，各 job 的这一步完全相同', () => {
+  it('每个 job 在检查（safari job 是探测与自检）之前起一次 PostgreSQL：版本、账号、库名、初始化参数与端口取自开发库的编排，各 job 的这一步完全相同', () => {
     const expected = devDatabase()
     expect(expected.POSTGRES_VERSION).toMatch(/^18\.\d+$/)
     const setups = Object.entries(workflow.jobs).map(([id, job]) => {
       const indexes = job.steps.flatMap((step, index) => /\binitdb\b/.test(step.run ?? '') ? [index] : [])
       expect(indexes, `${id} 恰好起一次 PostgreSQL`).toHaveLength(1)
-      expect(indexes[0], id).toBeLessThan(checkingStep(id).index)
+      expect(indexes[0], id).toBeLessThan(workSteps(id)[0]!.index)
       return { id, step: job.steps[indexes[0]!]! }
     })
     for (const { id, step } of setups) {
@@ -193,7 +295,7 @@ describe('M5-P8 托管 Mac 的接线：照开发机的方式跑本机完整门�
    * （第 3 轮 run 42407334017：深层嵌套的 JSON 在 3.14 起不再触发 RecursionError）。每个 job 在用到 python3 之前先把它换成 macOS 自带的，
    * 运行器、探测与回归都与开发机用同一个解释器
    */
-  it('每个 job 在用到 python3 之前先换成 macOS 自带的 python3（同开发机），两类 job 的这一步完全相同', () => {
+  it('每个 job 在用到 python3 之前先换成 macOS 自带的 python3（同开发机），各 job 的这一步完全相同', () => {
     const setups = Object.entries(workflow.jobs).map(([id, job]) => {
       const indexes = job.steps.flatMap((step, index) => (step.run ?? '').includes('/usr/bin/python3') ? [index] : [])
       expect(indexes, `${id} 恰好换一次 python3`).toHaveLength(1)
@@ -216,32 +318,34 @@ describe('M5-P8 托管 Mac 的接线：照开发机的方式跑本机完整门�
     }
   })
 
-  it('本机模式：执行检查的每一步把 CI 置空，资源工具不设托管策略，E2E_BROWSERS 只在 e2e 那一步', () => {
+  it('本机模式：执行检查的每一步（safari job 是探测与自检）把 CI 置空，资源工具不设托管策略，E2E_BROWSERS 只在 e2e 那一步', () => {
     for (const name of [...RESOURCE_POLICY_VARIABLES, 'CI', 'E2E_BROWSERS'])
       expect(workflow.env?.[name], `工作流级 ${name}`).toBeUndefined()
     for (const [id, job] of Object.entries(workflow.jobs)) {
       for (const name of [...RESOURCE_POLICY_VARIABLES, 'CI', 'E2E_BROWSERS'])
         expect(job.env?.[name], `${id} 的 job 级 ${name}`).toBeUndefined()
-      const { step: checking } = checkingStep(id)
+      const working = workSteps(id).map(item => item.step)
       for (const step of job.steps) {
         const label = stepLabel(id, step)
         for (const name of RESOURCE_POLICY_VARIABLES)
           expect(step.env?.[name], label).toBeUndefined()
-        expect(step.env?.CI, label).toBe(step === checking ? '' : undefined)
-        if (id !== 'e2e' || step !== checking)
+        expect(step.env?.CI, label).toBe(working.includes(step) ? '' : undefined)
+        if (id !== 'e2e' || !working.includes(step))
           expect(step.env?.E2E_BROWSERS, label).toBeUndefined()
       }
     }
   })
 
-  it('检查不会被条件跳过，也没有失败了也算通过的 job 或步骤；收尾的探测与上传总是执行', () => {
+  it('检查不会被条件跳过，也没有失败了也算通过的 job 或步骤；收尾的探测与上传总是执行；safari job 只有自检按探测的结论执行', () => {
+    const { probe, selftest } = safariSteps()
     for (const [id, job] of Object.entries(workflow.jobs)) {
       expect(job.if, `${id}：job 不带 if`).toBeUndefined()
       expect(job['continue-on-error'], id).toBeUndefined()
       for (const step of job.steps) {
         const label = stepLabel(id, step)
         expect(step['continue-on-error'], label).toBeUndefined()
-        expect(runsChecks(step) ? [undefined] : [undefined, 'always()'], label).toContain(step.if)
+        const allowed = step === selftest.step ? [PROBE_USABLE] : runsChecks(step) || step === probe.step ? [undefined] : [undefined, 'always()']
+        expect(allowed, label).toContain(step.if)
       }
     }
   })
@@ -253,15 +357,15 @@ describe('M5-P8 托管 Mac 的接线：照开发机的方式跑本机完整门�
     expect(checkingStep('verify').step.env?.GATE_MIGRATIONS_BASE).toBe(MIGRATIONS_BASE)
   })
 
-  it('每个 job 先后记录开始与结束时的环境事实，并总是上传本轮台账', () => {
+  it('每个 job 先后记录开始与结束时的环境事实，并总是上传本轮台账；safari job 另上传探测与自检的结果', () => {
     for (const [id, job] of Object.entries(workflow.jobs)) {
       const runs = job.steps.map(step => (step.run ?? '').trim())
       const start = runs.indexOf('python3 -B tools/test-resources/ci_mac_probe.py system')
       const end = runs.indexOf('python3 -B tools/test-resources/ci_mac_probe.py final')
-      const { index } = checkingStep(id)
+      const working = workSteps(id)
       expect(start, id).toBeGreaterThanOrEqual(0)
-      expect(start, id).toBeLessThan(index)
-      expect(end, id).toBeGreaterThan(index)
+      expect(start, id).toBeLessThan(working[0]!.index)
+      expect(end, id).toBeGreaterThan(working.at(-1)!.index)
       expect(job.steps[end]?.if, id).toBe('always()')
       const uploads = job.steps.filter(step => step.uses?.startsWith('actions/upload-artifact@'))
       expect(uploads, id).toHaveLength(1)
@@ -269,8 +373,38 @@ describe('M5-P8 托管 Mac 的接线：照开发机的方式跑本机完整门�
       const upload = z.object({ 'path': z.string(), 'include-hidden-files': z.boolean() }).loose().parse(uploads[0]?.with)
       expect(upload.path.trim().split('\n'), id).toContain('.test-resources/runs/*/run.json')
       expect(upload['include-hidden-files'], id).toBe(true)
-      if (id !== 'verify')
+      if (id === 'e2e')
         expect(upload.path.trim().split('\n'), id).toContain('!tests/e2e/test-results/persistent-profiles/**')
+      // 最后一次运行的结果由运行器发布到 tests/e2e/safari-results/，之前那次挪回它自己的台账目录
+      if (id === SAFARI_JOB)
+        expect(upload.path.trim().split('\n'), id).toEqual(expect.arrayContaining(['tests/e2e/safari-results/', '.test-resources/runs/*/reports/']))
     }
+  })
+})
+
+describe('M6-P2 S10 托管 Mac 的真实 Safari：先探测，能跑就跑文字文档的四步（S10 spec §6）', () => {
+  it('safari job 的接线：先探测、能跑才跑自检（带 --front、跑文字文档的四步），两个包脚本都经 run.py 按 native 登记', () => {
+    expect(safariJobProblems(readText(WORKFLOW))).toEqual([])
+  })
+
+  it.each([
+    ['自检不按探测的结论执行（去掉 if）', '        if: steps.probe.outputs.usable == \'true\'\n', '', '自检要按探测的结论执行'],
+    ['探测那一步的 id 改了：自检的条件取不到输出', '        id: probe\n', '        id: safari-probe\n', '探测那一步的 id 要是 probe'],
+    ['探测按条件跳过', '        id: probe\n', '        id: probe\n        if: github.event_name == \'push\'\n', '探测总是执行，不带 if'],
+    ['自检少跑一步', `--steps ${DOC_STEPS}`, '--steps doc-read-only,doc-format,doc-enter-exit', '自检跑文字文档的四步'],
+    ['自检不带 --front', 'run safari:selftest --front ', 'run safari:selftest ', '自检要带 --front'],
+    ['自检绕过包脚本直接跑驱动（不经 run.py）', 'run: pnpm --filter @nerve-office/e2e run safari:selftest --front', 'run: node tests/e2e/safari/selftest.ts --front', '探测与自检要各恰好一步'],
+    ['safari job 改在别的运行器上', 'name: Mac 真实 Safari（探测与文字文档自检）\n    runs-on: macos-26', 'name: Mac 真实 Safari（探测与文字文档自检）\n    runs-on: macos-15', `${SAFARI_JOB} 要在 ${RUNNER} 上运行`],
+  ])('改变接线（在内存里改工作流的文字）：%s，safari job 的核对失败', (_name, original, replacement, problem) => {
+    expect(safariJobProblems(workflowWith(WORKFLOW, original, replacement)).join('\n')).toContain(problem)
+  })
+
+  it.each([
+    ['safari:probe 改按 unit 登记：会话保护不守桌面会话', 'safari:probe', 'python3 ../../tools/test-resources/run.py unit -- node safari/probe.ts', 'safari:probe 要经 run.py 按 native 登记运行 node safari/probe.ts'],
+    ['safari:selftest 构建之后直接跑驱动、不经 run.py', 'safari:selftest', 'pnpm --filter "@nerve-office/api..." run build && node safari/selftest.ts', 'safari:selftest 要经 run.py 按 native 登记运行 node safari/selftest.ts'],
+    ['没有 safari:probe 这个脚本', 'safari:probe', undefined, `${E2E_PACKAGE} 里没有 safari:probe`],
+  ])('改变包脚本（在内存里改）：%s，safari job 的核对失败', (_name, script, command, problem) => {
+    const scripts = Object.fromEntries(Object.entries(e2eScripts()).filter(([name]) => name !== script))
+    expect(safariJobProblems(readText(WORKFLOW), command === undefined ? scripts : { ...scripts, [script]: command }).join('\n')).toContain(problem)
   })
 })

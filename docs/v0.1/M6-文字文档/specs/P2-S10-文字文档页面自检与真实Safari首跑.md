@@ -281,3 +281,19 @@ P2 设计的 S10 一行写“不需要 spec”。实际要定的有三件：两�
   - `selftest-dom.ts` 加 `pointerDownAt` 与菜单项的角色；`switch-timing.ts` 认得文字文档的画布；
   - `hitTarget` 与 `switchBy` 移到 `selftest-session.ts`，换上新编辑器的一步由调用方传入；
   - 界面入口落笔的地方 `DOC_SAMPLE_SPOTS` 改名 `DOC_UI_SPOTS`，移到 `doc-read-only-entries.ts`，自检与 E2E 共用。
+
+## 13. 实施中的订正（第三批，2026-12-04）
+
+- **驱动的选择范围**（§5）：`--steps` 从文字文档的四步、表格的 29 步与 P6-S3 的两步里选（`run-plan.ts` 的 `STEP_CHOICES`、`runStepsFor`），不带时仍是表格的 29 步。文字文档的四步排在最前：驱动先等由上一步带过去的几步交回（`hidden-save` 是其中最后一步），再另开交接与请求编辑的几步；排在表格另开的几步之后，与它们一起选时就永远等不到。单元测试核对选择范围的这个顺序。
+- **探测比 §6 多核对两处**，都是自检的前提，探测能过、自检就不会卡在这里：
+  - 照自检的门槛等用户空闲（`--idle`、`--idle-wait`，默认同自检），探测期间每秒看一次有没有人操作（自检遇到就作废）；
+  - 桌面检查没过时不打开 Safari：锁着屏打开的也是隐藏的页面，用户在用电脑时不打扰。
+- **探测怎样打开 Safari**：先 `open -a Safari` 让它起来，10 秒之后再 `open -a Safari` 打开探测页（前台）。托管 Mac 上 Safari 还没运行，之后的自检打开页面时它已经在运行，探测照那时的样子量。
+- **会话保护的核对**：读本轮台账（`managed-output.ts` 的 `managedRunManifest`），要求按 native 登记、会话保护在监视并有基线。不是时准备阶段失败（退出码 3），不算“不能跑”：那是跑法不对，不是这台机器的事实。会话保护本身起不来时 `run.py` 不启动探测，这一步失败、job 失败。
+- **探测的退出码**：能跑、不能跑都是 0；准备阶段失败 3；别的出错 1（含页面交回的结果解不开）。超时没有交回算不能跑。结果写 `test-results/native-safari-probe/<时间>.json`，经 `run.py` 发布到 `tests/e2e/safari-results/`。
+- **工作流**：
+  - 没有单独的构建一步：`safari:selftest` 自己先构建后端与测试构建，探测为不能跑时也省下构建；
+  - 探测与自检两步都把 CI 置空（同门禁两片的本机模式），空闲门槛 `--idle 10 --idle-wait 120`，自检 `--timeout 1200`；
+  - 上传 `tests/e2e/safari-results/`（最后一次运行的）与 `.test-resources/runs/*/reports/`（之前那次由运行器挪回它的台账目录）及台账。
+- **结构测试**：门禁两片原有的断言不变，只作用于 `verify` 与 `e2e`；起数据库、换 python3、不起 Docker、本机模式、条件与收尾的上传对 safari job 同样要求；safari job 的接线另有一组核对与 10 条变异（去掉自检的条件、改探测的 id、探测带条件、少跑一步、不带 `--front`、绕过包脚本、换运行器，包脚本改按 unit 登记、不经 `run.py`、缺脚本）。
+- **共用的搬动**：自检与探测共用的空闲门槛默认值、Safari 与 macOS 版本的读取移到 `desktop.ts`；结果文件的命名移到不引用任何模块的 `result-file.ts`，探测不必为它载入自检的计划与数据库的辅助。

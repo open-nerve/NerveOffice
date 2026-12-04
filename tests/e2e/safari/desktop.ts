@@ -1,5 +1,5 @@
-// 真实 Safari 的复核与本机的桌面（M3-P6 设计 §3.10）：用户在不在、屏幕锁没锁、盖屏的窗口。驱动脚本（./selftest.ts）用；不碰进程的部分是纯函数，
-// 单元测试覆盖（./desktop.test.ts）。
+// 真实 Safari 的复核与本机的桌面（M3-P6 设计 §3.10）：用户在不在、屏幕锁没锁、盖屏的窗口，与 Safari、macOS 的版本。驱动脚本（./selftest.ts）
+// 与探测（./probe.ts，M6-P2 S10：同一套读法与门槛）用；不碰进程的部分是纯函数，单元测试覆盖（./desktop.test.ts）。
 // - 用户空闲：ioreg 里 IOHIDSystem 的 HIDIdleTime（纳秒：多久没有键盘、鼠标、触控板的操作）。开始之前等它满一阵子（--idle）；跑的时候每秒看一次，
 //   比上一次小（归零了）就是用户回来了——这一次作废（Safari 的窗口可能被挡住、页面的暂停不是按编排来的）。合成的按键与点击（CGEventPostToPid）
 //   同样让它归零，窗口的开关与 open 不会（2026-10-08 本机实测）；
@@ -13,6 +13,21 @@ import type { Buffer } from 'node:buffer'
 import type { ChildProcess } from 'node:child_process'
 import { execFileSync, spawn } from 'node:child_process'
 import process from 'node:process'
+
+/** 开始之前用户要空闲多久（秒，自检与探测的 --idle）：P5 的复核里用户切回来挡住 Safari 的窗口，这次之后改为空闲满 1.5–4 分钟再跑 */
+export const DEFAULT_IDLE_SECONDS = 120
+
+/** 等用户空闲最多等多久（秒，自检与探测的 --idle-wait）：等不到就不跑 */
+export const DEFAULT_IDLE_WAIT_SECONDS = 1800
+
+/** 本机 Safari 的版本（Safari.app 的 CFBundleShortVersionString） */
+export function safariVersion(): string {
+  return execFileSync('defaults', ['read', '/Applications/Safari.app/Contents/Info', 'CFBundleShortVersionString'], { encoding: 'utf8' }).trim()
+}
+
+export function macosVersion(): string {
+  return execFileSync('sw_vers', ['-productVersion'], { encoding: 'utf8' }).trim()
+}
 
 /** HIDIdleTime（ioreg -c IOHIDSystem 的输出里，纳秒）换成秒；找不到时 undefined */
 export function hidIdleSecondsIn(text: string): number | undefined {

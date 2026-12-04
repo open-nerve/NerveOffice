@@ -6,8 +6,8 @@ import type { SelftestStep } from '../support/selftest-plan.ts'
 import type { Received } from './run-plan.ts'
 import { describe, expect, it } from 'vitest'
 import { SELFTEST_REPORT_FORMAT } from '../../../apps/web/src/editor/testing/selftest-report.ts'
-import { SELFTEST_STEPS, stepsOf } from '../support/selftest-plan.ts'
-import { chainOf, CLOSE_PATH, DONE_PATH, exitCodeOf, nextAfter, outcomeOf, parseReportRequest, probeReportsOf, REPORT_PATH, reportUrlOf, resultFileName, selectSteps, serverJudgedOutcome, SHADE_COMMAND_PATH, SHADE_PAGE, SHADE_PATH, timingLines } from './run-plan.ts'
+import { DOC_SELFTEST_STEPS, S3_WAITER_STEPS, SELFTEST_STEPS, stepsOf } from '../support/selftest-plan.ts'
+import { chainOf, CLOSE_PATH, DONE_PATH, exitCodeOf, nextAfter, outcomeOf, parseReportRequest, probeReportsOf, REPORT_PATH, reportUrlOf, runStepsFor, selectSteps, serverJudgedOutcome, SHADE_COMMAND_PATH, SHADE_PAGE, SHADE_PATH, STEP_CHOICES, timingLines } from './run-plan.ts'
 
 const ORIGIN = 'http://127.0.0.1:4100'
 const COLLECTOR = 'http://127.0.0.1:4200'
@@ -115,6 +115,60 @@ describe('只跑其中几步（--steps）', () => {
   })
 })
 
+/** 选出来的定义（选不出来时用例失败） */
+function definitionsOf(option: string): ReturnType<typeof stepsOf> {
+  const picked = runStepsFor(option)
+  if ('error' in picked)
+    throw new Error(picked.error)
+  return stepsOf(picked.definitions, { author: user('author'), viewer: user('viewer') }, picked.definitions.map(definition => `${definition.id}-doc`))
+}
+
+describe('文字文档的四步（M6-P2 S10 spec §5）', () => {
+  it('不带 --steps 仍是表格的 29 步（原来的运行不变）；带了从文字文档的四步、表格的 29 步与 S3 的两步里选，按选择范围里的先后', () => {
+    expect(runStepsFor(undefined)).toEqual({ definitions: SELFTEST_STEPS })
+    expect(SELFTEST_STEPS).toHaveLength(29)
+    expect(STEP_CHOICES.map(definition => definition.id).sort()).toEqual([...DOC_SELFTEST_STEPS, ...SELFTEST_STEPS, ...S3_WAITER_STEPS].map(definition => definition.id).sort())
+    expect(definitionsOf('doc-composition,doc-enter-exit,doc-read-only,doc-format').map(step => step.id)).toEqual(['doc-read-only', 'doc-format', 'doc-enter-exit', 'doc-composition'])
+    expect(definitionsOf('request-waiter-expired').map(step => step.id)).toEqual(['request-waiter-expired'])
+    expect(runStepsFor('doc-enter-exit')).toEqual({ error: '--steps 选了 doc-enter-exit，它与 doc-format 共用文档，要一起选' })
+    expect(runStepsFor('doc-nope')).toHaveProperty('error', expect.stringContaining('不认识的步骤：doc-nope'))
+  })
+
+  it('四步都由上一步带过去，依次交回之后去结束页；doc-enter-exit 直接打开 doc-format 那份文档的编辑器页（同一个浏览器里已经以作者登录）', () => {
+    const chain = chainOf(definitionsOf('doc-read-only,doc-format,doc-enter-exit,doc-composition'), ORIGIN, COLLECTOR)
+    expect(chain.map(link => [link.step.id, link.opened, link.after])).toEqual([
+      ['doc-read-only', false, 'next'],
+      ['doc-format', false, 'next'],
+      ['doc-enter-exit', false, 'next'],
+      ['doc-composition', false, 'done'],
+    ])
+    expect(chain.map(link => link.url.startsWith(`${ORIGIN}/selftest.html#`))).toEqual([true, true, false, true])
+    const editor = new URL(chain[2]?.url ?? '')
+    expect(editor.pathname).toBe('/documents/doc-format-doc')
+    expect(editor.searchParams.get('selftest')).toBe('doc-enter-exit')
+    expect(nextAfter(chain, 1, COLLECTOR)).toBe(chain[2]?.url)
+    expect(nextAfter(chain, 3, COLLECTOR)).toBe(`${COLLECTOR}${DONE_PATH}`)
+  })
+
+  /**
+   * 驱动脚本按这个顺序编排：先等由上一步带过去的几步（前 chained 步）交回，hidden-save 是其中最后一步，之后另开交接与请求编辑的几步。
+   * 文字文档的四步排在选择范围的最前，任何选法（选择范围的子序列）都保持这个顺序；排在表格另开的几步之后时，它们永远等不到
+   */
+  it('选择范围里由上一步带过去的步骤都在另开的步骤之前，hidden-save 是其中最后一步；与表格的步骤一起选时文字文档的排在前面', () => {
+    const chain = chainOf(stepsOf(STEP_CHOICES, { author: user('author'), viewer: user('viewer') }, STEP_CHOICES.map(definition => `${definition.id}-doc`)), ORIGIN, COLLECTOR)
+    const chained = chain.filter(link => !link.opened).length
+    expect(chain.slice(0, chained).every(link => !link.opened)).toBe(true)
+    expect(chain[chained - 1]?.step.id).toBe('hidden-save')
+    const mixed = chainOf(definitionsOf('read-only,doc-read-only,takeover-holder,takeover-taker'), ORIGIN, COLLECTOR)
+    expect(mixed.map(link => [link.step.id, link.opened, link.after])).toEqual([
+      ['doc-read-only', false, 'next'],
+      ['read-only', false, 'done'],
+      ['takeover-holder', true, 'done'],
+      ['takeover-taker', true, 'close'],
+    ])
+  })
+})
+
 describe('收集端认哪些请求', () => {
   it('/report?step=<序号>&result=<结果>：序号在步骤的范围里', () => {
     expect(parseReportRequest(new URL(`${COLLECTOR}${REPORT_PATH}?step=2&result=abc`), 3)).toEqual({ step: 2, encoded: 'abc' })
@@ -182,10 +236,6 @@ describe('每步的结论与退出码', () => {
     const base = { scenario: 'formula-timing', documentId: main.documentId, page: { state: 'ready', readOnly: false } } as const
     expect(outcomeOf(main, report({ ...base, checks: [poisoned] }))).toEqual(expect.objectContaining({ status: 'failed', problems: [`formula.rebuild-during-calc：${poisoned.detail}`] }))
     expect(outcomeOf(main, report({ ...base, checks: [poisoned] }))).not.toHaveProperty('known')
-  })
-
-  it('结果文件按开始的时刻命名（UTC，没有冒号与毫秒）', () => {
-    expect(resultFileName(new Date('2026-10-04T02:31:05.123Z'))).toBe('2026-10-04T02-31-05Z.json')
   })
 })
 

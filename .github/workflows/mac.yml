@@ -6,6 +6,7 @@
 # Apple 芯片版不支持嵌套虚拟化，起不了 Docker（S3 探测，run 42252502692）：数据库由 Homebrew 的 PostgreSQL 按开发库（deploy/dev/compose.yaml）
 # 的版本、账号、库名、初始化参数与端口提供，测试连库的地址与开发机相同；pnpm verify 带 --external-db，不再执行 pnpm db:up。
 # 生产容器 E2E 不在这里跑：Linux CI 照旧覆盖，需求方 2026-11-10 裁决接受 Mac 上不跑这部分（DEF-074）。
+# M6-P2 S10 起另有 safari job：先探测托管 Mac 能不能跑真实 Safari 的页面自检，能跑就跑文字文档的四步（与门禁的两片无关，不改它们）。
 # 新工作流合并到默认分支之前不能 workflow_dispatch（GitHub 只认默认分支上已有的工作流文件），所以合并前只由推送
 # 本 Phase 的唯一分支触发，合并后可手动触发。不随 main 推送运行，不改 ci.yml 的原六项。
 # 各个 Action 按提交的 SHA 锁定，注释里写对应的版本（与 ci.yml 相同）。
@@ -212,6 +213,106 @@ jobs:
             tests/e2e/playwright-report/
             tests/e2e/test-results/
             !tests/e2e/test-results/persistent-profiles/**
+            .test-resources/runs/*/run.json
+          include-hidden-files: true
+          retention-days: 14
+          if-no-files-found: warn
+
+  # 真实 Safari（M6-P2 S10 spec §6）：先探测托管 Mac 能不能跑真实 Safari 的页面自检（safari:probe），能跑就跑文字文档的四步（safari:selftest）。
+  # 两步都经 run.py 按 native 登记（会话保护守着桌面会话），照开发机的方式运行（CI 置空、资源工具是严格本机模式）。不改 Safari 的设置，
+  # 不用“允许远程自动化”，只用 open -a。探测为不能跑时以注解说明原因、照常结束：不能跑是托管机的事实，不是失败，由需求方批准之后在本机跑；
+  # 探测本身出错、自检不通过（含准备阶段失败与作废）都让 job 失败，照“未知异常即停止”处理，不重跑。
+  # 托管机上没有人操作：空闲的门槛只等很短（--idle 10、--idle-wait 120，探测与自检相同）；自检带 --front（探测也是在前台量的）
+  safari:
+    name: Mac 真实 Safari（探测与文字文档自检）
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # 与 verify 的这一步完全相同（mac-workflow.test.ts）
+      - name: 使用 macOS 自带的 python3（同开发机）
+        run: |
+          mkdir -p "$RUNNER_TEMP/macos-python"
+          ln -sfn /usr/bin/python3 "$RUNNER_TEMP/macos-python/python3"
+          echo "$RUNNER_TEMP/macos-python" >> "$GITHUB_PATH"
+          /usr/bin/python3 --version
+
+      - name: 记录环境（开始）
+        timeout-minutes: 5
+        run: python3 -B tools/test-resources/ci_mac_probe.py system
+
+      - name: 安装 Node.js（版本见 .node-version）
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .node-version
+
+      - name: 安装 pnpm（版本见 package.json 的 packageManager）
+        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        with:
+          cache: true
+
+      - name: 安装依赖
+        run: pnpm install --frozen-lockfile
+
+      # 与 verify 的这一步完全相同（mac-workflow.test.ts）：自检的后端用开发库的设置
+      - name: 启动 PostgreSQL（Homebrew，设置同开发库）
+        timeout-minutes: 15
+        env:
+          POSTGRES_VERSION: '18.7'
+          POSTGRES_USER: nerve
+          POSTGRES_PASSWORD: nerve_dev_only
+          POSTGRES_DB: nerve_office
+          POSTGRES_INITDB_ARGS: --encoding=UTF8 --locale-provider=builtin --builtin-locale=C.UTF-8
+          POSTGRES_PORT: '54318'
+        run: |
+          brew install "postgresql@${POSTGRES_VERSION%%.*}"
+          bin="$(brew --prefix "postgresql@${POSTGRES_VERSION%%.*}")/bin"
+          data="$RUNNER_TEMP/nerve-postgres"
+          password="$RUNNER_TEMP/nerve-postgres-password"
+          printf '%s\n' "$POSTGRES_PASSWORD" > "$password"
+          TZ=UTC "$bin/initdb" -D "$data" -U "$POSTGRES_USER" --pwfile="$password" --auth-local=trust --auth-host=scram-sha-256 $POSTGRES_INITDB_ARGS
+          rm "$password"
+          "$bin/pg_ctl" -D "$data" -l "$RUNNER_TEMP/nerve-postgres.log" -w -t 60 -o "-p $POSTGRES_PORT -c listen_addresses=127.0.0.1" start
+          export PGPASSWORD="$POSTGRES_PASSWORD"
+          "$bin/createdb" -h 127.0.0.1 -p "$POSTGRES_PORT" -U "$POSTGRES_USER" "$POSTGRES_DB"
+          version="$("$bin/psql" -h 127.0.0.1 -p "$POSTGRES_PORT" -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc 'show server_version')"
+          echo "PostgreSQL $version"
+          test "${version%% *}" = "$POSTGRES_VERSION"
+
+      # 结论写进这一步的输出（usable、reason）与注解；不能跑时下一步跳过
+      - name: 探测真实 Safari 能不能跑页面自检（safari:probe）
+        id: probe
+        timeout-minutes: 15
+        env:
+          CI: ''
+        run: pnpm --filter @nerve-office/e2e run safari:probe --idle 10 --idle-wait 120 --timeout 120
+
+      # 命令先构建后端与测试构建，再经 run.py 跑驱动脚本
+      - name: 文字文档的页面自检（真实 Safari，safari:selftest）
+        if: steps.probe.outputs.usable == 'true'
+        timeout-minutes: 45
+        env:
+          CI: ''
+        run: pnpm --filter @nerve-office/e2e run safari:selftest --front --idle 10 --idle-wait 120 --timeout 1200 --steps doc-read-only,doc-format,doc-enter-exit,doc-composition
+
+      - name: 记录环境（结束）
+        if: always()
+        timeout-minutes: 5
+        run: python3 -B tools/test-resources/ci_mac_probe.py final
+
+      # 最后一次运行的结果在 tests/e2e/safari-results/，之前那次由运行器挪回它自己的台账目录（reports/）
+      - name: 上传探测与自检的结果、本轮台账
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: mac-safari-${{ github.run_id }}
+          path: |
+            tests/e2e/safari-results/
+            .test-resources/runs/*/reports/
             .test-resources/runs/*/run.json
           include-hidden-files: true
           retention-days: 14
