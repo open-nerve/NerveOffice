@@ -1,7 +1,7 @@
-// 真实 Safari 的探测（probe.ts，M6-P2 S10 spec §6）里不碰进程与网络的部分：探测页、页面交回的事实、四项检查的判定、结论与 GitHub 的输出、注解。
+// 真实 Safari 的探测（probe.ts，M6-P2 S10 spec §6）里不碰进程与网络的部分：参数、探测页、页面交回的事实、四项检查的判定、结论与 GitHub 的输出、注解。
 import type { DesktopFacts, PageFacts } from './probe-plan.ts'
 import { describe, expect, it } from 'vitest'
-import { annotationOf, conclusionOf, desktopProblems, githubOutputOf, largestFrameGap, MAX_FRAME_GAP_MS, MAX_FRAMES, pageProblems, parsePageFacts, PROBE_DATA_PARAM, PROBE_PAGE, PROBE_RESULT_PATH, PROBE_WINDOW_MS, sessionGuardOf, USABLE_REASON } from './probe-plan.ts'
+import { annotationOf, conclusionOf, desktopProblems, githubOutputOf, githubTargetsOf, largestFrameGap, MAX_FRAME_GAP_MS, MAX_FRAMES, MIN_TIMEOUT_SECONDS, pageProblems, parsePageFacts, PROBE_DATA_PARAM, PROBE_PAGE, PROBE_RESULT_PATH, PROBE_WINDOW_MS, probeOptionsOf, sessionGuardOf, USABLE_REASON } from './probe-plan.ts'
 
 const ORIGIN = 'http://127.0.0.1:4300'
 
@@ -9,8 +9,32 @@ const ORIGIN = 'http://127.0.0.1:4300'
 const STEADY_FRAMES = Array.from({ length: Math.floor((PROBE_WINDOW_MS - 1) / 16) }, (_, index) => (index + 1) * 16)
 
 function facts(overrides: Partial<PageFacts> = {}): PageFacts {
-  return { initial: 'visible', final: 'visible', changes: [], frames: STEADY_FRAMES, ticks: 20, elapsed: PROBE_WINDOW_MS + 3, focused: true, userAgent: 'Safari', ...overrides }
+  return { initial: 'visible', final: 'visible', changes: [], frames: STEADY_FRAMES, ticks: 20, elapsed: PROBE_WINDOW_MS + 3, focusedAtStart: true, focusedAtEnd: true, userAgent: 'Safari', ...overrides }
 }
+
+const DEFAULTS = { idleSeconds: 120, idleWaitSeconds: 1800, timeoutSeconds: 60 }
+
+describe('参数（probeOptionsOf）', () => {
+  it('不带参数时用交来的默认值；--idle、--idle-wait、--timeout 是秒数', () => {
+    expect(probeOptionsOf([], DEFAULTS)).toEqual({ options: DEFAULTS })
+    expect(probeOptionsOf(['--idle', '10', '--idle-wait', '0', '--timeout', '120'], DEFAULTS)).toEqual({ options: { idleSeconds: 10, idleWaitSeconds: 0, timeoutSeconds: 120 } })
+  })
+
+  it('不认得的选项、多出来的参数、不是秒数的值：参数不对（准备阶段失败），说出哪里不对', () => {
+    expect(probeOptionsOf(['--idel', '10'], DEFAULTS)).toHaveProperty('problem', expect.stringMatching(/^参数不对：.*--idel/))
+    expect(probeOptionsOf(['10'], DEFAULTS)).toHaveProperty('problem', expect.stringMatching(/^参数不对：/))
+    expect(probeOptionsOf(['--idle', 'ten'], DEFAULTS)).toEqual({ problem: '参数不对：--idle 要是不小于 0 的秒数：ten' })
+    expect(probeOptionsOf(['--idle-wait=-1'], DEFAULTS)).toEqual({ problem: '参数不对：--idle-wait 要是不小于 0 的秒数：-1' })
+    // 以短横开头的值 Node 的 parseArgs 先拒（像漏写了值）
+    expect(probeOptionsOf(['--idle-wait', '-1'], DEFAULTS)).toHaveProperty('problem', expect.stringMatching(/^参数不对：.*--idle-wait/))
+  })
+
+  it('--timeout 不小于 MIN_TIMEOUT_SECONDS：页面本身要约 10 秒，取窗口本身做时限必然等不到', () => {
+    expect(MIN_TIMEOUT_SECONDS).toBeGreaterThanOrEqual(PROBE_WINDOW_MS / 1000 + 10)
+    expect(probeOptionsOf(['--timeout', String(PROBE_WINDOW_MS / 1000)], DEFAULTS)).toEqual({ problem: `参数不对：--timeout 要是不小于 ${MIN_TIMEOUT_SECONDS} 的秒数：${PROBE_WINDOW_MS / 1000}` })
+    expect(probeOptionsOf(['--timeout', String(MIN_TIMEOUT_SECONDS)], DEFAULTS)).toEqual({ options: { ...DEFAULTS, timeoutSeconds: MIN_TIMEOUT_SECONDS } })
+  })
+})
 
 function resultUrl(value: unknown): URL {
   const url = new URL(PROBE_RESULT_PATH, ORIGIN)
@@ -30,6 +54,11 @@ describe('探测页', () => {
     expect(PROBE_PAGE).toContain(`}, ${PROBE_WINDOW_MS})`)
     expect(PROBE_PAGE).toContain(`location.replace('${PROBE_RESULT_PATH}?${PROBE_DATA_PARAM}=' + encodeURIComponent(JSON.stringify(facts)))`)
     expect(PROBE_PAGE).toContain('NerveOffice 的真实 Safari 探测')
+  })
+
+  it('开始时与交回结果时各记一次页面有没有键盘焦点（document.hasFocus()）', () => {
+    expect(PROBE_PAGE).toContain('const focusedAtStart = document.hasFocus()')
+    expect(PROBE_PAGE).toContain('focusedAtEnd: document.hasFocus()')
   })
 })
 
@@ -77,6 +106,13 @@ describe('页面一直可见、动画帧一直在来（pageProblems）', () => {
     const justUnder = Array.from({ length: 11 }, (_, index) => index * (MAX_FRAME_GAP_MS - 1))
     expect(pageProblems(facts({ frames: justUnder.filter(at => at < PROBE_WINDOW_MS) }), 60)).toEqual([])
   })
+
+  it('交回结果时页面没有键盘焦点：说出来（文字文档的几步要在正文里放光标）；开始时没有、结束时有只作记录', () => {
+    expect(pageProblems(facts({ focusedAtEnd: false }), 60)).toEqual([
+      '交回结果时页面没有键盘焦点（document.hasFocus() 为假）：Safari 的窗口不在最前，或者有别的窗口挡在前面；文字文档的几步要在正文里放光标',
+    ])
+    expect(pageProblems(facts({ focusedAtStart: false }), 60)).toEqual([])
+  })
 })
 
 describe('桌面的检查（desktopProblems）：与自检用同一套读法与门槛', () => {
@@ -100,6 +136,12 @@ describe('桌面的检查（desktopProblems）：与自检用同一套读法与�
     expect(desktopProblems({ ...DESKTOP, returnedAt: '2026-12-04T09:00:05.000Z' }, 10, 120)).toEqual(['探测期间用户回来了（2026-12-04T09:00:05.000Z，键盘、鼠标有了操作）：自检遇到这种情况作废'])
     expect(desktopProblems({ ...DESKTOP, lockedAtEnd: { value: true } }, 10, 120)).toEqual(['探测结束时屏幕锁着（或者这次登录不在控制台上）'])
     expect(desktopProblems({ ...DESKTOP, lockedAtEnd: { error: 'timeout' } }, 10, 120)).toEqual(['探测结束时读不出屏幕锁没锁（ioreg）：timeout'])
+  })
+
+  it('等完空闲、打开 Safari 之前屏幕锁上了或读不出来：各说一句（这时不打开 Safari）', () => {
+    expect(desktopProblems({ ...DESKTOP, lockedAfterIdle: { value: false } }, 10, 120)).toEqual([])
+    expect(desktopProblems({ ...DESKTOP, lockedAfterIdle: { value: true } }, 10, 120)).toEqual(['等完空闲之后屏幕锁着（或者这次登录不在控制台上）：Safari 的页面都是隐藏的'])
+    expect(desktopProblems({ ...DESKTOP, lockedAfterIdle: { error: 'timeout' } }, 10, 120)).toEqual(['等完空闲之后读不出屏幕锁没锁（ioreg）：timeout'])
   })
 })
 
@@ -128,6 +170,15 @@ describe('结论与 GitHub 的输出、注解', () => {
   it('步骤的输出：usable 与一行的 reason', () => {
     expect(githubOutputOf({ usable: true, reason: USABLE_REASON })).toBe(`usable=true\nreason=${USABLE_REASON}\n`)
     expect(githubOutputOf({ usable: false, reason: '第一行\r\n第二行' })).toBe('usable=false\nreason=第一行 第二行\n')
+  })
+
+  it('在 GitHub Actions 里结论要交给工作流：有 GITHUB_OUTPUT 就写它、并打注解；在 GitHub Actions 里却没有 GITHUB_OUTPUT 是准备阶段的问题（不让自检被悄悄跳过）', () => {
+    expect(githubTargetsOf({ GITHUB_ACTIONS: 'true', GITHUB_OUTPUT: '/runner/_temp/out' })).toEqual({ targets: { output: '/runner/_temp/out', annotate: true } })
+    expect(githubTargetsOf({})).toEqual({ targets: { output: undefined, annotate: false } })
+    expect(githubTargetsOf({ GITHUB_OUTPUT: '/tmp/out' })).toEqual({ targets: { output: '/tmp/out', annotate: false } })
+    const missing = '在 GitHub Actions 里却没有 GITHUB_OUTPUT：结论交不给工作流，自检会被悄悄跳过'
+    expect(githubTargetsOf({ GITHUB_ACTIONS: 'true' })).toEqual({ problem: missing })
+    expect(githubTargetsOf({ GITHUB_ACTIONS: 'true', GITHUB_OUTPUT: '' })).toEqual({ problem: missing })
   })
 
   it('注解：能跑是 notice，不能跑是 warning；% 与换行按 GitHub 的写法转义', () => {

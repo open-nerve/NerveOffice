@@ -1,10 +1,14 @@
 // 真实 Safari 能不能跑页面自检的探测（./probe.ts，M6-P2 S10 spec §6）里不碰进程与网络的部分，单元测试覆盖（./probe-plan.test.ts）：
-// - 探测页（PROBE_PAGE）：约 10 秒里记下开始时的可见性、每次变化与每一帧的时刻，到时把结果整页带回（location.replace，与自检交回结果的方式相同）；
-// - 页面交回的事实（parsePageFacts）与两项检查：页面一直可见、动画帧一直在来（pageProblems；没有交回结果也是不能跑的一项事实）；
-// - 桌面的检查（desktopProblems）：./desktop.ts 读得出用户多久没有操作与屏幕锁没锁、屏幕没锁，且照自检的门槛等到了用户空闲、探测期间没人操作——
-//   自检的准备阶段与运行期间用的是同一套读法，探测能过，自检就不会卡在这里；
+// - 参数（probeOptionsOf）：--idle、--idle-wait、--timeout 三个秒数，不认得的、不是秒数的都是参数不对（准备阶段失败）；
+// - 探测页（PROBE_PAGE）：约 10 秒里记下开始时的可见性、每次变化与每一帧的时刻，开始与交回时页面有没有键盘焦点，到时把结果整页带回
+//   （location.replace，与自检交回结果的方式相同）；
+// - 页面交回的事实（parsePageFacts）与三项检查：页面一直可见、动画帧一直在来、交回时有键盘焦点（pageProblems；没有交回结果也是不能跑的一项事实）；
+// - 桌面的检查（desktopProblems）：./desktop.ts 读得出用户多久没有操作与屏幕锁没锁、屏幕没锁，且照自检的门槛等到了用户空闲、等完之后屏幕也没锁、
+//   探测期间没人操作——与自检的准备阶段、运行期间是同一套读法与门槛。探测核对的是自检开始之前不久的状况：两者之间隔着构建（几分钟），
+//   这期间变了（例如显示器休眠、屏保）由自检自己的检查报出来，照“未知异常即停止”处理；
 // - 会话保护在运行（sessionGuardOf）：本轮台账（run.py 写的 run.json）里登记的类型是 native、会话保护在监视并有基线；
-// - 结论（conclusionOf）与 GitHub Actions 的步骤输出、注解（githubOutputOf、annotationOf）。
+// - 结论（conclusionOf）与 GitHub Actions 的步骤输出、注解（githubTargetsOf、githubOutputOf、annotationOf）：在 GitHub Actions 里一定要交给工作流。
+import { parseArgs } from 'node:util'
 import { z } from 'zod'
 
 /** 探测页的路径 */
@@ -27,8 +31,50 @@ export const MAX_FRAMES = 3_000
 /** 注解的标题 */
 export const PROBE_TITLE = '真实 Safari 探测'
 
+/** 最多等页面交回结果多久的下限（秒，--timeout）：页面本身约 10 秒，另留打开与载入的时间 */
+export const MIN_TIMEOUT_SECONDS = 20
+
 /** 能跑时的原因 */
-export const USABLE_REASON = '页面一直可见、动画帧一直在来；桌面检查读得出来，屏幕没锁、用户空闲、探测期间没人操作；会话保护在运行'
+export const USABLE_REASON = '页面一直可见、动画帧一直在来、交回时有键盘焦点；桌面检查读得出来，屏幕没锁、用户空闲、探测期间没人操作；会话保护在运行'
+
+/** 探测的参数（秒） */
+export interface ProbeOptions {
+  /** 开始之前用户要空闲多久（--idle，同自检） */
+  readonly idleSeconds: number
+  /** 等用户空闲最多等多久（--idle-wait，同自检） */
+  readonly idleWaitSeconds: number
+  /** 打开探测页之后最多等它交回结果多久（--timeout） */
+  readonly timeoutSeconds: number
+}
+
+/** 一个秒数的参数：没给时用 fallback；给了要是不小于 minimum 的数 */
+function secondsOf(value: string | undefined, option: string, fallback: number, minimum: number): { readonly value: number } | { readonly problem: string } {
+  if (value === undefined)
+    return { value: fallback }
+  const parsed = Number(value)
+  return value.trim() !== '' && Number.isFinite(parsed) && parsed >= minimum ? { value: parsed } : { problem: `参数不对：${option} 要是不小于 ${minimum} 的秒数：${value}` }
+}
+
+/** 解析命令行参数：没给的用 defaults；不认得的选项、多出来的参数、不是秒数或小于下限的值都是参数不对（探测的准备阶段失败） */
+export function probeOptionsOf(args: readonly string[], defaults: ProbeOptions): { readonly options: ProbeOptions } | { readonly problem: string } {
+  let values: { readonly 'idle'?: string | undefined, readonly 'idle-wait'?: string | undefined, readonly 'timeout'?: string | undefined }
+  try {
+    ({ values } = parseArgs({ args: [...args], options: { 'idle': { type: 'string' }, 'idle-wait': { type: 'string' }, 'timeout': { type: 'string' } } }))
+  }
+  catch (error) {
+    return { problem: `参数不对：${error instanceof Error ? error.message : String(error)}` }
+  }
+  const idle = secondsOf(values.idle, '--idle', defaults.idleSeconds, 0)
+  if ('problem' in idle)
+    return idle
+  const idleWait = secondsOf(values['idle-wait'], '--idle-wait', defaults.idleWaitSeconds, 0)
+  if ('problem' in idleWait)
+    return idleWait
+  const timeout = secondsOf(values.timeout, '--timeout', defaults.timeoutSeconds, MIN_TIMEOUT_SECONDS)
+  if ('problem' in timeout)
+    return timeout
+  return { options: { idleSeconds: idle.value, idleWaitSeconds: idleWait.value, timeoutSeconds: timeout.value } }
+}
 
 /** 探测页：页面自己的脚本，不引用任何外部资源 */
 export const PROBE_PAGE = `<!doctype html><meta charset="utf-8"><title>NerveOffice：真实 Safari 探测</title>
@@ -38,7 +84,7 @@ export const PROBE_PAGE = `<!doctype html><meta charset="utf-8"><title>NerveOffi
   const start = performance.now()
   const since = () => Math.round(performance.now() - start)
   const initial = document.visibilityState
-  const focused = document.hasFocus()
+  const focusedAtStart = document.hasFocus()
   const changes = []
   const frames = []
   let ticks = 0
@@ -58,7 +104,7 @@ export const PROBE_PAGE = `<!doctype html><meta charset="utf-8"><title>NerveOffi
   const timer = setInterval(() => { ticks += 1 }, 500)
   setTimeout(() => {
     clearInterval(timer)
-    const facts = { initial, final: document.visibilityState, changes, frames, ticks, elapsed: since(), focused, userAgent: navigator.userAgent.slice(0, 512) }
+    const facts = { initial, final: document.visibilityState, changes, frames, ticks, elapsed: since(), focusedAtStart, focusedAtEnd: document.hasFocus(), userAgent: navigator.userAgent.slice(0, 512) }
     location.replace('${PROBE_RESULT_PATH}?${PROBE_DATA_PARAM}=' + encodeURIComponent(JSON.stringify(facts)))
   }, ${PROBE_WINDOW_MS})
 })()
@@ -77,8 +123,10 @@ const pageFactsSchema = z.strictObject({
   ticks: z.number().int().nonnegative(),
   /** 从开始到交回结果的毫秒（只作记录） */
   elapsed: z.number().int().nonnegative(),
-  /** 开始时 document.hasFocus()（只作记录） */
-  focused: z.boolean(),
+  /** 开始时 document.hasFocus()（只作记录：窗口可能还在出来） */
+  focusedAtStart: z.boolean(),
+  /** 交回结果时 document.hasFocus()：文字文档的几步要在正文里放光标，没有焦点算不能跑 */
+  focusedAtEnd: z.boolean(),
   userAgent: z.string().max(512),
 })
 
@@ -109,7 +157,7 @@ export function largestFrameGap(frames: readonly number[]): number {
   return Math.max(...points.slice(1).map((point, index) => point - (points[index] ?? 0)))
 }
 
-/** 页面的两项检查：一直可见、动画帧一直在来。没有交回结果（facts 为 undefined）时是一项事实：在 timeoutSeconds 秒内没有回音 */
+/** 页面的三项检查：一直可见、动画帧一直在来、交回时有键盘焦点。没有交回结果（facts 为 undefined）时是一项事实：在 timeoutSeconds 秒内没有回音 */
 export function pageProblems(facts: PageFacts | undefined, timeoutSeconds: number): string[] {
   if (facts === undefined)
     return [`页面在 ${timeoutSeconds} 秒内没有交回结果（多半是被挡住或在后台：Safari 停了隐藏页面的计时器）`]
@@ -126,6 +174,8 @@ export function pageProblems(facts: PageFacts | undefined, timeoutSeconds: numbe
     if (gap >= MAX_FRAME_GAP_MS)
       problems.push(`动画帧中断过：最长 ${gap} ms 没有一帧（共 ${facts.frames.length} 帧；每一段都要短于 ${MAX_FRAME_GAP_MS} ms）`)
   }
+  if (!facts.focusedAtEnd)
+    problems.push('交回结果时页面没有键盘焦点（document.hasFocus() 为假）：Safari 的窗口不在最前，或者有别的窗口挡在前面；文字文档的几步要在正文里放光标')
   return problems
 }
 
@@ -140,6 +190,8 @@ export interface DesktopFacts {
   readonly locked: Reading<boolean>
   /** 照自检的门槛等到了用户空闲没有；没有等（读不出来、屏幕锁着）时不写 */
   readonly idleReached?: boolean | undefined
+  /** 等完空闲、打开 Safari 之前再看一次屏幕锁着没有（等的时候可能锁上）；没有等时不写 */
+  readonly lockedAfterIdle?: Reading<boolean> | undefined
   /** 探测期间用户回来的时刻（键盘、鼠标有了操作，ISO）；没有时不写 */
   readonly returnedAt?: string | undefined
   /** 探测结束时屏幕锁着没有；没有走到这一步时不写 */
@@ -159,6 +211,12 @@ export function desktopProblems(facts: DesktopFacts, idleSeconds: number, idleWa
     problems.push('屏幕锁着（或者这次登录不在控制台上）：Safari 的页面都是隐藏的')
   if (facts.idleReached === false)
     problems.push(`等了 ${idleWaitSeconds} 秒，用户一直不空闲（要空闲满 ${idleSeconds} 秒，与自检的门槛相同）`)
+  if (facts.lockedAfterIdle !== undefined) {
+    if ('error' in facts.lockedAfterIdle)
+      problems.push(`等完空闲之后读不出屏幕锁没锁（ioreg）：${facts.lockedAfterIdle.error}`)
+    else if (facts.lockedAfterIdle.value)
+      problems.push('等完空闲之后屏幕锁着（或者这次登录不在控制台上）：Safari 的页面都是隐藏的')
+  }
   if (facts.returnedAt !== undefined)
     problems.push(`探测期间用户回来了（${facts.returnedAt}，键盘、鼠标有了操作）：自检遇到这种情况作废`)
   if (facts.lockedAtEnd !== undefined) {
@@ -215,6 +273,24 @@ export function conclusionOf(problems: readonly string[]): ProbeConclusion {
 
 function oneLine(text: string): string {
   return text.replace(/\r?\n|\r/g, ' ')
+}
+
+/** 结论交到哪里：步骤的输出（GITHUB_OUTPUT 那个文件）与要不要打注解（在 GitHub Actions 里） */
+export interface GithubTargets {
+  readonly output: string | undefined
+  readonly annotate: boolean
+}
+
+/**
+ * 从环境变量看结论交到哪里。在 GitHub Actions 里却没有 GITHUB_OUTPUT 时交回问题（探测的准备阶段失败）：结论交不给工作流，自检的条件为假、
+ * 悄悄跳过，job 却是绿的（S10 第三批独立审查 M-2）。工作流另有一步核对 usable 是 true 或 false（mac-workflow.test.ts）
+ */
+export function githubTargetsOf(env: Readonly<Record<string, string | undefined>>): { readonly targets: GithubTargets } | { readonly problem: string } {
+  const output = env.GITHUB_OUTPUT === undefined || env.GITHUB_OUTPUT === '' ? undefined : env.GITHUB_OUTPUT
+  const annotate = env.GITHUB_ACTIONS === 'true'
+  if (annotate && output === undefined)
+    return { problem: '在 GitHub Actions 里却没有 GITHUB_OUTPUT：结论交不给工作流，自检会被悄悄跳过' }
+  return { targets: { output, annotate } }
 }
 
 /** 写进 GITHUB_OUTPUT 的两行：usable 与 reason（一行；工作流按 usable 决定跑不跑自检） */

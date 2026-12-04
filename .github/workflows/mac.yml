@@ -6,7 +6,7 @@
 # Apple 芯片版不支持嵌套虚拟化，起不了 Docker（S3 探测，run 42252502692）：数据库由 Homebrew 的 PostgreSQL 按开发库（deploy/dev/compose.yaml）
 # 的版本、账号、库名、初始化参数与端口提供，测试连库的地址与开发机相同；pnpm verify 带 --external-db，不再执行 pnpm db:up。
 # 生产容器 E2E 不在这里跑：Linux CI 照旧覆盖，需求方 2026-11-10 裁决接受 Mac 上不跑这部分（DEF-074）。
-# M6-P2 S10 起另有 safari job：先探测托管 Mac 能不能跑真实 Safari 的页面自检，能跑就跑文字文档的四步（与门禁的两片无关，不改它们）。
+# M6-P2 S10 起另有 safari job：先探测托管 Mac 能不能跑真实 Safari 的页面自检，能跑就跑文字文档的几步（与门禁的两片无关，不改它们）。
 # 新工作流合并到默认分支之前不能 workflow_dispatch（GitHub 只认默认分支上已有的工作流文件），所以合并前只由推送
 # 本 Phase 的唯一分支触发，合并后可手动触发。不随 main 推送运行，不改 ci.yml 的原六项。
 # 各个 Action 按提交的 SHA 锁定，注释里写对应的版本（与 ci.yml 相同）。
@@ -221,7 +221,8 @@ jobs:
   # 真实 Safari（M6-P2 S10 spec §6）：先探测托管 Mac 能不能跑真实 Safari 的页面自检（safari:probe），能跑就跑文字文档的四步（safari:selftest）。
   # 两步都经 run.py 按 native 登记（会话保护守着桌面会话），照开发机的方式运行（CI 置空、资源工具是严格本机模式）。不改 Safari 的设置，
   # 不用“允许远程自动化”，只用 open -a。探测为不能跑时以注解说明原因、照常结束：不能跑是托管机的事实，不是失败，由需求方批准之后在本机跑；
-  # 探测本身出错、自检不通过（含准备阶段失败与作废）都让 job 失败，照“未知异常即停止”处理，不重跑。
+  # 探测本身出错、没有交回结论（下面核对的一步）、自检不通过（含准备阶段失败与作废）都让 job 失败，照“未知异常即停止”处理，不重跑。
+  # 探测与自检之间隔着自检的构建（几分钟），这期间桌面变了由自检自己的空闲、锁屏与页面在后台的检查报出来。
   # 托管机上没有人操作：空闲的门槛只等很短（--idle 10、--idle-wait 120，探测与自检相同）；自检带 --front（探测也是在前台量的）
   safari:
     name: Mac 真实 Safari（探测与文字文档自检）
@@ -290,6 +291,16 @@ jobs:
         env:
           CI: ''
         run: pnpm --filter @nerve-office/e2e run safari:probe --idle 10 --idle-wait 120 --timeout 120
+
+      # 探测交回了结论（usable 是 true 或 false）才往下走；没有就失败，不让自检被悄悄跳过（mac-workflow.test.ts）
+      - name: 核对探测交回了结论
+        env:
+          USABLE: ${{ steps.probe.outputs.usable }}
+        run: |
+          case "$USABLE" in
+            true|false) echo "探测的结论：usable=$USABLE" ;;
+            *) echo "::error title=真实 Safari 探测::探测没有交回结论（usable=$USABLE），不知道该不该跑自检"; exit 1 ;;
+          esac
 
       # 命令先构建后端与测试构建，再经 run.py 跑驱动脚本
       - name: 文字文档的页面自检（真实 Safari，safari:selftest）

@@ -5,6 +5,7 @@
 //   同样让它归零，窗口的开关与 open 不会（2026-10-08 本机实测）；
 // - 屏幕锁定：ioreg -n Root -d1 的 IOConsoleUsers 里 CGSSessionScreenIsLocked 是 Yes，或者这次登录不在控制台上（切换了用户）——Safari 的页面
 //   都是隐藏的，不跑；
+// - 显示器休眠与屏保的设置：pmset -g 的 displaysleep、sleep 两行与 com.apple.screensaver 的 idleTime，探测记进结果供诊断，不作判定；
 // - 盖屏（请求编辑的路 2）：osascript 自己开的窗口铺满每一块屏幕（不碰别的应用，不要辅助功能权限），把 Safari 挡住——页面随即隐藏，约 50–55 秒之后
 //   计时器与请求全部停下（探索 B 实测）。窗口上写明用途与"按 Esc 或点这里中止"；脚本自己处理事件：Esc（键码 53）或鼠标按下就关掉窗口、退出并输出
 //   escape、click；到了自己的时限也退出（timeout：驱动脚本死掉时窗口不会一直留着）；驱动脚本用完 SIGTERM 结束它（stopped），osascript 退出时窗口随之
@@ -45,6 +46,27 @@ export function screenLockedIn(text: string): boolean {
  */
 export function returnedBetween(previous: number, current: number): boolean {
   return current < previous - 0.5
+}
+
+/**
+ * pmset -g 的输出里显示器休眠与睡眠两项（displaysleep、sleep，分钟，0 是不休眠），写成“名字 值”：探测记下来，供诊断页面为什么隐藏。
+ * 值后面括号里是哪些程序挡着睡眠（本机正在运行的程序），用不上，不取
+ */
+export function powerSettingsIn(text: string): string[] {
+  return text.split('\n').flatMap((line) => {
+    const match = /^\s*(displaysleep|sleep)\s+(\S+)/.exec(line)
+    return match === null ? [] : [`${match[1] ?? ''} ${match[2] ?? ''}`]
+  })
+}
+
+/** 本机显示器休眠与睡眠的设置（pmset -g，只读） */
+export function powerSettings(): string[] {
+  return powerSettingsIn(execFileSync('pmset', ['-g'], { encoding: 'utf8' }))
+}
+
+/** 本机屏保多久没有操作就启动（秒，defaults -currentHost 的 com.apple.screensaver idleTime；没有设过时读不出来，按系统默认） */
+export function screensaverIdleTime(): string {
+  return execFileSync('defaults', ['-currentHost', 'read', 'com.apple.screensaver', 'idleTime'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
 }
 
 /** 本机用户多久没有操作了（秒）；读不到时 undefined。只取带 HIDIdleTime 的那一个对象（-r -k，约 20 毫秒、4 KiB；整个 IOHIDSystem 约 400 KiB） */

@@ -44,10 +44,37 @@ const GATE_JOBS: readonly string[] = ['verify', 'e2e']
 const SAFARI_JOB = 'safari'
 /** E2E 的包：safari:probe、safari:selftest 两个脚本在它的 package.json 里 */
 const E2E_PACKAGE = 'tests/e2e/package.json'
-/** 自检跑的文字文档四步（S10 spec §5；tests/e2e/support/selftest-plan.ts 的 DOC_SELFTEST_STEPS） */
-const DOC_STEPS = 'doc-read-only,doc-format,doc-enter-exit,doc-composition'
+/** 自检的计划：文字文档的几步是它的 DOC_SELFTEST_STEPS（S10 spec §5） */
+const SELFTEST_PLAN = 'tests/e2e/support/selftest-plan.ts'
 /** 自检按探测的结论执行 */
 const PROBE_USABLE = 'steps.probe.outputs.usable == \'true\''
+// eslint-disable-next-line no-template-curly-in-string -- GitHub Actions 的表达式原文，不是模板字符串
+const PROBE_USABLE_OUTPUT = '${{ steps.probe.outputs.usable }}'
+/**
+ * 探测之后、自检之前的一步：探测交回了结论（usable 是 true 或 false）才往下走，没有就失败——拿不到结论时自检的条件为假、悄悄跳过，job 却是绿的
+ * （S10 第三批独立审查 M-2）。结论经 env 交给脚本，不直接写进脚本
+ */
+const CONCLUSION_CHECK = [
+  'case "$USABLE" in',
+  '  true|false) echo "探测的结论：usable=$USABLE" ;;',
+  '  *) echo "::error title=真实 Safari 探测::探测没有交回结论（usable=$USABLE），不知道该不该跑自检"; exit 1 ;;',
+  'esac',
+].join('\n')
+/** 两个包脚本在工作流里认得的参数（safari/probe.ts、safari/selftest.ts 的子集）：每个最多一次，秒数是整数；别的词一律不认 */
+const PROBE_VALUE_OPTIONS: readonly string[] = ['--idle', '--idle-wait', '--timeout']
+const SELFTEST_FLAG_OPTIONS: readonly string[] = ['--front']
+const SELFTEST_VALUE_OPTIONS: readonly string[] = ['--idle', '--idle-wait', '--timeout', '--steps']
+
+/** 自检计划里文字文档的几步（DOC_SELFTEST_STEPS 的 id，按顺序）：托管 Mac 跑的就是它们，P3、P4 往里加步骤时工作流要跟着改 */
+function docSelftestStepIds(source: string): string[] {
+  const block = /^export const DOC_SELFTEST_STEPS\b[^=]*= \[\n([\s\S]*?)^\]$/m.exec(source)?.[1]
+  if (block === undefined)
+    throw new Error(`${SELFTEST_PLAN} 里找不到 export const DOC_SELFTEST_STEPS = [ … ]：改了写法，同步这里的解析`)
+  return [...block.matchAll(/^ {2}\{ id: '([\w-]+)'/gm)].map(match => match[1] ?? '')
+}
+
+/** 自检跑的几步：自检计划里文字文档的全部几步 */
+const DOC_STEPS = docSelftestStepIds(readText(SELFTEST_PLAN)).join(',')
 
 const workflow = parseWorkflow(readText(WORKFLOW))
 
@@ -175,9 +202,38 @@ function nativeRunProblem(name: string, command: string | undefined, file: strin
 }
 
 /**
- * safari job 的接线（M6-P2 S10 spec §6）：在托管的 Apple 芯片 Mac 上，先探测（id 为 probe，总是执行），能跑才跑自检（if 按探测的输出），
- * 自检带 --front、跑文字文档的四步；两个包脚本都经 run.py 按 native 登记（会话保护守着桌面会话），别的步骤不绕过它们直接跑驱动。
- * 交回不对之处的说明，对时为空
+ * 一步包脚本在工作流里的参数：只认 flags（不带值）与 values（带一个值），每个最多出现一次（Node 的 parseArgs 取最后一次，写两次就悄悄改了），
+ * 秒数的值是整数；别的词一律不认——`|| true`、`; exit 0` 这类让失败也算通过的写法就拦在这里（S10 第三批独立审查 M-1）。交回认得的参数或不对之处
+ */
+function scriptOptionsOf(args: readonly string[], flags: readonly string[], values: readonly string[]): { readonly options: ReadonlyMap<string, string | true> } | { readonly problem: string } {
+  const options = new Map<string, string | true>()
+  let index = 0
+  while (index < args.length) {
+    const word = args[index] ?? ''
+    if (!flags.includes(word) && !values.includes(word))
+      return { problem: `不认得 ${word}` }
+    if (options.has(word))
+      return { problem: `${word} 出现了不止一次` }
+    if (flags.includes(word)) {
+      options.set(word, true)
+      index += 1
+      continue
+    }
+    const value = args[index + 1]
+    if (value === undefined)
+      return { problem: `${word} 后面没有值` }
+    if (word !== '--steps' && !/^\d+$/.test(value))
+      return { problem: `${word} 的值要是秒数：${value}` }
+    options.set(word, value)
+    index += 2
+  }
+  return { options }
+}
+
+/**
+ * safari job 的接线（M6-P2 S10 spec §6）：在托管的 Apple 芯片 Mac 上，先探测（id 为 probe，总是执行），核对探测交回了结论，能跑才跑自检
+ * （if 按探测的输出）；自检带 --front、跑自检计划里文字文档的全部几步；两步的参数只有认得的几个。两个包脚本都经 run.py 按 native 登记
+ * （会话保护守着桌面会话），别的步骤不绕过它们直接跑驱动。交回不对之处的说明，对时为空
  */
 function safariJobProblems(text: string, scripts: Readonly<Record<string, string>> = e2eScripts()): string[] {
   const job = parseWorkflow(text).jobs[SAFARI_JOB]
@@ -201,11 +257,30 @@ function safariJobProblems(text: string, scripts: Readonly<Record<string, string
     problems.push('自检要在探测之后')
   if (selftest.step.if !== PROBE_USABLE)
     problems.push(`自检要按探测的结论执行（if: ${PROBE_USABLE}），实际是 ${String(selftest.step.if)}`)
-  const args = selftest.run?.args ?? []
-  if (!args.includes('--front'))
-    problems.push('自检要带 --front：探测是在前台量的')
-  if (!args.includes('--steps') || args[args.indexOf('--steps') + 1] !== DOC_STEPS)
-    problems.push(`自检跑文字文档的四步：--steps ${DOC_STEPS}`)
+  const probeOptions = scriptOptionsOf(probe.run?.args ?? [], [], PROBE_VALUE_OPTIONS)
+  if ('problem' in probeOptions)
+    problems.push(`探测的参数：${probeOptions.problem}`)
+  const selftestOptions = scriptOptionsOf(selftest.run?.args ?? [], SELFTEST_FLAG_OPTIONS, SELFTEST_VALUE_OPTIONS)
+  if ('problem' in selftestOptions) {
+    problems.push(`自检的参数：${selftestOptions.problem}`)
+  }
+  else {
+    if (selftestOptions.options.get('--front') !== true)
+      problems.push('自检要带 --front：探测是在前台量的')
+    if (selftestOptions.options.get('--steps') !== DOC_STEPS)
+      problems.push(`自检跑自检计划里文字文档的全部几步：--steps ${DOC_STEPS}`)
+  }
+  const checks = job.steps.flatMap((step, index) => (step.run ?? '').trim() === CONCLUSION_CHECK ? [{ step, index }] : [])
+  const check = checks[0]
+  if (checks.length !== 1 || check === undefined || check.index < probe.index || check.index > selftest.index) {
+    problems.push('探测之后、自检之前要恰好有一步核对探测交回了结论（usable 是 true 或 false），没有就失败')
+  }
+  else {
+    if (check.step.if !== undefined)
+      problems.push('核对结论那一步不带 if：探测出错时它随之跳过，job 照样失败')
+    if (JSON.stringify(check.step.env) !== JSON.stringify({ USABLE: PROBE_USABLE_OUTPUT }))
+      problems.push(`核对结论那一步经 env 读探测的输出（只有 USABLE: ${PROBE_USABLE_OUTPUT}）`)
+  }
   for (const [name, file] of [['safari:probe', 'probe.ts'], ['safari:selftest', 'selftest.ts']] as const) {
     const problem = nativeRunProblem(name, scripts[name], file)
     if (problem !== undefined)
@@ -382,8 +457,17 @@ describe('M5-P8 托管 Mac 的接线：照开发机的方式跑本机完整门�
   })
 })
 
-describe('M6-P2 S10 托管 Mac 的真实 Safari：先探测，能跑就跑文字文档的四步（S10 spec §6）', () => {
-  it('safari job 的接线：先探测、能跑才跑自检（带 --front、跑文字文档的四步），两个包脚本都经 run.py 按 native 登记', () => {
+describe('M6-P2 S10 托管 Mac 的真实 Safari：先探测，能跑就跑文字文档的几步（S10 spec §6）', () => {
+  it('自检跑的几步取自自检计划的 DOC_SELFTEST_STEPS（按顺序，都是文字文档的）；计划改了写法时解析报错，不悄悄变空', () => {
+    const ids = docSelftestStepIds(readText(SELFTEST_PLAN))
+    expect(ids.length).toBeGreaterThan(0)
+    for (const id of ids)
+      expect(id).toMatch(/^doc-/)
+    expect(DOC_STEPS).toBe(ids.join(','))
+    expect(() => docSelftestStepIds('export const DOC_SELFTEST_STEPS = DOC_STEPS_FROM_ELSEWHERE\n')).toThrow(/改了写法/)
+  })
+
+  it('safari job 的接线：先探测、核对交回了结论、能跑才跑自检（带 --front、跑文字文档的全部几步），参数只有认得的几个，两个包脚本都经 run.py 按 native 登记', () => {
     expect(safariJobProblems(readText(WORKFLOW))).toEqual([])
   })
 
@@ -391,10 +475,20 @@ describe('M6-P2 S10 托管 Mac 的真实 Safari：先探测，能跑就跑文字
     ['自检不按探测的结论执行（去掉 if）', '        if: steps.probe.outputs.usable == \'true\'\n', '', '自检要按探测的结论执行'],
     ['探测那一步的 id 改了：自检的条件取不到输出', '        id: probe\n', '        id: safari-probe\n', '探测那一步的 id 要是 probe'],
     ['探测按条件跳过', '        id: probe\n', '        id: probe\n        if: github.event_name == \'push\'\n', '探测总是执行，不带 if'],
-    ['自检少跑一步', `--steps ${DOC_STEPS}`, '--steps doc-read-only,doc-format,doc-enter-exit', '自检跑文字文档的四步'],
+    ['自检少跑一步', `--steps ${DOC_STEPS}`, '--steps doc-read-only,doc-format,doc-enter-exit', '自检跑自检计划里文字文档的全部几步'],
     ['自检不带 --front', 'run safari:selftest --front ', 'run safari:selftest ', '自检要带 --front'],
     ['自检绕过包脚本直接跑驱动（不经 run.py）', 'run: pnpm --filter @nerve-office/e2e run safari:selftest --front', 'run: node tests/e2e/safari/selftest.ts --front', '探测与自检要各恰好一步'],
     ['safari job 改在别的运行器上', 'name: Mac 真实 Safari（探测与文字文档自检）\n    runs-on: macos-26', 'name: Mac 真实 Safari（探测与文字文档自检）\n    runs-on: macos-15', `${SAFARI_JOB} 要在 ${RUNNER} 上运行`],
+    // S10 第三批独立审查 M-1：失败也算通过、参数写两次、另一步绕过包脚本
+    ['探测失败了也算通过（; exit 0）', '--idle-wait 120 --timeout 120\n', '--idle-wait 120 --timeout 120 ; exit 0\n', '探测的参数：不认得 ;'],
+    ['自检失败了也算通过（|| true）', `--steps ${DOC_STEPS}\n`, `--steps ${DOC_STEPS} || true\n`, '自检的参数：不认得 ||'],
+    ['自检的 --steps 写了两次（Node 取最后一次，只跑一步）', `--steps ${DOC_STEPS}\n`, `--steps ${DOC_STEPS} --steps doc-read-only\n`, '自检的参数：--steps 出现了不止一次'],
+    ['自检的秒数后面接了别的命令', '--front --idle 10 ', '--front --idle 10;true ', '自检的参数：--idle 的值要是秒数：10;true'],
+    ['两步包脚本照旧，另加一步直接经 run.py 跑驱动', `--steps ${DOC_STEPS}\n`, `--steps ${DOC_STEPS}\n\n      - name: 另外直接跑驱动\n        run: python3 -B tools/test-resources/run.py native -- node tests/e2e/safari/selftest.ts --front\n`, '另外直接跑驱动：探测与自检只经 safari:probe、safari:selftest 两个包脚本'],
+    // S10 第三批独立审查 M-2：探测交回的结论
+    ['核对结论那一步不管结论都往下走', 'exit 1 ;;\n', 'exit 0 ;;\n', '探测之后、自检之前要恰好有一步核对探测交回了结论'],
+    ['核对结论那一步不读探测的输出', `          USABLE: ${PROBE_USABLE_OUTPUT}\n`, '          USABLE: \'true\'\n', '核对结论那一步经 env 读探测的输出'],
+    ['核对结论那一步总是执行', '      - name: 核对探测交回了结论\n', '      - name: 核对探测交回了结论\n        if: always()\n', '核对结论那一步不带 if'],
   ])('改变接线（在内存里改工作流的文字）：%s，safari job 的核对失败', (_name, original, replacement, problem) => {
     expect(safariJobProblems(workflowWith(WORKFLOW, original, replacement)).join('\n')).toContain(problem)
   })

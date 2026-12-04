@@ -1,28 +1,29 @@
-// 真实 Safari 能不能跑页面自检的探测（M6-P2 S10 spec §6）。托管 Mac 的 safari job（.github/workflows/mac.yml）先跑它，能跑才跑文字文档的四步
+// 真实 Safari 能不能跑页面自检的探测（M6-P2 S10 spec §6）。托管 Mac 的 safari job（.github/workflows/mac.yml）先跑它，能跑才跑文字文档的几步
 // （./selftest.ts）；本机也可以跑。不改 Safari 的设置，不用“允许远程自动化”，只用 open -a。四件事都成立才算能跑（判定在 ./probe-plan.ts）：
 // 1. 会话保护在运行：本进程经 run.py 按 native 登记，会话保护（tools/test-resources/desktop_session.py）在启动之前与运行之中守着桌面会话、会话变了
 //    就停下本轮；这里读本轮台账核对它在监视并有基线。不是时准备阶段失败——那是跑法不对，不是这台机器的事实；
 // 2. 桌面检查读得出来且屏幕没锁：./desktop.ts 读用户多久没有操作与屏幕锁没锁（自检的同一套读法），照自检的门槛等用户空闲满 --idle 秒
-//    （最多 --idle-wait 秒）；探测期间每秒看一次有没有人操作（自检遇到就作废），结束时再看一次锁屏。没过时不打开 Safari
-//    （锁着屏打开也是隐藏的页面；用户在用电脑时不打扰）；
-// 3. 页面一直可见、4. 动画帧一直在来：起本机的小服务（只给探测页、收结果），先 open -a Safari 让 Safari 起来、等几秒（托管 Mac 上它还没运行；
-//    之后的自检打开页面时它已经在运行，这里照那时的样子量），再 open -a Safari 打开探测页（带到前台，同自检的 --front）。页面约 10 秒内记下
-//    可见性的变化与每一帧的时刻，整页带回结果；超时没有交回算不能跑（一项事实），交回的解不开算出错。
+//    （最多 --idle-wait 秒），等完再看一次锁屏；探测期间每秒看一次有没有人操作（自检遇到就作废），结束时再看一次锁屏。没过时不打开 Safari
+//    （锁着屏打开也是隐藏的页面；用户在用电脑时不打扰）。显示器休眠与屏保的设置另记进结果，供诊断，不作判定；
+// 3. 页面一直可见、动画帧一直在来、交回时有键盘焦点：起本机的小服务（只给探测页、收结果），先 open -a Safari 让 Safari 起来、等几秒（托管 Mac
+//    上它还没运行；之后的自检打开页面时它已经在运行，这里照那时的样子量），再 open -a Safari 打开探测页（带到前台，同自检的 --front）。页面约
+//    10 秒内记下可见性的变化、每一帧的时刻与有没有键盘焦点，整页带回结果；超时没有交回算不能跑（一项事实），交回的解不开算出错；
+// 4. 结论交得出去：在 GitHub Actions 里一定要有 GITHUB_OUTPUT（否则自检会被悄悄跳过），没有时准备阶段失败。
+// 探测核对的是自检开始之前不久的状况：工作流里两者之间隔着构建（几分钟），这期间变了由自检自己的检查报出来。
 // 结论写进 test-results/native-safari-probe/<时间>.json（经 run.py 发布到 tests/e2e/safari-results/）；在 GitHub Actions 里另写步骤的输出
-// （usable、reason：工作流按 usable 决定跑不跑自检）与注解（能跑是 notice，不能跑是 warning）。
+// （usable、reason：工作流核对交回了结论，再按 usable 决定跑不跑自检）与注解（能跑是 notice，不能跑是 warning）。
 // 退出码：0 探测做完（能跑、不能跑都是 0：不能跑是这台机器的事实，job 照常结束）；3 准备阶段失败（没经 run.py 按 native 登记、参数不对、
-// Safari 打不开）；1 别的出错。
-// 用法：pnpm --filter @nerve-office/e2e run safari:probe [--idle 秒] [--idle-wait 秒] [--timeout 秒]
+// 在 GitHub Actions 里没有 GITHUB_OUTPUT、Safari 打不开）；1 别的出错。
+// 用法：pnpm --filter @nerve-office/e2e run safari:probe [--idle 秒] [--idle-wait 秒] [--timeout 秒（不小于 20）]
 import type { AddressInfo } from 'node:net'
 import type { DesktopFacts, PageFacts, Reading } from './probe-plan.ts'
 import { execFileSync } from 'node:child_process'
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import process from 'node:process'
-import { parseArgs } from 'node:util'
 import { managedOutputPath, managedRunManifest } from '../support/managed-output.ts'
-import { DEFAULT_IDLE_SECONDS, DEFAULT_IDLE_WAIT_SECONDS, hidIdleSeconds, macosVersion, safariVersion, screenLocked, waitForIdle, watchActivity } from './desktop.ts'
-import { annotationOf, conclusionOf, desktopProblems, githubOutputOf, largestFrameGap, pageProblems, parsePageFacts, PROBE_PAGE, PROBE_PATH, PROBE_RESULT_PATH, PROBE_WINDOW_MS, sessionGuardOf } from './probe-plan.ts'
+import { DEFAULT_IDLE_SECONDS, DEFAULT_IDLE_WAIT_SECONDS, hidIdleSeconds, macosVersion, powerSettings, safariVersion, screenLocked, screensaverIdleTime, waitForIdle, watchActivity } from './desktop.ts'
+import { annotationOf, conclusionOf, desktopProblems, githubOutputOf, githubTargetsOf, largestFrameGap, pageProblems, parsePageFacts, PROBE_PAGE, PROBE_PATH, PROBE_RESULT_PATH, PROBE_WINDOW_MS, probeOptionsOf, sessionGuardOf } from './probe-plan.ts'
 import { resultFileName } from './result-file.ts'
 
 /** 准备阶段失败 */
@@ -56,13 +57,6 @@ function reading<T>(read: () => T): Reading<T> {
   catch (error) {
     return { error: messageOf(error) }
   }
-}
-
-function seconds(value: string, option: string, minimum: number): number {
-  const parsed = Number(value)
-  if (!Number.isFinite(parsed) || parsed < minimum)
-    throw new SetupError(`${option} 要是不小于 ${minimum} 的秒数：${value}`)
-  return parsed
 }
 
 /** 本机的小服务：给探测页（PROBE_PATH）、收页面交回的结果（PROBE_RESULT_PATH） */
@@ -166,14 +160,13 @@ async function measurePage(desktop: DesktopFacts, timeoutSeconds: number): Promi
 }
 
 async function main(): Promise<number> {
-  const { values } = parseArgs({ options: {
-    'idle': { type: 'string', default: String(DEFAULT_IDLE_SECONDS) },
-    'idle-wait': { type: 'string', default: String(DEFAULT_IDLE_WAIT_SECONDS) },
-    'timeout': { type: 'string', default: String(DEFAULT_TIMEOUT_SECONDS) },
-  } })
-  const idleSeconds = seconds(values.idle, '--idle', 0)
-  const idleWaitSeconds = seconds(values['idle-wait'], '--idle-wait', 0)
-  const timeoutSeconds = seconds(values.timeout, '--timeout', PROBE_WINDOW_MS / 1000)
+  const parsed = probeOptionsOf(process.argv.slice(2), { idleSeconds: DEFAULT_IDLE_SECONDS, idleWaitSeconds: DEFAULT_IDLE_WAIT_SECONDS, timeoutSeconds: DEFAULT_TIMEOUT_SECONDS })
+  if ('problem' in parsed)
+    throw new SetupError(parsed.problem)
+  const { idleSeconds, idleWaitSeconds, timeoutSeconds } = parsed.options
+  const github = githubTargetsOf(process.env)
+  if ('problem' in github)
+    throw new SetupError(github.problem)
   let resultsDirectory: string
   let manifest: unknown
   try {
@@ -190,10 +183,15 @@ async function main(): Promise<number> {
   const safari = safariVersion()
   const macos = macosVersion()
   say(`Safari ${safari}（macOS ${macos}）；会话保护在监视`)
+  // 显示器休眠与屏保的设置：只记进结果，供诊断页面为什么隐藏，不作判定
+  const power = { pmset: reading(() => powerSettings()), screensaverIdleTime: reading(() => screensaverIdleTime()) }
   let desktop: DesktopFacts = { idle: reading(() => hidIdleSeconds()), locked: reading(() => screenLocked()) }
   const { idle, locked } = desktop
-  if ('value' in idle && idle.value !== undefined && 'value' in locked && !locked.value)
-    desktop = { ...desktop, idleReached: await waitForIdle(idleSeconds, idleWaitSeconds, say) }
+  if ('value' in idle && idle.value !== undefined && 'value' in locked && !locked.value) {
+    const idleReached = await waitForIdle(idleSeconds, idleWaitSeconds, say)
+    // 等的时候屏幕可能锁上：打开 Safari 之前再看一次（自检同样）
+    desktop = { ...desktop, idleReached, lockedAfterIdle: reading(() => screenLocked()) }
+  }
   let page: PageFacts | undefined
   const opened = desktopProblems(desktop, idleSeconds, idleWaitSeconds).length === 0
   if (opened)
@@ -211,20 +209,21 @@ async function main(): Promise<number> {
     options: { idleSeconds, idleWaitSeconds, timeoutSeconds },
     session: guard.record,
     desktop,
+    power,
     opened,
     page: page ?? null,
     largestFrameGap: page === undefined ? null : largestFrameGap(page.frames),
     problems,
     conclusion,
   }, null, 2)}\n`)
+  say(`显示器休眠与睡眠：${'value' in power.pmset ? power.pmset.value.join('，') || '（pmset 的输出里没有）' : `读不出来（${power.pmset.error}）`}；屏保的 idleTime：${'value' in power.screensaverIdleTime ? power.screensaverIdleTime.value : '读不出来（多半是没有设过、按系统默认，原文在结果文件里）'}`)
   if (page !== undefined)
-    say(`页面：开始时 ${page.initial}、结束时 ${page.final}，可见性变了 ${page.changes.length} 次；${page.frames.length} 帧，帧之间最长 ${largestFrameGap(page.frames)} ms；计时器 ${page.ticks} 次，用时 ${page.elapsed} ms`)
+    say(`页面：开始时 ${page.initial}、结束时 ${page.final}，可见性变了 ${page.changes.length} 次；${page.frames.length} 帧，帧之间最长 ${largestFrameGap(page.frames)} ms；计时器 ${page.ticks} 次，用时 ${page.elapsed} ms；键盘焦点开始时 ${String(page.focusedAtStart)}、交回时 ${String(page.focusedAtEnd)}`)
   say(`${conclusion.usable ? '能跑' : '不能跑'}：${conclusion.reason}`)
   say(`结果写在 ${file}`)
-  const output = process.env.GITHUB_OUTPUT
-  if (output !== undefined && output !== '')
-    appendFileSync(output, githubOutputOf(conclusion))
-  if (process.env.GITHUB_ACTIONS === 'true')
+  if (github.targets.output !== undefined)
+    appendFileSync(github.targets.output, githubOutputOf(conclusion))
+  if (github.targets.annotate)
     process.stdout.write(`${annotationOf(conclusion)}\n`)
   return 0
 }
