@@ -106,6 +106,15 @@ export function clickAt(target: Element, x: number, y: number): void {
   target.dispatchEvent(new MouseEvent('click', pointerInit(x, y, 0, 0)))
 }
 
+/**
+ * 在页面上这一点只按下左键、不松开（pointerdown、mousedown）：ui 的下拉菜单（文字文档功能区的段落样式，M6-P2 S10）在指针按下时打开，
+ * 之后的点击不再切换它
+ */
+export function pointerDownAt(target: Element, x: number, y: number): void {
+  target.dispatchEvent(new PointerEvent('pointerdown', pointerInit(x, y, 0, 1)))
+  target.dispatchEvent(new MouseEvent('mousedown', pointerInit(x, y, 0, 1)))
+}
+
 /** 在页面上这一点右键点一下（苹果平台上浏览器的顺序：按下时就送出 contextmenu） */
 export function rightClickAt(target: Element, x: number, y: number): void {
   target.dispatchEvent(new PointerEvent('pointerdown', pointerInit(x, y, 2, 2)))
@@ -171,6 +180,7 @@ const ROLE_SELECTORS = {
   button: 'button, [role="button"]',
   dialog: '[role="dialog"], [role="alertdialog"], dialog[open]',
   heading: 'h1, h2, h3, h4, h5, h6, [role="heading"]',
+  menuitem: '[role="menuitem"]',
   tab: '[role="tab"]',
   toolbar: '[role="toolbar"]',
 } as const

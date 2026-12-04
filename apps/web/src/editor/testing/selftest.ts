@@ -26,7 +26,7 @@ import type { EntryOutcome, EntryScope, FacadeEntry } from './read-only-entries.
 import type { KeyCombo } from './selftest-dom.ts'
 import type { SelftestCheck, SelftestReport, SelftestScenario, SelftestTimelineEntry, SelftestTiming } from './selftest-report.ts'
 import type { SelftestApi, SelftestHost, Session } from './selftest-session.ts'
-import type { SwitchDirection, SwitchTimingRecorder } from './switch-timing.ts'
+import type { SwitchTimingRecorder } from './switch-timing.ts'
 import { canonicalJson, documentChangeAttemptsIn, documentChangesIn, sameContent } from './content-compare.ts'
 import { contextMenusIn, FACADE_ENTRIES, FORMULA_MUTATION_CELL, FORMULA_MUTATION_ID, PERMISSION_ALERT_TITLE, PROTECTION_WORDING, SHORTCUT_OUTCOMES, writeFormulaMutation } from './read-only-entries.ts'
 import { holdTimedAutosave } from './selftest-autosave.ts'
@@ -38,11 +38,11 @@ import { OUTBOX_SCENARIO_RUNNERS } from './selftest-outbox.ts'
 import { ENTER_EXIT_EDIT, isSelftestScenario, RUNS_MAX, RUNS_PARAM, runsOfValue } from './selftest-report.ts'
 import { REQUEST_EXPECTS_HIDDEN, REQUEST_SCENARIO_RUNNERS } from './selftest-request.ts'
 import { deliverReport, hiddenFailure, notReadyProblem, selftestReportOf, selftestTarget, watchHidden } from './selftest-run.ts'
-import { adoptEditor, check, CHECK_TIMEOUT_MS, chromeButton, describe, describeCommand, describeView, differences, fail, fetchServerContent, has, lastSeq, SCENARIO_BUDGET_MS, seenSince, SIGNAL_TIMEOUT_MS, SWITCH_TIMEOUT_MS, truncate, untilSwitched } from './selftest-session.ts'
+import { adoptEditor, check, CHECK_TIMEOUT_MS, chromeButton, describe, describeCommand, describeView, differences, fail, fetchServerContent, has, hitTarget, lastSeq, SCENARIO_BUDGET_MS, seenSince, SIGNAL_TIMEOUT_MS, SWITCH_TIMEOUT_MS, switchBy, truncate } from './selftest-session.ts'
 import { productionStallBudgetMs, STALL_SCENARIO_RUNNERS, stallBudgetMs } from './selftest-stall.ts'
 import { STORAGE_SCENARIO_RUNNERS } from './selftest-storage.ts'
 import { requestBudgetMs } from './selftest-waiter-variants.ts'
-import { installSwitchTiming, summarizeSwitch, SWITCH_TIMING_OPTIONS, switchDurations } from './switch-timing.ts'
+import { installSwitchTiming, SWITCH_TIMING_OPTIONS } from './switch-timing.ts'
 
 export { watchCrashSelftest } from './selftest-crash.ts'
 export { prepareLocalSaveSelftest } from './selftest-local-save.ts'
@@ -127,31 +127,6 @@ function cellPoint(session: Session, a1: string): { readonly x: number, readonly
   const box = canvas.getBoundingClientRect()
   const rect = session.api.getActiveWorkbook().getActiveSheet().getRange(a1).getCell()
   return { x: box.left + (rect.startX + rect.endX) / 2, y: box.top + (rect.startY + rect.endY) / 2 }
-}
-
-/** 元素的简短写法（给不通过时的说明） */
-function describeElement(element: Element | null): string {
-  if (element === null)
-    return '页面外'
-  const role = element.getAttribute('role')
-  const label = element.getAttribute('aria-label')
-  return `${element.tagName.toLowerCase()}${role === null ? '' : `[role=${role}]`}${label === null ? '' : `[aria-label=${label}]`}`
-}
-
-/**
- * 页面上这一点的元素，真实的点击也落在它上面：等到它在 within 里（关掉的对话框淡出时，它的遮罩还会挡一会儿，
- * 与 Playwright 点击之前等元素能接收事件同样的看法）
- */
-async function hitTarget(point: { readonly x: number, readonly y: number }, within: Element): Promise<Element> {
-  const found = (): Element | undefined => {
-    const target = document.elementFromPoint(point.x, point.y)
-    return target !== null && within.contains(target) ? target : undefined
-  }
-  await waitFor(() => found() !== undefined, SIGNAL_TIMEOUT_MS)
-  const target = found()
-  if (target === undefined)
-    fail(`(${Math.round(point.x)}, ${Math.round(point.y)}) 被 ${describeElement(document.elementFromPoint(point.x, point.y))} 挡着`)
-  return target
 }
 
 /**
@@ -578,20 +553,10 @@ async function editChromeScenario(session: Session): Promise<void> {
 
 // ---- 进入、退出编辑（M3-P2 S5） ----
 
-/** 点页头里的按钮（真实的按钮，合成的点击），等切换完；记下这次切换的耗时，返回说明 */
-async function switchBy(session: Session, timing: SwitchTimingRecorder, button: string, direction: Extract<SwitchDirection, 'enter' | 'exit'>): Promise<string> {
-  const target = chromeButton(session, button)
-  if (target === undefined)
-    fail(`页头没有"${button}"（${describeView(session)}）`)
+/** 点页头里的按钮切换（./selftest-session.ts 的 switchBy），换上新的编辑器的探针 */
+async function switchSheetBy(session: Session, timing: SwitchTimingRecorder, button: string, direction: 'enter' | 'exit'): Promise<string> {
   const previous = session.probe
-  timing.clear()
-  target.click()
-  await untilSwitched(session, direction === 'enter' ? 'editing' : 'reading', direction === 'enter' ? 'entering' : 'exiting')
-  adoptEditor(session, previous)
-  const ms = switchDurations(summarizeSwitch(direction, timing.marks(), timing.resources()))
-  session.timings.push({ id: `switch.${direction}`, ms })
-  const network = direction === 'enter' ? `申请编辑权 ${ms.acquire ?? '—'} ms` : `保存 ${ms.save ?? '—'} ms、释放 ${ms.release ?? '—'} ms`
-  return `点击到可以操作 ${ms.ready ?? '—'} ms（页头 ${ms.header ?? '—'} ms；${network}；重建 ${ms.rebuild ?? '—'} ms），到 steady ${ms.steady ?? '—'} ms`
+  return switchBy(session, timing, button, direction, () => adoptEditor(session, previous))
 }
 
 /** 快照里一格的值 */
@@ -615,7 +580,7 @@ async function enterExitScenario(session: Session): Promise<void> {
     return '阅读：页头有"编辑"，没有保存按钮'
   })
   const entered = reading && await check(session, 'switch.enter', async () => {
-    const seen = await switchBy(session, timing, '编辑', 'enter')
+    const seen = await switchSheetBy(session, timing, '编辑', 'enter')
     if (chromeButton(session, '保存') === undefined || chromeButton(session, '退出编辑') === undefined)
       fail('进入了编辑，页头没有"保存""退出编辑"')
     return `进入编辑：${seen}`
@@ -630,7 +595,7 @@ async function enterExitScenario(session: Session): Promise<void> {
     return `能编辑：经 Facade 在"${ENTER_EXIT_EDIT.sheetName}"表 ${ENTER_EXIT_EDIT.cell} 写入"${value}"`
   })
   const exited = edited && await check(session, 'switch.exit', async () => {
-    const seen = await switchBy(session, timing, '退出编辑', 'exit')
+    const seen = await switchSheetBy(session, timing, '退出编辑', 'exit')
     if (chromeButton(session, '编辑') === undefined || chromeButton(session, '保存') !== undefined)
       fail(`退出之后页头不是阅读的样子（${describeView(session)}）`)
     return `退出编辑（先保存）：${seen}`

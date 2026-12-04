@@ -10,7 +10,7 @@
 //   内容就是上传的那一份，场景读回来核对（selftest-session.ts 的 fetchServerContent）；
 // - 时刻都在 performance.now() 上：调度的时钟（edit-lease.ts 的 browserLeaseClock）、探针的命令日志与这里的请求记录相同。
 import type { AutosaveControl, AutosaveControlLimits, AutosaveLogEntry } from './autosave-control.ts'
-import type { Session } from './selftest-session.ts'
+import type { SelftestPageHost, Session } from './selftest-session.ts'
 import { AUTOSAVE_CONTROL_GLOBAL } from './autosave-control.ts'
 import { waitFor } from './selftest-dom.ts'
 import { fail } from './selftest-session.ts'
@@ -71,8 +71,22 @@ function entryText(entry: AutosaveLogEntry): string {
   }
 }
 
+/**
+ * 说明与等上传要看的（表格与文字文档的一次运行都是，M6-P2 S10）：探针的本地修改序号、公式收齐了没有（只有表格的探针有，
+ * 没有时按收齐算——文字文档没有公式）与页面的保存状态
+ */
+export interface AutosaveSubject {
+  readonly probe: { readonly changeSeq: () => number, readonly formulasSettled?: () => boolean }
+  readonly host: Pick<SelftestPageHost, 'view'>
+}
+
+/** 公式收齐了没有（探针没有公式时按收齐算） */
+function formulasSettled(session: AutosaveSubject): boolean {
+  return session.probe.formulasSettled?.() ?? true
+}
+
 /** 日志的末尾几条与页面的保存状态（给不通过时的说明） */
-export function describeAutosave(session: Session): string {
+export function describeAutosave(session: AutosaveSubject): string {
   const control = autosaveControl()
   const log = control.log()
   const tail = log.slice(-6).map(entryText).join('、')
@@ -308,14 +322,14 @@ export function uploadFlagged(upload: UploadEntry): boolean {
  * 等自动保存把到 seq 为止的修改上传、服务端确认，而且上传的那一份不带"公式待更新"（flagged 为真时带不带都行）。
  * 日志里出现上传失败、捕获出错时立即不通过；确认了的上传在页面上没有记下请求（requestId 对不上）也不通过
  */
-export async function untilUploaded(session: Session, seq: number, options: { readonly timeoutMs: number, readonly flagged?: boolean }): Promise<Uploaded> {
+export async function untilUploaded(session: AutosaveSubject, seq: number, options: { readonly timeoutMs: number, readonly flagged?: boolean }): Promise<Uploaded> {
   const control = autosaveControl()
-  let unsettledSeen = !session.probe.formulasSettled()
+  let unsettledSeen = !formulasSettled(session)
   let settledAt: number | undefined
   let found: UploadEntry | undefined
   let trouble: string | undefined
   const look = (): boolean => {
-    if (!session.probe.formulasSettled()) {
+    if (!formulasSettled(session)) {
       unsettledSeen = true
     }
     else if (unsettledSeen) {

@@ -681,6 +681,17 @@ describe('US-M1-09 生产构建里没有测试构建的模块：按来源认（M
       .toEqual(['assets/doc-probe-Bx1.js', 'assets/command-log-Cx2.js'])
   })
 
+  it('文字文档的页面自检（M6-P2 S10）：挂接（doc-editor 的 selftest-hook.ts）与自检模块、输入的工具、落笔与预期、只读入口清单都按来源认；单独成块时按名字兜底，名字相近的与文字文档的生产模块不算', () => {
+    for (const module of ['src/features/doc-editor/selftest-hook.ts', 'src/editor/testing/doc-selftest.ts', 'src/editor/testing/doc-selftest-input.ts', 'src/editor/testing/doc-selftest-edits.ts', 'src/editor/testing/doc-read-only-entries.ts'])
+      expect(isTestOnlySource(module), module).toBe(true)
+    for (const module of ['src/features/doc-editor/start.ts', 'src/features/doc-editor/selftest-hook-like.ts', 'src/features/doc-editor/doc-editor-page.ts', 'src/editor/doc-editor.ts'])
+      expect(isTestOnlySource(module), module).toBe(false)
+    expect(checkTestOnlySources({ 'assets/editor-a.js': { name: 'editor', modules: ['src/features/doc-editor/start.ts', 'src/features/doc-editor/selftest-hook.ts'] } }, ['assets/editor-a.js']).map(v => v.rule))
+      .toEqual(['artifacts/test-only-source'])
+    expect(checkTestOnlyArtifacts(['assets/doc-selftest-Bx1.js', 'assets/doc-selftest-input-Cx2.js', 'assets/doc-read-only-entries-Dx3.js', 'assets/selftest-hook-Ex4.js', 'assets/doc-selftests.js', 'assets/my-doc-selftest-x.js', 'assets/doc-read-only-entriesx.js', 'assets/doc-Bx1.js']).map(v => v.subject))
+      .toEqual(['assets/doc-selftest-Bx1.js', 'assets/doc-selftest-input-Cx2.js', 'assets/doc-read-only-entries-Dx3.js', 'assets/selftest-hook-Ex4.js'])
+  })
+
   it('档案故障开关（M3-P4 设计 §3.14）：来源在 editor/testing/ 下，按来源认；单独成块时按名字兜底，名字相近的不算', () => {
     expect(isTestOnlySource('src/editor/testing/profile-fault.ts')).toBe(true)
     expect(checkTestOnlySources({ 'assets/editor-a.js': { name: 'editor', modules: ['src/editor/sheet-editor.ts', 'src/editor/testing/profile-fault.ts'] } }, ['assets/editor-a.js']).map(v => v.rule))

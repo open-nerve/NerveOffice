@@ -62,6 +62,8 @@ function staticClosure(root: string, entry: string): Closure {
 const DOC_EDITOR = 'apps/web/src/editor/doc-editor.ts'
 const DOC_PROBE = 'apps/web/src/editor/testing/doc-probe.ts'
 const PROFILE_FAULT = 'apps/web/src/editor/testing/profile-fault.ts'
+const DOC_SELFTEST = 'apps/web/src/editor/testing/doc-selftest.ts'
+const DOC_SELFTEST_HOOK = 'apps/web/src/features/doc-editor/selftest-hook.ts'
 
 describe('文字文档编辑器的分块不带表格与公式的包（M6-P2 S3）', () => {
   it('从 doc-editor.ts 走得到的文件引用的包里没有 sheets*、engine-formula、rpc；每一条相对引用都认得出', () => {
@@ -89,6 +91,30 @@ describe('文字文档编辑器的分块不带表格与公式的包（M6-P2 S3�
     expect(closure.unresolved).toEqual([])
     expect(closure.packages.filter(name => SHEET_PACKAGE.test(name))).toEqual([])
     expect(closure.files).toContain('apps/web/src/editor/testing/command-log.ts')
+  })
+
+  // M6-P2 S10（spec §3）：文字文档的页面自检（挂接与自检模块）只引用文字文档与共用的部分：不带表格与公式的包，也走不到表格的自检、
+  // 表格的探针与表格的挂接（两类共用的部分在 selftest-session.ts、selftest-run.ts、selftest-dom.ts、selftest-autosave.ts 与会话层的 selftest-page.ts）
+  it.each([DOC_SELFTEST, DOC_SELFTEST_HOOK])('文字文档的页面自检（%s）不带表格与公式的包，走不到表格的自检、探针与挂接', (start) => {
+    const closure = staticClosure(REPO_ROOT, start)
+    expect(closure.unresolved).toEqual([])
+    expect(closure.packages.filter(name => SHEET_PACKAGE.test(name))).toEqual([])
+    for (const sheet of ['apps/web/src/editor/testing/selftest.ts', 'apps/web/src/editor/testing/e2e-probe.ts', 'apps/web/src/editor/testing/selftest-capture-common.ts', 'apps/web/src/features/sheet-editor/selftest-hook.ts'])
+      expect(closure.files, sheet).not.toContain(sheet)
+  })
+
+  it('文字文档的页面自检走到两类共用的部分（走法本身没有提前停下）；挂接静态走不到自检模块（动态引入的另一个分块）', () => {
+    expect(staticClosure(REPO_ROOT, DOC_SELFTEST).files).toEqual(expect.arrayContaining([
+      'apps/web/src/editor/testing/selftest-session.ts',
+      'apps/web/src/editor/testing/selftest-run.ts',
+      'apps/web/src/editor/testing/selftest-dom.ts',
+      'apps/web/src/editor/testing/selftest-autosave.ts',
+      'apps/web/src/editor/testing/doc-selftest-input.ts',
+      'apps/web/src/editor/testing/doc-read-only-entries.ts',
+    ]))
+    const hook = staticClosure(REPO_ROOT, DOC_SELFTEST_HOOK).files
+    expect(hook).toContain('apps/web/src/features/document-editor/testing/selftest-page.ts')
+    expect(hook).not.toContain(DOC_SELFTEST)
   })
 
   it('测试构建的档案故障开关（profile-fault.ts，M6-P2 S9）不引用任何档案与包：两类编辑器各自交来档案的组', () => {

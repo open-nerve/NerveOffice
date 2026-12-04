@@ -1,8 +1,8 @@
 // 文字文档只读入口的共用清单（M6-P2 S5 spec §8）：E2E（tests/e2e/specs/doc-editor/read-only.spec.ts）与测试构建的页面自检（S10）
 // 用同一份入口与同一组预期，免得两份清单各自漂移（同表格的 read-only-entries.ts）。
 // - M0 的 8 个入口（spikes/m0/e2e/v09-read-mode.spec.ts 的 DOC_ENTRIES）：界面 4 个（键入、删除、粘贴、加粗的快捷键）按法两边不同
-//   （E2E 用 Playwright 真实的键盘，自检派发合成的事件），预期在这里（DOC_UI_OUTCOMES）；Facade 4 个（标题、列表、表格、图片）的调用与预期
-//   都在这里（DOC_FACADE_ENTRIES）；
+//   （E2E 用 Playwright 真实的键盘，自检派发合成的事件），预期与落笔的地方在这里（DOC_UI_OUTCOMES、DOC_UI_SPOTS）；Facade 4 个（标题、列表、
+//   表格、图片）的调用与预期都在这里（DOC_FACADE_ENTRIES）；
 // - 三种情形：查看者与编辑者在阅读时都按 read 的预期，内容不变；编辑模式作对照，按 edit 的预期，键入、删除、粘贴、加粗、标题、列表确实改了，
 //   表格与图片被过渡期守卫取消、也不改（unchangedWhenEditable）；
 // - 只读的说法（DOC_READ_ONLY_TEXT）：与 editor/profile/doc-locale.ts 的 DOC_READ_ONLY_MESSAGE 相同，单元测试核对。
@@ -52,6 +52,23 @@ export const DOC_UI_OUTCOMES = {
   bold: { read: { canceled: 'doc.mutation.rich-text-editing' }, edit: { executed: 'doc.command.set-inline-format-bold' } },
 } as const satisfies Readonly<Record<string, DocEntryOutcomes>>
 
+/**
+ * 界面入口落笔的地方（样本 tests/e2e/support/doc-samples.ts 的正文段落里只出现一次、互不重叠，E2E 的单元测试核对）：能编辑时的对照在
+ * 同一份文档里逐项做，前一项的改动不影响后一项的定位。E2E（support/doc-read-only.ts 的 DOC_UI_ENTRIES）与页面自检按同一份落笔
+ */
+export const DOC_UI_SPOTS = {
+  /** 在它前面键入 */
+  typing: '中英文混排',
+  /** 光标放在它的第 3 个字后面按退格 */
+  delete: 'English',
+  /** 复制它的前两个字（页面自检不经剪贴板，粘贴的就是这两个字） */
+  copy: '检查换行',
+  /** 粘贴到它前面 */
+  paste: '与标点',
+  /** 选中它的前两个字加粗 */
+  bold: '大号宋体',
+} as const satisfies Readonly<Record<keyof typeof DOC_UI_OUTCOMES | 'copy', string>>
+
 // ---- Facade 的声明：只写入口用到的部分（E2E 看不到 Univer 的类型，两边都按这份声明写；自检把真实的 Facade 当作它）----
 
 /** 文字文档的一段（docs 的 FDocumentParagraph） */
@@ -94,6 +111,8 @@ export interface DocEntryScope {
 
 /** Facade 入口（M0 的 F 类 4 项） */
 export interface DocFacadeEntry extends DocEntryOutcomes {
+  /** 页面自检的检查项按它命名（facade.<id>） */
+  readonly id: 'heading' | 'list' | 'table' | 'image'
   readonly name: string
   /** 只能用参数（见文件开头）。调用抛出的错误由调用方接住：被守卫取消的命令在调用方抛出取消的错误 */
   readonly call: (scope: DocEntryScope) => unknown
@@ -111,6 +130,7 @@ export interface DocFacadeEntry extends DocEntryOutcomes {
  */
 export const DOC_FACADE_ENTRIES: readonly DocFacadeEntry[] = [
   {
+    id: 'heading',
     name: '标题：“居中段落”设为二级标题',
     call: ({ document }) => {
       const paragraph = document.findParagraphByText('居中段落')
@@ -122,6 +142,7 @@ export const DOC_FACADE_ENTRIES: readonly DocFacadeEntry[] = [
     edit: { executed: 'doc.command.update-paragraph-style' },
   },
   {
+    id: 'list',
     name: '列表：“右对齐段落”加无序列表',
     call: async ({ api, document }) => {
       const start = document.getBody().dataStream.indexOf('右对齐段落')
@@ -134,6 +155,7 @@ export const DOC_FACADE_ENTRIES: readonly DocFacadeEntry[] = [
     edit: { executed: 'doc.command.bullet-list' },
   },
   {
+    id: 'table',
     name: '表格：文末插入 2×2 的表格',
     call: async ({ api, document }) => {
       const end = document.getBody().dataStream.length - 2
@@ -145,6 +167,7 @@ export const DOC_FACADE_ENTRIES: readonly DocFacadeEntry[] = [
     unchangedWhenEditable: true,
   },
   {
+    id: 'image',
     name: '图片：文末插入一张图片',
     call: async ({ document }) => {
       const end = document.getBody().dataStream.length - 2

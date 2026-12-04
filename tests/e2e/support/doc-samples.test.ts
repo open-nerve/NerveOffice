@@ -2,7 +2,9 @@
 import { readFileSync } from 'node:fs'
 import { canonicalContentText, checkLinkRange, checkResources, DOC_MODERN_FLAVOR, docSectionBreaksAllowed, isDeepEmpty } from '@nerve-office/contracts'
 import { describe, expect, it } from 'vitest'
-import { BAD_LINK_PARAGRAPH, DOC_OUTLINE_HEADINGS, DOC_SAMPLE_SPOTS, DOC_SAMPLE_TEXT, docBadLinkFor, docBareSectionBreakFor, docExtraSectionBreakFor, docHeaderFooterFor, docOutlineSampleFor, docSampleFor, docTraditionalFor, EXTRA_SECTION_BREAK_AT, outlineBodyText } from './doc-samples.ts'
+import { DOC_UI_SPOTS } from '../../../apps/web/src/editor/testing/doc-read-only-entries.ts'
+import { DOC_COMPOSITION, DOC_ENTER_EXIT_TYPING, DOC_FORMAT_EDITS, docFormatProblems, uniqueOffset } from '../../../apps/web/src/editor/testing/doc-selftest-edits.ts'
+import { BAD_LINK_PARAGRAPH, DOC_OUTLINE_HEADINGS, DOC_SAMPLE_TEXT, docBadLinkFor, docBareSectionBreakFor, docExtraSectionBreakFor, docHeaderFooterFor, docOutlineSampleFor, docSampleFor, docTraditionalFor, EXTRA_SECTION_BREAK_AT, outlineBodyText } from './doc-samples.ts'
 
 /** M0 经 SDK 保存的原件（只读，作出处的核对） */
 const M0_SAMPLE = new URL('../../../spikes/m0/fixtures/doc/doc-text.json', import.meta.url)
@@ -65,9 +67,9 @@ describe('E2E 的文字文档样本', () => {
     expect(body.paragraphs.every(paragraph => paragraph.paragraphId.startsWith('para_'))).toBe(true)
   })
 
-  it('界面入口落笔的地方都在正文段落里、在正文里只出现一次、互不重叠（能编辑时逐项做，前一项的改动不影响后一项的定位）', () => {
+  it('界面入口落笔的地方（与页面自检共用的 DOC_UI_SPOTS）都在正文段落里、在正文里只出现一次、互不重叠（能编辑时逐项做，前一项的改动不影响后一项的定位）', () => {
     const { body } = sample()
-    const spans = Object.entries(DOC_SAMPLE_SPOTS).map(([name, text]) => {
+    const spans = Object.entries(DOC_UI_SPOTS).map(([name, text]) => {
       expect(body.dataStream.split(text), name).toHaveLength(2)
       expect(DOC_SAMPLE_TEXT.body, name).toContain(text)
       const start = body.dataStream.indexOf(text)
@@ -75,6 +77,36 @@ describe('E2E 的文字文档样本', () => {
     }).sort((a, b) => a.start - b.start)
     for (let index = 1; index < spans.length; index += 1)
       expect(spans[index]?.start, `${spans[index - 1]?.name} 与 ${spans[index]?.name}`).toBeGreaterThanOrEqual(spans[index - 1]?.end ?? 0)
+  })
+
+  it('页面自检落笔的地方（doc-selftest-edits.ts，M6-P2 S10）：五项格式、打字与组字各在样本里只出现一次、各占一段，不碰只读入口与 Facade 入口的段落', () => {
+    const { body } = sample()
+    /** 一段文字所在段落的序号（段落结尾的 \r 在它之后的第一段） */
+    const paragraphIndexOf = (name: string, text: string): number => {
+      const start = uniqueOffset(body.dataStream, text)
+      expect(start, `${name}：“${text}”在样本里只出现一次`).toBeDefined()
+      expect(text, `${name}：不跨段`).not.toMatch(/[\r\n]/)
+      return body.paragraphs.findIndex(paragraph => paragraph.startIndex >= (start ?? 0) + text.length)
+    }
+    const selftest = [
+      ...DOC_FORMAT_EDITS.map(edit => ({ name: edit.name, text: edit.target })),
+      { name: '进入退出编辑的打字', text: DOC_ENTER_EXIT_TYPING.before },
+      { name: '组字', text: DOC_COMPOSITION.before },
+    ].map(spot => ({ ...spot, paragraph: paragraphIndexOf(spot.name, spot.text) }))
+    const others = [
+      ...Object.entries(DOC_UI_SPOTS).map(([name, text]) => paragraphIndexOf(`界面入口 ${name}`, text)),
+      paragraphIndexOf('Facade 的标题', DOC_SAMPLE_TEXT.centered),
+      paragraphIndexOf('Facade 的列表', DOC_SAMPLE_TEXT.right),
+    ]
+    expect(new Set(selftest.map(spot => spot.paragraph)).size, '各占一段').toBe(selftest.length)
+    for (const spot of selftest)
+      expect(others, `${spot.name}：不在只读入口与 Facade 入口的段落里`).not.toContain(spot.paragraph)
+    // 表格与图片的 Facade 入口落在文末的空段落：自检落笔的都不是它
+    expect(selftest.map(spot => spot.paragraph)).not.toContain(body.paragraphs.length - 1)
+  })
+
+  it('样本里原来没有五项格式：在样本上五项都不成立（核对不会因为样本本来就是那样而通过）', () => {
+    expect(docFormatProblems(sample().body)).toHaveLength(DOC_FORMAT_EDITS.length)
   })
 })
 

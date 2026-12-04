@@ -855,10 +855,11 @@ const WEB_TEST_CODE = ['**/*.test.{ts,tsx}', '**/*.test-support.{ts,tsx}']
  * 页面自检与 E2E 共用的文件（M3-P2 设计 §3.5，相对编辑器元素的路径）：只读入口的清单与预期（表格；文字文档的，M6-P2 S5）、比较口径、自检结果的格式、
  * 模式切换的计时（S5：E2E 的实测与真实 Safari 的自检用同一套）、捕获时机复核的样本（M3-P4 S1：E2E 的生成器写库，自检按它核对）、
  * 测试构建的自动保存控制（M3-P4 设计 §3.14：E2E 用它挂在 window 上的名字、sessionStorage 的键与日志的写法）、交接日志（M3-P5 设计 §3.13 的
- * 观察钩子：E2E 与真实 Safari 的页面自检用它挂在 window 上的名字与记录的写法）、计算中重建的真实准备交错（M4-P2 S4）。
+ * 观察钩子：E2E 与真实 Safari 的页面自检用它挂在 window 上的名字与记录的写法）、计算中重建的真实准备交错（M4-P2 S4）、文字文档自检落笔的地方与
+ * 预期的值（M6-P2 S10：自检、计划与服务器上的核对共用）。
  * 它们在 editor/testing/ 下（只在测试构建里），E2E 经模块边界的例外引用它们，所以它们不引用任何模块（nerve/editor-testing-shared）
  */
-const SELFTEST_SHARED_FILES = ['testing/read-only-entries.ts', 'testing/doc-read-only-entries.ts', 'testing/content-compare.ts', 'testing/selftest-report.ts', 'testing/switch-timing.ts', 'testing/local-save-timing.ts', 'testing/local-save-report.ts', 'testing/capture-samples.ts', 'testing/autosave-control.ts', 'testing/handover-log.ts', 'testing/rebuild-calculation-gate.ts', 'testing/selftest-reload-diagnostics.ts']
+const SELFTEST_SHARED_FILES = ['testing/read-only-entries.ts', 'testing/doc-read-only-entries.ts', 'testing/doc-selftest-edits.ts', 'testing/content-compare.ts', 'testing/selftest-report.ts', 'testing/switch-timing.ts', 'testing/local-save-timing.ts', 'testing/local-save-report.ts', 'testing/capture-samples.ts', 'testing/autosave-control.ts', 'testing/handover-log.ts', 'testing/rebuild-calculation-gate.ts', 'testing/selftest-reload-diagnostics.ts']
 
 /** 链接地址判定的跨引擎用例（M3-P3 设计 §3.2，相对 contracts 元素的路径）：Node 的单元测试与 E2E 共用的测试辅助 */
 const LINK_ADDRESS_CASES_FILE = 'documents/link-address.test-support.ts'
@@ -1253,7 +1254,7 @@ export default antfu(
     // 与页面自检的挂接之外的文件，在 nerve/test-code-only-in-tests 的基础上加这条限制。同名规则后者整体覆盖前者：测试与测试辅助的限制一并带上
     name: 'nerve/editor-page-probe-dynamic-only',
     files: [`apps/web/src/features/${EDITOR_PAGE_FEATURES}/**`],
-    ignores: [...TEST_CODE, `apps/web/src/features/${EDITOR_PAGE_FEATURES}/**/testing/**`, 'apps/web/src/features/sheet-editor/selftest-hook.ts'],
+    ignores: [...TEST_CODE, `apps/web/src/features/${EDITOR_PAGE_FEATURES}/**/testing/**`, 'apps/web/src/features/{sheet-editor,doc-editor}/selftest-hook.ts'],
     rules: {
       'ts/no-restricted-imports': ['error', { patterns: [TEST_MODULES, EDITOR_PAGE_PROBE_MODULES] }],
     },
@@ -1563,6 +1564,11 @@ export default antfu(
             from: { element: { type: 'web-feature', captured: { feature: 'sheet-editor' }, fileInternalPath: ['selftest-hook.ts', 'selftest-hook.test.ts'] } },
             allow: { to: { element: { type: 'web-editor', fileInternalPath: ['testing/selftest.ts', 'testing/selftest-report.ts'] } } },
           },
+          // 文字文档的挂接（doc-editor 的 selftest-hook.ts，M6-P2 S10 spec §2）同理：动态引入文字文档的自检模块，静态引用场景的名单
+          {
+            from: { element: { type: 'web-feature', captured: { feature: 'doc-editor' }, fileInternalPath: ['selftest-hook.ts', 'selftest-hook.test.ts'] } },
+            allow: { to: { element: { type: 'web-editor', fileInternalPath: ['testing/doc-selftest.ts', 'testing/selftest-report.ts'] } } },
+          },
           // 测试构建的自动保存控制（M3-P4 设计 §3.14）与交接日志（M3-P5 设计 §3.13）：表格的启动装配（sheet-editor 的 start.tsx，M6-P1 S8c 起是 kit 的
           // testHooks 加载器）只在测试构建里动态引入它们
           {
@@ -1691,9 +1697,9 @@ export default antfu(
             },
           },
           // 页面自检的挂接里与类型无关的部分（等 steady、页面日志、放行离开提示）在会话层的 testing/selftest-page.ts（M6-P2 S10 spec §2.2）：
-          // 挂接静态引用它（挂接本身只在测试构建里、只被 kit 动态引入，静态引用不会进生产构建；门禁 artifacts 按来源核对）
+          // 两类的挂接静态引用它（挂接本身只在测试构建里、只被 kit 动态引入，静态引用不会进生产构建；门禁 artifacts 按来源核对）
           {
-            from: { element: { type: 'web-feature', captured: { feature: 'sheet-editor' }, fileInternalPath: 'selftest-hook.ts' } },
+            from: { element: { type: 'web-feature', captured: { feature: '{sheet-editor,doc-editor}' }, fileInternalPath: 'selftest-hook.ts' } },
             allow: { to: { element: { type: 'web-feature', captured: { feature: 'document-editor' }, fileInternalPath: 'testing/selftest-page.ts' } } },
           },
           // 会话层的启动（start.tsx 的 startEditorPage，M6-P1 S8c，S8 spec §3.3）是组合处专用的窄入口：只有编辑器页的入口直接引用它，

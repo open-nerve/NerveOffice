@@ -205,6 +205,18 @@ describe('在页面上装上计时', () => {
     expect(surface.getAttribute('data-editor-access')).toBe('edit')
   })
 
+  it('文字文档的主画布（univer-doc-main-canvas，没有后缀）挂上同样记下（M6-P2 S10：文字文档的进入、退出编辑也记两次切换）', async () => {
+    recorder.clear()
+    surface.removeAttribute('data-editor-access')
+    surface.setAttribute('data-editor-access', 'read')
+    await flush()
+    const canvas = document.createElement('canvas')
+    canvas.id = 'univer-doc-main-canvas'
+    surface.append(canvas)
+    await flush()
+    expect(kinds()).toEqual(['access-removed:read', 'access-set:read', 'sync-end:read', 'canvas:'])
+  })
+
   it('同一批里的几次状态变化逐个记下（改之后的值取下一条的改之前）；没变的不记', async () => {
     recorder.clear()
     surface.dataset.editorState = 'loading'

@@ -16,10 +16,9 @@
 // 用到探针（只在测试构建里）：标签 @test-build，外部模式测生产镜像时按标签排除（playwright.config.ts）
 import type { Page } from '@playwright/test'
 import type { DocProbeMenuItem } from '../../support/doc-probe.ts'
-import { DOC_READ_ONLY_TEXT } from '../../../../apps/web/src/editor/testing/doc-read-only-entries.ts'
+import { DOC_READ_ONLY_TEXT, DOC_UI_SPOTS } from '../../../../apps/web/src/editor/testing/doc-read-only-entries.ts'
 import { docCommandMark, docCommands, docMenus, docPolicy, docSnapshot, executeDocCommand, expectDocUnchanged, focusDoc, setDocSelection, waitForDocCommand } from '../../support/doc-probe.ts'
 import { docScene, dropOntoDoc, pasteIntoDoc, RICH_LINES, richTransfer } from '../../support/doc-read-only.ts'
-import { DOC_SAMPLE_SPOTS } from '../../support/doc-samples.ts'
 import { expect, test } from '../../support/fixtures.ts'
 import { nextFrames, watch } from '../../support/read-only.ts'
 import { startTargetServer } from '../../support/servers.ts'
@@ -268,9 +267,9 @@ test.describe('US-M6-13 文字文档本期不提供与以后才开放的功能�
 
       // 粘贴在正文段落里不带格式的一处（样本里它前后的文字没有格式）
       await focusDoc(page)
-      await setDocSelection(page, DOC_SAMPLE_SPOTS.typing, 0)
+      await setDocSelection(page, DOC_UI_SPOTS.typing, 0)
       const before = partsOf(await docSnapshot(page))
-      const at = before.body.dataStream.indexOf(DOC_SAMPLE_SPOTS.typing)
+      const at = before.body.dataStream.indexOf(DOC_UI_SPOTS.typing)
 
       await test.step('网页内容：只剩文字与分段（默认的“保留源格式”）', async () => {
         const mark = await docCommandMark(page)
@@ -296,9 +295,9 @@ test.describe('US-M6-13 文字文档本期不提供与以后才开放的功能�
 
       await test.step('图片文件：粘贴不进来（没有图片；1.0.1 只插入一个空段落，过渡期的已知限制）', async () => {
         await focusDoc(page)
-        await setDocSelection(page, DOC_SAMPLE_SPOTS.delete, 0)
+        await setDocSelection(page, DOC_UI_SPOTS.delete, 0)
         const beforeImage = partsOf(await docSnapshot(page))
-        const atImage = beforeImage.body.dataStream.indexOf(DOC_SAMPLE_SPOTS.delete)
+        const atImage = beforeImage.body.dataStream.indexOf(DOC_UI_SPOTS.delete)
         const mark = await docCommandMark(page)
         await pasteIntoDoc(page, { imageFile: true })
         // 1.0.1 仍发出粘贴（剪贴板钩子不收图片之后只剩一份空文档），等它执行完再核对

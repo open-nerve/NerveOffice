@@ -9,8 +9,8 @@
 //   编辑器页随即把 surface 设为 creating、开始新建（edit-mode.ts 的 rebuild）；
 // - access-set：新的编辑器开始挂载（写上 data-editor-access，detail 是 read 或 edit）；sync-end：挂载的同步部分（公式 Worker、Univer、
 //   插件、createWorkbook）结束之后的第一个微任务；
-// - canvas：表格的主画布挂进容器。Univer 的 ui（1.0.1）在 Ready 之后用 300 ms 的定时器做第一次渲染，挂上画布、随即进入 Rendered
-//   （ui-shared.controller.ts 的 _bootstrapWorkbench），所以这是 Rendered 的时刻；
+// - canvas：表格（M6-P2 S10 起也有文字文档）的主画布挂进容器。Univer 的 ui（1.0.1）在 Ready 之后用 300 ms 的定时器做第一次渲染，
+//   挂上画布、随即进入 Rendered（ui-shared.controller.ts 的 _bootstrapWorkbench），所以这是 Rendered 的时刻；
 // - request、response：页面经 fetch 发出的请求与它的回应（方法、路径、状态码）；整理时再用资源计时（Resource Timing）里的结束时刻
 //   补上正文读完的时刻。
 // 销毁与开始挂载这两个时刻要同步记下（之后的微任务里看已经晚了：挂载的同步部分有几十毫秒），所以在容器这个元素上包一层
@@ -70,7 +70,8 @@ export function installSwitchTiming(options: SwitchTimingOptions): SwitchTimingR
     return existing
   const accessAttribute = 'data-editor-access'
   const stateAttribute = 'data-editor-state'
-  const canvasSelector = 'canvas[id^="univer-sheet-main-canvas_"]'
+  // 表格的主画布 id 带单元的后缀，文字文档的没有（docs-ui 的 DOC_MAIN_CANVAS_ID，M6-P2 S10）
+  const canvasSelector = 'canvas[id^="univer-sheet-main-canvas_"], canvas#univer-doc-main-canvas'
   let marks: SwitchMark[] = []
   let requestCount = 0
   const mark = (kind: SwitchMarkKind, detail: string, id?: number): void => {

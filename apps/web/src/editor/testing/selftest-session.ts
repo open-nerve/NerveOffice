@@ -2,6 +2,7 @@
 // 命令日志的几个查询、内容的差别与页头的按钮。场景在 ./selftest.ts（只读与进入、退出编辑）与 ./selftest-capture.ts（捕获时机的复核）。
 // M6-P2 S10（spec §3）：与文档类型无关的部分——host 的公共字段（SelftestPageHost）、一次运行的检查、计时、时限与隐藏的时刻（SelftestRun）、
 // 记一项检查、页头的按钮、等切换、读服务器上的文档——表格与文字文档的自检共用，表格的 SelftestHost、Session 在其上扩展，行为不变。
+// 点之前等那一点落在要点的元素里（hitTarget）与点页头的按钮切换（switchBy）也从 ./selftest.ts 搬来两类共用，行为不变（S10 第二批）。
 // 只在测试构建里（editor/testing/，随自检的分块动态引入）
 import type { EditorProbe, ProbeCommand } from './e2e-probe.ts'
 import type { OutboxReviewApi } from './outbox-review-api.ts'
@@ -9,8 +10,10 @@ import type { EntryApi, EntryRange, EntrySheet, EntryWorkbook } from './read-onl
 import type { LocalSaveSelftest } from './selftest-local-save.ts'
 import type { LocalPauseSelftest } from './selftest-pause.ts'
 import type { SelftestCheck, SelftestFact, SelftestPage, SelftestTimelineEntry, SelftestTiming } from './selftest-report.ts'
+import type { SwitchDirection, SwitchTimingRecorder } from './switch-timing.ts'
 import { canonicalJson, contentOf } from './content-compare.ts'
 import { byRole, isVisible, waitFor } from './selftest-dom.ts'
+import { summarizeSwitch, switchDurations } from './switch-timing.ts'
 
 /**
  * 编辑器页现在的样子：阅读还是编辑（edit-mode.ts 的状态，例如 reading、entering、editing、exiting）、编辑器容器的状态（loading、ready、
@@ -248,7 +251,13 @@ export async function check(session: SelftestRun, id: string, run: () => Promise
 
 // ---- 命令日志 ----
 
-export function lastSeq(probe: EditorProbe): number {
+/** 有命令日志的探针：表格与文字文档的探针都是（./command-log.ts 的日志），下面几个查询两类共用（M6-P2 S10） */
+export interface CommandSource {
+  /** 序号大于 after 的各条（默认全部） */
+  readonly commands: (after?: number) => readonly ProbeCommand[]
+}
+
+export function lastSeq(probe: CommandSource): number {
   return probe.commands().at(-1)?.seq ?? 0
 }
 
@@ -258,12 +267,12 @@ export function describeCommand(command: ProbeCommand): string {
 }
 
 /** mark 之后的命令（给不通过时的说明：最多 12 条） */
-export function seenSince(probe: EditorProbe, mark: number): string {
+export function seenSince(probe: CommandSource, mark: number): string {
   const commands = probe.commands(mark)
   return commands.length === 0 ? '之后没有命令' : `之后的命令：${commands.slice(0, 12).map(describeCommand).join('、')}${commands.length > 12 ? '…' : ''}`
 }
 
-export function has(probe: EditorProbe, mark: number, phase: ProbeCommand['phase'], id: string, canceled?: boolean): boolean {
+export function has(probe: CommandSource, mark: number, phase: ProbeCommand['phase'], id: string, canceled?: boolean): boolean {
   return probe.commands(mark).some(command => command.phase === phase && command.id === id && (canceled === undefined || command.canceled === canceled))
 }
 
@@ -313,6 +322,31 @@ export function describeView(session: SelftestRun): string {
   return `页面 ${view.mode ?? '没有状态'}，编辑器 ${view.surface}，容器上是 ${session.host.surface.getAttribute('data-editor-access') ?? '没有编辑器'}`
 }
 
+/** 元素的简短写法（给不通过时的说明） */
+function describeElement(element: Element | null): string {
+  if (element === null)
+    return '页面外'
+  const role = element.getAttribute('role')
+  const label = element.getAttribute('aria-label')
+  return `${element.tagName.toLowerCase()}${role === null ? '' : `[role=${role}]`}${label === null ? '' : `[aria-label=${label}]`}`
+}
+
+/**
+ * 页面上这一点的元素，真实的点击也落在它上面：等到它在 within 里（关掉的对话框淡出时，它的遮罩还会挡一会儿，
+ * 与 Playwright 点击之前等元素能接收事件同样的看法）
+ */
+export async function hitTarget(point: { readonly x: number, readonly y: number }, within: Element): Promise<Element> {
+  const found = (): Element | undefined => {
+    const target = document.elementFromPoint(point.x, point.y)
+    return target !== null && within.contains(target) ? target : undefined
+  }
+  await waitFor(() => found() !== undefined, SIGNAL_TIMEOUT_MS)
+  const target = found()
+  if (target === undefined)
+    fail(`(${Math.round(point.x)}, ${Math.round(point.y)}) 被 ${describeElement(document.elementFromPoint(point.x, point.y))} 挡着`)
+  return target
+}
+
 // ---- 进入、退出编辑（M3-P2 S5；M3-P4 S1 的公式时序也用）----
 
 /** 一次切换最多等多久：申请编辑权或保存、释放，重建，再到 steady（渲染完成之后 3 秒）。Playwright 的三个浏览器里 4 秒上下 */
@@ -338,6 +372,24 @@ export async function untilSwitched(session: SelftestRun, target: 'editing' | 'r
     fail(`${SWITCH_TIMEOUT_MS / 1000} 秒内没有到 steady（${describeView(session)}）`)
   if (mode() !== target)
     fail(`没有到${target === 'editing' ? '编辑' : '阅读'}（${describeView(session)}）`)
+}
+
+/**
+ * 点页头里的按钮（真实的按钮，合成的点击），等切换完、换上新的编辑器（adopt：两类各自换上新的探针，调用方在点之前记下旧的）；
+ * 记下这次切换的耗时（./switch-timing.ts），返回说明
+ */
+export async function switchBy(session: SelftestRun, timing: SwitchTimingRecorder, button: string, direction: Extract<SwitchDirection, 'enter' | 'exit'>, adopt: () => void): Promise<string> {
+  const target = chromeButton(session, button)
+  if (target === undefined)
+    fail(`页头没有"${button}"（${describeView(session)}）`)
+  timing.clear()
+  target.click()
+  await untilSwitched(session, direction === 'enter' ? 'editing' : 'reading', direction === 'enter' ? 'entering' : 'exiting')
+  adopt()
+  const ms = switchDurations(summarizeSwitch(direction, timing.marks(), timing.resources()))
+  session.timings.push({ id: `switch.${direction}`, ms })
+  const network = direction === 'enter' ? `申请编辑权 ${ms.acquire ?? '—'} ms` : `保存 ${ms.save ?? '—'} ms、释放 ${ms.release ?? '—'} ms`
+  return `点击到可以操作 ${ms.ready ?? '—'} ms（页头 ${ms.header ?? '—'} ms；${network}；重建 ${ms.rebuild ?? '—'} ms），到 steady ${ms.steady ?? '—'} ms`
 }
 
 /** 切换之后换上新的编辑器：探针随编辑器重建（旧的销毁时撤掉，新的就绪时装上） */

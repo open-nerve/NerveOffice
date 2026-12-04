@@ -20,23 +20,6 @@ export const DOC_SAMPLE_TEXT = {
   right: '右对齐段落',
 } as const
 
-/**
- * 正文段落里各个界面入口落笔的地方（正文里只出现一次，互不重叠）：能编辑时的对照在同一份文档里逐项做，前一项的改动不影响后一项的定位
- * （support/doc-read-only.ts 的 DOC_UI_ENTRIES）
- */
-export const DOC_SAMPLE_SPOTS = {
-  /** 在它前面键入 */
-  typing: '中英文混排',
-  /** 光标放在它的第 3 个字后面按退格 */
-  delete: 'English',
-  /** 复制它的前两个字 */
-  copy: '检查换行',
-  /** 粘贴到它前面 */
-  paste: '与标点',
-  /** 选中它的前两个字加粗 */
-  bold: '大号宋体',
-} as const
-
 /** 正文的 dataStream：段落以 \r 结尾，文末是节的结尾 \n */
 const DATA_STREAM = '文档标题\r副标题：M0 文字文档样本\r一级标题\r正文段落：加粗、斜体、下划线、删除线、H2O、x2、红色、高亮、大号宋体。中英文混排 English text 与标点，检查换行。\r居中段落\r右对齐段落\r二级标题\r三级标题\r四级标题\r五级标题\r\r\n'
 

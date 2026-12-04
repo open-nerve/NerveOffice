@@ -8,10 +8,9 @@
 import type { Page } from '@playwright/test'
 import type { DocEntryOutcome, DocEntryOutcomes } from '../../../apps/web/src/editor/testing/doc-read-only-entries.ts'
 import type { SnapshotFor, TestUser } from './database.ts'
-import { DOC_FACADE_ENTRIES, DOC_UI_OUTCOMES } from '../../../apps/web/src/editor/testing/doc-read-only-entries.ts'
+import { DOC_FACADE_ENTRIES, DOC_UI_OUTCOMES, DOC_UI_SPOTS } from '../../../apps/web/src/editor/testing/doc-read-only-entries.ts'
 import { createDocDocument, createTeamSpace, createUser } from './database.ts'
 import { docCommandMark, docCommands, docContentOf, docSnapshot, expectDocUnchanged, focusDoc, runDocFacade, setDocSelection, waitForDocCommand } from './doc-probe.ts'
-import { DOC_SAMPLE_SPOTS } from './doc-samples.ts'
 import { expect, test } from './fixtures.ts'
 import { pressUniverShortcut } from './keyboard.ts'
 
@@ -76,13 +75,13 @@ export interface DocEntry {
 /** 复制两个字：复制在两种打开方式下都照常执行（阅读允许复制） */
 const COPY: DocEntryOutcomes = { read: { executed: 'univer.command.copy' }, edit: { executed: 'univer.command.copy' } }
 
-/** M0 的界面入口（U 类 4 项，spikes/m0/e2e/v09-read-mode.spec.ts 的 DOC_ENTRIES）：都在样本的正文段落里做，各有落笔的地方（DOC_SAMPLE_SPOTS） */
+/** M0 的界面入口（U 类 4 项，spikes/m0/e2e/v09-read-mode.spec.ts 的 DOC_ENTRIES）：都在样本的正文段落里做，各有落笔的地方（DOC_UI_SPOTS，与页面自检共用） */
 export const DOC_UI_ENTRIES: readonly DocEntry[] = [
   {
     name: '键入：正文段落里键入“新文字”',
     run: async (page, mode) => {
       await focusDoc(page)
-      await setDocSelection(page, DOC_SAMPLE_SPOTS.typing, 0)
+      await setDocSelection(page, DOC_UI_SPOTS.typing, 0)
       await step(page, mode, async () => page.keyboard.type('新文字'), DOC_UI_OUTCOMES.typing)
     },
   },
@@ -90,7 +89,7 @@ export const DOC_UI_ENTRIES: readonly DocEntry[] = [
     name: '删除：正文段落里按退格',
     run: async (page, mode) => {
       await focusDoc(page)
-      await setDocSelection(page, DOC_SAMPLE_SPOTS.delete, 3)
+      await setDocSelection(page, DOC_UI_SPOTS.delete, 3)
       await step(page, mode, async () => page.keyboard.press('Backspace'), DOC_UI_OUTCOMES.delete)
     },
   },
@@ -98,9 +97,9 @@ export const DOC_UI_ENTRIES: readonly DocEntry[] = [
     name: '粘贴：复制正文段落里的两个字，粘贴到前面',
     run: async (page, mode) => {
       await focusDoc(page)
-      await setDocSelection(page, DOC_SAMPLE_SPOTS.copy, 0, 2)
+      await setDocSelection(page, DOC_UI_SPOTS.copy, 0, 2)
       await step(page, mode, async () => pressUniverShortcut(page, 'C'), COPY)
-      await setDocSelection(page, DOC_SAMPLE_SPOTS.paste, 0)
+      await setDocSelection(page, DOC_UI_SPOTS.paste, 0)
       // 粘贴由浏览器的 paste 事件触发：按系统的修饰键（support/keyboard.ts）
       await step(page, mode, async () => page.keyboard.press('ControlOrMeta+V'), DOC_UI_OUTCOMES.paste)
     },
@@ -109,7 +108,7 @@ export const DOC_UI_ENTRIES: readonly DocEntry[] = [
     name: '加粗：选中正文段落里的两个字按 Ctrl/Cmd+B',
     run: async (page, mode) => {
       await focusDoc(page)
-      await setDocSelection(page, DOC_SAMPLE_SPOTS.bold, 0, 2)
+      await setDocSelection(page, DOC_UI_SPOTS.bold, 0, 2)
       await step(page, mode, async () => pressUniverShortcut(page, 'B'), DOC_UI_OUTCOMES.bold)
     },
   },

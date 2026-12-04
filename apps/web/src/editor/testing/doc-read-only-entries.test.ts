@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest'
 import { DOC_TRANSITIONAL_COMMANDS } from '../profile/doc-entry-guards.ts'
 import { DOC_READ_ONLY_MESSAGE } from '../profile/doc-locale.ts'
-import { DOC_FACADE_ENTRIES, DOC_PROTECTION_WORDING, DOC_READ_ONLY_TEXT, DOC_UI_OUTCOMES } from './doc-read-only-entries.ts'
+import { DOC_FACADE_ENTRIES, DOC_PROTECTION_WORDING, DOC_READ_ONLY_TEXT, DOC_UI_OUTCOMES, DOC_UI_SPOTS } from './doc-read-only-entries.ts'
 
 /** 一次调用：方法的路径与参数 */
 interface Call {
@@ -51,10 +51,17 @@ describe('文字文档只读入口的共用清单：说法', () => {
 })
 
 describe('文字文档只读入口的共用清单：入口与预期', () => {
-  it('M0 的 8 个入口：界面 4 个（键入、删除、粘贴、加粗），Facade 4 个（标题、列表、表格、图片），名称不重复', () => {
+  it('M0 的 8 个入口：界面 4 个（键入、删除、粘贴、加粗），Facade 4 个（标题、列表、表格、图片），名称与 id 不重复', () => {
     expect(Object.keys(DOC_UI_OUTCOMES)).toEqual(['typing', 'delete', 'paste', 'bold'])
     expect(DOC_FACADE_ENTRIES.map(entry => entry.name.split('：')[0])).toEqual(['标题', '列表', '表格', '图片'])
+    expect(DOC_FACADE_ENTRIES.map(entry => entry.id)).toEqual(['heading', 'list', 'table', 'image'])
     expect(new Set(DOC_FACADE_ENTRIES.map(entry => entry.name)).size).toBe(DOC_FACADE_ENTRIES.length)
+  })
+
+  it('界面入口各有落笔的地方，粘贴另有复制的来源；都是正文里的一段文字（与样本的一致性在 E2E 的单元测试里核对）', () => {
+    expect(Object.keys(DOC_UI_SPOTS)).toEqual(['typing', 'delete', 'copy', 'paste', 'bold'])
+    expect(Object.values(DOC_UI_SPOTS).every(text => text.length >= 2 && !/[\r\n]/.test(text))).toBe(true)
+    expect(new Set(Object.values(DOC_UI_SPOTS)).size).toBe(5)
   })
 
   it('能编辑时不改动的恰好是表格与图片：能编辑时被过渡期守卫取消，取消的是守卫清单里的命令；其余的能编辑时执行完', () => {

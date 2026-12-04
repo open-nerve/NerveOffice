@@ -4,6 +4,7 @@ import type { FDocument } from '@univerjs/docs/facade'
 import type { CommandEvent } from '../change-tracking/command-event.ts'
 import type { DocViewState } from '../doc-view-state.ts'
 import { CommandType } from '@univerjs/core'
+import { ContextMenuHostService, IContextMenuHostService } from '@univerjs/ui'
 import { afterEach, describe, expect, it } from 'vitest'
 import { IMenuManagerService, IShortcutService } from '../internal-api/common-ui.ts'
 import { DOC_TRANSITIONAL_COMMANDS, DOC_UNSUPPORTED_COMMANDS } from '../profile/doc-entry-guards.ts'
@@ -112,6 +113,18 @@ describe('文字文档的 E2E 探针（M6-P2 S3 spec §4）', () => {
     bold = 'doc.command.set-inline-format-italic'
     expect(window.__nerveDocProbe?.shortcuts().map(item => item.id)).toEqual([bold])
     expect(window.__nerveDocProbe?.menus()).toEqual([{ id: 'doc.menu.image', path: 'ribbon/image', hidden: false }])
+  })
+
+  it('右键菜单：每次调用时重新读取右键菜单宿主服务里登记的 hostId（只读档案不挂正文的右键菜单，能编辑时挂上；页面自检按它判定，M6-P2 S10）', () => {
+    const contextMenus = new ContextMenuHostService()
+    const real = { __getInjector: () => ({ get: (id: unknown) => id === IContextMenuHostService ? contextMenus : undefined }) } as unknown as Univer
+    installDocProbe({ univer: real, univerAPI: fakeFacade().api, document: {} as FDocument, changeSeq: () => 0, openCheck: { ok: true }, viewState: () => undefined, viewportReady: () => false })
+    expect(window.__nerveDocProbe?.contextMenus()).toEqual([])
+    const body = contextMenus.registerMenu('desktop-context-menu', () => {})
+    expect(window.__nerveDocProbe?.contextMenus()).toEqual(['desktop-context-menu'])
+    body.dispose()
+    expect(window.__nerveDocProbe?.contextMenus()).toEqual([])
+    contextMenus.dispose()
   })
 
   it('视图状态与主视口排好了没有：交回装探针时给的读法，每次调用时现读（M6-P2 S5 spec §10；UR-044）', () => {

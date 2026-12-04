@@ -522,7 +522,7 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
     origin: '@univerjs/ui 的 ContextMenuHostService 里登记的右键菜单（私有字段 _menuMap 的键，平台的封装）',
     // context-menu.ts：参数的类型与取服务的标识
     sdk: { '@univerjs/core': ['Univer'], '@univerjs/ui': ['IContextMenuHostService'] },
-    purpose: 'E2E 的探针与页面自检（只在测试构建里）判断 SDK 挂没挂上单元格与工作表标签的右键菜单：只读时两个都不挂，右键不会弹出菜单，这是结构上的判定，不靠"等两帧只看一次"的时间窗；能编辑时都挂上，作为它的对照（M5-P8 托管 Mac 第 5 轮之后，需求方 2026-11-11 决定）；生产代码不用它',
+    purpose: 'E2E 的探针与页面自检（只在测试构建里）判断 SDK 挂没挂上单元格与工作表标签的右键菜单：只读时两个都不挂，右键不会弹出菜单，这是结构上的判定，不靠"等两帧只看一次"的时间窗；能编辑时都挂上，作为它的对照（M5-P8 托管 Mac 第 5 轮之后，需求方 2026-11-11 决定）；文字文档的探针同样给出（正文的右键菜单 desktop-context-menu，页面自检用，M6-P2 S10），所以 M6-P2 S10 起经不连带表格的界面出口（common-ui.ts）导出；生产代码不用它',
     evidence: [
       'ui 1.0.1 的 lib/es/index.js：ContextMenuHostService 的 _menuMap 是 Map，registerMenu 写入、注销时删除（:4691、:4698-4701）；AnchoredContextMenu 挂上之后在 effect 里按 hostId 登记、卸下时注销（:6082-6090）；',
       '单元格菜单的 hostId 是 desktop-context-menu（:6183），Workbench 的 contextMenu 缺省为真、为真时才渲染 DesktopContextMenu（:6732、:6851）；',
@@ -530,7 +530,7 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
       '只读档案 contextMenu: false（profile/sheet-profile.ts）。',
       '托管 Mac 第 5 轮：能编辑时右键菜单在等两帧之后约 150 毫秒才渲染，原来"等两帧只看一次"的对照失败（P8 实施记录“第 5 轮产物的核对与原因”）',
     ].join(''),
-    regression: '单元测试 internal-api/context-menu.test.ts（真实的 ContextMenuHostService：没有登记时为空、登记之后列出、注销之后不再列出；服务没有这个字段时抛错）；E2E tests/e2e/specs/editor/read-only.spec.ts"界面没有编辑入口"（只读时两个都不在、能编辑时两个都在且右键确实弹出菜单）与 selftest.spec.ts 的页面自检（context-menu.mounted / unmounted）',
+    regression: '单元测试 internal-api/context-menu.test.ts（真实的 ContextMenuHostService：没有登记时为空、登记之后列出、注销之后不再列出；服务没有这个字段时抛错）与 testing/doc-probe.test.ts；E2E tests/e2e/specs/editor/read-only.spec.ts"界面没有编辑入口"（只读时两个都不在、能编辑时两个都在且右键确实弹出菜单）与 selftest.spec.ts 的页面自检（context-menu.mounted / unmounted），文字文档的页面自检 doc-editor/selftest.spec.ts（同名的两项）',
   },
   {
     name: 'LifecycleService',
