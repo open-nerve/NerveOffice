@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
 import { REPO_ROOT } from '../shared/repo.ts'
-import { CAPACITY_FILE, ORDINARY_FILE, runCapacityFixture, TIMING_FILE } from './capacity-project.test-support.ts'
+import { CAPACITY_FILE, CHILD_TIMEOUT_MS, ORDINARY_FILE, runCapacityFixture, TIMING_FILE } from './capacity-project.test-support.ts'
 
 // 下面的夹具按常量造替身，真实文件改名或挪走时照样通过；而配置里的 exclude 不再命中它，它就回到普通组与其他文件并行，
 // 单独成的那组匹配 0 个文件也不报错（DEF-091 审查 M-2）
@@ -35,6 +35,9 @@ it.each(['none', 'ordinary', 'capacity', 'timing'] as const)('正式集成入口
     'timing-read-released',
   ])
   expect(result.status).toBe(failure === 'none' ? 0 : 1)
+  // 子进程的用时记进 process.json，看得出离时限还有多少余量（S11 审查 D M-2）
+  expect(result.durationMs).toBeGreaterThan(0)
+  expect(result.durationMs).toBeLessThan(CHILD_TIMEOUT_MS)
   expect(result.tests.map(test => `${test.title}:${test.status}`).sort()).toEqual([
     `capacity:${failure === 'capacity' ? 'failed' : 'passed'}`,
     `ordinary:${failure === 'ordinary' ? 'failed' : 'passed'}`,

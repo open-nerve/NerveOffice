@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { performance } from 'node:perf_hooks'
 import process from 'node:process'
 import { pathToFileURL } from 'node:url'
 import { z } from 'zod'
@@ -17,6 +18,11 @@ export const TIMING_FILE = 'tests/integration/src/auth/login-timing.test.ts'
  * Vitest 若不等 afterAll 收完就开下一组，下一组开头读不到记号；收尾只花 1 毫秒时这类回归报不出来
  */
 const TEARDOWN_DELAY_MS = 1_000
+/**
+ * 嵌套 Vitest 子进程的时限（M5 起的值）。用时记进 process.json（S11 审查 D M-2）：本机三组串行约 2.4 秒，CI 上的实际用时随报告留下，
+ * 余量偏小时按实测放宽并写明依据
+ */
+export const CHILD_TIMEOUT_MS = 10_000
 
 const scheduledSchema = z.array(z.object({ file: z.string(), project: z.string(), groupOrder: z.number() }))
 const resultSchema = z.object({
@@ -122,23 +128,26 @@ export default {
     delete env.NERVE_TEST_COVERAGE_DIR
     // 超时/信号不能证明 Vitest 的 worker 都已退出；此时保留本轮根，由外层运行器核对并收尾。
     canRemove = false
+    const started = performance.now()
     const result = spawnSync(process.execPath, [cli, 'run', '--config', config, ...args], {
       cwd: directory,
       env,
       encoding: 'utf8',
-      timeout: 10_000,
+      timeout: CHILD_TIMEOUT_MS,
       maxBuffer: 1024 * 1024,
     })
+    const durationMs = Math.round(performance.now() - started)
     canRemove = result.error === undefined && result.signal === null
     writeFileSync(join(evidence, 'stdout.log'), result.stdout)
     writeFileSync(join(evidence, 'stderr.log'), result.stderr)
-    writeFileSync(join(evidence, 'process.json'), JSON.stringify({ args, status: result.status, signal: result.signal, error: result.error?.message }))
+    writeFileSync(join(evidence, 'process.json'), JSON.stringify({ args, status: result.status, signal: result.signal, error: result.error?.message, durationMs, timeoutMs: CHILD_TIMEOUT_MS }))
     if (result.error !== undefined || result.signal !== null)
       throw new Error(`集成分组调度子进程未正常退出：${result.error?.message ?? result.signal}`)
     if (!existsSync(results) || !existsSync(scheduled))
       throw new Error(`集成分组调度子进程没有报告：${result.stderr}`)
     return {
       status: result.status,
+      durationMs,
       events: readFileSync(events, 'utf8').trim().split('\n').map(line => z.string().parse(JSON.parse(line))),
       scheduled: scheduledSchema.parse(JSON.parse(readFileSync(scheduled, 'utf8'))),
       tests: resultSchema.parse(JSON.parse(readFileSync(results, 'utf8'))).testResults.flatMap(file => file.assertionResults),
