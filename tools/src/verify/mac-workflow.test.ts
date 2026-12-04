@@ -65,12 +65,21 @@ const PROBE_VALUE_OPTIONS: readonly string[] = ['--idle', '--idle-wait', '--time
 const SELFTEST_FLAG_OPTIONS: readonly string[] = ['--front']
 const SELFTEST_VALUE_OPTIONS: readonly string[] = ['--idle', '--idle-wait', '--timeout', '--steps']
 
-/** 自检计划里文字文档的几步（DOC_SELFTEST_STEPS 的 id，按顺序）：托管 Mac 跑的就是它们，P3、P4 往里加步骤时工作流要跟着改 */
+/**
+ * 自检计划里文字文档的几步（DOC_SELFTEST_STEPS 的 id，按顺序）：托管 Mac 跑的就是它们，P3、P4 往里加步骤时工作流要跟着改。
+ * 块里每个非空行都得是一行一步（`  { id: '…', … },`，里面没有别的花括号）；拆成几行、一行写两步、展开别的数组都报错，
+ * 不悄悄少几步（S11 审查 C M-2）
+ */
 function docSelftestStepIds(source: string): string[] {
   const block = /^export const DOC_SELFTEST_STEPS\b[^=]*= \[\n([\s\S]*?)^\]$/m.exec(source)?.[1]
   if (block === undefined)
     throw new Error(`${SELFTEST_PLAN} 里找不到 export const DOC_SELFTEST_STEPS = [ … ]：改了写法，同步这里的解析`)
-  return [...block.matchAll(/^ {2}\{ id: '([\w-]+)'/gm)].map(match => match[1] ?? '')
+  return block.split('\n').filter(line => line.trim() !== '').map((line) => {
+    const id = /^ {2}\{ id: '([\w-]+)',[^{}]*\},$/.exec(line)?.[1]
+    if (id === undefined)
+      throw new Error(`${SELFTEST_PLAN} 的 DOC_SELFTEST_STEPS 里这一行不是一行一步的写法（${line.trim()}）：改了写法，同步这里的解析`)
+    return id
+  })
 }
 
 /** 自检跑的几步：自检计划里文字文档的全部几步 */
@@ -465,6 +474,18 @@ describe('M6-P2 S10 托管 Mac 的真实 Safari：先探测，能跑就跑文字
       expect(id).toMatch(/^doc-/)
     expect(DOC_STEPS).toBe(ids.join(','))
     expect(() => docSelftestStepIds('export const DOC_SELFTEST_STEPS = DOC_STEPS_FROM_ELSEWHERE\n')).toThrow(/改了写法/)
+  })
+
+  it('DOC_SELFTEST_STEPS 里每一行都得是一行一步的写法：拆成几行、一行写两步、展开别的数组时解析报错，不悄悄少跑几步（S11 审查 C M-2）', () => {
+    const first = '  { id: \'doc-read-only\', scenario: \'doc-read-only\', role: \'viewer\', sample: \'doc\' },'
+    const planWith = (lines: string): string => `export const DOC_SELFTEST_STEPS: readonly SelftestStepDefinition[] = [\n${first}\n${lines}\n]\n`
+    expect(docSelftestStepIds(planWith('  { id: \'doc-format\', scenario: \'doc-format\', role: \'author\', sample: \'doc\' },'))).toEqual(['doc-read-only', 'doc-format'])
+    for (const changed of [
+      '  {\n    id: \'doc-format\',\n    scenario: \'doc-format\',\n    role: \'author\',\n    sample: \'doc\',\n  },',
+      '  { id: \'doc-format\', scenario: \'doc-format\', role: \'author\', sample: \'doc\' }, { id: \'doc-extra\', scenario: \'doc-format\', role: \'author\', sample: \'doc\' },',
+      '  ...DOC_EXTRA_STEPS,',
+    ])
+      expect(() => docSelftestStepIds(planWith(changed)), changed).toThrow(/改了写法/)
   })
 
   it('safari job 的接线：先探测、核对交回了结论、能跑才跑自检（带 --front、跑文字文档的全部几步），参数只有认得的几个，两个包脚本都经 run.py 按 native 登记', () => {
