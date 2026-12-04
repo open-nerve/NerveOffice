@@ -253,7 +253,8 @@ Documents 在正式写入的原事务内按 UTC 小时采样不可变 gzip、信
 ```text
 apps/web/src/
   entries/platform/   平台页面的入口：只写副作用导入，按顺序关掉 zod 的 JIT（CSP）→ 样式 → 挂载（建运行时，从往返缓存恢复时重新加载）
-  entries/editor/     编辑器页的入口：同样先关掉 zod 的 JIT → 样式（不含 Tailwind 的基础重置）→ 挂载
+  entries/editor/     编辑器页的入口：同样先关掉 zod 的 JIT → 样式（不含 Tailwind 的基础重置）→ 挂载；挂载处 `mount.tsx` 是组合处，M6-P2 S4 起
+                      只静态引入会话层的启动与两类的轻 kit（`editor-kit.ts` 把两份合成一份），两类编辑器都在选中那一类时才引入
   entries/history-preview/ 独立历史预览入口：只读 SDK 与权限复核，不启动租约、发件箱或自动保存（M5-P4）
   entries/csp-probe/  CSP 阳性对照（只在测试构建里）
   app/                运行时（路由、请求缓存、会话的全局处理：整页跳转、多标签页）、布局、404 与错误页
@@ -276,20 +277,38 @@ apps/web/src/
   features/shared-with-me/ "与我共享"页（M2-P5）：路由级按需加载；个人空间按所有者的人名呈现，不显示所在位置
   features/document-editor/ 共用编辑会话层（M6-P1，ADR-027）：与文档类型无关的编辑器页编排——编辑权、交接与请求编辑，保存与自动保存，
                       本机发件箱、草稿与恢复，编辑模式的通用核心（`edit-mode.ts`），按类型装配的编辑器页（`editor-page.ts`），页头的通用骨架
-                      （`editor-chrome.tsx`，一类文档专有的 7 处由插槽给出），启动（`start.tsx` 的 `startEditorPage(elements, kit)`，只由编辑器页的入口
-                      直接引用）；不引用表格编辑器与编辑器适配层，类型也不行。公开入口 `index.ts` 只放表格编辑器生产代码用到的名字，测试入口
-                      `index.test-support.ts`
+                      （`editor-chrome.tsx`，一类文档专有的 7 处由插槽给出，M6-P2 S4 加上说法 `wording` 成为 8 处），启动（`start.tsx` 的
+                      `startEditorPage(elements, kit)`，只由编辑器页的入口直接引用）；不引用两类编辑器与编辑器适配层，类型也不行。公开入口 `index.ts`
+                      只放两类编辑器生产代码用到的名字，测试入口 `index.test-support.ts`。M6-P2 加上：两份 kit 的合成 `mergeEditorPageKits`
+                      （`page-kits.ts`，经 `start.tsx` 转出）、一类的分块没引入成时的错误 `editor-assembly-error.ts`、从表格挪来的快照被拒说明
+                      `snapshot-problem.ts`；当前编辑器的槽位 `editor-slot.ts` 在开始切换时留住视图状态（S5）；两类页面自检共用的部分
+                      `testing/selftest-page.ts`（只在测试构建里，S10）
   features/sheet-editor/ 表格编辑器。M6-P1 起，下面写到的与类型无关的模块都搬进了 `features/document-editor/`；这里留表格的扩展：编辑模式的
-                      门面 `sheet-edit-mode.ts`、编辑器页的装配 `sheet-editor-page.ts`、页头的插槽 `sheet-chrome.tsx`、启动的 kit `start.tsx`，以及 CSV、
-                      公式恢复、工作表名、页面自检的挂接。以下是 M1～M5 的记录——编辑器页：载入、保存的状态机、页头与提示、快捷键与离开提示、会话；页头的分享入口，只凭授权打开时返回链接回"与我共享"（M2-P5）；
+                      门面 `sheet-edit-mode.ts`、编辑器页的装配 `sheet-editor-page.ts`、页头的插槽 `sheet-chrome.tsx`、启动的 kit `start.tsx`（M6-P2 S4
+                      起是轻的：表格编辑器与表格的页面扩展在分块的根 `assembly.ts` 里，选中表格时才引入；新建表格页另有分块的根 `csv-create-start.tsx`），
+                      以及 CSV、公式恢复、工作表名、页面自检的挂接。以下是 M1～M5 的记录——编辑器页：载入、保存的状态机、页头与提示、快捷键与离开提示、会话；页头的分享入口，只凭授权打开时返回链接回"与我共享"（M2-P5）；
                       编辑租约的管理（`edit-lease.ts`，M3-P1：申请、心跳、失效、续上与释放，不依赖 Univer 与界面）；
                       阅读与编辑的状态机（`edit-mode.ts`，M3-P2：持有租约与保存的状态机，模式切换一律重建，不依赖 Univer 与界面；当前的编辑器在
                       `editor-slot.ts`（单飞重建）、阅读时的检查在 `reading-checks.ts`、失去编辑权之后的那一份在 `lost-copy.ts`）；
                       交接规则（M3-P5）：同一个浏览器里的锁与交接频道 `same-browser.ts`（先服务端、后本机锁）、这一代的本机锁 `local-lock.ts`（锁的争用以服务端的事实裁决：被占着、被抢都先经租约的 `confirm` 核对，被抢之后核对不了时等心跳的结论，M3 合并前评审 CX2；服务端说被本人接管时"在哪"按本机的证据——锁被抢就是本浏览器，锁还拿着就留着等抢至多 5 秒，`takenHere`，M3 合并之后 main 的 CI）、空闲计时 `idle-watch.ts`、刷新时在途保存的记号 `pending-save-marker.ts`、本人接管的请求方一侧 `self-takeover.ts`、请求方的请求 `edit-request.ts`（P3 起只保留当前 Document 内存中的请求；旧 `issued-request` 与 reload 身份记号已退役，新 Document 必须明确操作）、持有者一侧的请求 `holder-requests.ts`、交接频道的回应与"在此编辑"的编排 `tab-handover.ts`（审查之后从 `edit-mode.ts` 拆出，状态机只留各条转移与作废）、交接的观察事件 `handover-trace.ts`（测试构建的记录器在 `editor/testing/handover-log.ts`）；`edit-mode.ts` 的离开编辑 `leaveEditing(cause)`（退出、空闲释放、交给请求方、交给本浏览器的另一个标签页）与持有者一侧请求的入口（提示的状态、2 分钟计时、交出与谢绝的结果在 `holder-requests.ts`）
                       自动保存（M3-P4，不依赖 Univer 与界面，时钟注入）：调度 `autosave.ts`（两级的节奏、立即上传、去重、退避、离线与会话、连按保存的合并）、捕获的规则 `capture-policy.ts`、捕获 `snapshot-capture.ts`（同步取快照；立即上传按下时提交单元格、轮到时等公式）、页头保存状态的全集 `save-indicator.ts`；保存的状态机 `save-coordinator.ts` 向来源取捕获（未保存只看修改序号与适配层的 `uncommittedInput`，CX4）；打开自检失败的上报 `open-check-report.ts`
                       发件箱 Worker（M4-P1，ADR-020）：`outbox/` 下的协议（手写守卫）、Worker 里的处理、薄入口 `outbox.worker.ts`（100 ms 空定时器）、主线程的客户端（实现 DraftWriter，看门狗）；`outbox/testing/` 是测试构建的探针（编辑器页的 e2e 分支按地址参数动态引入）
+  features/doc-editor/ 文字文档编辑器页（M6-P2 S4）：轻的启动装配 `start.ts`（kit：档案取 `clientFormatOf('doc')`，选中文字文档时才动态引入
+                      分块的根 `assembly.ts`；对适配层只值引用 `load-errors.ts`，`doc.ts` 只引类型）；分块里是文字文档编辑器（适配层的 `doc.ts`）、
+                      页面装配 `doc-editor-page.ts` 与编辑模式 `doc-edit-mode.ts`（会话层的扩展点是给表格的公式与 CSV 用的，这里都是空的）、页头插槽
+                      `doc-chrome.ts`（模块级的一份，按文字文档说）；页面自检的挂接 `selftest-hook.ts` 只认领文字文档的四个场景（只在测试构建里，S10）。
+                      公开入口 `index.ts` 只转出 `docEditorPageKit`；与表格编辑器彼此不引用（§5）
   editor/             编辑器适配层（Univer 的一切，ADR-010）：档案、公式 Worker、身份、变更检测、公式收齐、IMAGE()、入口守卫、internal-api/；
                       只读守卫 read-only/（M2-P3，ADR-015）；视图状态 view-state.ts（M3-P2）；testing/ 是 E2E 的探针与真实 Safari 的页面自检（M3-P2；M3-P4 加自动保存的控制、捕获时机与自动保存的自检、主线程公式模式与档案故障的开关；M3-P5 加交接日志 `handover-log.ts`（含页面关闭时的处理 `page-hide`）与交接的自检 `selftest-handover.ts`——两个标签页的本人接管、收不到交接消息（挂接的 `deafenHandoverChannel`）、刷新时在途的保存，编排与判定在 `tests/e2e/support/selftest-handover.ts`；M3-P6 加请求编辑的自检 `selftest-request.ts`——请求方在后台停在"交给了我"、回到前台才进入，被盖住的持有者两条都认（被暂停走到到期、空闲满 2 分钟自动交出），交接与请求编辑共用的观察 `selftest-timeline.ts`、持有者的前半段 `selftest-holder.ts`，挂接的 `host.subscribe` 与请求方、持有者两侧的进展，编排与判定在 `tests/e2e/support/selftest-request.ts`（另一方经接口扮演），驱动脚本的空闲、锁屏与盖屏在 `tests/e2e/safari/desktop.ts`），只在测试构建里（只能动态引入，lint，M2-P6）
+                      M6-P2 加文字文档的部分：按类型的公开入口 `doc.ts`（文字文档编辑器，只给文字文档的功能）与 `load-errors.ts`（只转出两类编辑器的
+                      加载失败：编辑器页在知道类型之前就要认出它们），表格编辑器仍经 `index.ts`；文字文档编辑器 `doc-editor.ts`、快照的基本核对
+                      `document-snapshot.ts`、加载时的规范 `doc-normalize.ts`（S6）、视图状态 `doc-view-state.ts`（S5），两类共用的实例部件
+                      `editor-instance.ts` 与只计数的 `change-tracking/change-counter.ts`（S3）；档案 `profile/doc-profile.ts` 与它的隐藏菜单
+                      `doc-ui-config.ts`、入口守卫 `doc-entry-guards.ts`、粘贴只收纯文本 `doc-paste-policy.ts`、语言包 `doc-locale.ts`；只读守卫
+                      `read-only/doc-read-only.ts`（ADR-015 的 M6-P2 补充）；internal-api 另有两个不连带表格的出口 `common.ts`、`common-ui.ts`（S3）；
+                      testing/ 里文字文档的探针 `doc-probe.ts`（`window.__nerveDocProbe`）、只读入口清单 `doc-read-only-entries.ts` 与页面自检
+                      `doc-selftest.ts`（S10）。文字文档编辑器与它静态引用到的都不连带表格与公式的包（`tools/src/lint/doc-editor-closure.test.ts` 核对，
+                      门禁 `budgets` 再按构建产物核对文字文档编辑器页的首屏）
   shared/             请求层（api；M2-P6 加带 requestId 的新建共用的请求标识记账 request-ids）、界面组件（ui，改写后的 shadcn/ui：M2-P1 加弹窗、表格、标签、原生选择框；M2-P6 加人名 PersonName、句子里嵌元素的 Phrase、说明条 Notice、输入的文字说明 FieldProblem；M2-P5 加读屏的状态区 StatusRegion（M3-P6 加可选的 keepFocusInView：长列表上方的状态区变高之后把排在它后面、有焦点的元素滚回可视区域，用 lib 的 use-keep-focus-in-view；账户页、成员页、转移页接上）、空间的呈现 SpaceLabel、按需加载失败的说明 ChunkLoadNotice；Codex 评审之后加列表没能刷新的说明 RefreshProblem（M3-P2 加详情的变体 DetailRefreshProblem 与 fallbackFocus）、M3-P2 加第一次就没取到时的重试按钮 RetryButton、说明里"列表还在刷新"的 StillRefreshing）与主题变量、界面文字（i18n：M2-P6 起按范围分文件，只在按需加载的页面用到的不进首屏）、
                       小工具（lib：登录页与管理界面的地址、整页跳转、延时取值、会话复核、渲染之后移焦点等；M2-P6 加焦点兜底 useFocusRescue（M3-P2 加焦点交接 use-focus-hand-off、第一次就没取到时的重试 use-first-load-retry）、页面标题 useDocumentTitle、输入校验的说明 validation、先取消在路上的请求再刷新、可以要求刷新失败时抛出的 refresh-queries，时限之后后台刷新成功时改回说法的 use-outcome-refresh；Codex 评审之后加成功之后的刷新还在后台的 use-still-refreshing、按确定的写入结果改分页列表缓存的 paged-cache；写操作成功之后的有时限的刷新在 api 的 write-outcome（refreshAfterSuccess）；M3-P6 加有焦点的元素上方的内容变高之后把它滚回可视区域的 use-keep-focus-in-view（ResizeObserver 盯一直在的容器，只在变高时滚；状态区的 keepFocusInView 与转移页"有文档已经不在了"的说明用它））
   shared/local-drafts/ 共享恢复判定、只读目录/原件、逐条副本与清理、退出协调和启动维护；无 Univer/React，不反向引用 features（M4-P4）
@@ -303,7 +322,7 @@ apps/web/src/
 - 查询与变更不按浏览器的在线状态挂起，断网时照常失败并提示。
 - 平台页面与编辑器页之间整页跳转（两个入口）：列表的条目是普通链接，新建之后 `location.assign`，登录后要回到编辑器页时 `location.replace`。
 - **编辑器页**（P4 设计 §3.7）：
-  - 编辑器在 React 之外创建（一页一份文档）；容器是 `editor.html` 里静态的 `#sheet-editor`，页面的状态写在它的 `data-editor-state` 上（loading、ready、steady、failed），能不能编辑写在 `data-editor-access` 上（M3-P2）；页头挂在 `#editor-chrome`；
+  - 编辑器在 React 之外创建（一页一份文档）；容器是 `editor.html` 里静态的 `#document-editor`（M6-P2 S4 由 `#sheet-editor` 改名），页面的状态写在它的 `data-editor-state` 上（loading、ready、steady、failed），能不能编辑写在 `data-editor-access` 上（M3-P2）；页头挂在 `#editor-chrome`；
   - 载入：确认会话 → 并行读取元数据与内容 → 核对档案与格式版本 → 以只读创建编辑器，进入阅读（M3-P2 起打开即阅读；地址带 `?edit=new`、而且能编辑时直接申请编辑权、以可编辑创建）；别人的与不存在的显示相同；
   - 阅读与编辑（M3-P2，ADR-018 的补充）：`edit-mode.ts` 编排。点"编辑"申请编辑权，取得了就重建为可编辑（修订号等于本页的用本页载入的内容，否则按 `If-None-Match` 取）；"退出编辑"先保存、再释放、重建为只读；失去编辑权（续上没有成功）时捕获本页的内容、重建为只读，还读得到就给"另存为副本"与"放弃本页的修改"，读不到了只说明。**模式切换一律重建**（ADR-015 的修订、计划书 r15）：取出视图状态 → 销毁编辑器（Univer 实例与公式 Worker）→ 以目标的 `access` 新建（交互屏障挡住期间的输入）→ 恢复视图状态。阅读时每 30 秒读一次编辑状态（页面隐藏、会话不是本人时暂停）：有新版本提示"有更新，点击刷新"，显示谁在编辑，"编辑"随能否编辑出现或消失；
   - 交接（M3-P5，ADR-018 的补充）：10 分钟没有操作先保存再释放编辑权；别人在编辑时"编辑"换成"请求编辑"，持有者空闲满 2 分钟自动交出，否则页头出现不打断输入的提示"交出 / 继续编辑"，交出之后编辑权留给请求方 2 分钟、请求方的页面看得见时自动进入；自己在别处编辑时是"在此编辑"——本浏览器的另一个标签页经交接频道先保存再交出（3 秒没有回应就接手并抢锁），别处与关掉的页面立即接手，刷新时在途或结果未知的保存最多等 30 秒；空间管理员与个人空间的所有者"强制接管"（确认、记审计）；异常中断的说明只在用户发起的申请里出现；
@@ -312,7 +331,7 @@ apps/web/src/
   - 打开自检（M3-P4，计划书 §8.2，ADR-010）：创建时以资源守卫换掉资源管理服务，认出解析抛错、非空被吞成空值、加载抛错与序列化抛错，创建工作簿刚返回时比较资源、就绪之后复核 hook 集合；失败的文档只能阅读（说明"文档数据不完整"），以编辑方式打开时先取得编辑权、失败立即释放，失败的编辑器绝不保存；失败上报给服务端（只带种类与资源名）；
   - 本机发件箱（M4-P1/P2，ADR-020；已接入编辑器页）：IndexedDB 的库 `nerve-office-outbox`（P4 已升级 v2：草稿、写入者、恢复提示的键为 `[userId, documentId]`，另有 `sessions` 仓库的 `current` 会话行），写入栅栏按服务端的代次排先后（写入者存代次与每次登记的随机 `writerId`，不存租约令牌）、草稿序号与只删到已确认的序号、AES-GCM 加密与覆盖全部明文元数据的 AAD、存字节不存 Blob；写入管道 `DraftWriter` 一个接口两种宿主（进程内、发件箱 Worker）；Chromium 崩溃重开时可能删掉整个来源的 IndexedDB（UR-034），所以 Worker 里把同一份记录镜像进 OPFS（同步访问句柄改写两个槽位），读时取最新、删库之后写回并留下提示；14 天保留期按读得出的更新时间。`outbox-lock.ts` 的同源短期 Web Lock 串行化完整写入、恢复、登记与清理；锁不可用明确失败。主线程退路也先做只读镜像恢复。按用户清理先对三个仓库的文档并集立墓碑，再删镜像、最后清库。更新格式的镜像不覆盖、不截断、不误报 lost。
   - 会话：载入之后一律不整页跳转、不自动重新加载（本页可能有未保存的修改）。登录已过期或在别处退出：暂停保存，提示在新标签页中登录，本人登录回来之后恢复；别的标签页登录了另一个人：不能再保存，原来的人回来之后恢复。M3-P4：确认会话失败（网络等）时页面在恢复联网、回到前台时与定时再确认，暂停按原因说；保存与续租遇到连着的会话类失败（服务端一直拒绝而确认照常成功）只有第一次在确认之后立即重试，之后按退避或心跳（ADR-018 的补充）。
-- 首屏 JS 预算（gzip，门禁 `budgets` 检查）：平台页面 182 KiB（M6-P2 为 react-router 的安全升级由 180 KiB 放宽，需求方 2026-12-03 决定，ADR-008）；编辑器页 2350 KiB；公式 Worker 800 KiB。管理界面与成员页是单独的动态分块，不计入平台页面的首屏；弹窗不经 shared/ui 的桶文件导出，确认弹窗与弹窗文件本身（`shared/ui/dialog.tsx`）只由按需加载的功能引用（M2-P1：首屏 156.4 KiB；M2-P2：161.6 KiB；M2-P4：168.3 KiB；M2-P6 第 5 片之后 170.6 KiB、2 个文件：只给按需加载页面用的文案按功能拆出首屏；门禁同时限定平台页面的首屏文件数不超过 2 个；M2-P5 之后 172.0 KiB、2 个文件，编辑器页 2020.4 KiB；Codex 评审之后 173.0 KiB、2 个文件——首屏的列表接上刷新失败与还在刷新的共用做法，编辑器页 2021.0 KiB；M3-P2 之后 174.7 KiB、2 个文件，编辑器页 2032.3 KiB；M3-P4 之后 175.6 KiB、2 个文件，编辑器页 2045.6 KiB，公式 Worker 677.6 KiB；M3-P5 之后 175.8 KiB、2 个文件，编辑器页 2057.6 KiB，公式 Worker 677.6 KiB）。
+- 首屏 JS 预算（gzip，门禁 `budgets` 检查）：平台页面 182 KiB（M6-P2 为 react-router 的安全升级由 180 KiB 放宽，需求方 2026-12-03 决定，ADR-008）；编辑器页 M6-P2 S4 起按类型分开（S4 之前是编辑器页一项 2350 KiB）：`editor.html` 的入口是类型未知时的首屏（会话层与两类的轻 kit，没有 Univer 的包），300 KiB；取到文档信息之后才引入的那一类另列一项（`LAZY_PAGE_BUDGETS`，首屏是入口的静态闭包加上分块根的静态闭包），表格编辑器页与从 CSV 新建表格页各 2350 KiB（沿原来的编辑器页），文字文档编辑器页 1350 KiB、首屏里不许有表格与公式的插件；公式 Worker 800 KiB。管理界面与成员页是单独的动态分块，不计入平台页面的首屏；弹窗不经 shared/ui 的桶文件导出，确认弹窗与弹窗文件本身（`shared/ui/dialog.tsx`）只由按需加载的功能引用（M2-P1：首屏 156.4 KiB；M2-P2：161.6 KiB；M2-P4：168.3 KiB；M2-P6 第 5 片之后 170.6 KiB、2 个文件：只给按需加载页面用的文案按功能拆出首屏；门禁同时限定平台页面的首屏文件数不超过 2 个（M5-P4 的独立预览形成第三组共享，上限改为 3 个）；M2-P5 之后 172.0 KiB、2 个文件，编辑器页 2020.4 KiB；Codex 评审之后 173.0 KiB、2 个文件——首屏的列表接上刷新失败与还在刷新的共用做法，编辑器页 2021.0 KiB；M3-P2 之后 174.7 KiB、2 个文件，编辑器页 2032.3 KiB；M3-P4 之后 175.6 KiB、2 个文件，编辑器页 2045.6 KiB，公式 Worker 677.6 KiB；M3-P5 之后 175.8 KiB、2 个文件，编辑器页 2057.6 KiB，公式 Worker 677.6 KiB；M6-P2 S4 之后编辑器页类型未知时 248.0 KiB，表格编辑器页 2168.1 KiB（改前编辑器页 2161.9 KiB），文字文档编辑器页 1227.8 KiB；S7 之后平台页面 179.75 KiB、3 个文件，react-router 升到 8.5.3 之后 181.12 KiB）。
 
 ### M4-P2：编辑会话与本地优先保存
 
@@ -369,11 +388,11 @@ S1–S5 已验收；S6 独立审查的唯一 Important（连续两轮组字竞�
 - `@univerjs/*` 只能在 `apps/web/src/editor/` 下引用（静态导入、再导出、动态导入都算），任何位置都不能引用 `@univerjs-pro/*`。
 - **web** 分层：
   - 入口（`src/entries/*`）→ 应用（`src/app`）→ 功能（`src/features/*`）→ 共享（`src/shared`）；
-  - 编辑器适配层（`src/editor`）只依赖共享与 contracts；只有编辑器页的入口与 `features/sheet-editor` 能引用它（经 `index.ts`）；
-  - `features/sheet-editor` 只由编辑器页的入口引用：平台的应用层、其他入口与其他功能都不引用它（Univer 不进平台页面的包）；
-  - `features/document-editor`（M6-P1，ADR-027）只由编辑器页引用：编辑器页的入口与 `features/sheet-editor`，P2 起另有文字文档编辑器。依赖方向是 sheet-editor → document-editor；document-editor 不引用 sheet-editor 与编辑器适配层，类型也不行。sheet-editor 的生产代码只经它的 `index.ts`，测试另经 `index.test-support.ts`；它的 `start.tsx` 只由编辑器页的入口直接引用（组合处专用的窄入口）。两个功能里只属于测试构建的模块只能在 e2e 分支里动态引入；
+  - 编辑器适配层（`src/editor`）只依赖共享与 contracts；别处只经它的公开入口引用，M6-P2 S4 起按类型有三个：表格编辑器在 `index.ts`，只由编辑器页的入口、`features/sheet-editor` 与 `features/history-preview` 的 `start.tsx` 引用；文字文档编辑器在 `doc.ts`，只由 `features/doc-editor` 引用（值引用只在它分块的根，轻 kit `start.ts` 只引类型，S11 起 lint 直接拦值引用）；只转出两类加载失败的 `load-errors.ts` 只由两类的轻 kit 引用（另有轻 kit 与组合处的测试）；
+  - `features/sheet-editor` 与 `features/doc-editor`（M6-P2 S4）只由编辑器页的入口引用：平台的应用层、其他入口与其他功能都不引用它们（Univer 不进平台页面的包）；两类编辑器彼此也不引用，编辑器页的组合处把两份 kit 合成一份；
+  - `features/document-editor`（M6-P1，ADR-027）只由编辑器页引用：编辑器页的入口与两类编辑器（`features/sheet-editor`，M6-P2 起另有 `features/doc-editor`）。依赖方向是两类编辑器 → document-editor；document-editor 不引用任何一类编辑器，也不引用编辑器适配层，类型也不行。两类编辑器的生产代码只经它的 `index.ts`，测试另经 `index.test-support.ts`；它的 `start.tsx` 只由编辑器页的入口直接引用（组合处专用的窄入口）。这几个功能里只属于测试构建的模块只能在 e2e 分支里动态引入；例外是两类页面自检的挂接静态引用会话层的 `testing/selftest-page.ts`（挂接本身只在测试构建里，由 kit 在 e2e 分支里动态引入，M6-P2 S10）；
   - `features/admin` 与 `features/members` 只由 `app/routes.ts` 动态引用它们的公开入口；在平台页面里，`features/confirmation`、`features/colleagues` 只由这两个功能引用，弹窗文件 `shared/ui/dialog.tsx` 只由这两个功能与 `features/confirmation` 引用（编辑器页是另一个包，不受这几条限制）；弹窗类的 Radix 原语只在 `shared/ui/dialog.tsx` 里引入，对 web 的全部文件生效（M2-P1、M2-P2）；
-  - Univer 的内部符号与 `Univer.__getInjector()` 只能在 `src/editor/internal-api/` 引用，逐项登记（M2-P6 起：internal-api 之外只经它的两个出口引用，`@univerjs/*` 的值引用只许公开符号的白名单，登记表扫描 internal-api 的全部文件，清单与目录由 tools 的测试核对）；`@univerjs/*` 只引用包入口、`/facade`、`/locale/<语言>` 与样式（ADR-010）。internal-api 有两个出口：数据的包在 `index.ts`，界面的包（docs-ui、engine-render、sheets-ui 等）只在 `ui.ts`，只由主线程引用——公式 Worker 也引用 `index.ts`，界面的包从那里再导出会整包打进 Worker（门禁 `budgets` 兜底）。
+  - Univer 的内部符号与 `Univer.__getInjector()` 只能在 `src/editor/internal-api/` 引用，逐项登记（M2-P6 起：internal-api 之外只经它的两个出口引用，`@univerjs/*` 的值引用只许公开符号的白名单，登记表扫描 internal-api 的全部文件，清单与目录由 tools 的测试核对）；`@univerjs/*` 只引用包入口、`/facade`、`/locale/<语言>` 与样式（ADR-010）。internal-api 有两个出口：数据的包在 `index.ts`，界面的包（docs-ui、engine-render、sheets-ui 等）只在 `ui.ts`，只由主线程引用——公式 Worker 也引用 `index.ts`，界面的包从那里再导出会整包打进 Worker（门禁 `budgets` 兜底）。M6-P2 S3 另加两个不连带表格的出口：`common.ts`（数据的一侧）与 `common-ui.ts`（界面的一侧，只由主线程引用），文字文档编辑器与两类共用的适配件只经它们引用，它们走得到的文件只引用与表格、公式无关的包（登记表的测试核对）；每个符号只在一个出口导出，lint 规则 `nerve/editor-internal-api-exits` 认这四个出口。
 - **api**：
   - 模块之间只经对方的 `index.ts`，模块不引用应用的组装；
   - admin 与 workspace 是最上层的编排，只由 app 层组装，别的模块都不引用它们；停用者文档的转移（`DocumentTransferService`，不经内容权限）只由 admin 模块引用（M2-P2）；
@@ -421,7 +440,7 @@ A01 等检查（`pnpm gate <名称>`）：
 | `deps` | 生产依赖图（含可选依赖，按真实包名）没有 Pro，Univer 版本一致（pnpm 目录与安装的实例都等于版本基线；文档记录的 SDK 版本由后端的单元测试与目录核对），应为单例的包只有一份（React、rxjs、NestJS、reflect-metadata、drizzle-orm、React Router、TanStack Query、Radix 等；清单支持 `@作用域/*`，含 `@univerjs/*`、`@radix-ui/*`），依赖树完整 |
 | `licenses` | 生产依赖的每个安装实例的许可在白名单内（本机没装的平台专属包以 CI 为准）；开发依赖没有 GPL、AGPL、SSPL 与未声明许可；服务端的生产依赖图完整、每个包都有许可正文（镜像里的服务端许可清单要用，缺的由 `apps/api/third-party-licenses/` 补齐） |
 | `artifacts` | 构建产物只有登记过的文件类型（`.json` 也扫描，只放行三个清单文件）；JS 按语法树找出 `eval` 与 `Function` 的每一处引用（任何对象上的同名属性、恰好是这两个名字的字符串也算；对象字面量的键、类成员名、`case` 的值与私有字段只是名字，不算），除已登记的动态代码（zod 的 JIT 探测与编译器，jitless 下执行不到）与全局对象探测（lodash，上限 2 处）外都违规，其他文本文件按写法匹配；JS 的地址按语法树取出的字符串值、模板字符串、正则与注释识别（转义、拼接、插值给出的协议、协议相对的本机与 IP 地址都认得），模板插值前的固定主机照样检查；字符串与模板字符串、HTML 的属性值与样式（parse5 按规范解析；树构建丢掉的开始标签也算，丢掉的是原始文本一类的元素或 svg、math 时直接报违规）、SVG 文件（按 XML 解析；带 DTD、处理指令、格式错误或编码不是 UTF-8 时直接报违规）、样式的字符串与 url（按 CSS 的分词规则）、JSON 的字符串再按浏览器的解析规则解析（反斜杠、前导空白、夹在中间的制表符、用户信息、编码过的主机、不带斜杠的 `wss:`、协议或端口是插值、单标签的主机、IPv6），比较、去重与核对允许清单都用解析出的规范写法（点段化简，同一处里规范写法不同的地址逐个核对），整个文件另按写法匹配兜底（JS 字符串里嵌的样式与 HTML、`data:` 地址里的文档不解开，由 CSP 拦下，DEF-022），自测含一条经 Vite 真实构建、压缩之后再扫描的用例；地址按具体地址登记放行，只有编辑器页的产物（编辑器入口能到达的块与它们引用的 Worker）另可按前缀登记（公式说明的文档链接），其余产物默认只按具体地址；没有禁用的关键字（含编辑器 E2E 探针的名字，M2-P3）；没有只属于测试构建的文件（CSP 探针、编辑器的 E2E 探针、真实 Safari 的页面自检；M3-P2 起按构建插件写出的 `.vite/module-sources.json` 认每个脚本的来源模块，来源在测试专用的位置即违规，产物里有清单没记下的脚本也违规，分块名与关键字兜底）；第三方许可清单（含 Worker 的产物）完整，发布包里缺许可文件的包由仓库补齐正文 |
-| `budgets` | 各入口首屏 JS 的体积（入口块加上静态引用的块，gzip）不超过预算；入口创建的 Worker 另列一项（按构建清单里块的 `assets` 找到 Worker 的产物，连同它静态引用的块）；入口能加载到的块创建了没有预算的 Worker（含 `?worker` 的写法与动态加载的块）、一个预算匹配到多个同名的 Worker、构建清单里有没有预算的入口、产物里有没有归属的脚本（例如 Worker 里再创建的 Worker）、构建清单里的块引用了清单里没有的块时报违规；平台页面的首屏文件数超过上限（2 个）时报 `budgets/too-many-files`（M2-P6） |
+| `budgets` | 各入口首屏 JS 的体积（入口块加上静态引用的块，gzip）不超过预算；入口创建的 Worker 另列一项（按构建清单里块的 `assets` 找到 Worker 的产物，连同它静态引用的块）；入口能加载到的块创建了没有预算的 Worker（含 `?worker` 的写法与动态加载的块）、一个预算匹配到多个同名的 Worker、构建清单里有没有预算的入口、产物里有没有归属的脚本（例如 Worker 里再创建的 Worker）、构建清单里的块引用了清单里没有的块时报违规；平台页面的首屏文件数超过上限时报 `budgets/too-many-files`（M2-P6 定为 2 个；M5-P4 新增独立预览之后改为 3 个） |
 | `audit` | 生产依赖没有高危及以上的漏洞；例外有原因与到期日；没有被配置藏起来的漏洞 |
 
 覆盖率下限（单元与集成测试合计）：contracts 90%，api 80%，web（编辑器适配层以外）70%，tools 80%。本机发件箱里只能在真实浏览器里测的 IndexedDB 接线与测试构建的探针不计入单元覆盖率（理由同编辑器适配层），由三个浏览器的浏览器层用例覆盖（M4-P1）；Worker 的薄入口计入单元覆盖率，同时保留真实 Worker 的浏览器层验证。
@@ -712,7 +731,75 @@ M5 整体独立审查（[报告](../v0.1/M5-表格能力与资源/reviews/P6-M5�
 
 ## M6-P2 文字文档编辑器与只读（2026-11-24 起，进行中）
 
-依据 [P2 设计](../v0.1/M6-文字文档/02-P2-文字文档编辑器与只读.md)；逐步的失败用例、变异核对与验证见 [P2 实施记录](../v0.1/M6-文字文档/reviews/P2-实施记录.md)。本节先记 doc@1 的定稿，其余各 Step 在 P2 收尾（S11）时补齐。
+依据 [P2 设计](../v0.1/M6-文字文档/02-P2-文字文档编辑器与只读.md)；逐步的失败用例、变异核对与验证见 [P2 实施记录](../v0.1/M6-文字文档/reviews/P2-实施记录.md)。P2 让文字文档能新建、编辑、保存、重开与阅读，对应 US-M6-01、02、03、08、12，以及 US-M6-13 的页面部分（服务端部分 P1 已完成）；doc@1 在本 Phase 定稿。SDK 仍是 1.0.1，docs-ui 的补丁另加一处（UR-044）。表格的行为与既有用例照旧，表格编辑器页的首屏多约 6.2 KiB，按需求方的决定接受。中文输入、查找替换与表格的验收（P3），图片、链接与粘贴清洗（P4），其他页面的类型显示与历史预览（P5），2 万字样本的性能与能力验收（P6）不在本 Phase；用得到的入口先隐藏并守卫。
+
+**编辑器与档案（S2、S3，[S3 spec](../v0.1/M6-文字文档/specs/P2-S3-文字文档编辑器.md)）**
+- 补装四个包：`@univerjs/docs-drawing-ui`、`docs-find-replace`、`docs-hyper-link`、`docs-hyper-link-ui`，与其余 `@univerjs/*` 同为 1.0.1。`@univerjs/protocol` 改为 web 的直接依赖（编辑器身份用它的 `UnitAction`）。
+- 文字文档编辑器 `editor/doc-editor.ts` 照表格编辑器的写法：一页一份文档，能不能编辑在创建时决定，阅读与编辑之间一律重建。
+  - 创建的顺序：解析快照（`document-snapshot.ts`）→ 加载时的规范（S6）→ 资源守卫与 Univer → 本实例的图片服务与插件 → 创建文档之前装上守卫与各个监听 → `createDocument` → 打开自检，等渲染完成（至多 20 秒）。
+  - 任何一步失败都按相反的顺序销毁，报 `DocEditorLoadError`，页面显示“编辑器加载失败”。
+- 接口对齐会话层：方法名照旧（ADR-027 §4），表格专属的成员按固定值回答。捕获是 `document.save()` 的 JSON；只计数的变更计数在 `change-tracking/change-counter.ts`。
+- 两类共用的部件按单元类型拆开：
+  - 资源守卫按 hook 所属的单元类型筛选；
+  - 编辑器身份改取 `@univerjs/protocol` 的 `UnitAction`，不经表格的权限点。授权服务照样替换：SDK 本地的授权服务注册的资源 `SHEET_AuthzIoMockService_PLUGIN` 也作用于文字文档，不替换就多出一项不在 doc@1 白名单里的资源；
+  - 创建 Univer、容器上的打开方式与就绪时限挪到 `editor-instance.ts`。
+- 内部 API 加两个不连带表格的出口 `common.ts`、`common-ui.ts`（[ADR-010](../adr/ADR-010-编辑器适配层与内部API登记.md) 的 M6-P2 补充）。`tools/src/lint/doc-editor-closure.test.ts` 核对文字文档编辑器静态引用到的模块里没有表格、公式与 rpc 的包。
+- 图片只经平台的图片服务读取，用页面交来的读取许可；插入在 P4。
+- 测试构建的探针挂在 `window.__nerveDocProbe`，与表格的探针分开（同名而类型不同时两份 tsconfig 都报错）；命令日志两个探针共用。
+
+**按类型装配与懒加载（S4，[S4 spec](../v0.1/M6-文字文档/specs/P2-S4-按类型装配与懒加载.md)，ADR-027 的 S4 补充）**
+- 装配表的一项是档案加 `load()`。详情一到，就按类型、档案与格式版本选装配，开始引入那一类的分块，与读内容并行；内容请求先失败时不再引入（S11 审查 B M-2）。分块没引入成时，页面显示“编辑器加载失败，请刷新页面重试”并上报；页面开始离开之后的不报。
+- 编辑器页的组合处 `entries/editor/editor-kit.ts` 用会话层的 `mergeEditorPageKits` 把两类的 kit 合成一份：装配表取并集，同一类型出现两次就抛错；加载失败的判别取或。`OPENABLE_DOCUMENT_TYPES` 加上 `doc`。新建表格页只带表格的 kit。
+- 编辑器适配层按类型有三个公开入口：表格的 `index.ts`、文字文档的 `doc.ts`、只转出两类加载失败的 `load-errors.ts`。两类的轻 kit 对适配层只值引用 `load-errors.ts`，编辑器页入口的静态闭包里没有任何 `@univerjs/` 的包（静态走法的测试核对）。
+- 新增功能目录 `features/doc-editor/`；快照被拒的说明 `snapshot-problem.ts` 从表格挪进会话层，两类共用。
+- 说法按类型：页头插槽加第 8 处 `wording`，表格的说法与 M6 之前逐字相同；知道类型之前就出现的三条改为中性的“文档”（正在打开文档…、这份文档的格式比当前页面新…、文档加载失败：…）。
+- 编辑器的容器由 `#sheet-editor` 改名为 `#document-editor`，`data-editor-*` 不变。
+- 预算见 §4。表格编辑器页的首屏由 2161.9 KiB 增至 2168.1 KiB，多出的约 6.2 KiB 是两类共用的 Univer 块与表格块之间的引用列表，超过设计写的 1 KiB。需求方 11-28 决定接受，以打开耗时为准；实测不慢，冷、热的首屏到渲染完成分别 −2.0%、−5.7%。
+
+**守卫、只读与阅读模式（S5，[S5 spec](../v0.1/M6-文字文档/specs/P2-S5-守卫只读与阅读模式.md)）**
+- 隐藏菜单（`profile/doc-ui-config.ts`），编辑与阅读都隐藏：
+  - M0 的 30 项，以及 1.0.1 的 3 个右键子菜单父项；
+  - 后面 Phase 才开放的 7 项另列一张表，写明开放的 Phase：图片、链接在 P4，表格在 P3；
+  - 父菜单隐藏之后子项仍搜得到（UR-019），所以子项一并列进清单，再加命令守卫。
+- 入口守卫（`profile/doc-entry-guards.ts`）是第一个执行前订阅者，与表格档案的守卫分开：
+  - M0 的 15 个命令取消，说“文字文档暂不支持这项功能。”；
+  - 过渡期的 7 个命令取消，说“这项功能将在后续版本开放。”；
+  - 阅读时两张表一律说只读的说法。
+- 富文本粘贴在 P2 只收纯文本（docs-ui 的剪贴板钩子，经 `common-ui.ts` 登记）：去掉样式、链接、图片、表格与分节，保留分段；图片文件不收；粘贴选项保留，切换方式时照样经过钩子。已知限制：只粘贴图片文件时 SDK 仍插入一个空段落。P4 换成粘贴清洗。
+- 只读：整份文档设为只读、mutation 防火墙、撤销重做的拦截，提示是只读的说法、不说“保护”。做法、与表格的异同和测试覆盖见 [ADR-015](../adr/ADR-015-查看者的只读加固.md) 的 M6-P2 补充。
+- 视图状态（`editor/doc-view-state.ts`，选区与视口经 `internal-api/doc-view.ts`）：正文里的主选区与主视口的滚动位置。
+  - 重建之后等主视口排好再恢复（至多 300 帧）；还没到目标时逐帧跟上，到了、用户接手或等满 180 帧时停。
+  - 选区不在现在的正文里就停在文首，滚动照样恢复；不让重建失败。
+  - 约三十页的长文档同样恢复（S11 补的回归：doc@1 不注册排版 Worker，SDK 建好文档就同步排完全文）。
+- 取出视图状态的时机（需求方 12-02 选方案 A）：共用会话层在开始切换的那一刻（挂交互屏障、改页头之前），由当前编辑器的槽位留住，重建时用这一份，没走到重建就作废。
+  - 原来在重建时才取：WebKit 上页头先变，旧画布变高把滚动夹小，少恢复 24 像素。
+  - 表格随之一样。例外（S11 审查 B M-1，需求方 12-04 定）：留住时表格的单元格还开着、取下之前已经提交的，取提交之后的视图，表格回到 M6 之前的结果。
+- E2E：`read-only.spec.ts`（US-M6-12）与 `guards.spec.ts`（US-M6-13 的页面部分）。测试数据直接写库（`support/database.ts` 按类型参数化），样本是 M0 经 SDK 保存的原件。
+
+**加载时的规范与写回（S6，[S6 spec](../v0.1/M6-文字文档/specs/P2-S6-加载时规范与写回.md)）**
+- `editor/doc-normalize.ts` 在建文档之前用纯函数把快照规范成 doc@1 收的样子：
+  - 版式改为 MODERN；
+  - 页眉页脚清空；
+  - 多余的分节符经 SDK 删字的同一个函数（`updateAttributeByDelete`，经 internal-api 的窄封装）删去，各类下标随之改写。
+- 规范不经命令、不进撤销栈，阅读与编辑显示的都是规范后的内容。这偏离了总设计“以命令执行”的写法，理由见 S6 spec §2：与服务端规则同源、能逐条单元测试，阅读时也显示规范后的内容。
+- 分节符的归类与服务端共用 contracts 的 `doc-sections.ts`；S9 收紧判定时两边一起变（DEF-089）。
+- 写回：编辑时规范改动了内容，变更计数从 1 起，随第一次捕获保存；阅读时只显示、不保存。
+- 脚注尾注、目录块、链接与资源不在这里规范：保存时服务端拒收，页面说出违反的规则与段落。快照的基本核对另要求正文里的几个列表在时都是数组（S11 审查 A M-3）。
+- E2E `normalize.spec.ts`，US-M6-13 改为 active。
+
+**新建与列表（S7）**
+- 契约的 `CREATABLE_DOCUMENT_TYPES` 加上 `doc`。新建用的模板 `packages/contracts/src/documents/doc-template.ts`，是按生产档案“打开 → 保存”收敛的空白文字文档，由 `update:doc-template` 生成。幂等摘要带类型：同一个 requestId 换了类型就是 `REQUEST_ID_CONFLICT`。
+- 平台上是两个并列的按钮（`features/documents/new-document-buttons.tsx`），共用一次新建：进行中与建好离开之前整组不可用；requestId 的账本按类型分开。没有做“新建”菜单：共用界面没有菜单组件，弹出层放不进平台首屏。
+- 列表与搜索结果的图标按类型（`shared/ui/document-type-icon.tsx`），搜索结果另写类型名称；“与我共享”的类型文字在 P5。
+- 平台首屏 179.75 KiB、3 个文件。E2E `create.spec.ts` 与模板回归 `template.spec.ts`（US-M6-01），容器 E2E 也跑。
+
+**能力用例（S8）**
+- `format.spec.ts`（US-M6-02）：段落样式、文字格式、对齐、段落设置、格式刷与清除格式，都从界面入口做，每一步核对写进文档的值与撤销重做，保存之后重新打开一致。
+- `lists.spec.ts`（US-M6-03）：有序、无序与任务列表，Tab 与 Shift+Tab 改级别。
+- `outline.spec.ts`（US-M6-08）：大纲列出标题与一到五级标题，副标题不列（设计原写法已订正）；阅读与只读时也能用，全程不改文档。
+  - 大纲按 SDK 设标题时写下的 6 位随机 headingId 跳转。
+  - SDK 的粘贴选项会去掉 headingId，P4 的粘贴清洗要保证标题都带它。
+- SDK 的行为：段落设置侧栏在撤销、重做之后约 0.3 秒整个重建，之前点开的下拉随之关掉，再点一次即可。用例以重做之后的那次重建为界再点（S11 审查 D M-1）。
 
 **doc@1 定稿（S9，[ADR-028](../adr/ADR-028-文字文档档案与平台策略.md)）**
 - 插件按组注册：core、drawing、hyperlink、find-replace（`editor/profile/doc-profile.ts`）。影响数据的配置只有默认配置，`toc: true` 只开大纲；版式 MODERN 由加载时的规范保证。从此增删插件、改影响数据的配置、升级 SDK 都按数据格式变更处理：先跑回归，再发 `doc@2`。
@@ -721,3 +808,38 @@ M5 整体独立审查（[报告](../v0.1/M5-表格能力与资源/reviews/P6-M5�
 - `noteSettings` 的几段正文不显示，规则不变（DEF-090 关闭），由 `note-settings.spec.ts` 长期锁定。
 - 回归（A02）：M0 v03 的 7 份文字文档样本，以收敛的形态（`tests/e2e/support/doc-roundtrip/`，`update:doc-samples` 生成）保存重开，逐字节相同。三个浏览器的 E2E 与生产镜像的容器 E2E 都跑。
 - 档案完整性（A17）：测试构建的档案故障开关改为按交来的档案取插件组，文字文档编辑器也用；插件不全时只能阅读并上报。
+
+**页面自检与真实 Safari（S10，[S10 spec](../v0.1/M6-文字文档/specs/P2-S10-文字文档页面自检与真实Safari首跑.md)）**
+- 测试构建的页面自检按地址里的场景认领：表格的 kit 认领原来的全部场景，文字文档的 kit 认领自己的四个；两份都认领同一个场景时抛错，都不认领时照常载入并上报。挂接里与类型无关的部分在会话层的 `testing/selftest-page.ts`。
+- 四个场景在 `editor/testing/doc-selftest.ts`：
+  - `doc-read-only`：查看者打开即阅读，8 个入口与撤销重做都改不了，服务器上没有保存；
+  - `doc-format`：各入口设五项格式、逐项撤销重做、保存；
+  - `doc-enter-exit`：进入编辑打字、退出时保存，回到阅读之后改不了；
+  - `doc-composition`：组字进行中不捕获，选定之后过了静默才捕获、上传。
+- Playwright 里的校准是 `specs/doc-editor/selftest.spec.ts`，钉住每个场景通过时的检查项名单（19、10、21、3 项，S11 审查 C M-3）；自动保存暂停与照常两种打开状态都通过。
+- `safari:selftest --steps` 可选这四步。新增 `safari:probe`：探测一台 Mac 能不能跑真实 Safari 的页面自检，不能跑是事实、不算失败。托管 Mac 的 safari job 先探测、能跑才跑，首跑结果见交接单（DEF-008）。
+
+**测试与门禁**
+- 第一步的测试加固（只改测试或测试的调度，断言、阈值与时限不变，[ADR-026](../adr/ADR-026-M5阶段接续与集中验收.md) 的 M6 附录）：
+  - DEF-091：登录耗时的集成测试单独成组（Vitest 项目 `integration-timing`，排在容量组之后，[ADR-007](../adr/ADR-007-会话CSRF与登录限流.md) 的 M6-P2 补充），已按分支 CI 的证据关闭；
+  - DEF-092：图片读取失败的用例先等“重新加载图片”可用再撤故障，经得起浏览器真实断网又恢复，已关闭；
+  - DEF-093：macOS WebKit 归档 OPFS 时打开页面限时 30 秒，超时照样失败，报错写明服务端是否回应，已关闭；
+  - DEF-094（main 定时 CI #112）：崩溃用例打开探针页的导航限时 30 秒，超时照样失败、不重试，报错写明服务端是否回应、浏览器里文档请求的经过、主框架地址与页面数；等下一轮分支 CI 全部通过再关。
+- 分支 CI 查出的几处，只改测试（断言不变）：
+  - `cleanup-late.spec.ts`：按需引入编辑器之后探针页不再求值 SDK，改为照 SDK 的写法打开并占住 `UniverLocalStorage`；
+  - 文字文档只读用例的重做改按跨平台的 Ctrl/Cmd+Y；
+  - `catalog-mirror.spec.ts` 收尾时等在途的路由处理函数结束；
+  - `team-spaces.spec.ts` 点“新建表格”之后先等进入编辑，再核对地址。
+- 依赖：
+  - react-router 由 8.4.0 升到 8.5.3（两条高危通告），平台首屏 179.75 → 181.12 KiB，预算放到 182 KiB（需求方 12-03 决定，[ADR-008](../adr/ADR-008-平台前端的基础与界面组件库.md)）；
+  - libimagequant 的上游改指了标签，生产镜像改用仓库里已审的原件：清单只加 `vendoredPath`，原 URL、字节数与摘要不变（[ADR-021](../adr/ADR-021-图片处理与资源边界.md) 的 M6-P2 补充）。
+- SDK 补丁：docs-ui 加 UR-044（需求方 12-02 决定）。Chromium 上进入、退出编辑之后正文空白约 1 秒：重算正文位置的控制器在渲染完成时才登记，错过了挂画布那次尺寸通知。补丁让它开始订阅时补算一次，按补丁流程登记（ADR-010）。
+- 门禁：
+  - `budgets` 加入口之后按需引入的页面（§4）；
+  - `artifacts` 的测试专用来源加上文字文档的自检挂接与会话层的 `testing/`，按分块名兜底加上 `doc-probe`、`command-log`、`doc-selftest`、`doc-read-only-entries`，禁用关键字加 `__nerveDocProbe`。
+- 测试资源工具（`run.py`，[测试资源规范](../testing/test-resource-lifecycle.md)）：
+  - 只在 macOS 上把 lsof 里的 fileport（`fp.`）认作合法描述符，类型与文件名照常核对（需求方 12-04 决定，M5-P6 S5 规则的唯一例外）；
+  - FD 为 `err` 的记录一律判为核对不完整（S11）。
+- 托管例外与托管 Mac 改指本 Phase 的分支（ADR-026 的 M6 附录）。
+
+**审查**：四位同模型独立审查（分片 A～D）没有 Critical、Important；Minor 12 条（其中 1 条为推测），另有不计数的推测 1 条。修复与处置见 [P2 审查报告](../v0.1/M6-文字文档/reviews/P2-审查报告.md)。分支 CI、合并与 main 同 SHA CI 以 [P2 交接单](../v0.1/M6-文字文档/handoffs/P2-交接单.md) 为准。
