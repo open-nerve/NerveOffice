@@ -32,6 +32,10 @@
   - 依赖审计拦下 react-router 8.4.0 的两条高危通告（8.5.1 修复）：升级到 8.5.3。修复版使平台页首屏超出 180 KiB（8.5.3 实测 181.12 KiB），预算放到 182 KiB。
   - M4 的 `cleanup-late.spec.ts` 两条：P2 改为按需引入编辑器之后，探针页不再求值 SDK、不再占着 `UniverLocalStorage`，用例的前提不成立。只改测试的前置：探针页照 SDK 的写法打开并占住这个库；断言、时限与后续步骤不变。文字文档只读用例的重做改按跨平台的 Ctrl/Cmd+Y（本 Phase 用例的错误）。
   - 同意本机串行验证，经 `run.py` 按 e2e 登记、不重试：`doc-editor/read-only.spec.ts` 与 `local-drafts/cleanup-late.spec.ts` 在 Chromium、Chrome、WebKit 上各跑一次。之后推送本分支、手动触发原六项 CI，托管 Mac 随推送触发。
+- **2026-12-04 决定**（托管 Mac #13 `c39c1d46` 三片失败之后，都按推荐；分析见 P2 实施记录）：
+  - WebKit 崩溃项目里 `production-recovery.spec.ts` 4 条都停在第一次打开编辑器（P1 时通过，不能排除 P2 在 macOS WebKit 上的回归）：需求方下载三片的测试报告，主审只读分析 trace；同时本机串行复现，经 `run.py` 按 e2e 登记、不重试——先只跑这 4 条（crash-webkit），不复现再跑一次整个 crash-webkit 项目，复现了再在 P1 的代码上对照跑一次同样的 4 条。
+  - 只改测试的两处，断言不变：`catalog-mirror.spec.ts:15` 收尾改为等在途的路由处理函数结束；`team-spaces.spec.ts:69` 点“新建表格”之后先等进入编辑（编辑器的 30 秒等法，放宽隐含的 5 秒）再核对地址。能复现的先复现改前的失败，改后在 Chromium、Chrome、WebKit 各串行跑一次。
+  - DEF-091 按自身的证据关闭（计时组在 Linux #116 与 Mac #13 的 no-e2e 都通过）；DEF-094 等下一轮分支 CI（Mac 三片的崩溃项目都跑到）全部通过再关。
 - **需要需求方的**：P3 用长拼音看候选框；P4 从 WPS 复制来源；托管 Mac 跑不了真实 Safari 时批准本机运行；合并之前的 Codex 评审。
 - **保持不变**：原断言、时限、资源门槛与“未知异常即停止”。下方各段“不启动 M6”的约束，已由本批准取代。
 

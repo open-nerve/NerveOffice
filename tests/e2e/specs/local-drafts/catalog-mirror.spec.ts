@@ -67,7 +67,9 @@ test('US-M4-07 先恢复仅存于镜像的原件；放弃遇到备份清理失�
     for (const other of context.pages().filter(other => other !== page))
       await other.close()
     try {
-      await page.unroute('**/assets/outbox.worker-*.js')
+      // 撤掉上面的路由要等正在执行的处理函数结束（托管 Mac #13）：Worker 脚本的请求可能还停在 route.fetch()。只撤不等（page.unroute
+      // 的默认做法）时，请求随之被放行，处理函数之后再 fulfill 就报“Route is already handled!”。这一页上只有这一条路由（本用例用到的支持代码只在 context 上挂路由）
+      await page.unrouteAll({ behavior: 'wait' })
       await openOutboxProbe(page)
       await expect.poll(async () => removeMirrorOf(page, owner.id), { timeout: 10_000 }).toBe('removed')
     }
