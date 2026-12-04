@@ -10,7 +10,8 @@
 // - 逐个按遍 SDK 注册的全部快捷键（同表格的 read-only-shortcuts.spec.ts，通用部分在 support/shortcut-sweep.ts）；
 // - 进入再退出编辑：编辑器以只读重建，内容一致，滚动位置与选区恢复（spec §10，阅读时用滚轮滚下去一段），重建之后 8 个入口照样改不了；
 //   打开、进入、退出时交互屏障一撤掉，正文就已排好（UR-044，docs-ui 补丁）。长文档（约三十页）上选区与滚动位置在文末附近时同样恢复
-//   （S11 审查 B 的推测：重建之后排版要分几帧才排到那里，SDK 设选区时推迟到之后的帧）。
+//   （S11 审查 B 的推测：分帧排版时 SDK 设选区要推迟，恢复时的滚动会把它取消。doc@1 建好文档时同步排完全文，走不到这条路；
+//   这条用例守着以后启用排版 Worker 的情形，见 ADR-028 §3）。
 // 文字文档的 SDK 拦下操作时弹出的是消息（sonner 的 toast），不是对话框：同一个目标 3 秒内只弹一次（ui 1.0.1 的 ErrorController），
 // 所以只在第一次拒绝之后核对提示的说法，逐项的结论按命令日志（确定的信号）判断。
 // 用到探针（只在测试构建里）：标签 @test-build，外部模式测生产镜像时按标签排除（playwright.config.ts）
@@ -63,7 +64,8 @@ const WHEEL_DELTA = 200
 
 /**
  * 放好视图：选中这一段（默认右对齐段落）里的两个字，等选区设上，再在画布上用滚轮往下滚一段（滚动放在后面：设选区时 SDK 把选区滚进视口；
- * 选区那一段还没排到时 SDK 推迟到之后的帧再设，期间视口被滚动就取消那一次，所以先等它设上）。
+ * 选区那一段还没排到时 SDK 推迟到之后的帧再设，期间视口被滚动就取消那一次，所以先等它设上。doc@1 建好文档时同步排完全文，走不到这条路，
+ * 启用排版 Worker 之后才会）。
  * 交回这时的视图状态，先核对它确实是放好的样子：选区是设的那两个字，主视口滚下去了
  */
 async function placeView(page: Page, text: string = DOC_SAMPLE_TEXT.right): Promise<DocProbeViewState> {
@@ -280,7 +282,7 @@ test.describe('US-M6-12 查看者与阅读中的编辑者只能看文字文档�
     expect(watched.pageErrors).toEqual([])
   })
 
-  test('长文档：选区与滚动位置在文末附近（几十屏之外），进入、退出编辑重建之后都恢复（S11 审查 B 的推测：重建之后排版要分几帧才排到那里）', async ({ page }) => {
+  test('长文档：选区与滚动位置在文末附近（几十屏之外），进入、退出编辑重建之后都恢复（doc@1 同步排完全文；守着以后启用排版 Worker 的情形，S11 审查 B 的推测）', async ({ page }) => {
     const s = await docScene('dro-long', docLongSampleFor)
     const watched = watch(page, s.documentId)
     await loginThroughApi(page, s.author)

@@ -126,6 +126,9 @@ function sidebarRow(page: Page, label: string) {
 /** 页面里记下段落设置侧栏每次重建的时刻的数组（window 上的名字） */
 const REBUILDS = '__e2eParagraphRebuilds'
 
+/** docs-ui 1.0.1 段落设置侧栏（ParagraphSettingIndex）的防抖：正文的改动（段落设置命令以外引起的）每次重新计时，到点换 key 重建 */
+const PARAGRAPH_SIDEBAR_DEBOUNCE_MS = 300
+
 /**
  * 侧栏打开之后开始记它的重建：“行距”那一行换了一个元素就是重建了一次，记下页面里的 performance.now()（与命令日志的 at 同一个钟）。
  * 观察整页的增删，只在记下的那一行离开页面之后才重新找
@@ -159,7 +162,9 @@ async function watchParagraphRebuilds(page: Page): Promise<void> {
  * 防抖 300 毫秒（每次重新计时）、换 key 把整个侧栏重建一遍；撤销、重做写正文的 trigger 是撤销与重做的命令，不是段落设置的命令，所以每一步
  * 的最后都会重建，重建时已经点开的下拉菜单随旧的一份关掉（2026-12-03 诊断：Chrome 上重做之后约 300 毫秒重建，正好关掉下一步刚点开的
  * 行距规则菜单）。撤销与重做相隔超过 300 毫秒时（慢的机器上），重做之前就已经重建过一次，所以以重做的时刻为界（S11 审查 D M-1）：
- * 等到晚于重做的那次重建，下一步再去点侧栏
+ * 等到重做引起的那次重建，下一步再去点侧栏。
+ * 界线放在重做之后半个防抖（S11 复验的推测）：重做之后不久也可能有一次别的重建提交到页面——撤销的防抖恰在重做之前到点、React 在重做之后
+ * 才提交，或者选区变了侧栏当即换 key（不防抖），都只晚几毫秒；重做引起的那次至少晚一个防抖。SDK 改短了防抖时这里等不到、照样失败
  */
 async function expectParagraphStep(page: Page, step: UiStep): Promise<void> {
   const mark = await docCommandMark(page)
@@ -167,7 +172,8 @@ async function expectParagraphStep(page: Page, step: UiStep): Promise<void> {
   const redo = (await docCommands(page, mark)).filter(command => command.phase === 'executed' && command.id === 'univer.command.redo').at(-1)
   if (redo === undefined)
     throw new Error(`${step.label}：命令日志里没有执行了的重做`)
-  await expect.poll(async () => page.evaluate(([key, after]) => ((window as unknown as Record<string, readonly number[] | undefined>)[key] ?? []).some(time => time > after), [REBUILDS, redo.at] as const), { message: `${step.label}：重做之后侧栏重建完` }).toBe(true)
+  const after = redo.at + PARAGRAPH_SIDEBAR_DEBOUNCE_MS / 2
+  await expect.poll(async () => page.evaluate(([key, bound]) => ((window as unknown as Record<string, readonly number[] | undefined>)[key] ?? []).some(time => time > bound), [REBUILDS, after] as const), { message: `${step.label}：重做之后侧栏重建完` }).toBe(true)
 }
 
 test.describe('US-M6-02 设置文字与段落格式', { tag: '@test-build' }, () => {
