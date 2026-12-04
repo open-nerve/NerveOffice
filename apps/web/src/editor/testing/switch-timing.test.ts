@@ -2,7 +2,7 @@
 // 网络怎么合计、页头什么时候算到了目标状态。
 import type { SwitchMark, SwitchTiming, SwitchTimingRecorder } from './switch-timing.ts'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { headerReached, installSwitchTiming, requestRole, summarizeSwitch, SWITCH_TIMING_OPTIONS, switchDurations } from './switch-timing.ts'
+import { DOC_SWITCH_TIMING_OPTIONS, headerReached, installSwitchTiming, requestRole, SHEET_SWITCH_TIMING_OPTIONS, summarizeSwitch, switchDurations } from './switch-timing.ts'
 
 function mark(at: number, kind: SwitchMark['kind'], detail = '', id?: number): SwitchMark {
   return id === undefined ? { at, kind, detail } : { at, kind, detail, id }
@@ -146,7 +146,7 @@ describe('页头的目标状态与请求的角色', () => {
 })
 
 describe('在页面上装上计时', () => {
-  const name = SWITCH_TIMING_OPTIONS.globalName
+  const name = SHEET_SWITCH_TIMING_OPTIONS.globalName
   let surface: HTMLElement
   let chrome: HTMLElement
   let recorder: SwitchTimingRecorder
@@ -161,7 +161,7 @@ describe('在页面上装上计时', () => {
     Object.assign(performance, { setResourceTimingBufferSize: vi.fn(), clearResourceTimings: vi.fn() })
     fetched = vi.fn(async () => new Response('{}', { status: 201 }))
     window.fetch = fetched as unknown as typeof window.fetch
-    recorder = installSwitchTiming(SWITCH_TIMING_OPTIONS)
+    recorder = installSwitchTiming(SHEET_SWITCH_TIMING_OPTIONS)
   })
 
   afterEach(() => {
@@ -178,7 +178,7 @@ describe('在页面上装上计时', () => {
   const kinds = (): string[] => recorder.marks().map(item => `${item.kind}:${item.detail}`)
 
   it('同一个页面只装一次：再装返回原来的记录器，挂在 window 上', () => {
-    expect(installSwitchTiming(SWITCH_TIMING_OPTIONS)).toBe(recorder)
+    expect(installSwitchTiming(SHEET_SWITCH_TIMING_OPTIONS)).toBe(recorder)
     expect((window as unknown as Record<string, unknown>)[name]).toBe(recorder)
   })
 
@@ -205,7 +205,28 @@ describe('在页面上装上计时', () => {
     expect(surface.getAttribute('data-editor-access')).toBe('edit')
   })
 
-  it('文字文档的主画布（univer-doc-main-canvas，没有后缀）挂上同样记下（M6-P2 S10：文字文档的进入、退出编辑也记两次切换）', async () => {
+  it('表格页：编辑栏与单元格编辑器的文字文档画布（univer-doc-main-canvas）先挂上，不记；表格的主画布挂上时才记（S11 审查 C M-1）', async () => {
+    recorder.clear()
+    surface.setAttribute('data-editor-access', 'read')
+    await flush()
+    const formulaBar = document.createElement('canvas')
+    formulaBar.id = 'univer-doc-main-canvas'
+    surface.append(formulaBar)
+    await flush()
+    expect(kinds()).toEqual(['access-set:read', 'sync-end:read'])
+    const canvas = document.createElement('canvas')
+    canvas.id = 'univer-sheet-main-canvas_u1'
+    surface.append(canvas)
+    await flush()
+    expect(kinds()).toEqual(['access-set:read', 'sync-end:read', 'canvas:'])
+  })
+
+  it('文字文档页：文字文档的主画布（univer-doc-main-canvas，没有后缀）挂上时记下（M6-P2 S10：文字文档的进入、退出编辑也记两次切换）', async () => {
+    delete (window as unknown as Record<string, unknown>)[name]
+    document.body.innerHTML = '<div id="editor-chrome"><button>编辑</button></div><div id="document-editor" data-editor-state="steady" data-editor-access="read"></div>'
+    surface = document.querySelector('#document-editor') as HTMLElement
+    recorder = installSwitchTiming(DOC_SWITCH_TIMING_OPTIONS)
+    expect(DOC_SWITCH_TIMING_OPTIONS).toEqual({ ...SHEET_SWITCH_TIMING_OPTIONS, canvas: 'canvas#univer-doc-main-canvas' })
     recorder.clear()
     surface.removeAttribute('data-editor-access')
     surface.setAttribute('data-editor-access', 'read')

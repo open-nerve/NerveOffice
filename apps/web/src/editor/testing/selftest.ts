@@ -42,7 +42,7 @@ import { adoptEditor, check, CHECK_TIMEOUT_MS, chromeButton, describe, describeC
 import { productionStallBudgetMs, STALL_SCENARIO_RUNNERS, stallBudgetMs } from './selftest-stall.ts'
 import { STORAGE_SCENARIO_RUNNERS } from './selftest-storage.ts'
 import { requestBudgetMs } from './selftest-waiter-variants.ts'
-import { installSwitchTiming, SWITCH_TIMING_OPTIONS } from './switch-timing.ts'
+import { installSwitchTiming, SHEET_SWITCH_TIMING_OPTIONS } from './switch-timing.ts'
 
 export { watchCrashSelftest } from './selftest-crash.ts'
 export { prepareLocalSaveSelftest } from './selftest-local-save.ts'
@@ -570,7 +570,7 @@ function cellValue(snapshotText: string, sheetId: string, row: number, column: n
  * 那些（与 read-only 同一份清单）、撤销与重做、界面都核对一遍。前一步没做成时后面的不做（记为不通过，看得到卡在哪里）
  */
 async function enterExitScenario(session: Session): Promise<void> {
-  const timing = installSwitchTiming(SWITCH_TIMING_OPTIONS)
+  const timing = installSwitchTiming(SHEET_SWITCH_TIMING_OPTIONS)
   const { sheetId, row, column, value } = ENTER_EXIT_EDIT
   const reading = await check(session, 'page.reading', async () => {
     if (session.host.page.readOnly !== true)

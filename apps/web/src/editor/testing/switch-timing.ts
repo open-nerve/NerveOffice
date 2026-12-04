@@ -10,7 +10,8 @@
 // - access-set：新的编辑器开始挂载（写上 data-editor-access，detail 是 read 或 edit）；sync-end：挂载的同步部分（公式 Worker、Univer、
 //   插件、createWorkbook）结束之后的第一个微任务；
 // - canvas：表格（M6-P2 S10 起也有文字文档）的主画布挂进容器。Univer 的 ui（1.0.1）在 Ready 之后用 300 ms 的定时器做第一次渲染，
-//   挂上画布、随即进入 Rendered（ui-shared.controller.ts 的 _bootstrapWorkbench），所以这是 Rendered 的时刻；
+//   挂上画布、随即进入 Rendered（ui-shared.controller.ts 的 _bootstrapWorkbench），所以这是 Rendered 的时刻。主画布按文档类型认
+//   （选项的 canvas）：表格页的编辑栏与单元格编辑器的文字文档画布更早挂上，不算（M6-P2 S11 审查 C M-1）；
 // - request、response：页面经 fetch 发出的请求与它的回应（方法、路径、状态码）；整理时再用资源计时（Resource Timing）里的结束时刻
 //   补上正文读完的时刻。
 // 销毁与开始挂载这两个时刻要同步记下（之后的微任务里看已经晚了：挂载的同步部分有几十毫秒），所以在容器这个元素上包一层
@@ -26,10 +27,18 @@ export interface SwitchTimingOptions {
   /** 编辑器的容器与页头 */
   readonly surface: string
   readonly chrome: string
+  /**
+   * 编辑器的主画布：挂进容器的那一刻记为 canvas。按文档类型给出——表格页的编辑栏与单元格编辑器也是文字文档单元，
+   * 它们的画布（univer-doc-main-canvas）随工作台第一次提交就挂上，比表格的主画布早，不能算表格画好了（M6-P2 S11 审查 C M-1）
+   */
+  readonly canvas: string
 }
 
-/** 编辑器页上的计时：容器是 #document-editor，页头是 #editor-chrome（apps/web/editor.html） */
-export const SWITCH_TIMING_OPTIONS: SwitchTimingOptions = { globalName: '__nerveSwitchTiming', surface: '#document-editor', chrome: '#editor-chrome' }
+/** 表格编辑器页上的计时：容器是 #document-editor，页头是 #editor-chrome（apps/web/editor.html）；表格的主画布 id 带单元的后缀 */
+export const SHEET_SWITCH_TIMING_OPTIONS: SwitchTimingOptions = { globalName: '__nerveSwitchTiming', surface: '#document-editor', chrome: '#editor-chrome', canvas: 'canvas[id^="univer-sheet-main-canvas_"]' }
+
+/** 文字文档编辑器页上的计时：容器与页头同表格；主画布没有后缀（docs-ui 的 DOC_MAIN_CANVAS_ID，M6-P2 S10） */
+export const DOC_SWITCH_TIMING_OPTIONS: SwitchTimingOptions = { ...SHEET_SWITCH_TIMING_OPTIONS, canvas: 'canvas#univer-doc-main-canvas' }
 
 export type SwitchMarkKind = 'click' | 'chrome' | 'state' | 'access-removed' | 'access-set' | 'sync-end' | 'canvas' | 'request' | 'response'
 
@@ -70,8 +79,8 @@ export function installSwitchTiming(options: SwitchTimingOptions): SwitchTimingR
     return existing
   const accessAttribute = 'data-editor-access'
   const stateAttribute = 'data-editor-state'
-  // 表格的主画布 id 带单元的后缀，文字文档的没有（docs-ui 的 DOC_MAIN_CANVAS_ID，M6-P2 S10）
-  const canvasSelector = 'canvas[id^="univer-sheet-main-canvas_"], canvas#univer-doc-main-canvas'
+  // 主画布按文档类型给出（SHEET_SWITCH_TIMING_OPTIONS、DOC_SWITCH_TIMING_OPTIONS）
+  const canvasSelector = options.canvas
   let marks: SwitchMark[] = []
   let requestCount = 0
   const mark = (kind: SwitchMarkKind, detail: string, id?: number): void => {

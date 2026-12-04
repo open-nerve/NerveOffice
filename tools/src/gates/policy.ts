@@ -134,7 +134,7 @@ export const ARTIFACT_POLICY: ArtifactPolicy = {
    * 出现即违规的关键字（不区分大小写；只扫描生产构建 apps/web/dist）：Pro、许可证校验、第三方统计与遥测上报；
    * 以及编辑器的 E2E 探针挂在 window 上的名字（M2-P3 设计 §3.7）、页面自检结果的格式标识（M3-P2 设计 §3.5，
    * editor/testing/selftest-report.ts 的 SELFTEST_REPORT_FORMAT）与切换的计时挂在 window 上的名字（editor/testing/switch-timing.ts 的
-   * SWITCH_TIMING_OPTIONS，M3-P2 复核 B2）、自动保存的控制挂在 window 上的名字与它在 sessionStorage 里的键（editor/testing/autosave-control.ts，
+   * SHEET_SWITCH_TIMING_OPTIONS 与 DOC_SWITCH_TIMING_OPTIONS 共用的 globalName，M3-P2 复核 B2）、自动保存的控制挂在 window 上的名字与它在 sessionStorage 里的键（editor/testing/autosave-control.ts，
    * M3-P4 设计 §3.14）、交接日志挂在 window 上的名字（editor/testing/handover-log.ts，M3-P5 设计 §3.13）、发件箱的浏览器层探针与崩溃用例的探针
    * 挂在 window 上的名字（features/document-editor/outbox/testing/outbox-probe.ts、crash-probe.ts，M4-P1 设计 §3.1、§3.7）、文字文档编辑器的 E2E 探针
    * 挂在 window 上的名字（editor/testing/doc-probe.ts，M6-P2 S3）：它们只在测试构建里（dist-e2e），

@@ -32,7 +32,7 @@ import { byExactText, byRole, centerOf, clickAt, isShown, isVisible, nextFrames,
 import { isDocSelftestScenario } from './selftest-report.ts'
 import { deliverReport, hiddenFailure, notReadyProblem, selftestReportOf, selftestRunOf, selftestTarget, watchHidden } from './selftest-run.ts'
 import { check, CHECK_TIMEOUT_MS, chromeButton, describe, describeCommand, describeView, fail, fetchServerContent, fetchServerDocument, has, hitTarget, lastSeq, SCENARIO_BUDGET_MS, seenSince, SIGNAL_TIMEOUT_MS, SWITCH_TIMEOUT_MS, switchBy } from './selftest-session.ts'
-import { installSwitchTiming, SWITCH_TIMING_OPTIONS } from './switch-timing.ts'
+import { DOC_SWITCH_TIMING_OPTIONS, installSwitchTiming } from './switch-timing.ts'
 
 export type { SelftestPageHost } from './selftest-session.ts'
 
@@ -637,7 +637,7 @@ async function formatScenario(session: DocSession): Promise<void> {
     return `点“保存”之后上传存上（${triggerText(upload.trigger)}，序号 ${upload.seq ?? '—'}），保存状态 clean；服务器上的内容与内存里的相同，五项格式都在，修订号 ${revision}`
   }, SAVE_UPLOAD_MS + CHECK_TIMEOUT_MS)
   // 交还编辑权：下一步 doc-enter-exit 打开同一份文档、进入编辑（见文件开头）。切换的计时到这时才装上（只记这一次切换）
-  const timing = installSwitchTiming(SWITCH_TIMING_OPTIONS)
+  const timing = installSwitchTiming(DOC_SWITCH_TIMING_OPTIONS)
   await check(session, 'switch.exit', async () => {
     const seen = await switchDocBy(session, timing, '退出编辑', 'exit')
     if (chromeButton(session, '编辑') === undefined || chromeButton(session, '保存') !== undefined)
@@ -650,7 +650,7 @@ async function formatScenario(session: DocSession): Promise<void> {
 // ---- doc-enter-exit ----
 
 async function enterExitScenario(session: DocSession): Promise<void> {
-  const timing = installSwitchTiming(SWITCH_TIMING_OPTIONS)
+  const timing = installSwitchTiming(DOC_SWITCH_TIMING_OPTIONS)
   const reading = await check(session, 'page.reading', async () => {
     if (session.host.page.readOnly !== true)
       fail('页面没有按阅读打开')
