@@ -4,7 +4,7 @@ import { canonicalContentText, checkLinkRange, checkResources, DOC_MODERN_FLAVOR
 import { describe, expect, it } from 'vitest'
 import { DOC_UI_SPOTS } from '../../../apps/web/src/editor/testing/doc-read-only-entries.ts'
 import { DOC_COMPOSITION, DOC_ENTER_EXIT_TYPING, DOC_FORMAT_EDITS, docFormatProblems, uniqueOffset } from '../../../apps/web/src/editor/testing/doc-selftest-edits.ts'
-import { BAD_LINK_PARAGRAPH, DOC_OUTLINE_HEADINGS, DOC_SAMPLE_TEXT, docBadLinkFor, docBareSectionBreakFor, docExtraSectionBreakFor, docHeaderFooterFor, docOutlineSampleFor, docSampleFor, docTraditionalFor, EXTRA_SECTION_BREAK_AT, outlineBodyText } from './doc-samples.ts'
+import { BAD_LINK_PARAGRAPH, DOC_OUTLINE_HEADINGS, DOC_SAMPLE_TEXT, docBadLinkFor, docBareSectionBreakFor, docExtraSectionBreakFor, docHeaderFooterFor, docLongSampleFor, docOutlineSampleFor, docSampleFor, docTraditionalFor, EXTRA_SECTION_BREAK_AT, LONG_DOC_PARAGRAPHS, LONG_DOC_TARGET_PARAGRAPH, longDocText, outlineBodyText } from './doc-samples.ts'
 
 /** M0 经 SDK 保存的原件（只读，作出处的核对） */
 const M0_SAMPLE = new URL('../../../spikes/m0/fixtures/doc/doc-text.json', import.meta.url)
@@ -224,5 +224,45 @@ describe('大纲用的长文档（M6-P2 S8，US-M6-08）', () => {
     expect(at).toBeGreaterThan(texts.indexOf(DOC_OUTLINE_HEADINGS.subtitle))
     expect(at).toBeLessThan(texts.indexOf(DOC_OUTLINE_HEADINGS.levels[0]))
     expect(outline.body.dataStream.split(outlineBodyText(3))).toHaveLength(2)
+  })
+})
+
+describe('视图状态用的长文档（M6-P2 S11，审查 B 的推测）', () => {
+  interface LongSample {
+    readonly body: {
+      readonly dataStream: string
+      readonly paragraphs: readonly { readonly startIndex: number, readonly paragraphId: string, readonly paragraphStyle?: unknown }[]
+      readonly customBlocks: readonly unknown[]
+      readonly customRanges: readonly unknown[]
+      readonly textRuns: readonly unknown[]
+      readonly tables: readonly unknown[]
+      readonly sectionBreaks: readonly unknown[]
+      readonly customDecorations: readonly unknown[]
+    }
+  }
+  const long = JSON.parse(docLongSampleFor('unit-1')) as LongSample
+
+  it('只有正文与样本不同；正文的键与样本相同，过得了 doc@1 的前提：没有分节符、图片、表格与链接，资源同样本，能算出规范化的内容', () => {
+    const base = sample() as unknown as Record<string, unknown>
+    const snapshot = long as unknown as Record<string, unknown>
+    expect(Object.keys(base).filter(key => JSON.stringify(snapshot[key]) !== JSON.stringify(base[key]))).toEqual(['body'])
+    expect(Object.keys(long.body)).toEqual(Object.keys(sample().body))
+    expect([long.body.customBlocks, long.body.customRanges, long.body.tables, long.body.sectionBreaks, long.body.textRuns, long.body.customDecorations]).toEqual([[], [], [], [], [], []])
+    expect(() => canonicalContentText(docLongSampleFor('unit-1'), 'doc@1')).not.toThrow()
+  })
+
+  it('正文是一段接一段没有样式的长文：每段的 startIndex 是它结尾的 \\r，段落 id 各不相同；选区要找的那一段与首尾两段在正文里各只出现一次', () => {
+    const { paragraphs, dataStream } = long.body
+    expect(dataStream).toBe(`${Array.from({ length: LONG_DOC_PARAGRAPHS }, (_, index) => `${longDocText(index + 1)}\r`).join('')}\n`)
+    expect(paragraphs.map(paragraph => paragraph.startIndex)).toEqual([...dataStream].flatMap((char, index) => char === '\r' ? [index] : []))
+    expect(paragraphs.every(paragraph => paragraph.paragraphStyle === undefined)).toBe(true)
+    expect(new Set(paragraphs.map(paragraph => paragraph.paragraphId)).size).toBe(LONG_DOC_PARAGRAPHS)
+    for (const n of [1, LONG_DOC_TARGET_PARAGRAPH, LONG_DOC_PARAGRAPHS])
+      expect(dataStream.split(longDocText(n)), `第 ${n} 段`).toHaveLength(2)
+  })
+
+  it('选区要找的那一段在文末附近，之后还有几十段：滚轮还能往下滚', () => {
+    expect(LONG_DOC_TARGET_PARAGRAPH).toBeGreaterThan(LONG_DOC_PARAGRAPHS * 0.8)
+    expect(LONG_DOC_PARAGRAPHS - LONG_DOC_TARGET_PARAGRAPH).toBeGreaterThanOrEqual(30)
   })
 })

@@ -9,7 +9,8 @@
 //   拖进来的什么都不改，不向第三方发请求、不上传；
 // - 逐个按遍 SDK 注册的全部快捷键（同表格的 read-only-shortcuts.spec.ts，通用部分在 support/shortcut-sweep.ts）；
 // - 进入再退出编辑：编辑器以只读重建，内容一致，滚动位置与选区恢复（spec §10，阅读时用滚轮滚下去一段），重建之后 8 个入口照样改不了；
-//   打开、进入、退出时交互屏障一撤掉，正文就已排好（UR-044，docs-ui 补丁）。
+//   打开、进入、退出时交互屏障一撤掉，正文就已排好（UR-044，docs-ui 补丁）。长文档（约三十页）上选区与滚动位置在文末附近时同样恢复
+//   （S11 审查 B 的推测：重建之后排版要分几帧才排到那里，SDK 设选区时推迟到之后的帧）。
 // 文字文档的 SDK 拦下操作时弹出的是消息（sonner 的 toast），不是对话框：同一个目标 3 秒内只弹一次（ui 1.0.1 的 ErrorController），
 // 所以只在第一次拒绝之后核对提示的说法，逐项的结论按命令日志（确定的信号）判断。
 // 用到探针（只在测试构建里）：标签 @test-build，外部模式测生产镜像时按标签排除（playwright.config.ts）
@@ -20,7 +21,7 @@ import type { Combo, PressObservation, Surfaces } from '../../support/shortcut-s
 import { DOC_PROTECTION_WORDING, DOC_READ_ONLY_TEXT } from '../../../../apps/web/src/editor/testing/doc-read-only-entries.ts'
 import { docCanvas, docChangeAttempts, docChanges, docCommandMark, docCommands, docContentOf, docPolicy, docShortcuts, docSnapshot, docUnitIdOf, docViewportReady, docViewState, executeDocCommand, expectDocUnchanged, focusDoc, setDocSelection, waitForDocCommand } from '../../support/doc-probe.ts'
 import { DOC_ENTRIES, docScene, dropOntoDoc, expectDocEntriesChange, expectDocEntriesUnchanged, pasteIntoDoc, richTransfer } from '../../support/doc-read-only.ts'
-import { DOC_SAMPLE_TEXT } from '../../support/doc-samples.ts'
+import { DOC_SAMPLE_TEXT, docLongSampleFor, LONG_DOC_TARGET_PARAGRAPH, longDocText } from '../../support/doc-samples.ts'
 import { expect, test } from '../../support/fixtures.ts'
 import { pressUniverShortcut, univerPlatform } from '../../support/keyboard.ts'
 import { grantClipboard } from '../../support/read-only-checks.ts'
@@ -57,25 +58,28 @@ function toastWith(page: Page, text: string | RegExp): ReturnType<Page['locator'
   return page.locator(TOAST).filter({ hasText: text })
 }
 
-/** 视图状态的核对：滚轮往下滚的距离（样本是一页 A4，阅读与编辑时主视口都还能往下滚这么多） */
+/** 视图状态的核对：滚轮往下滚的距离（样本是一页 A4，长文档里选的那一段之后还有几十段，阅读与编辑时主视口都还能往下滚这么多） */
 const WHEEL_DELTA = 200
 
 /**
- * 放好视图：选中右对齐段落里的两个字，再在画布上用滚轮往下滚一段（滚动放在后面：设选区时 SDK 把选区滚进视口）。
+ * 放好视图：选中这一段（默认右对齐段落）里的两个字，等选区设上，再在画布上用滚轮往下滚一段（滚动放在后面：设选区时 SDK 把选区滚进视口；
+ * 选区那一段还没排到时 SDK 推迟到之后的帧再设，期间视口被滚动就取消那一次，所以先等它设上）。
  * 交回这时的视图状态，先核对它确实是放好的样子：选区是设的那两个字，主视口滚下去了
  */
-async function placeView(page: Page): Promise<DocProbeViewState> {
+async function placeView(page: Page, text: string = DOC_SAMPLE_TEXT.right): Promise<DocProbeViewState> {
   await focusDoc(page)
-  await setDocSelection(page, DOC_SAMPLE_TEXT.right, 1, 3)
+  await setDocSelection(page, text, 1, 3)
+  const at = (JSON.parse(await docSnapshot(page)) as { body: { dataStream: string } }).body.dataStream.indexOf(text)
+  await expect.poll(async () => (await docViewState(page))?.selection, { message: '等选区设上' }).toEqual({ start: at + 1, end: at + 3 })
   const box = await docCanvas(page).boundingBox()
   if (box === null)
     throw new Error('看不到文字文档的画布')
+  const before = (await docViewState(page))?.scroll.y ?? 0
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
   await page.mouse.wheel(0, WHEEL_DELTA)
-  await expect.poll(async () => (await docViewState(page))?.scroll.y ?? 0, { message: '等主视口滚下去' }).toBeGreaterThan(0)
+  await expect.poll(async () => (await docViewState(page))?.scroll.y ?? 0, { message: '等主视口滚下去' }).toBeGreaterThan(before)
   await nextFrames(page)
   const view = await docViewState(page)
-  const at = (JSON.parse(await docSnapshot(page)) as { body: { dataStream: string } }).body.dataStream.indexOf(DOC_SAMPLE_TEXT.right)
   expect(view?.selection, '选区是设的那两个字').toEqual({ start: at + 1, end: at + 3 })
   if (view === undefined)
     throw new Error('读不出视图状态')
@@ -272,6 +276,23 @@ test.describe('US-M6-12 查看者与阅读中的编辑者只能看文字文档�
     // 重建之后的只读编辑器同样装上了守卫：从就绪到 steady 没有改文档的尝试，8 个入口改不了
     expect(await docChangeAttempts(page, 0, docUnitIdOf(rebuilt))).toEqual([])
     await expectDocEntriesUnchanged(page, DOC_ENTRIES, rebuilt)
+    expect(watched.saves, '没有改动，进入与退出编辑都不保存').toEqual([])
+    expect(watched.pageErrors).toEqual([])
+  })
+
+  test('长文档：选区与滚动位置在文末附近（几十屏之外），进入、退出编辑重建之后都恢复（S11 审查 B 的推测：重建之后排版要分几帧才排到那里）', async ({ page }) => {
+    const s = await docScene('dro-long', docLongSampleFor)
+    const watched = watch(page, s.documentId)
+    await loginThroughApi(page, s.author)
+    await openReader(page, s.documentId, 'steady')
+    await expect(enterEditButton(page)).toBeVisible()
+    const placed = await placeView(page, longDocText(LONG_DOC_TARGET_PARAGRAPH))
+    await enterEditing(page, 'ready')
+    await waitForEditor(page, 'steady')
+    expectSameView(await docViewState(page), placed, '进入编辑之后')
+    await exitEditing(page, 'ready')
+    await waitForEditor(page, 'steady')
+    expectSameView(await docViewState(page), placed, '退出编辑之后')
     expect(watched.saves, '没有改动，进入与退出编辑都不保存').toEqual([])
     expect(watched.pageErrors).toEqual([])
   })

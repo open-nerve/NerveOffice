@@ -240,3 +240,29 @@ export function docOutlineSampleFor(unitId: string): string {
   snapshot.body = { dataStream: `${dataStream}\n`, customBlocks: [], customRanges: [], paragraphs, textRuns: [], tables: [], sectionBreaks: [], customDecorations: [] }
   return JSON.stringify(snapshot)
 }
+
+// ---- 视图状态用的长文档（M6-P2 S11，审查 B 的推测）----
+
+/** 长文档的段数：每段约两行，合起来约三十页 A4 那么长（几十屏）；重建编辑器之后，排版要分好几帧才排得到文末 */
+export const LONG_DOC_PARAGRAPHS = 600
+
+/** 视图状态的核对把选区放在这一段：文末附近，之后还有几十段，滚轮还能往下滚 */
+export const LONG_DOC_TARGET_PARAGRAPH = 540
+
+/** 长文档的第 n 段（从 1 起，各段不同） */
+export function longDocText(n: number): string {
+  return `长文档第 ${n} 段：这一段只用来把文档撑长，让文末离文首几十屏；重建编辑器之后，排版要分好几帧才排得到这里。`
+}
+
+/** 视图状态用的长文档：在样本（docSampleFor）上换掉正文，其余不变（同样过得了 doc@1 的服务端规则，打开不算有修改） */
+export function docLongSampleFor(unitId: string): string {
+  const snapshot = JSON.parse(docSampleFor(unitId)) as { body: Record<string, unknown> }
+  let dataStream = ''
+  const paragraphs: { startIndex: number, paragraphId: string }[] = []
+  for (let n = 1; n <= LONG_DOC_PARAGRAPHS; n += 1) {
+    dataStream += `${longDocText(n)}\r`
+    paragraphs.push({ startIndex: dataStream.length - 1, paragraphId: `para_long${String(n).padStart(4, '0')}` })
+  }
+  snapshot.body = { dataStream: `${dataStream}\n`, customBlocks: [], customRanges: [], paragraphs, textRuns: [], tables: [], sectionBreaks: [], customDecorations: [] }
+  return JSON.stringify(snapshot)
+}
