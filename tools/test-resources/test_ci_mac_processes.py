@@ -1,6 +1,8 @@
 """托管 Mac 系统进程记录（M6-P2 S11，需求方 2026-12-05）的单测：只记可执行文件名（内核记的，不受进程改写 argv 的影响）与个数、内存，
-按间隔记、收到停止或到时限记下最后一条，stop 先核对是同一个记录进程才发信号（读不出身份时照样等到时限）、核对记录完整并给出摘要，
-没能开始与没在记录时经 warning 报出，等待的时限盖得住最慢的一次记录，工作流调用的子命令、目录与失败语义和这里一致。"""
+按间隔记、收到停止或到时限记下最后一条，stop 先核对是同一个记录进程才发信号（读不出身份时照样等到时限，报出实际等了多久）、核对记录完整并给出摘要，
+没能开始（含目录里已有记录、起不了进程、意外的异常、结束之后不退出）与没在记录时经 warning 报出，等待的时限盖得住最慢的一次记录，
+工作流调用的子命令、目录与失败语义和这里一致。"""
+import contextlib
 import hashlib
 import json
 import os
@@ -120,15 +122,27 @@ class FakeChild:
     def __init__(self, pid):
         self.pid = pid
         self.returncode = None
+        self.killed = False
 
     def poll(self):
         return self.returncode
 
     def kill(self):
+        self.killed = True
         self.returncode = -signal.SIGKILL
 
     def wait(self, timeout=None):
         return self.returncode
+
+
+class StuckChild(FakeChild):
+    """kill 之后也不退出（托管 Mac 上一次停十几秒的时候）：wait 到时限"""
+
+    def kill(self):
+        self.killed = True
+
+    def wait(self, timeout=None):
+        raise subprocess.TimeoutExpired("sampler", timeout)
 
 
 def spawn_in_new_session(*argv):
@@ -483,14 +497,22 @@ class StopWaitTests(unittest.TestCase):
         (self.directory / sampler.PID).write_text(json.dumps({"pid": self.pid, "pgid": self.pid, "started": STARTED}))
         self.signals = []
 
-    def stop(self, clock, state, wait=sampler.STOP_WAIT_SECONDS):
+    def stop(self, clock, state, wait=sampler.STOP_WAIT_SECONDS, killpg_error=None):
+        def killpg(pgid, signum):
+            self.signals.append((pgid, signum))
+            if killpg_error is not None:
+                raise killpg_error
+
         with patch.object(sampler.subprocess, "run", ScriptedIdentity(clock, self.pid, state)), \
                 patch.object(sampler.os, "waitpid", side_effect=ChildProcessError()), \
-                patch.object(sampler.os, "killpg", side_effect=lambda pgid, signum: self.signals.append((pgid, signum))), \
+                patch.object(sampler.os, "killpg", side_effect=killpg), \
                 patch.object(sampler.os, "kill", side_effect=AssertionError("不该按进程号发信号")), \
                 patch("builtins.print") as printed:
             code = sampler.stop(self.directory, wait=wait, clock=clock, sleep=clock.sleep)
         return code, [str(call.args[0]) for call in printed.call_args_list if call.args]
+
+    def problems(self, lines):
+        return "\n".join(json.loads(lines[0])["problems"])
 
     def test_an_unreadable_identity_does_not_end_the_wait_early(self):
         # 第一次读身份超时（托管 Mac 上一次停十几秒的时候）；记录进程其实还在记收尾的一条，60 秒后写下、退出
@@ -520,12 +542,38 @@ class StopWaitTests(unittest.TestCase):
         self.assertIn("读不出记录进程的身份", warnings[0])
         self.assertIn("没有发信号", warnings[0])
 
-    def test_still_the_same_process_at_the_deadline_is_ended_by_its_group_with_the_actual_wait(self):
+    def test_still_the_same_process_at_the_deadline_is_ended_by_its_group(self):
         clock = FakeClock()
         code, lines = self.stop(clock, lambda now: "same", wait=30)
         self.assertEqual(self.signals, [(self.pid, signal.SIGKILL)])
         self.assertEqual(code, 1)
-        self.assertIn("记录进程在 30 秒里没有退出，已结束它", "\n".join(json.loads(lines[0])["problems"]))
+        self.assertIn("记录进程在 30 秒里没有退出，已结束它", self.problems(lines))
+
+    # 报出的是实际等了多久，不是时限（B 第二次复核的次要 1）：时限 45 秒；第 1 次读身份很快，第 2、3 次各超时 30 秒（两次之间隔 0.5 秒），
+    # 第 3 次读完已是 61 秒，过了时限
+    def test_the_reported_wait_is_the_actual_wait_when_the_process_is_ended(self):
+        clock = FakeClock()
+        began = clock.now
+        code, lines = self.stop(clock, lambda now: "unreadable" if began < now < began + 60 else "same", wait=45)
+        self.assertEqual(self.signals, [(self.pid, signal.SIGKILL)])
+        self.assertEqual(code, 1)
+        self.assertIn("记录进程在 61 秒里没有退出，已结束它", self.problems(lines))
+
+    def test_the_reported_wait_is_the_actual_wait_when_the_identity_stays_unreadable(self):
+        clock = FakeClock()
+        began = clock.now
+        code, lines = self.stop(clock, lambda now: "same" if now == began else "unreadable", wait=45)
+        self.assertEqual(self.signals, [])
+        self.assertEqual(code, 1)
+        self.assertIn("等了 61 秒，读不出记录进程的身份，没有发信号", self.problems(lines))
+
+    def test_a_sampler_that_exits_between_the_last_check_and_the_signal_is_reported_as_such(self):
+        # 到了时限当场核对还在，发信号时进程组里已经没有进程（ESRCH）：它刚好自己退出了，不说成“结束它时出错”（B 第二次复核附带的一处）
+        clock = FakeClock()
+        code, lines = self.stop(clock, lambda now: "same", wait=30, killpg_error=ProcessLookupError())
+        self.assertEqual(code, 1)
+        self.assertIn("记录进程在 30 秒里没有退出，发信号之前它刚好自己退出了", self.problems(lines))
+        self.assertNotIn("出错", self.problems(lines))
 
     def test_stop_without_a_pid_file_reports_a_warning(self):
         # 开始那一步没能起记录进程（没有写下 sampler.pid）：停止那一步同样经 warning 报出，不只写在 job 日志里（独立审查 B 复核的 N-2）
@@ -541,29 +589,45 @@ class StopWaitTests(unittest.TestCase):
 
 class StartFailureTests(unittest.TestCase):
     """start 没能开始：结束起的那个进程，原因与日志的字节数、摘要经 warning 报出，不带日志的正文（独立审查 B 复核的 N-2）；读不到身份、
-    刚起就退出、进程组不是它自己时不写 sampler.pid（加固）。不起真实进程：Popen 与读身份的 ps 都换掉。"""
+    刚起就退出、进程组不是它自己时不写 sampler.pid（加固）。目录里已有上一次的记录、起不了进程、起了之后意外出错、结束之后不退出，
+    同样经 warning 报出（B 第二次复核的次要 2）。不起真实进程：Popen 与读身份的 ps 都换掉。"""
 
-    def start(self, state, pgid_offset=0):
+    LOG = b"Traceback: /private/should-not-appear\n"
+
+    def make_directory(self):
         directory = Path(tempfile.mkdtemp()) / "process-samples"
         self.addCleanup(shutil.rmtree, directory.parent)
         directory.mkdir()
-        log = b"Traceback: /private/should-not-appear\n"
-        (directory / sampler.LOG).write_bytes(log)
-        child = FakeChild(reaped_pid())
+        (directory / sampler.LOG).write_bytes(self.LOG)
+        return directory
+
+    def run_start(self, directory, child, state, pgid_offset=0, patches=()):
+        """交回 (退出码, 唯一的一条 warning)；warning 不带日志的正文与目录。"""
         clock = FakeClock()
-        with patch.object(sampler.subprocess, "Popen", return_value=child), \
-                patch.object(sampler.subprocess, "run", ScriptedIdentity(clock, child.pid + pgid_offset, state)), \
-                patch("builtins.print") as printed:
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(patch.object(sampler.subprocess, "Popen", return_value=child))
+            stack.enter_context(patch.object(sampler.subprocess, "run", ScriptedIdentity(clock, child.pid + pgid_offset, state)))
+            for patcher in patches:
+                stack.enter_context(patcher)
+            printed = stack.enter_context(patch("builtins.print"))
             code = sampler.start(directory, wait=5, clock=clock, sleep=clock.sleep)
-        self.assertEqual(code, 1)
-        self.assertIsNotNone(child.poll(), "没能开始时要结束它")
         lines = [str(call.args[0]) for call in printed.call_args_list if call.args and call.kwargs.get("file") is None]
         warnings = [line for line in lines if line.startswith("::warning title=" + sampler.WARNING_TITLE + "::")]
         self.assertEqual(len(warnings), 1, lines)
-        self.assertIn(str(len(log)), warnings[0])
-        self.assertIn(hashlib.sha256(log).hexdigest(), warnings[0])
         self.assertNotIn("should-not-appear", warnings[0])
-        return directory, warnings[0]
+        self.assertNotIn(str(directory), warnings[0])
+        return code, warnings[0]
+
+    def start(self, state, pgid_offset=0, child=None, patches=()):
+        """起了记录进程之后没能开始：结束它，warning 带日志的字节数与摘要。"""
+        directory = self.make_directory()
+        child = child or FakeChild(reaped_pid())
+        code, warning = self.run_start(directory, child, state, pgid_offset, patches)
+        self.assertEqual(code, 1)
+        self.assertTrue(child.killed, "没能开始时要结束它")
+        self.assertIn(str(len(self.LOG)), warning)
+        self.assertIn(hashlib.sha256(self.LOG).hexdigest(), warning)
+        return directory, warning
 
     def test_an_unreadable_identity(self):
         directory, warning = self.start(lambda now: "unreadable")
@@ -584,6 +648,36 @@ class StartFailureTests(unittest.TestCase):
         _, warning = self.start(lambda now: "same")
         self.assertIn("没有按时写下第一条", warning)
 
+    def test_a_process_that_does_not_exit_after_being_ended(self):
+        child = StuckChild(reaped_pid())
+        _, warning = self.start(lambda now: "same", child=child)
+        self.assertIn("没有按时写下第一条", warning)
+        self.assertIn("结束它之后 " + str(sampler.KILL_WAIT_SECONDS) + " 秒里没有退出", warning)
+
+    def test_an_unexpected_error_after_starting_still_ends_the_process(self):
+        error = OSError(28, "No space left on device", "/private/should-not-appear")
+        _, warning = self.start(lambda now: "same", patches=[patch.object(sampler, "read_samples", side_effect=error)])
+        # 只报类型：信息里可能带路径（同 loop）
+        self.assertIn("出错（OSError）", warning)
+
+    def test_a_directory_with_a_previous_record(self):
+        directory = self.make_directory()
+        (directory / sampler.SAMPLES).write_text("{}\n")
+        not_started = patch.object(sampler.subprocess, "Popen", side_effect=AssertionError("不该起记录进程"))
+        code, warning = self.run_start(directory, FakeChild(reaped_pid()), lambda now: "same", patches=[not_started])
+        self.assertEqual(code, 1)
+        self.assertIn("目录里已有上一次的记录（" + sampler.SAMPLES + "）", warning)
+        self.assertFalse((directory / sampler.PID).exists())
+
+    def test_a_process_that_could_not_be_started(self):
+        directory = self.make_directory()
+        error = FileNotFoundError(2, "No such file or directory", "/private/should-not-appear")
+        code, warning = self.run_start(directory, FakeChild(reaped_pid()), lambda now: "same",
+                                       patches=[patch.object(sampler.subprocess, "Popen", side_effect=error)])
+        self.assertEqual(code, 1)
+        self.assertIn("出错（FileNotFoundError）", warning)
+        self.assertFalse((directory / sampler.PID).exists())
+
 
 class BudgetTests(unittest.TestCase):
     def test_waits_cover_the_slowest_sample_and_fit_in_the_workflow_steps(self):
@@ -596,8 +690,12 @@ class BudgetTests(unittest.TestCase):
         self.assertEqual({command for command, _, _ in steps}, {"start", "stop"})
         for command, _, step in steps:
             minutes = int(re.search(r"\n\s+timeout-minutes: (\d+)\n", step).group(1))
-            # 开始：起进程、读一次身份，再等第一条；停止：等完之后最后读一次身份才发信号，每次读身份至多 PS_TIMEOUT
-            used = sampler.START_WAIT_SECONDS + sampler.PS_TIMEOUT if command == "start" else sampler.STOP_WAIT_SECONDS + 2 * sampler.PS_TIMEOUT
+            # 开始：起进程、读一次身份，再等第一条，没能开始时结束它再等它退出；停止：时限之前开始的最后一轮（隔一次再读身份），
+            # 到了时限当场再读一次身份才发信号。每次读身份至多 PS_TIMEOUT（B 第二次复核：原式少了隔的那一次与结束之后的等待）
+            if command == "start":
+                used = sampler.START_WAIT_SECONDS + sampler.PS_TIMEOUT + sampler.KILL_WAIT_SECONDS
+            else:
+                used = sampler.STOP_WAIT_SECONDS + sampler.STOP_POLL_SECONDS + 2 * sampler.PS_TIMEOUT
             self.assertLessEqual(used + 30, minutes * 60, command)
 
 

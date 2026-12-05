@@ -6,7 +6,8 @@
 进程可以改写（PostgreSQL 在 macOS 上把它换成带角色、库名、客户端端口与状态的进程标题），不用它（独立审查 B 的 I-1）。名字一律换成合法的
 UTF-8（内核按字节截断的名字可能截在字符中间）。读进程表出错时只记错误的类型。
 只作观测：不经测试资源运行器、不读写台账，结果不作任何验收证据；工作流里开始、停止这两步出错不挡检查，也不改变这一片的结论
-（continue-on-error），问题经 ::warning 注解报出：没能开始时由 start 报，其余由 stop 报（独立审查 B 的 M-3 与复核的 N-2）。
+（continue-on-error），问题经 ::warning 注解报出：没能开始时由 start 报（目录里已有上一次的记录、起不了进程、意外的异常与结束之后不退出
+也算，意外的异常只报类型），其余由 stop 报（独立审查 B 的 M-3 与复核的 N-2、第二次复核的次要 2）。
 记录写在 <目录>/samples.jsonl，一次一行：时刻、
 距开始的秒数、进程总数与常驻内存合计（KiB）、各进程名的个数与常驻内存、退回 p_comm 的进程数、系统的空闲内存（ci_mac_probe.memory）、
 读进程表的耗时。
@@ -47,6 +48,8 @@ START_WAIT_SECONDS = 120
 STOP_WAIT_SECONDS = 180
 # 停止时多久核对一次记录进程还在不在
 STOP_POLL_SECONDS = 0.5
+# 没能开始时结束记录进程之后，等它退出的时限
+KILL_WAIT_SECONDS = 10
 # 全部进程的进程号、常驻内存（KiB）与内核记的名字（ucomm 在最后一列，名字里可以有空格，右边补空格）。macOS 上不用 root 也读得到
 # 别的用户的进程的常驻内存与可执行文件
 PS = ("/bin/ps", "-ww", "-axo", "pid=,rss=,ucomm=")
@@ -327,45 +330,65 @@ def warning(problems):
     return "::warning title=" + WARNING_TITLE + "::" + text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
 
 
-def start(directory, *, wait=START_WAIT_SECONDS, clock=time.monotonic, sleep=time.sleep):
+def launch(directory, launched, *, wait, clock, sleep):
+    """起记录进程并等它写下第一条：开始了交回 None，没能开始时交回原因。起了的进程放进 launched（没能开始时由 start 结束它）。"""
     directory.mkdir(parents=True, exist_ok=True)
     leftovers = [name for name in (SAMPLES, PID, STOP) if (directory / name).exists()]
     if leftovers:
-        print("目录里已有上一次的记录（" + "、".join(leftovers) + "），不覆盖：" + str(directory), file=sys.stderr)
-        return 1
+        return "目录里已有上一次的记录（" + "、".join(leftovers) + "），不覆盖"
     with open(directory / LOG, "ab") as log:
         child = subprocess.Popen([sys.executable, "-B", str(Path(__file__).resolve()), "loop", str(directory.resolve())],
                                  stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, cwd="/",
                                  start_new_session=True, close_fds=True)
+    launched.append(child)
     _started.append(child)
     found = identity(child.pid)
     if found == UNREADABLE:
-        reason = "读不到它的身份"
-    elif found == GONE:
-        reason = "刚起就退出了"
-    elif found[0] != child.pid:
+        return "记录进程读不到它的身份"
+    if found == GONE:
+        return "记录进程刚起就退出了"
+    if found[0] != child.pid:
         # 新会话里它就是进程组的组长：不是的话 stop 不能按进程组结束它，不开始（加固）
-        reason = "进程组不是它自己"
-    else:
-        (directory / PID).write_text(json.dumps({"pid": child.pid, "pgid": found[0], "started": found[1]}), encoding="utf-8")
-        deadline = clock() + wait
-        while clock() < deadline:
-            entries, _ = read_samples(directory)
-            if entries:
-                print("开始记录系统进程：每 " + str(INTERVAL_SECONDS) + " 秒一次，记录在 " + str(directory / SAMPLES) + "（进程 " + str(child.pid) + "）")
-                return 0
-            if child.poll() is not None:
-                break
-            sleep(0.2)
-        reason = "没有按时写下第一条"
-    # 没能开始：本进程的子进程，直接结束、回收它（经 Popen，不会误伤别的进程）
+        return "记录进程的进程组不是它自己"
+    (directory / PID).write_text(json.dumps({"pid": child.pid, "pgid": found[0], "started": found[1]}), encoding="utf-8")
+    deadline = clock() + wait
+    while clock() < deadline:
+        entries, _ = read_samples(directory)
+        if entries:
+            print("开始记录系统进程：每 " + str(INTERVAL_SECONDS) + " 秒一次，记录在 " + str(directory / SAMPLES) + "（进程 " + str(child.pid) + "）")
+            return None
+        if child.poll() is not None:
+            break
+        sleep(0.2)
+    return "记录进程没有按时写下第一条"
+
+
+def end_launched(child):
+    """没能开始：结束、回收 start 起的记录进程（本进程的子进程，经 Popen，不会误伤别的进程）；交回它怎样结束的。"""
     if child.poll() is None:
         child.kill()
-    child.wait(10)
-    log = log_digest(directory)
-    # 原因经 warning 注解报出（这一步出错不挡检查，只有注解看得到，独立审查 B 复核的 N-2）；日志只给字节数与摘要
-    print(warning(["没能开始记录：记录进程" + reason + "（退出码 " + str(child.returncode) + "；日志 " + str(log["bytes"]) + " 字节，sha256 "
-                   + log["sha256"] + "，随产物上传）"]))
+    try:
+        child.wait(KILL_WAIT_SECONDS)
+    except subprocess.TimeoutExpired:
+        return "结束它之后 " + str(KILL_WAIT_SECONDS) + " 秒里没有退出"
+    return "退出码 " + str(child.returncode)
+
+
+def start(directory, *, wait=START_WAIT_SECONDS, clock=time.monotonic, sleep=time.sleep):
+    launched = []
+    try:
+        reason = launch(directory, launched, wait=wait, clock=clock, sleep=sleep)
+    except Exception as error:  # 意外的异常（建不了目录、起不了进程、写不了文件等）：只报类型，信息里可能带路径（同 loop）
+        reason = "出错（" + type(error).__name__ + "）"
+    if reason is None:
+        return 0
+    details = [end_launched(child) for child in launched]
+    if launched:
+        log = log_digest(directory)
+        details.append("日志 " + str(log["bytes"]) + " 字节，sha256 " + log["sha256"] + "，随产物上传")
+    # 原因经 warning 注解报出（这一步出错不挡检查，只有注解看得到，独立审查 B 复核的 N-2；目录里已有记录、起不了进程、意外的异常、
+    # 结束之后不退出同样报出，B 第二次复核的次要 2）；日志只给字节数与摘要
+    print(warning(["没能开始记录：" + reason + ("（" + "；".join(details) + "）" if details else "")]))
     return 1
 
 
@@ -396,7 +419,10 @@ def stop(directory, *, wait=STOP_WAIT_SECONDS, clock=time.monotonic, sleep=time.
             if state == SAME:
                 try:
                     os.killpg(recorded["pgid"], signal.SIGKILL)
-                except (ProcessLookupError, PermissionError) as error:
+                except ProcessLookupError:
+                    # 当场核对之后、发信号之前它自己退出了：进程组里已经没有进程（B 第二次复核附带的一处）
+                    problems.append("记录进程在 " + waited + " 秒里没有退出，发信号之前它刚好自己退出了")
+                except PermissionError as error:
                     problems.append("记录进程在 " + waited + " 秒里没有退出，结束它时出错（" + type(error).__name__ + "）")
                 else:
                     problems.append("记录进程在 " + waited + " 秒里没有退出，已结束它")
