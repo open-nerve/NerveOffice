@@ -414,7 +414,7 @@ S11 整个 Phase 的审查（A M-1、C M-4）指出：S5、S6、S10 的内部 AP
 - **`undoFocusOf`**（平台的封装，`common.ts`，`internal-api/undo-focus.ts`）：照 core 撤销服务选撤销栈的判断（`undoredo.service.ts` 的 `_getFocusedUnitId`）读出撤销与重做取哪个单元：表格聚焦时，单元格编辑器开着取它的、编辑栏开着取编辑栏的，否则（以及表格不算聚焦时）取聚焦的单元。连同给定单元的撤销栈与重做栈的条数一起交回。
   - 用到的 SDK 符号：`IContextService`、`IUndoRedoService`、`IUniverInstanceService`，三个上下文键（`FOCUSING_SHEET`、`EDITOR_ACTIVATED`、`FOCUSING_FX_BAR_EDITOR`）与两个编辑器单元的 id（`DOCS_NORMAL_EDITOR_UNIT_ID_KEY`、`DOCS_FORMULA_BAR_EDITOR_UNIT_ID_KEY`）。
 - **使用范围**：只给测试构建，生产代码不引用。表格探针的 `undoFocus()` 用它；E2E 的 `historyStep`（`tests/e2e/support/sheet-capabilities.ts`）在撤销、重做的断言失败时把读数作为附件。只读，不改变编辑器的状态。
-- **读的时机**：SDK 的快捷键监听同步执行撤销，与 E2E 的键盘监听谁先执行取决于登记的先后。所以 E2E 的监听排到下一个任务再读，撤销栈的条数是做完之后的；同时记下 `defaultPrevented`（SDK 派发了快捷键才会置上）。这是 #15 之后三处改动的独立审查 A M-6 的订正。
+- **读的时机**：SDK 的快捷键监听同步执行撤销，与 E2E 的键盘监听谁先执行取决于登记的先后。所以 E2E 的监听排到下一个任务再读，撤销栈的条数是做完之后的；同时记下 `defaultPrevented`：为假说明 SDK 没有接手（它派发了快捷键才会置上）；为真还不能说明接手了，切换期间的交互屏障同样会置上，以命令日志里有没有执行撤销、重做为准。这是 #15 之后三处改动的独立审查 A M-6 的订正（为真时的说法由 A 的复核订正）。
 - **回归**：`undo-focus.test.ts` 用真实 Univer 核对读出的单元与 SDK 的 `pitchTopUndoElement` 选的一致：
   - 表格聚焦时的四种组合：没在编辑、单元格编辑器开着、编辑栏开着、编辑栏聚焦但编辑器没开着；
   - 表格不算聚焦；

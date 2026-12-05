@@ -1,8 +1,9 @@
 // 撤销、重做没生效时的诊断附件（M6-P2 S11，需求方 2026-12-05 定）：托管 Mac #15 的 Chromium 上，条件格式“公式”一份在 A1 按撤销没有生效，
 // trace 里看不出当时 Univer 的焦点在哪个单元。页面里装一个只读的键盘监听（window 的捕获阶段），对每次 Cmd/Ctrl+Z、Y 记两段：
 // - 派发的时候：按键、修饰键、是否在组合输入、按键的目标元素（标签、id、role、aria-label、类名、带 id 的祖先，不记文字）；
-// - SDK 处理这次按键之后（这次派发之后的下一个任务里）：SDK 有没有接手（它派发了快捷键才 preventDefault，defaultPrevented）、撤销取哪个单元的
-//   撤销栈（测试构建的探针 undoFocus：聚焦的单元、三个上下文键、表格的撤销栈条数——撤销、重做已经做完的条数；没有探针时为 null）与焦点所在的元素。
+// - SDK 处理这次按键之后（这次派发之后的下一个任务里）：defaultPrevented（为假说明 SDK 没有接手；为真还不够——切换期间的交互屏障同样会
+//   preventDefault，接没接手以命令日志里有没有执行撤销、重做为准）、撤销取哪个单元的撤销栈（测试构建的探针 undoFocus：聚焦的单元、三个上下文键、
+//   表格的撤销栈条数——撤销、重做已经做完的条数；没有探针时为 null）与焦点所在的元素。
 // SDK 的快捷键监听同样挂在 window 的捕获阶段、同步执行命令（独立审查 A 的 M-6）：与我们的监听谁先谁后取决于登记的先后（重建编辑器之后会反过来），
 // 所以 SDK 的状态一律在派发之后读，含义不随先后变化。按键之前不另加往返，用例的时序不变。断言失败时把这些记录与这段时间的命令日志（命令名、类别、
 // 单元、阶段、是否取消与执行选项的标记，不含参数）作为附件，再原样抛出断言的错误；装监听、取证与附件都尽力而为、有时限（failure-evidence.ts），
@@ -27,7 +28,10 @@ interface DescribedElement {
 /** SDK 处理这次按键之后（下一个任务里）读到的 */
 interface AfterKey {
   readonly at: number
-  /** SDK 派发了快捷键才 preventDefault；为假时 SDK 没有接手（目标不在编辑器的容器里、前提条件不成立、组合输入中等） */
+  /**
+   * 为假时 SDK 没有接手（目标不在编辑器的容器里、前提条件不成立、组合输入中等）：SDK 派发了快捷键才 preventDefault。为真还不能说明 SDK
+   * 接手了：切换期间的交互屏障（interaction-barrier.ts）同样对 keydown preventDefault，接没接手以命令日志里有没有执行撤销、重做为准
+   */
   readonly defaultPrevented: boolean
   /** 撤销、重做之后的状态：撤销栈的条数是做完之后的 */
   readonly focus: ProbeUndoFocus | null
@@ -93,6 +97,7 @@ export async function watchUndoKeys(page: Page): Promise<UndoWatch> {
         keys.push(record)
         if (keys.length > kept)
           keys.shift()
+        // 页面装了 page.clock 并停住时钟时，这一段不会执行（after 缺）；用到 historyStep 的用例现在都不装时钟
         setTimeout(() => {
           let focus: ProbeUndoFocus | null = null
           let focusError: string | undefined

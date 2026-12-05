@@ -306,7 +306,7 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
     sdk: { '@univerjs/core': ['DOCS_FORMULA_BAR_EDITOR_UNIT_ID_KEY', 'DOCS_NORMAL_EDITOR_UNIT_ID_KEY', 'EDITOR_ACTIVATED', 'FOCUSING_FX_BAR_EDITOR', 'FOCUSING_SHEET', 'IContextService', 'IUndoRedoService', 'IUniverInstanceService', 'Univer'] },
     purpose: 'E2E 的探针（只在测试构建里，editor/testing/e2e-probe.ts 的 undoFocus）：撤销没生效时的诊断附件（M6-P2 S11，需求方 2026-12-05 定：托管 Mac #15 的 Chromium 上条件格式“公式”一份在 A1 按撤销没有生效），SDK 处理 Cmd+Z 之后（下一个任务里）记下聚焦的单元、三个上下文键、撤销取哪个单元与表格的撤销栈条数（做完之后的）。只读，不改变编辑器的状态；生产代码不引用',
     evidence: 'core 的 services/undoredo/undoredo.service.ts:419-438（_getFocusedUnitId）、IUndoRedoService.getUndoRedoStatus；1.0.1 的 lib/es/index.js:25664-25670（getUndoRedoStatus）、25807-25823（_getFocusedUnitId）、25156-25195（focusUnit 随之设 FOCUSING_SHEET）',
-    regression: '单元测试 internal-api/undo-focus.test.ts（读出的单元与 SDK 的 pitchTopUndoElement 选的一致：表格聚焦、单元格编辑器与编辑栏开着、表格不算聚焦、聚焦另一个文档单元、没有聚焦的单元）；E2E 用例失败时的附件（tests/e2e/support/sheet-capabilities.ts 的 historyStep）',
+    regression: '单元测试 internal-api/undo-focus.test.ts（读出的单元与 SDK 的 pitchTopUndoElement 选的一致：表格聚焦时没在编辑、单元格编辑器开着、编辑栏开着、编辑栏聚焦但编辑器没开着，表格不算聚焦、聚焦另一个文档单元、没有聚焦的单元）；E2E 用例失败时的附件（tests/e2e/support/sheet-capabilities.ts 的 historyStep）',
   },
   {
     name: 'disposalSafeLocaleOverride',
