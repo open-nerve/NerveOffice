@@ -406,3 +406,19 @@ S11 整个 Phase 的审查（A M-1、C M-4）指出：S5、S6、S10 的内部 AP
   - 校准是 `tests/e2e/specs/doc-editor/selftest.spec.ts`，钉住每个场景通过时的检查项名单（S11 审查 C M-3）；
   - 真实 Safari 经驱动脚本跑这四步，托管 Mac 的 safari job 先探测、能跑才跑。
 - **门禁 artifacts**：测试专用的来源加了会话层的 `features/document-editor/testing/`（挂接里与类型无关的部分，S10 第一批）与文字文档的挂接 `features/doc-editor/selftest-hook.ts`（第二批）；分块名兜底加了 `doc-selftest`、`doc-read-only-entries`。
+
+## M6-P2 S11 的补充：撤销诊断读撤销取哪个单元（2026-12-05）
+
+需求方 2026-12-05 定：托管 Mac #15 的 Chromium 上，条件格式“公式”一份在 A1 按撤销没有生效，只加失败时的诊断附件，断言与时限不变。为此新增一项内部 API，登记表（`registry.ts`）与它的测试已同步，这里补记（同 S11 审查 A M-1、C M-4 的要求）。
+
+- **`undoFocusOf`**（平台的封装，`common.ts`，`internal-api/undo-focus.ts`）：照 core 撤销服务选撤销栈的判断（`undoredo.service.ts` 的 `_getFocusedUnitId`）读出撤销与重做取哪个单元：表格聚焦时，单元格编辑器开着取它的、编辑栏开着取编辑栏的，否则（以及表格不算聚焦时）取聚焦的单元。连同给定单元的撤销栈与重做栈的条数一起交回。
+  - 用到的 SDK 符号：`IContextService`、`IUndoRedoService`、`IUniverInstanceService`，三个上下文键（`FOCUSING_SHEET`、`EDITOR_ACTIVATED`、`FOCUSING_FX_BAR_EDITOR`）与两个编辑器单元的 id（`DOCS_NORMAL_EDITOR_UNIT_ID_KEY`、`DOCS_FORMULA_BAR_EDITOR_UNIT_ID_KEY`）。
+- **使用范围**：只给测试构建，生产代码不引用。表格探针的 `undoFocus()` 用它；E2E 的 `historyStep`（`tests/e2e/support/sheet-capabilities.ts`）在撤销、重做的断言失败时把读数作为附件。只读，不改变编辑器的状态。
+- **读的时机**：SDK 的快捷键监听同步执行撤销，与 E2E 的键盘监听谁先执行取决于登记的先后。所以 E2E 的监听排到下一个任务再读，撤销栈的条数是做完之后的；同时记下 `defaultPrevented`（SDK 派发了快捷键才会置上）。这是 #15 之后三处改动的独立审查 A M-6 的订正。
+- **回归**：`undo-focus.test.ts` 用真实 Univer 核对读出的单元与 SDK 的 `pitchTopUndoElement` 选的一致：
+  - 表格聚焦时的四种组合：没在编辑、单元格编辑器开着、编辑栏开着、编辑栏聚焦但编辑器没开着；
+  - 表格不算聚焦；
+  - 聚焦另一个文档单元；
+  - 没有聚焦的单元。
+
+  SDK 改了选法时，这组用例失败。

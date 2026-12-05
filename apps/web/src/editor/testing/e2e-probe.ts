@@ -89,7 +89,7 @@ export interface EditorProbe {
   readonly contextMenus: () => readonly string[]
   /**
    * 撤销与重做现在取哪个单元的撤销栈（internal-api 的 undoFocusOf，M6-P2 S11 的诊断）：聚焦的单元、三个上下文键与这个工作簿的撤销栈条数。
-   * E2E 在按下撤销、重做的那一刻（页面里的键盘监听，不另加往返）读它，没生效时作为附件
+   * E2E 在 SDK 处理撤销、重做的按键之后（页面里的键盘监听排到下一个任务，不另加往返）读它：撤销栈的条数是做完之后的；没生效时作为附件
    */
   readonly undoFocus: () => ReturnType<typeof undoFocusOf>
 }

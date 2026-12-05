@@ -74,8 +74,8 @@ export async function historyStep(
   expected: unknown,
 ): Promise<Workbook> {
   return test.step(label, async () => {
-    // 撤销、重做没生效时的诊断附件（M6-P2 S11）：按键那一刻撤销取哪个单元的撤销栈；只观察，断言不变
-    const since = await watchUndoKeys(page)
+    // 撤销、重做没生效时的诊断附件（M6-P2 S11）：SDK 有没有接手这次按键、撤销取哪个单元的撤销栈；只观察，断言不变
+    const watch = await watchUndoKeys(page)
     const before = read(await committedWorkbook(page, documentId))
     expect(before, '阳性对照：本次操作应改变待核对的事实').not.toEqual(expected)
     await act()
@@ -83,12 +83,12 @@ export async function historyStep(
     expect(read(after), '实际操作后的服务器事实').toEqual(expected)
     await selectAddress(page, 'A1')
     await pressUniverShortcut(page, 'Z')
-    await explainUndo(page, `${label}·撤销`, since, async () => {
+    await explainUndo(page, `${label}·撤销`, watch, async () => {
       expect(read(await committedWorkbook(page, documentId)), '撤销回到操作前').toEqual(before)
     })
     await selectAddress(page, 'A1')
     await pressUniverShortcut(page, 'Y')
-    return explainUndo(page, `${label}·重做`, since, async () => {
+    return explainUndo(page, `${label}·重做`, watch, async () => {
       const redone = await committedWorkbook(page, documentId)
       expect(read(redone), '重做恢复操作后').toEqual(expected)
       return redone

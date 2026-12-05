@@ -1,10 +1,12 @@
 // 核对“保存先发现登录/权限变化”的真实接口故事。心跳也能发现变化，拦成断网又会暂停云端保存（M4-P2），所以明确控制这条前提。
 // 失败时的诊断附件（M6-P2 S11，需求方 2026-12-05 定）：托管 Mac #15 的 Chromium 上，停用之后按保存，页面先发出的是续租（PUT edit-lease）而不是保存，
-// trace 里看不出页面为什么先核对编辑权。这里观察每一次续租时另记发出那一刻的调用栈（Chromium 带 async 的各层；测试构建经过压缩，按同一提交
-// 在本机重建、对照行列号还原出处），断言失败时把请求的先后、页面时间与各次续租的状态和调用栈作为附件（不记正文），再原样抛出。断言与时限不变
+// trace 里看不出页面为什么先核对编辑权。这里观察每一次续租时另记发出那一刻的调用栈（Chromium 带 async 的各层，取栈时临时放宽到 50 层；测试构建
+// 经过压缩，按同一提交在本机重建、对照行列号还原出处），断言失败时把请求的先后、页面时间与各次续租的状态和调用栈作为附件（不记正文；取证有时限、
+// 附件出错不管，failure-evidence.ts），再原样抛出。断言与时限不变
 import type { Page, Request, Response } from '@playwright/test'
 import { renewedEditLeaseSchema } from '@nerve-office/contracts'
 import { pausedNow, pauseTime } from './autosave.ts'
+import { rethrowWithEvidence } from './failure-evidence.ts'
 import { expect, test } from './fixtures.ts'
 import { isSaveRequest, openAndEnterEditing } from './sheet.ts'
 
@@ -39,7 +41,20 @@ export async function installSaveFirstClock(page: Page): Promise<void> {
       const documentId = typeof input === 'string' ? /^\/api\/documents\/([^/]+)\/edit-lease$/.exec(input)?.[1] : undefined
       if (documentId === undefined || init?.method !== 'PUT')
         return fetch(input, init)
-      const renewal: ObservedRenewal = { documentId, sentAt: performance.now(), stack: new Error('续租（PUT edit-lease）').stack }
+      // 默认只留 10 层（V8），包装函数自己占掉一两层，压缩之后的调用链可能截在关键的那几层之前：取栈时临时放宽（独立审查 A 的 M-10）
+      const errors = Error as ErrorConstructor & { stackTraceLimit?: number }
+      const limit = errors.stackTraceLimit
+      if (typeof limit === 'number')
+        errors.stackTraceLimit = Math.max(limit, 50)
+      let stack: string | undefined
+      try {
+        stack = new Error('续租（PUT edit-lease）').stack
+      }
+      finally {
+        if (typeof limit === 'number')
+          errors.stackTraceLimit = limit
+      }
+      const renewal: ObservedRenewal = { documentId, sentAt: performance.now(), stack }
       observed.__nerveSaveFirstRenewals.push(renewal)
       try {
         const response = await fetch(input, init)
@@ -137,14 +152,10 @@ export async function pauseBeforeSave(page: Page, documentId: string): Promise<S
           expect(events).not.toContain('heartbeat')
         }
         catch (error) {
-          const evidence = await Promise.all([pausedNow(page), observations()]).then(([now, renewals]) => ({
-            deadline,
+          return rethrowWithEvidence(error, { deadline, events: [...events] }, async () => Promise.all([pausedNow(page), observations()]).then(([now, renewals]) => ({
             now,
-            events: [...events],
             renewals: renewals.map(renewal => ({ sentAt: renewal.sentAt, status: renewal.consumed?.status, failed: renewal.failed === true, stack: renewal.stack })),
-          })).catch((reason: unknown) => ({ deadline, events: [...events], unavailable: String(reason) }))
-          await test.info().attach('保存前确认编辑权的诊断', { body: JSON.stringify(evidence, null, 2), contentType: 'application/json' })
-          throw error
+          })), async body => test.info().attach('保存前确认编辑权的诊断', { body, contentType: 'application/json' }))
         }
       },
       resume: async () => {

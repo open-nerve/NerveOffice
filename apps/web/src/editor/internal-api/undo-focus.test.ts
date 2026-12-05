@@ -39,6 +39,7 @@ describe('undoFocusOf：撤销取哪个单元的撤销栈', () => {
     ['表格聚焦、没有在编辑单元格', { sheet: true, editor: false, fx: false }, WORKBOOK],
     ['表格聚焦、单元格编辑器开着', { sheet: true, editor: true, fx: false }, DOCS_NORMAL_EDITOR_UNIT_ID_KEY],
     ['表格聚焦、编辑栏开着', { sheet: true, editor: true, fx: true }, DOCS_FORMULA_BAR_EDITOR_UNIT_ID_KEY],
+    ['表格聚焦、编辑栏聚焦但编辑器没开着：按聚焦的单元', { sheet: true, editor: false, fx: true }, WORKBOOK],
     ['表格不算聚焦（例如侧栏的输入框刚拿过焦点）：按聚焦的单元', { sheet: false, editor: true, fx: true }, WORKBOOK],
   ])('%s：读出的单元与 SDK 的撤销选的一致', (_case, keys, expected) => {
     const h = setup()
