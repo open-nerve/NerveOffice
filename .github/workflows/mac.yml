@@ -6,7 +6,10 @@
 # Apple 芯片版不支持嵌套虚拟化，起不了 Docker（S3 探测，run 42252502692）：数据库由 Homebrew 的 PostgreSQL 按开发库（deploy/dev/compose.yaml）
 # 的版本、账号、库名、初始化参数与端口提供，测试连库的地址与开发机相同；pnpm verify 带 --external-db，不再执行 pnpm db:up。
 # 生产容器 E2E 不在这里跑：Linux CI 照旧覆盖，需求方 2026-11-10 裁决接受 Mac 上不跑这部分（DEF-074）。
-# M6-P2 S10 起另有 safari job：先探测托管 Mac 能不能跑真实 Safari 的页面自检，能跑就跑文字文档的几步（与门禁的两片无关，不改它们）。
+# M6-P2 S10 起另有 safari job：先探测托管 Mac 能不能跑真实 Safari 的页面自检，能跑就跑文字文档的几步（与门禁的各片无关，不改它们）。
+# M6-P2 S11 起 WebKit 拆两片（需求方 2026-12-05）：托管 Mac 上连续起约一千个 WebKit 浏览器之后各种操作一次停十几秒（#13～#15），一片跑不完。
+# 浏览器项目按 Playwright 的分片各跑一半（e2e-webkit），崩溃项目排在两片都通过之后（e2e-webkit-crash）；跑 WebKit 的 job 另在后台
+# 每 5 分钟按进程名记一次系统进程的个数与内存（ci_mac_processes.py），查清累积的是什么。用例、断言与时限不变。
 # 新工作流合并到默认分支之前不能 workflow_dispatch（GitHub 只认默认分支上已有的工作流文件），所以合并前只由推送
 # 本 Phase 的唯一分支触发，合并后可手动触发。不随 main 推送运行，不改 ci.yml 的原六项。
 # 各个 Action 按提交的 SHA 锁定，注释里写对应的版本（与 ci.yml 相同）。
@@ -123,7 +126,8 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # 本机门禁的 e2e 分片：每片一个浏览器，崩溃项目随浏览器走，重启项目只在 Chromium 那片（playwright.config.ts）
+  # 本机门禁的 e2e 分片：每片一个浏览器，崩溃项目随浏览器走，重启项目只在 Chromium 那片（playwright.config.ts）。
+  # WebKit 拆成 e2e-webkit 的两片与 e2e-webkit-crash（见下），三者合起来就是原来的 WebKit 一片（mac-workflow.test.ts、playwright-projects.test.ts）
   e2e:
     name: Mac pnpm verify --scope=e2e（${{ matrix.browser }}）
     runs-on: macos-26
@@ -131,7 +135,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        browser: [chromium, chrome, webkit]
+        browser: [chromium, chrome]
     steps:
       - name: 检出代码
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -213,6 +217,224 @@ jobs:
             tests/e2e/playwright-report/
             tests/e2e/test-results/
             !tests/e2e/test-results/persistent-profiles/**
+            .test-resources/runs/*/run.json
+          include-hidden-files: true
+          retention-days: 14
+          if-no-files-found: warn
+
+  # WebKit 的浏览器项目拆两片（需求方 2026-12-05）：托管 Mac 上连续起约一千个 WebKit 浏览器之后，WebKit 的各种操作一次停 10～16 秒
+  # （#13～#15，都从整片的第 853 条前后开始），一片跑不完。按 Playwright 的分片各跑一半（E2E_PART=browsers:<片>/2，playwright.config.ts），
+  # 两片合起来恰好是原来的浏览器项目（playwright-projects.test.ts 按实际列举核对）。崩溃项目不在这里：被依赖的项目不参与分片，留着它
+  # 每片都会把浏览器项目整个跑一遍；它排在两片都通过之后（e2e-webkit-crash）。
+  # 检查前后开始与停止记录系统进程：每 5 分钟按进程名记一次个数与内存，只记可执行文件名（ci_mac_processes.py），记录随产物上传
+  e2e-webkit:
+    name: Mac pnpm verify --scope=e2e（webkit 浏览器项目 ${{ matrix.shard }}/2）
+    runs-on: macos-26
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # 与 verify 的这一步完全相同（mac-workflow.test.ts）
+      - name: 使用 macOS 自带的 python3（同开发机）
+        run: |
+          mkdir -p "$RUNNER_TEMP/macos-python"
+          ln -sfn /usr/bin/python3 "$RUNNER_TEMP/macos-python/python3"
+          echo "$RUNNER_TEMP/macos-python" >> "$GITHUB_PATH"
+          /usr/bin/python3 --version
+
+      - name: 记录环境（开始）
+        timeout-minutes: 5
+        run: python3 -B tools/test-resources/ci_mac_probe.py system
+
+      - name: 安装 Node.js（版本见 .node-version）
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .node-version
+
+      - name: 安装 pnpm（版本见 package.json 的 packageManager）
+        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        with:
+          cache: true
+
+      - name: 安装依赖
+        run: pnpm install --frozen-lockfile
+
+      - name: 安装浏览器（webkit）
+        timeout-minutes: 20
+        run: pnpm --filter @nerve-office/e2e exec playwright install webkit
+
+      # 与 verify 的这一步完全相同（mac-workflow.test.ts）
+      - name: 启动 PostgreSQL（Homebrew，设置同开发库）
+        timeout-minutes: 15
+        env:
+          POSTGRES_VERSION: '18.7'
+          POSTGRES_USER: nerve
+          POSTGRES_PASSWORD: nerve_dev_only
+          POSTGRES_DB: nerve_office
+          POSTGRES_INITDB_ARGS: --encoding=UTF8 --locale-provider=builtin --builtin-locale=C.UTF-8
+          POSTGRES_PORT: '54318'
+        run: |
+          brew install "postgresql@${POSTGRES_VERSION%%.*}"
+          bin="$(brew --prefix "postgresql@${POSTGRES_VERSION%%.*}")/bin"
+          data="$RUNNER_TEMP/nerve-postgres"
+          password="$RUNNER_TEMP/nerve-postgres-password"
+          printf '%s\n' "$POSTGRES_PASSWORD" > "$password"
+          TZ=UTC "$bin/initdb" -D "$data" -U "$POSTGRES_USER" --pwfile="$password" --auth-local=trust --auth-host=scram-sha-256 $POSTGRES_INITDB_ARGS
+          rm "$password"
+          "$bin/pg_ctl" -D "$data" -l "$RUNNER_TEMP/nerve-postgres.log" -w -t 60 -o "-p $POSTGRES_PORT -c listen_addresses=127.0.0.1" start
+          export PGPASSWORD="$POSTGRES_PASSWORD"
+          "$bin/createdb" -h 127.0.0.1 -p "$POSTGRES_PORT" -U "$POSTGRES_USER" "$POSTGRES_DB"
+          version="$("$bin/psql" -h 127.0.0.1 -p "$POSTGRES_PORT" -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc 'show server_version')"
+          echo "PostgreSQL $version"
+          test "${version%% *}" = "$POSTGRES_VERSION"
+
+      # 后台记录，等它写下第一条才往下走；检查之后由“停止记录系统进程”一步收尾
+      - name: 开始记录系统进程（每 5 分钟，只记进程名）
+        timeout-minutes: 5
+        run: python3 -B tools/test-resources/ci_mac_processes.py start tests/e2e/process-samples
+
+      - name: pnpm verify --scope=e2e（本机模式，数据库由上一步提供）
+        timeout-minutes: 300
+        env:
+          CI: ''
+          E2E_BROWSERS: webkit
+          E2E_PART: browsers:${{ matrix.shard }}/2
+        run: pnpm verify --keep-going --scope=e2e --external-db
+
+      # 让记录进程记下最后一条之后退出，核对记录完整，在日志与注解里留下摘要
+      - name: 停止记录系统进程
+        if: always()
+        timeout-minutes: 5
+        run: python3 -B tools/test-resources/ci_mac_processes.py stop tests/e2e/process-samples
+
+      - name: 记录环境（结束）
+        if: always()
+        timeout-minutes: 5
+        run: python3 -B tools/test-resources/ci_mac_probe.py final
+
+      - name: 上传测试报告、系统进程的记录与本轮台账
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: mac-e2e-webkit-${{ matrix.shard }}-of-2-${{ github.run_id }}
+          path: |
+            tests/e2e/playwright-report/
+            tests/e2e/test-results/
+            !tests/e2e/test-results/persistent-profiles/**
+            tests/e2e/process-samples/
+            .test-resources/runs/*/run.json
+          include-hidden-files: true
+          retention-days: 14
+          if-no-files-found: warn
+
+  # WebKit 的崩溃项目（WebKit 这片没有重启项目，它只在 Chromium 那片）：排在 WebKit 两片都通过之后（needs，同原来依赖浏览器项目：
+  # 浏览器项目有失败时崩溃项目不跑）。E2E_PART=after-browsers 只跑它、不再依赖浏览器项目（playwright.config.ts）。同样记录系统进程
+  e2e-webkit-crash:
+    name: Mac pnpm verify --scope=e2e（webkit 崩溃项目，两片都通过之后）
+    needs: e2e-webkit
+    runs-on: macos-26
+    timeout-minutes: 330
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # 与 verify 的这一步完全相同（mac-workflow.test.ts）
+      - name: 使用 macOS 自带的 python3（同开发机）
+        run: |
+          mkdir -p "$RUNNER_TEMP/macos-python"
+          ln -sfn /usr/bin/python3 "$RUNNER_TEMP/macos-python/python3"
+          echo "$RUNNER_TEMP/macos-python" >> "$GITHUB_PATH"
+          /usr/bin/python3 --version
+
+      - name: 记录环境（开始）
+        timeout-minutes: 5
+        run: python3 -B tools/test-resources/ci_mac_probe.py system
+
+      - name: 安装 Node.js（版本见 .node-version）
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .node-version
+
+      - name: 安装 pnpm（版本见 package.json 的 packageManager）
+        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        with:
+          cache: true
+
+      - name: 安装依赖
+        run: pnpm install --frozen-lockfile
+
+      - name: 安装浏览器（webkit）
+        timeout-minutes: 20
+        run: pnpm --filter @nerve-office/e2e exec playwright install webkit
+
+      # 与 verify 的这一步完全相同（mac-workflow.test.ts）
+      - name: 启动 PostgreSQL（Homebrew，设置同开发库）
+        timeout-minutes: 15
+        env:
+          POSTGRES_VERSION: '18.7'
+          POSTGRES_USER: nerve
+          POSTGRES_PASSWORD: nerve_dev_only
+          POSTGRES_DB: nerve_office
+          POSTGRES_INITDB_ARGS: --encoding=UTF8 --locale-provider=builtin --builtin-locale=C.UTF-8
+          POSTGRES_PORT: '54318'
+        run: |
+          brew install "postgresql@${POSTGRES_VERSION%%.*}"
+          bin="$(brew --prefix "postgresql@${POSTGRES_VERSION%%.*}")/bin"
+          data="$RUNNER_TEMP/nerve-postgres"
+          password="$RUNNER_TEMP/nerve-postgres-password"
+          printf '%s\n' "$POSTGRES_PASSWORD" > "$password"
+          TZ=UTC "$bin/initdb" -D "$data" -U "$POSTGRES_USER" --pwfile="$password" --auth-local=trust --auth-host=scram-sha-256 $POSTGRES_INITDB_ARGS
+          rm "$password"
+          "$bin/pg_ctl" -D "$data" -l "$RUNNER_TEMP/nerve-postgres.log" -w -t 60 -o "-p $POSTGRES_PORT -c listen_addresses=127.0.0.1" start
+          export PGPASSWORD="$POSTGRES_PASSWORD"
+          "$bin/createdb" -h 127.0.0.1 -p "$POSTGRES_PORT" -U "$POSTGRES_USER" "$POSTGRES_DB"
+          version="$("$bin/psql" -h 127.0.0.1 -p "$POSTGRES_PORT" -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc 'show server_version')"
+          echo "PostgreSQL $version"
+          test "${version%% *}" = "$POSTGRES_VERSION"
+
+      # 后台记录，等它写下第一条才往下走；检查之后由“停止记录系统进程”一步收尾
+      - name: 开始记录系统进程（每 5 分钟，只记进程名）
+        timeout-minutes: 5
+        run: python3 -B tools/test-resources/ci_mac_processes.py start tests/e2e/process-samples
+
+      - name: pnpm verify --scope=e2e（本机模式，数据库由上一步提供）
+        timeout-minutes: 300
+        env:
+          CI: ''
+          E2E_BROWSERS: webkit
+          E2E_PART: after-browsers
+        run: pnpm verify --keep-going --scope=e2e --external-db
+
+      # 让记录进程记下最后一条之后退出，核对记录完整，在日志与注解里留下摘要
+      - name: 停止记录系统进程
+        if: always()
+        timeout-minutes: 5
+        run: python3 -B tools/test-resources/ci_mac_processes.py stop tests/e2e/process-samples
+
+      - name: 记录环境（结束）
+        if: always()
+        timeout-minutes: 5
+        run: python3 -B tools/test-resources/ci_mac_probe.py final
+
+      - name: 上传测试报告、系统进程的记录与本轮台账
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: mac-e2e-webkit-crash-${{ github.run_id }}
+          path: |
+            tests/e2e/playwright-report/
+            tests/e2e/test-results/
+            !tests/e2e/test-results/persistent-profiles/**
+            tests/e2e/process-samples/
             .test-resources/runs/*/run.json
           include-hidden-files: true
           retention-days: 14

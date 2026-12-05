@@ -426,7 +426,7 @@ S1–S5 已验收；S6 独立审查的唯一 Important（连续两轮组字竞�
 | `pnpm verify --fast` | pre-push | lint、类型检查、单元测试、静态检查（精确版本、包管理配置、故事对照、迁移只向前、表定义与迁移同步） |
 | `pnpm verify` | 合并到 main 之前 | lint、类型检查、静态检查；启动开发数据库；单元与集成测试合在一起跑并统计覆盖率；清理并构建；依赖图与许可、产物扫描与第三方许可清单、首屏体积预算；前端的测试构建；E2E（本机三个浏览器，真实后端与数据库） |
 | CI（`.github/workflows/ci.yml`） | 推送 main；每周一次；手动 | 三个 job 并行：`verify`（`pnpm verify --ci --scope=no-e2e`：PostgreSQL 服务容器，E2E 之外的全部门禁，含依赖漏洞扫描）；`e2e`（`pnpm verify --ci --scope=e2e`，按浏览器分成 Chromium、Chrome、WebKit、Edge 四个并行的任务）；`container`（`pnpm test:e2e:container`：构建生产镜像，起测试环境，跑 Chromium 的 E2E 与重启用例）。失败的步骤、汇总与失败的 E2E 用例写成 GitHub 注解，不登录也能读取 |
-| 托管 Mac（`.github/workflows/mac.yml`，M5-P8） | 推送 M5-P8 分支；合并后手动触发；不随 main 推送、不定时 | 四个 job 并行，都在 GitHub 托管的 Apple 芯片 Mac（`macos-26`）上：`verify`（`pnpm verify --keep-going --scope=no-e2e --external-db`）与按 Chromium、Chrome、WebKit 分成的三个 `e2e`（`--scope=e2e`）。照开发机的方式运行：不设 `CI` 与托管资源策略，资源工具用严格本机模式；数据库由工作流用 Homebrew 的同版本 PostgreSQL 按开发库的设置提供；没有 Docker，生产容器 E2E 由上一行的 Linux CI 覆盖。每个 job 开始与结束时记环境事实（notice 注解） |
+| 托管 Mac（`.github/workflows/mac.yml`，M5-P8） | 推送 M5-P8 分支；合并后手动触发；不随 main 推送、不定时 | 门禁的 job 都在 GitHub 托管的 Apple 芯片 Mac（`macos-26`）上：`verify`（`pnpm verify --keep-going --scope=no-e2e --external-db`）与 E2E 的几个 job（`--scope=e2e`）。E2E 原来按 Chromium、Chrome、WebKit 分三个 job；M6-P2 起 WebKit 的浏览器项目按 Playwright 的分片拆两个 job，崩溃项目一个 job 排在两片都通过之后，跑 WebKit 的 job 另记系统进程（需求方 2026-12-05 决定）。照开发机的方式运行：不设 `CI` 与托管资源策略，资源工具用严格本机模式；数据库由工作流用 Homebrew 的同版本 PostgreSQL 按开发库的设置提供；没有 Docker，生产容器 E2E 由上一行的 Linux CI 覆盖。每个 job 开始与结束时记环境事实（notice 注解） |
 
 A01 等检查（`pnpm gate <名称>`）：
 
@@ -841,5 +841,10 @@ M5 整体独立审查（[报告](../v0.1/M5-表格能力与资源/reviews/P6-M5�
   - 只在 macOS 上把 lsof 里的 fileport（`fp.`）认作合法描述符，类型与文件名照常核对（需求方 12-04 决定，M5-P6 S5 规则的唯一例外）；
   - FD 为 `err` 的记录一律判为核对不完整（S11）。
 - 托管例外与托管 Mac 改指本 Phase 的分支（ADR-026 的 M6 附录）。
+- 托管 Mac 的 WebKit 拆两片（S11，需求方 12-05 决定）。托管 Mac 上连续起约一千个 WebKit 浏览器之后，各种操作一次停十几秒，一片跑不完。拆法：
+  - 浏览器项目按 Playwright 的分片各跑一半（`E2E_PART=browsers:<片>/2`）；
+  - 崩溃项目排在两片都通过之后（`E2E_PART=after-browsers`，工作流的 `needs`）；
+  - 跑 WebKit 的 job 另每 5 分钟按进程名记一次系统进程的个数与内存（`ci_mac_processes.py`，只记名字）。
+  - 几片合起来恰好是原来的一片，由 Playwright 的实际列举核对。用例、断言与时限不变（[测试资源规范](../testing/test-resource-lifecycle.md)的“GitHub 托管 Mac”）。
 
 **审查**：四位同模型独立审查（分片 A～D）没有 Critical、Important；Minor 12 条（其中 1 条为推测），另有不计数的推测 1 条。修复与处置见 [P2 审查报告](../v0.1/M6-文字文档/reviews/P2-审查报告.md)。分支 CI、合并与 main 同 SHA CI 以 [P2 交接单](../v0.1/M6-文字文档/handoffs/P2-交接单.md) 为准。

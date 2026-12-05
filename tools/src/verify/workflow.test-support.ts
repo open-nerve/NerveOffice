@@ -20,6 +20,7 @@ export const jobSchema = z.object({
   'if': z.unknown().optional(),
   'env': z.record(z.string(), z.unknown()).optional(),
   'strategy': z.object({ 'fail-fast': z.boolean().optional(), 'matrix': z.record(z.string(), z.unknown()).optional() }).loose().optional(),
+  'needs': z.union([z.string(), z.array(z.string())]).optional(),
   'steps': z.array(stepSchema),
   'continue-on-error': z.unknown().optional(),
 }).loose()

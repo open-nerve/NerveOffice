@@ -4,9 +4,12 @@
 // 生产容器 E2E 不在 Mac 上跑（Linux CI 照旧覆盖，需求方 2026-11-10 裁决接受 Mac 上不跑这部分，DEF-074）。
 // plan.test.ts 只在 plan 层证明两片等价；这里解析工作流本身，与 plan.ts、E2E 的浏览器表、开发库的编排核对，并拦下让检查悄悄少跑的写法
 // （与 ci-workflow.test.ts 用同一套判断，S4 独立审查 I-1）。
-// M6-P2 S10 起另有 safari job：先探测托管 Mac 能不能跑真实 Safari 的页面自检，能跑就跑文字文档的四步（S10 spec §6）。门禁两片的断言不变，
-// 只作用于 verify 与 e2e；safari job 的接线另核对（safariJobProblems），起数据库、换 python3、不起 Docker、本机模式、收尾的探测与上传与门禁两片同样要求。
-import type { Step } from './workflow.test-support.ts'
+// M6-P2 S10 起另有 safari job：先探测托管 Mac 能不能跑真实 Safari 的页面自检，能跑就跑文字文档的四步（S10 spec §6）。门禁各 job 的断言
+// 只作用于门禁的 job；safari job 的接线另核对（safariJobProblems），起数据库、换 python3、不起 Docker、本机模式、收尾的探测与上传与门禁同样要求。
+// M6-P2 S11 起 WebKit 拆两片（需求方 2026-12-05：托管 Mac 上连续起约一千个 WebKit 浏览器之后各种操作一次停十几秒，#13～#15）：浏览器项目按
+// Playwright 的分片各跑一半，崩溃项目排在两片都通过之后（e2eAssignmentProblems 核对每个浏览器的用例恰好跑一次）；跑 WebKit 的 job 另在后台
+// 每 5 分钟按进程名记一次系统进程的个数与内存（processSamplingProblems）。用例、断言与时限不变。
+import type { Job, Step, Workflow } from './workflow.test-support.ts'
 import { describe, expect, it } from 'vitest'
 import { parse } from 'yaml'
 import { z } from 'zod'
@@ -22,8 +25,13 @@ const PHASE_BRANCH = 'm6-p2-doc-editor'
 const DEV_COMPOSE = 'deploy/dev/compose.yaml'
 // eslint-disable-next-line no-template-curly-in-string -- GitHub Actions 的表达式原文，不是模板字符串
 const MATRIX_BROWSER = '${{ matrix.browser }}'
+// eslint-disable-next-line no-template-curly-in-string -- GitHub Actions 的表达式原文，不是模板字符串
+const MATRIX_SHARD = '${{ matrix.shard }}'
 // eslint-disable-next-line no-template-curly-in-string -- GitHub Actions 的表达式原文，与 ci.yml 的迁移门禁基准相同
 const MIGRATIONS_BASE = '${{ github.event_name == \'push\' && github.event.before || \'\' }}'
+/** e2e 的矩阵那一片、WebKit 的分片执行检查的那几行（各恰好一处，供在内存里改工作流的用例定位） */
+const E2E_MATRIX_RUN = `          E2E_BROWSERS: ${MATRIX_BROWSER}\n        run: pnpm verify --keep-going --scope=e2e --external-db`
+const WEBKIT_SHARD_RUN = `          E2E_PART: browsers:${MATRIX_SHARD}/2\n        run: pnpm verify --keep-going --scope=e2e --external-db`
 /** 资源工具的托管策略开关：托管 Mac 用严格本机模式，工作流里任何一层都不能设（S4 计划 §2） */
 const RESOURCE_POLICY_VARIABLES: readonly string[] = ['NERVE_TEST_RESOURCE_POLICY', 'NERVE_TEST_LSOF_MODE']
 /** 起数据库那一步里必须有的写法：装与开发库同一大版本的公式、照开发库的初始化参数与认证方式、只监听本机、版本不同就失败 */
@@ -38,8 +46,21 @@ const DATABASE_SETUP_FRAGMENTS: readonly string[] = [
   'test "${version%% *}" = "$POSTGRES_VERSION"',
 ]
 
-/** 执行门禁的两个 job：各有一步 pnpm verify，两片合起来是本机完整门禁 */
-const GATE_JOBS: readonly string[] = ['verify', 'e2e']
+/**
+ * 执行 E2E 的 job：e2e 是 Chromium、Chrome 各一片；WebKit 拆两片（需求方 2026-12-05）——e2e-webkit 是浏览器项目的两片，
+ * e2e-webkit-crash 是崩溃项目（这片没有重启项目，它只在 Chromium 那片），排在两片都通过之后
+ */
+const E2E_JOBS: readonly string[] = ['e2e', 'e2e-webkit', 'e2e-webkit-crash']
+/** 执行门禁的 job：各有一步 pnpm verify，verify 是 no-e2e 那片，其余是 e2e 分片；合起来是本机完整门禁 */
+const GATE_JOBS: readonly string[] = ['verify', ...E2E_JOBS]
+/** 各门禁 job 的分片（job:分片） */
+const GATE_SCOPES: readonly string[] = GATE_JOBS.map(id => `${id}:${id === 'verify' ? 'no-e2e' : 'e2e'}`)
+/** 只跑浏览器项目之后的一段：崩溃与重启项目（playwright.config.ts 的 E2E_PART） */
+const AFTER_BROWSERS = 'after-browsers'
+/** 系统进程的记录（ci_mac_processes.py，需求方 2026-12-05）：跑 WebKit 的 job 在检查之前开始、之后停止，记录随产物上传 */
+const PROCESS_SAMPLES = 'tests/e2e/process-samples'
+const PROCESS_SAMPLING_START = `python3 -B tools/test-resources/ci_mac_processes.py start ${PROCESS_SAMPLES}`
+const PROCESS_SAMPLING_STOP = `python3 -B tools/test-resources/ci_mac_processes.py stop ${PROCESS_SAMPLES}`
 /** 真实 Safari 的 job（M6-P2 S10 spec §6）：先探测，能跑就跑文字文档的四步 */
 const SAFARI_JOB = 'safari'
 /** E2E 的包：safari:probe、safari:selftest 两个脚本在它的 package.json 里 */
@@ -139,8 +160,8 @@ function shardingProblems(text: string): string[] {
     shards.push({ id, scope: parsed.options.scope ?? 'all', steps: planSteps(parsed.options).map(step => step.id) })
   }
   const scopes = shards.map(shard => `${shard.id}:${shard.scope}`)
-  if (scopes.join(' ') !== 'verify:no-e2e e2e:e2e')
-    problems.push(`分片应为 verify:no-e2e 与 e2e:e2e，实际是 ${scopes.join('、') || '（没有）'}`)
+  if (scopes.join(' ') !== GATE_SCOPES.join(' '))
+    problems.push(`分片应为 ${GATE_SCOPES.join('、')}，实际是 ${scopes.join('、') || '（没有）'}`)
   const expected = new Set(hostedLocalPlan())
   const actual = new Set(shards.flatMap(shard => shard.steps))
   const missing = [...expected].filter(id => !actual.has(id))
@@ -156,6 +177,147 @@ function localDefaultBrowsers(source: string): string[] {
   if (list === undefined)
     throw new Error(`${PLAYWRIGHT_CONFIG} 里找不到默认浏览器的写法：改了写法，同步这里的解析`)
   return [...list.matchAll(/'(\w+)'/g)].map(match => match[1] ?? '')
+}
+
+/** 一个 E2E 的 job 在矩阵的一个组合里跑什么：浏览器（E2E_BROWSERS）、哪一段（E2E_PART，不设时为全部）、装了哪些浏览器、排在哪些 job 之后 */
+interface E2EAssignment {
+  readonly job: string
+  /** job 与矩阵的组合（报错与布局用） */
+  readonly label: string
+  readonly browsers: readonly string[]
+  readonly part: string | undefined
+  readonly installed: readonly string[]
+  readonly needs: readonly string[]
+}
+
+const matrixValuesSchema = z.record(z.string(), z.array(z.union([z.string(), z.number()])))
+
+/** 一个 job 的矩阵展开成各个组合：只认每个键一个数组（不用 include、exclude，写了就报错）；没有矩阵时是一个空组合 */
+function matrixCombinations(id: string, job: Job): Readonly<Record<string, string>>[] {
+  const matrix = job.strategy?.matrix
+  if (matrix === undefined)
+    return [{}]
+  const parsed = matrixValuesSchema.safeParse(matrix)
+  if (!parsed.success || 'include' in matrix || 'exclude' in matrix)
+    throw new Error(`${id} 的矩阵只认“每个键一个数组”的写法（不用 include、exclude）：改了写法，同步这里的展开`)
+  return Object.entries(parsed.data).reduce<Readonly<Record<string, string>>[]>(
+    (combinations, [key, values]) => combinations.flatMap(combination => values.map(value => ({ ...combination, [key]: String(value) }))),
+    [{}],
+  )
+}
+
+/** 把 ${{ matrix.<键> }} 换成这个组合的值；组合里没有的键原样留下（随后的核对对不上） */
+function withMatrix(text: string, combination: Readonly<Record<string, string>>): string {
+  return text.replace(/\$\{\{ matrix\.(\w+) \}\}/g, (whole, key: string) => combination[key] ?? whole)
+}
+
+/** 执行 E2E 的 job（pnpm verify --scope=e2e）在矩阵的每个组合里跑什么 */
+function e2eAssignments(parsed: Workflow): E2EAssignment[] {
+  return Object.entries(parsed.jobs).flatMap(([id, job]) => {
+    if (!verifyArgs(job).some(args => args.includes('--scope=e2e')))
+      return []
+    const checking = job.steps.filter(step => runsChecks(step))
+    const env = checking.length === 1 ? checking[0]?.env ?? {} : {}
+    const needs = job.needs === undefined ? [] : [job.needs].flat()
+    return matrixCombinations(id, job).map((combination) => {
+      const values = Object.values(combination)
+      const browsers = withMatrix(String(env.E2E_BROWSERS ?? ''), combination)
+      const installed = job.steps.flatMap(step => /^pnpm --filter @nerve-office\/e2e exec playwright install (.+)$/.exec(withMatrix((step.run ?? '').trim(), combination))?.[1]?.split(/\s+/) ?? [])
+      return {
+        job: id,
+        label: values.length === 0 ? id : `${id}（${values.join('、')}）`,
+        browsers: browsers === '' ? [] : browsers.split(','),
+        part: env.E2E_PART === undefined ? undefined : withMatrix(String(env.E2E_PART), combination),
+        installed,
+        needs,
+      }
+    })
+  })
+}
+
+/**
+ * E2E 的几个 job 合起来是否恰好跑本机默认的全部浏览器、每条用例恰好跑一次（WebKit 拆片，需求方 2026-12-05）：每片只跑一个浏览器、装的就是它；
+ * 每个浏览器要么一片跑全部（不设 E2E_PART），要么浏览器项目分成 n ≥ 2 片（browsers:1/n…n/n 各一次）、崩溃与重启项目一段（after-browsers），
+ * 这一段的 job 只排在这些分片的 job 之后（needs：分片都通过才跑，同原来依赖浏览器项目）。Playwright 的各片合起来恰好是浏览器项目、
+ * after-browsers 恰好是崩溃与重启项目，由 tests/e2e/support/playwright-projects.test.ts 按实际列举核对。交回不对之处的说明，对时为空
+ */
+function e2eAssignmentProblems(text: string): string[] {
+  const assignments = e2eAssignments(parseWorkflow(text))
+  const local = localDefaultBrowsers(readText(PLAYWRIGHT_CONFIG))
+  const problems: string[] = []
+  for (const assignment of assignments) {
+    if (assignment.browsers.length !== 1)
+      problems.push(`${assignment.label}：每片只跑一个浏览器（E2E_BROWSERS 是 ${assignment.browsers.join(',') || '空的'}）`)
+    if (assignment.installed.join(' ') !== assignment.browsers.join(' '))
+      problems.push(`${assignment.label}：装的浏览器（${assignment.installed.join(' ') || '没有'}）与跑的（${assignment.browsers.join(' ') || '没有'}）不同`)
+    if (assignment.part !== undefined && assignment.part !== AFTER_BROWSERS && !/^browsers:[1-9]\d*\/[1-9]\d*$/.test(assignment.part))
+      problems.push(`${assignment.label}：不认得的 E2E_PART=${assignment.part}`)
+    for (const browser of assignment.browsers) {
+      if (!local.includes(browser))
+        problems.push(`${assignment.label}：${browser} 不是本机默认的浏览器`)
+    }
+  }
+  for (const browser of local) {
+    const mine = assignments.filter(assignment => assignment.browsers.includes(browser))
+    const whole = mine.filter(assignment => assignment.part === undefined)
+    const shards = mine.filter(assignment => assignment.part?.startsWith('browsers:') === true)
+    const after = mine.filter(assignment => assignment.part === AFTER_BROWSERS)
+    if (whole.length === 1 && shards.length === 0 && after.length === 0)
+      continue
+    const last = after[0]
+    if (whole.length !== 0 || shards.length < 2 || after.length !== 1 || last === undefined) {
+      problems.push(`${browser}：要么一片跑全部，要么浏览器项目分成至少两片、崩溃与重启项目一段（实际跑全部的 ${whole.length} 片、浏览器项目的 ${shards.length} 片、之后的一段 ${after.length} 片）`)
+      continue
+    }
+    const expected = shards.map((_, index) => `browsers:${index + 1}/${shards.length}`)
+    const actual = shards.map(assignment => assignment.part ?? '').sort()
+    if (actual.join(' ') !== [...expected].sort().join(' '))
+      problems.push(`${browser} 的浏览器项目要恰好分成 ${expected.join('、')}（实际是 ${actual.join('、')}）`)
+    const shardJobs = [...new Set(shards.map(assignment => assignment.job))].sort()
+    if ([...last.needs].sort().join(' ') !== shardJobs.join(' '))
+      problems.push(`${browser} 的崩溃与重启项目只排在浏览器项目各片之后（${last.job} 的 needs 应是 ${shardJobs.join('、')}，实际是 ${last.needs.join('、') || '没有'}）`)
+  }
+  return problems
+}
+
+/**
+ * 系统进程的记录（需求方 2026-12-05）：跑 WebKit 的每个 job 在检查之前恰好一步开始记录（不带 if）、检查之后恰好一步停止记录
+ * （if: always()：检查失败时也核对记录完整、留下记录），之后上传的产物带上记录；别的 job 不记。交回不对之处的说明，对时为空
+ */
+function processSamplingProblems(parsed: Workflow): string[] {
+  const webkitJobs = new Set(e2eAssignments(parsed).filter(assignment => assignment.browsers.includes('webkit')).map(assignment => assignment.job))
+  const problems: string[] = []
+  for (const [id, job] of Object.entries(parsed.jobs)) {
+    const runs = job.steps.map(step => (step.run ?? '').trim())
+    const mentions = runs.filter(run => run.includes('ci_mac_processes.py')).length
+    if (!webkitJobs.has(id)) {
+      if (mentions > 0)
+        problems.push(`${id}：只在跑 WebKit 的 job 里记录系统进程`)
+      continue
+    }
+    const start = runs.indexOf(PROCESS_SAMPLING_START)
+    const stop = runs.indexOf(PROCESS_SAMPLING_STOP)
+    if (start < 0 || stop < 0 || mentions !== 2) {
+      problems.push(`${id}：要恰好一步开始记录（${PROCESS_SAMPLING_START}）与一步停止记录（${PROCESS_SAMPLING_STOP}）`)
+      continue
+    }
+    const checking = job.steps.findIndex(step => runsChecks(step))
+    if (start > checking)
+      problems.push(`${id}：开始记录要在检查之前`)
+    if (job.steps[start]?.if !== undefined)
+      problems.push(`${id}：开始记录不带 if`)
+    if (stop < checking)
+      problems.push(`${id}：停止记录要在检查之后`)
+    if (job.steps[stop]?.if !== 'always()')
+      problems.push(`${id}：停止记录要总是执行（if: always()），检查失败时也核对记录完整、留下记录`)
+    const upload = job.steps.findIndex(step => step.uses?.startsWith('actions/upload-artifact@') === true)
+    const paths = (z.object({ path: z.string() }).loose().safeParse(job.steps[upload]?.with).data?.path ?? '').trim().split('\n').map(line => line.trim())
+    if (upload < 0 || !paths.includes(`${PROCESS_SAMPLES}/`))
+      problems.push(`${id}：上传的产物要带上 ${PROCESS_SAMPLES}/`)
+    else if (upload < stop)
+      problems.push(`${id}：上传要在停止记录之后`)
+  }
+  return problems
 }
 
 function checkingStep(id: string): { index: number, step: Step } {
@@ -308,7 +470,7 @@ describe('M5-P8 托管 Mac 的接线：照开发机的方式跑本机完整门�
     expect(Object.keys(workflow.on).sort()).toEqual(['push', 'workflow_dispatch'])
   })
 
-  it('门禁两片与 safari job 都在托管的 Apple 芯片 Mac 上运行：只管 Apple 芯片，Intel 版不在范围内（需求方 2026-11-07）', () => {
+  it('门禁各 job 与 safari job 都在托管的 Apple 芯片 Mac 上运行：只管 Apple 芯片，Intel 版不在范围内（需求方 2026-11-07）', () => {
     expect(Object.keys(workflow.jobs)).toEqual([...GATE_JOBS, SAFARI_JOB])
     for (const [id, job] of Object.entries(workflow.jobs))
       expect(job['runs-on'], id).toBe(RUNNER)
@@ -321,34 +483,59 @@ describe('M5-P8 托管 Mac 的接线：照开发机的方式跑本机完整门�
     expect(hostedLocalPlan()).toEqual(steps.filter(id => id !== 'database'))
   })
 
-  it('verify 与 e2e 按工作流里真实的参数执行的步骤，合起来与本机完整的一套相同，每个分片只跑一次；都不带 --ci、都带 --external-db', () => {
+  it('门禁各 job 按工作流里真实的参数执行的步骤，合起来与本机完整的一套相同（verify 是 no-e2e，E2E 的几个 job 是 e2e）；都不带 --ci、都带 --external-db', () => {
     expect(shardingProblems(readText(WORKFLOW))).toEqual([])
   })
 
   it.each([
     ['no-e2e 那片改成 CI 模式（tests 只跑覆盖率）', 'run: pnpm verify --keep-going --scope=no-e2e --external-db', 'run: pnpm verify --ci --keep-going --scope=no-e2e', 'verify：托管 Mac 照本机模式运行，不带 --ci'],
-    ['e2e 那片多了 --fast：只跑快速门禁', 'run: pnpm verify --keep-going --scope=e2e --external-db', 'run: pnpm verify --fast --keep-going --scope=e2e --external-db', 'e2e：pnpm verify 不认得这些参数'],
-    ['verify 那片改成跑完整的一套：E2E 跑两遍', 'run: pnpm verify --keep-going --scope=no-e2e --external-db', 'run: pnpm verify --keep-going --scope=all --external-db', '分片应为 verify:no-e2e 与 e2e:e2e，实际是 verify:all、e2e:e2e'],
-    ['e2e 那片去掉 --external-db：先执行 pnpm db:up', 'run: pnpm verify --keep-going --scope=e2e --external-db', 'run: pnpm verify --keep-going --scope=e2e', 'e2e：托管 Mac 的数据库由工作流提供'],
+    ['e2e 那片多了 --fast：只跑快速门禁', E2E_MATRIX_RUN, E2E_MATRIX_RUN.replace('pnpm verify ', 'pnpm verify --fast '), 'e2e：pnpm verify 不认得这些参数'],
+    ['verify 那片改成跑完整的一套：E2E 跑两遍', 'run: pnpm verify --keep-going --scope=no-e2e --external-db', 'run: pnpm verify --keep-going --scope=all --external-db', '实际是 verify:all、e2e:e2e、e2e-webkit:e2e、e2e-webkit-crash:e2e'],
+    ['e2e 那片去掉 --external-db：先执行 pnpm db:up', E2E_MATRIX_RUN, E2E_MATRIX_RUN.replace(' --external-db', ''), 'e2e：托管 Mac 的数据库由工作流提供'],
+    ['WebKit 的分片改成跑 no-e2e：E2E 少跑、no-e2e 跑两遍', WEBKIT_SHARD_RUN, WEBKIT_SHARD_RUN.replace('--scope=e2e', '--scope=no-e2e'), '实际是 verify:no-e2e、e2e:e2e、e2e-webkit:no-e2e、e2e-webkit-crash:e2e'],
   ])('改变计划的参数（在内存里改工作流的文字）：%s，等价性核对失败', (_name, original, replacement, problem) => {
     expect(shardingProblems(workflowWith(WORKFLOW, original, replacement)).join('\n')).toContain(problem)
   })
 
-  it('E2E 的浏览器矩阵是本机默认的全部浏览器，每片只跑自己的浏览器，装的也是它；一片失败不取消别的片', () => {
-    const e2e = workflow.jobs.e2e
-    expect(Object.keys(e2e?.strategy?.matrix ?? {}), '矩阵只有 browser（不用 exclude、include）').toEqual(['browser'])
-    const matrix = z.strictObject({ browser: z.array(z.string()) }).parse(e2e?.strategy?.matrix)
+  it('E2E 的几个 job 合起来恰好跑本机默认的全部浏览器：Chromium、Chrome 各一片跑全部；WebKit 的浏览器项目分两片、崩溃项目一段排在两片之后；每片只跑一个浏览器、装的也是它', () => {
     const config = readText(PLAYWRIGHT_CONFIG)
     const browsers = localDefaultBrowsers(config)
     expect(browsers).toEqual(['chromium', 'chrome', 'webkit'])
     expect(playwrightBrowsers(config)).toEqual(expect.arrayContaining(browsers))
-    expect([...matrix.browser].sort()).toEqual([...browsers].sort())
-    expect(e2e?.strategy?.['fail-fast']).toBe(false)
-    const { index, step } = checkingStep('e2e')
-    expect(step.env?.E2E_BROWSERS).toBe(MATRIX_BROWSER)
-    const install = e2e!.steps.findIndex(item => (item.run ?? '').trim() === `pnpm --filter @nerve-office/e2e exec playwright install ${MATRIX_BROWSER}`)
-    expect(install).toBeGreaterThanOrEqual(0)
-    expect(install).toBeLessThan(index)
+    expect(e2eAssignmentProblems(readText(WORKFLOW))).toEqual([])
+    expect(e2eAssignments(workflow).map(assignment => `${assignment.label} ${assignment.browsers.join(',')} ${assignment.part ?? '全部'} ← ${assignment.needs.join(',') || '-'}`)).toEqual([
+      'e2e（chromium） chromium 全部 ← -',
+      'e2e（chrome） chrome 全部 ← -',
+      'e2e-webkit（1） webkit browsers:1/2 ← -',
+      'e2e-webkit（2） webkit browsers:2/2 ← -',
+      'e2e-webkit-crash webkit after-browsers ← e2e-webkit',
+    ])
+  })
+
+  it('有矩阵的 job 一片失败不取消别的片；E2E 的 job 都在检查之前装好自己的浏览器', () => {
+    for (const id of E2E_JOBS) {
+      const job = workflow.jobs[id]
+      if (job?.strategy?.matrix !== undefined)
+        expect(job.strategy['fail-fast'], id).toBe(false)
+      const { index } = checkingStep(id)
+      const install = job!.steps.findIndex(step => (step.run ?? '').trim().startsWith('pnpm --filter @nerve-office/e2e exec playwright install '))
+      expect(install, id).toBeGreaterThanOrEqual(0)
+      expect(install, id).toBeLessThan(index)
+    }
+  })
+
+  it.each([
+    ['WebKit 只剩一片', `        shard: [1, 2]\n`, `        shard: [1]\n`, 'webkit：要么一片跑全部'],
+    ['分片的总数写错', `E2E_PART: browsers:${MATRIX_SHARD}/2`, `E2E_PART: browsers:${MATRIX_SHARD}/3`, 'webkit 的浏览器项目要恰好分成 browsers:1/2、browsers:2/2（实际是 browsers:1/3、browsers:2/3）'],
+    ['崩溃那一段不等两片（去掉 needs）', '    needs: e2e-webkit\n', '', 'webkit 的崩溃与重启项目只排在浏览器项目各片之后'],
+    ['崩溃那一段又等别的片', '    needs: e2e-webkit\n', '    needs: [e2e-webkit, e2e]\n', 'webkit 的崩溃与重启项目只排在浏览器项目各片之后'],
+    ['崩溃那一段不设 E2E_PART（又跑一遍全部）', `          E2E_PART: ${AFTER_BROWSERS}\n`, '', 'webkit：要么一片跑全部'],
+    ['e2e 的矩阵又带上 WebKit', 'browser: [chromium, chrome]', 'browser: [chromium, chrome, webkit]', 'webkit：要么一片跑全部'],
+    ['e2e 的矩阵少了 Chrome', 'browser: [chromium, chrome]', 'browser: [chromium]', 'chrome：要么一片跑全部'],
+    ['E2E_PART 写错', `E2E_PART: ${AFTER_BROWSERS}`, 'E2E_PART: after-browser', '不认得的 E2E_PART=after-browser'],
+    ['e2e 那片装错浏览器', `exec playwright install ${MATRIX_BROWSER}`, 'exec playwright install chromium', 'e2e（chrome）：装的浏览器（chromium）与跑的（chrome）不同'],
+  ])('改变 E2E 的分配（在内存里改工作流的文字）：%s，用例分配的核对失败', (_name, original, replacement, problem) => {
+    expect(e2eAssignmentProblems(workflowWith(WORKFLOW, original, replacement)).join('\n')).toContain(problem)
   })
 
   /**
@@ -402,11 +589,11 @@ describe('M5-P8 托管 Mac 的接线：照开发机的方式跑本机完整门�
     }
   })
 
-  it('本机模式：执行检查的每一步（safari job 是探测与自检）把 CI 置空，资源工具不设托管策略，E2E_BROWSERS 只在 e2e 那一步', () => {
-    for (const name of [...RESOURCE_POLICY_VARIABLES, 'CI', 'E2E_BROWSERS'])
+  it('本机模式：执行检查的每一步（safari job 是探测与自检）把 CI 置空，资源工具不设托管策略，E2E_BROWSERS 与 E2E_PART 只在 E2E 的检查那一步', () => {
+    for (const name of [...RESOURCE_POLICY_VARIABLES, 'CI', 'E2E_BROWSERS', 'E2E_PART'])
       expect(workflow.env?.[name], `工作流级 ${name}`).toBeUndefined()
     for (const [id, job] of Object.entries(workflow.jobs)) {
-      for (const name of [...RESOURCE_POLICY_VARIABLES, 'CI', 'E2E_BROWSERS'])
+      for (const name of [...RESOURCE_POLICY_VARIABLES, 'CI', 'E2E_BROWSERS', 'E2E_PART'])
         expect(job.env?.[name], `${id} 的 job 级 ${name}`).toBeUndefined()
       const working = workSteps(id).map(item => item.step)
       for (const step of job.steps) {
@@ -414,8 +601,10 @@ describe('M5-P8 托管 Mac 的接线：照开发机的方式跑本机完整门�
         for (const name of RESOURCE_POLICY_VARIABLES)
           expect(step.env?.[name], label).toBeUndefined()
         expect(step.env?.CI, label).toBe(working.includes(step) ? '' : undefined)
-        if (id !== 'e2e' || !working.includes(step))
+        if (!E2E_JOBS.includes(id) || !working.includes(step)) {
           expect(step.env?.E2E_BROWSERS, label).toBeUndefined()
+          expect(step.env?.E2E_PART, label).toBeUndefined()
+        }
       }
     }
   })
@@ -441,7 +630,7 @@ describe('M5-P8 托管 Mac 的接线：照开发机的方式跑本机完整门�
     expect(checkingStep('verify').step.env?.GATE_MIGRATIONS_BASE).toBe(MIGRATIONS_BASE)
   })
 
-  it('每个 job 先后记录开始与结束时的环境事实，并总是上传本轮台账；safari job 另上传探测与自检的结果', () => {
+  it('每个 job 先后记录开始与结束时的环境事实，并总是上传本轮台账；E2E 的 job 不传持久资料目录；safari job 另上传探测与自检的结果', () => {
     for (const [id, job] of Object.entries(workflow.jobs)) {
       const runs = job.steps.map(step => (step.run ?? '').trim())
       const start = runs.indexOf('python3 -B tools/test-resources/ci_mac_probe.py system')
@@ -457,12 +646,55 @@ describe('M5-P8 托管 Mac 的接线：照开发机的方式跑本机完整门�
       const upload = z.object({ 'path': z.string(), 'include-hidden-files': z.boolean() }).loose().parse(uploads[0]?.with)
       expect(upload.path.trim().split('\n'), id).toContain('.test-resources/runs/*/run.json')
       expect(upload['include-hidden-files'], id).toBe(true)
-      if (id === 'e2e')
+      if (E2E_JOBS.includes(id))
         expect(upload.path.trim().split('\n'), id).toContain('!tests/e2e/test-results/persistent-profiles/**')
       // 最后一次运行的结果由运行器发布到 tests/e2e/safari-results/，之前那次挪回它自己的台账目录
       if (id === SAFARI_JOB)
         expect(upload.path.trim().split('\n'), id).toEqual(expect.arrayContaining(['tests/e2e/safari-results/', '.test-resources/runs/*/reports/']))
     }
+  })
+})
+
+describe('M6-P2 S11 托管 Mac 的 WebKit 拆片：跑 WebKit 的 job 记录系统进程（需求方 2026-12-05）', () => {
+  it('跑 WebKit 的每个 job 在检查之前开始记录、之后总是停止（核对记录完整），之后上传的产物带上记录；别的 job 不记', () => {
+    expect(processSamplingProblems(workflow)).toEqual([])
+    expect(Object.keys(workflow.jobs).filter(id => workflow.jobs[id]!.steps.some(step => step.run?.trim() === PROCESS_SAMPLING_START))).toEqual(['e2e-webkit', 'e2e-webkit-crash'])
+  })
+
+  /** 在内存里改解析出来的工作流（不改文件）：两个 WebKit 的 job 里开始、停止记录的那几步文字相同，按对象改才分得清是哪一个 job */
+  function changed(change: (parsed: Workflow) => void): Workflow {
+    const copy = structuredClone(workflow)
+    change(copy)
+    return copy
+  }
+  const stepIndex = (parsed: Workflow, id: string, run: string): number => parsed.jobs[id]!.steps.findIndex(step => step.run?.trim() === run)
+
+  it.each([
+    ['WebKit 一片的停止记录不总是执行', (parsed: Workflow) => {
+      delete parsed.jobs['e2e-webkit']!.steps[stepIndex(parsed, 'e2e-webkit', PROCESS_SAMPLING_STOP)]!.if
+    }, 'e2e-webkit：停止记录要总是执行'],
+    ['崩溃那一段不开始记录', (parsed: Workflow) => {
+      parsed.jobs['e2e-webkit-crash']!.steps.splice(stepIndex(parsed, 'e2e-webkit-crash', PROCESS_SAMPLING_START), 1)
+    }, 'e2e-webkit-crash：要恰好一步开始记录'],
+    ['开始记录挪到检查之后', (parsed: Workflow) => {
+      const steps = parsed.jobs['e2e-webkit']!.steps
+      const [start] = steps.splice(stepIndex(parsed, 'e2e-webkit', PROCESS_SAMPLING_START), 1)
+      steps.splice(steps.findIndex(step => runsChecks(step)) + 1, 0, start!)
+    }, 'e2e-webkit：开始记录要在检查之前'],
+    ['开始记录带了条件', (parsed: Workflow) => {
+      parsed.jobs['e2e-webkit']!.steps[stepIndex(parsed, 'e2e-webkit', PROCESS_SAMPLING_START)]!.if = 'github.event_name == \'push\''
+    }, 'e2e-webkit：开始记录不带 if'],
+    ['崩溃那一段的产物不带记录', (parsed: Workflow) => {
+      const upload = parsed.jobs['e2e-webkit-crash']!.steps.find(step => step.uses?.startsWith('actions/upload-artifact@') === true)!
+      const options = z.object({ path: z.string() }).loose().parse(upload.with)
+      upload.with = { ...options, path: options.path.split('\n').filter(line => line.trim() !== `${PROCESS_SAMPLES}/`).join('\n') }
+    }, 'e2e-webkit-crash：上传的产物要带上 tests/e2e/process-samples/'],
+    ['Chromium、Chrome 那片也记录', (parsed: Workflow) => {
+      const steps = parsed.jobs.e2e!.steps
+      steps.splice(steps.findIndex(step => runsChecks(step)), 0, { name: '开始记录系统进程', run: PROCESS_SAMPLING_START })
+    }, 'e2e：只在跑 WebKit 的 job 里记录系统进程'],
+  ])('改变记录的接线（在内存里改）：%s，核对失败', (_name, change, problem) => {
+    expect(processSamplingProblems(changed(change)).join('\n')).toContain(problem)
   })
 })
 

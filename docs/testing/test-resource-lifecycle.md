@@ -256,8 +256,15 @@ E2E 的 `pack_ci_profiles.py` 只对原清单中的便携 profile 建立独立 `
 - **生产容器 E2E**：没有 Docker，不在托管 Mac 上跑。Linux CI 照旧覆盖。需求方 2026-11-10 裁决：接受 Mac 上不跑这部分，写进 DEF-074 的结论。
 - **观测**：每个 job 开始与结束时由 `ci_mac_probe.py` 记环境事实（写成 notice 注解）：磁盘、内存、工具链版本（Node、pnpm、Homebrew 与它装的 PostgreSQL）、会话保护那条 ps 的耗时，以及按运行器直接模式同一条命令的 lsof 退出码与 stderr 字节数。只作观测，不作验收证据。会话保护自身在台账里记读取次数与最慢一次的耗时。
   - 探测只有 `system`、`final` 两段，只在 `GITHUB_ACTIONS=true`、`RUNNER_ENVIRONMENT=github-hosted`、`RUNNER_OS=macOS` 同时成立时执行，在开发机或其他环境上手动运行时一段也不执行、退出码 3（`system` 段会执行 `sudo -n`；S3 用过的 Docker 等探测段已删，S7 独立审查 M-1）。
+  - 跑 WebKit 的 job 另记系统进程（M6-P2 S11，需求方 2026-12-05 决定）：`ci_mac_processes.py start` 在检查之前起一个后台记录进程，`stop`（`if: always()`）在检查之后让它记下最后一条退出，核对记录完整，并把摘要写成 notice 注解。记录进程每 5 分钟读一次 `/bin/ps -ww -axo rss=,comm=`，按可执行文件名汇总个数与常驻内存，另记系统的空闲内存与读进程表的耗时。只记文件名的最后一段，不记路径、参数与命令行；读进程表出错时只记错误类型。记录写在 `tests/e2e/process-samples/samples.jsonl`，随产物上传。记录进程在新会话里运行、工作目录是 `/`，不在本轮受管目录里，也不经测试资源运行器；停止那一步没能执行时（例如 job 被取消），它 6 小时后自己结束。与探测相同，只在托管 Mac 上执行，只作观测。
 - **分片**：本机模式的 `pnpm verify --scope=no-e2e|e2e --external-db` 按浏览器并行，合起来恰好是托管 Mac 上的本机完整门禁，即开发机的完整门禁去掉 `pnpm db:up`（`plan.test.ts`）。工作流本身的接线（分片参数、浏览器矩阵、`CI` 置空、不设资源策略、没有条件跳过或失败放行、数据库与开发库一致、不起 Docker）由 `mac-workflow.test.ts` 核对。
-- **上传**：每个 job 上传 E2E 的 JSON/HTML 与结果目录（不含持久资料目录）、覆盖率报告和本轮台账 `run.json`，供原件核对。
+  - WebKit 拆两片（M6-P2 S11，需求方 2026-12-05 决定）。托管 Mac 上连续起约一千个 WebKit 浏览器之后，各种操作一次停 10～16 秒（#13～#15），一片跑不完。拆法如下：
+    - `e2e-webkit` 的两片用 `E2E_PART=browsers:<片>/2`，按 Playwright 的分片各跑一半浏览器项目。
+    - `e2e-webkit-crash` 用 `E2E_PART=after-browsers`，只跑崩溃项目，不再依赖浏览器项目，由 `needs` 排在两片都通过之后。WebKit 那片原来就没有重启项目，它只在 Chromium 那片。
+    - 分片的 job 里只定义浏览器项目。原因：Playwright 1.63 先摘下被依赖的项目再分片，之后把它们整个放回；留着崩溃项目，两片会各自把浏览器项目整个跑一遍。
+    - 三者合起来恰好是原来的 WebKit 一片：`playwright-projects.test.ts` 按 Playwright 的实际列举核对两片不重叠、合起来恰好是原来的浏览器项目，`after-browsers` 恰好是原来的崩溃项目；`mac-workflow.test.ts` 核对每个浏览器的用例恰好跑一次。
+    - 用例、断言与时限不变。
+- **上传**：每个 job 上传 E2E 的 JSON/HTML 与结果目录（不含持久资料目录）、覆盖率报告和本轮台账 `run.json`，供原件核对；跑 WebKit 的 job 另传系统进程的记录（`tests/e2e/process-samples/`）。
 
 ## P6 Linux 固定校准与自检
 

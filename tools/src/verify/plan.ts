@@ -104,7 +104,7 @@ const E2E: readonly Step[] = [
   { id: 'build-e2e', command: ['pnpm', '--filter', '@nerve-office/web', 'run', 'build:e2e'] },
   // 后端已经在 build 一步构建；E2E 的服务脚本自己建库、迁移、初始化管理员。
   // 经 e2e 包的 test 脚本运行：它按 @nerve-office/source 条件解析工作区的包（用例引用 contracts 的源码）；
-  // 浏览器由 E2E_BROWSERS 决定（CI 的分片每个 job 一个浏览器）
+  // 浏览器由 E2E_BROWSERS 决定（CI 的分片每个 job 一个浏览器）；托管 Mac 的 WebKit 另按 E2E_PART 拆段（playwright.config.ts）
   { id: 'e2e', command: ['pnpm', '--filter', '@nerve-office/e2e', 'run', 'test'] },
 ]
 const AUDIT: Step = { id: 'audit', command: ['node', 'tools/src/gates/cli.ts', 'audit'] }
