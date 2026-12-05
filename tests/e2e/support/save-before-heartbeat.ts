@@ -1,13 +1,18 @@
 // 核对“保存先发现登录/权限变化”的真实接口故事。心跳也能发现变化，拦成断网又会暂停云端保存（M4-P2），所以明确控制这条前提。
+// 失败时的诊断附件（M6-P2 S11，需求方 2026-12-05 定）：托管 Mac #15 的 Chromium 上，停用之后按保存，页面先发出的是续租（PUT edit-lease）而不是保存，
+// trace 里看不出页面为什么先核对编辑权。这里观察每一次续租时另记发出那一刻的调用栈（Chromium 带 async 的各层；测试构建经过压缩，按同一提交
+// 在本机重建、对照行列号还原出处），断言失败时把请求的先后、页面时间与各次续租的状态和调用栈作为附件（不记正文），再原样抛出。断言与时限不变
 import type { Page, Request, Response } from '@playwright/test'
 import { renewedEditLeaseSchema } from '@nerve-office/contracts'
 import { pausedNow, pauseTime } from './autosave.ts'
-import { expect } from './fixtures.ts'
+import { expect, test } from './fixtures.ts'
 import { isSaveRequest, openAndEnterEditing } from './sheet.ts'
 
 interface ObservedRenewal {
   readonly documentId: string
   readonly sentAt: number
+  /** 发出这次续租时的调用栈（诊断附件用） */
+  readonly stack: string | undefined
   jsonRead?: boolean
   consumed?: { readonly status: number, readonly body: unknown }
   failed?: boolean
@@ -34,7 +39,7 @@ export async function installSaveFirstClock(page: Page): Promise<void> {
       const documentId = typeof input === 'string' ? /^\/api\/documents\/([^/]+)\/edit-lease$/.exec(input)?.[1] : undefined
       if (documentId === undefined || init?.method !== 'PUT')
         return fetch(input, init)
-      const renewal: ObservedRenewal = { documentId, sentAt: performance.now() }
+      const renewal: ObservedRenewal = { documentId, sentAt: performance.now(), stack: new Error('续租（PUT edit-lease）').stack }
       observed.__nerveSaveFirstRenewals.push(renewal)
       try {
         const response = await fetch(input, init)
@@ -117,18 +122,30 @@ export async function pauseBeforeSave(page: Page, documentId: string): Promise<S
     return {
       events,
       expectResponse: async (status) => {
-        await expect.poll(async () => {
-          if (events.includes('save'))
-            return true
-          if (await pausedNow(page) + 5 <= deadline)
-            await page.clock.runFor(5)
-          return events.includes('save')
-        }, { message: '有限页面时间内先发出保存，心跳不能抢先', intervals: [50], timeout: 60_000 }).toBe(true)
-        await expect.poll(() => firstResponse !== undefined, { message: '首个真实保存已返回', timeout: 60_000 }).toBe(true)
-        expect(firstResponse!.status()).toBe(status)
-        expect(await firstResponse!.finished()).toBeNull()
-        expect(events[0]).toBe('save')
-        expect(events).not.toContain('heartbeat')
+        try {
+          await expect.poll(async () => {
+            if (events.includes('save'))
+              return true
+            if (await pausedNow(page) + 5 <= deadline)
+              await page.clock.runFor(5)
+            return events.includes('save')
+          }, { message: '有限页面时间内先发出保存，心跳不能抢先', intervals: [50], timeout: 60_000 }).toBe(true)
+          await expect.poll(() => firstResponse !== undefined, { message: '首个真实保存已返回', timeout: 60_000 }).toBe(true)
+          expect(firstResponse!.status()).toBe(status)
+          expect(await firstResponse!.finished()).toBeNull()
+          expect(events[0]).toBe('save')
+          expect(events).not.toContain('heartbeat')
+        }
+        catch (error) {
+          const evidence = await Promise.all([pausedNow(page), observations()]).then(([now, renewals]) => ({
+            deadline,
+            now,
+            events: [...events],
+            renewals: renewals.map(renewal => ({ sentAt: renewal.sentAt, status: renewal.consumed?.status, failed: renewal.failed === true, stack: renewal.stack })),
+          })).catch((reason: unknown) => ({ deadline, events: [...events], unavailable: String(reason) }))
+          await test.info().attach('保存前确认编辑权的诊断', { body: JSON.stringify(evidence, null, 2), contentType: 'application/json' })
+          throw error
+        }
       },
       resume: async () => {
         page.off('request', onRequest)

@@ -160,6 +160,18 @@ interface EditorProbe {
   readonly formulaProgress: () => ProbeFormulaProgress
   /** SDK 现在挂着的右键菜单（右键菜单宿主服务里登记的 hostId；只读档案不挂，右键不会弹出菜单） */
   readonly contextMenus: () => readonly string[]
+  /** 撤销与重做现在取哪个单元的撤销栈（M6-P2 S11 的诊断；用例失败时的附件，support/sheet-capabilities.ts 的 historyStep） */
+  readonly undoFocus: () => ProbeUndoFocus
+}
+
+/** 撤销取哪个单元（与 apps/web/src/editor/internal-api/undo-focus.ts 的 UndoFocus 相同） */
+export interface ProbeUndoFocus {
+  readonly focusedUnit: string | null
+  readonly focusingSheet: boolean
+  readonly editorActivated: boolean
+  readonly fxBarEditor: boolean
+  readonly undoUnit: string
+  readonly history: { readonly undos: number, readonly redos: number }
 }
 
 declare global {

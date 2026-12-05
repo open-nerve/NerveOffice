@@ -23,7 +23,8 @@
 // （contracts 的 link-address.test-support.ts）在三个浏览器里核对它的结果与 Node 相同。
 // 以及这个编辑器的打开自检的结果（M3-P4 设计 §3.11）：E2E 据此核对模板、样本与大表无误报，各种损坏的构造得到预期的失败；
 // 捕获时机的复核（M3-P4 设计 §3.15，DEF-003）：命令日志每条带时刻（performance.now()）；露出编辑器的变更检测（本地修改序号）、
-// 公式收齐与进度（与保存、自动保存读的是同一个跟踪器）与公式在哪里计算（测试构建可以选主线程模式，./formula-mode.ts）
+// 公式收齐与进度（与保存、自动保存读的是同一个跟踪器）与公式在哪里计算（测试构建可以选主线程模式，./formula-mode.ts）。
+// 撤销取哪个单元的撤销栈（M6-P2 S11 的诊断，internal-api 的 undoFocusOf）：E2E 撤销没生效时的附件
 import type { CanonicalLink } from '@nerve-office/contracts'
 import type { Univer } from '@univerjs/core'
 import type { FUniver } from '@univerjs/core/facade'
@@ -36,7 +37,7 @@ import type { ProbeCommand } from './command-log.ts'
 import type { ProbeShortcut } from './probe-shortcuts.ts'
 import { canonicalLink } from '@nerve-office/contracts'
 import { contextMenuHosts } from '../internal-api/common-ui.ts'
-import { injectorOf } from '../internal-api/common.ts'
+import { injectorOf, undoFocusOf } from '../internal-api/common.ts'
 import { DOCS_FORMULA_BAR_EDITOR_UNIT_ID_KEY } from '../internal-api/index.ts'
 import { IEditorService } from '../internal-api/ui.ts'
 import { captureWorkbookData } from '../snapshot-capture-form.ts'
@@ -86,6 +87,11 @@ export interface EditorProbe {
    * 只读时"没有菜单"以它为准，不靠等几帧之后看一眼（M5-P8 托管 Mac 第 5 轮之后）；能编辑时两个都在，是它的对照
    */
   readonly contextMenus: () => readonly string[]
+  /**
+   * 撤销与重做现在取哪个单元的撤销栈（internal-api 的 undoFocusOf，M6-P2 S11 的诊断）：聚焦的单元、三个上下文键与这个工作簿的撤销栈条数。
+   * E2E 在按下撤销、重做的那一刻（页面里的键盘监听，不另加往返）读它，没生效时作为附件
+   */
+  readonly undoFocus: () => ReturnType<typeof undoFocusOf>
 }
 
 declare global {
@@ -142,6 +148,7 @@ export function installEditorProbe({ univer, univerAPI, workbook, changes, formu
     formulaMode,
     openCheck,
     contextMenus: () => contextMenuHosts(univer),
+    undoFocus: () => undoFocusOf(univer, workbook.getId()),
   }
   window.__nerveEditorProbe = probe
   return () => {

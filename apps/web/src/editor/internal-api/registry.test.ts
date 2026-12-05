@@ -34,6 +34,7 @@ import registrySource from './registry.ts?raw'
 import resourceLoadGuardSource from './resource-load-guard.ts?raw'
 import * as uiApi from './ui.ts'
 import uiSource from './ui.ts?raw'
+import undoFocusSource from './undo-focus.ts?raw'
 
 /** 出口只写再导出（export { … } from、export type { … } from），从源码里取出导出的名字与来源；有别的写法就报出来 */
 function reExports(text: string): { names: string[], sources: string[], unexpected: string[] } {
@@ -111,6 +112,7 @@ const SOURCES: Readonly<Record<string, string>> = {
   'panel-debounces.ts': panelDebouncesSource,
   'registry.ts': registrySource,
   'resource-load-guard.ts': resourceLoadGuardSource,
+  'undo-focus.ts': undoFocusSource,
 }
 /** 四个出口：表格（含公式 Worker）的 index.ts 与 ui.ts，不连带表格的 common.ts 与 common-ui.ts（M6-P2 S3） */
 const EXITS: readonly string[] = ['index.ts', 'ui.ts', 'common.ts', 'common-ui.ts']
