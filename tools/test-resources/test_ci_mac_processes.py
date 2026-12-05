@@ -679,6 +679,63 @@ class StartFailureTests(unittest.TestCase):
         self.assertFalse((directory / sampler.PID).exists())
 
 
+class PartialLineTests(unittest.TestCase):
+    """记录进程写一行时被读到一半（start 等第一条时），或被结束在一行中间（stop 结束它之后）：截在多字节字符中间的半行同样只算不完整的
+    一行，不当成出错（B 第三次复核的推测：原来按严格的 UTF-8 读整个文件，会抛 UnicodeDecodeError，start 因此结束一个正常的记录进程，
+    stop 因此没有摘要）。不起真实进程。"""
+
+    # 与 snapshot 写下的同形：进程总数、内存合计与各名字一起记
+    LINE = (json.dumps({"elapsedS": 0, "final": False, "processes": 1, "rssKiB": 1, "byName": {"中文": {"count": 1, "rssKiB": 1}}},
+                       ensure_ascii=False) + "\n").encode("utf-8")
+    # 截在“中”的第一个字节之后
+    CUT = LINE.index("中".encode("utf-8")) + 1
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.directory = Path(temporary.name)
+
+    def test_read_samples_counts_a_line_cut_inside_a_character_as_broken(self):
+        (self.directory / sampler.SAMPLES).write_bytes(self.LINE + self.LINE[:self.CUT])
+        entries, broken = sampler.read_samples(self.directory)
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(len(broken), 1)
+
+    def test_start_keeps_waiting_while_the_first_line_is_being_written(self):
+        samples = self.directory / sampler.SAMPLES
+        child = FakeChild(reaped_pid())
+        clock = FakeClock()
+        clock.after.append((clock.now + 0.5, lambda: samples.write_bytes(self.LINE[:self.CUT])))
+        clock.after.append((clock.now + 1.5, lambda: samples.write_bytes(self.LINE)))
+        with patch.object(sampler.subprocess, "Popen", return_value=child), \
+                patch.object(sampler.subprocess, "run", ScriptedIdentity(clock, child.pid, lambda now: "same")), \
+                patch("builtins.print") as printed:
+            code = sampler.start(self.directory, wait=5, clock=clock, sleep=clock.sleep)
+        lines = [str(call.args[0]) for call in printed.call_args_list if call.args]
+        self.assertEqual(code, 0, lines)
+        self.assertFalse(child.killed)
+        self.assertFalse(any(line.startswith("::warning") for line in lines))
+
+    def test_stop_reports_a_last_line_cut_inside_a_character(self):
+        pid = reaped_pid()
+        (self.directory / sampler.SAMPLES).write_bytes(self.LINE + self.LINE[:self.CUT])
+        (self.directory / sampler.PID).write_text(json.dumps({"pid": pid, "pgid": pid, "started": STARTED}))
+        clock = FakeClock()
+        with patch.object(sampler.subprocess, "run", ScriptedIdentity(clock, pid, lambda now: "gone")), \
+                patch.object(sampler.os, "waitpid", side_effect=ChildProcessError()), \
+                patch.object(sampler.os, "killpg", side_effect=AssertionError("不该发信号")), \
+                patch("builtins.print") as printed:
+            code = sampler.stop(self.directory, clock=clock, sleep=clock.sleep)
+        lines = [str(call.args[0]) for call in printed.call_args_list if call.args]
+        self.assertEqual(code, 1)
+        summary = json.loads(lines[0])
+        self.assertEqual(summary["samples"], 1)
+        self.assertIn("有 1 行不是完整的 JSON", summary["problems"])
+        warnings = [line for line in lines if line.startswith("::warning title=" + sampler.WARNING_TITLE + "::")]
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("有 1 行不是完整的 JSON", warnings[0])
+
+
 class BudgetTests(unittest.TestCase):
     def test_waits_cover_the_slowest_sample_and_fit_in_the_workflow_steps(self):
         # 一次记录最慢：读进程表的时限加上两条读内存的命令的时限（独立审查 B 的 M-2）

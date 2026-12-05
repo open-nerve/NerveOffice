@@ -203,12 +203,13 @@ def loop(directory, interval=INTERVAL_SECONDS, max_seconds=MAX_SECONDS, *, clock
 
 
 def read_samples(directory):
-    """交回 (能解析的记录, 不能解析的行)。"""
+    """交回 (能解析的记录, 不能解析的行)。记录进程正在写、或被结束在一行中间时，最后一行可能截在多字节字符中间：不成字符的字节换成
+    U+FFFD，这一行照样只算不能解析（B 第三次复核的推测；原来按严格的 UTF-8 读会抛错，start 因此结束正常的记录进程，stop 没有摘要）。"""
     entries, broken = [], []
     path = directory / SAMPLES
     if not path.exists():
         return entries, broken
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
         if not line.strip():
             continue
         try:
