@@ -188,5 +188,18 @@ class MacProbeTests(unittest.TestCase):
             self.assertEqual(probe.memory(), {"freeGiB": 2.0, "freePercent": 55})
 
 
+    def test_memory_commands_use_the_bounded_memory_timeout(self):
+        # 系统进程记录据此算等待的时限（ci_mac_processes 的 START_WAIT_SECONDS、STOP_WAIT_SECONDS，独立审查 B 的 M-2）
+        timeouts = []
+
+        def fake(argv, **options):
+            timeouts.append(options["timeout"])
+            return subprocess.CompletedProcess(argv, 0, b"", b"")
+
+        with patch("ci_mac_probe.subprocess.run", side_effect=fake):
+            probe.memory()
+        self.assertEqual(timeouts, [probe.MEMORY_COMMAND_TIMEOUT] * 2)
+
+
 if __name__ == "__main__":
     unittest.main()

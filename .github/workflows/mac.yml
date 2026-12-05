@@ -9,7 +9,8 @@
 # M6-P2 S10 起另有 safari job：先探测托管 Mac 能不能跑真实 Safari 的页面自检，能跑就跑文字文档的几步（与门禁的各片无关，不改它们）。
 # M6-P2 S11 起 WebKit 拆两片（需求方 2026-12-05）：托管 Mac 上连续起约一千个 WebKit 浏览器之后各种操作一次停十几秒（#13～#15），一片跑不完。
 # 浏览器项目按 Playwright 的分片各跑一半（e2e-webkit），崩溃项目排在两片都通过之后（e2e-webkit-crash）；跑 WebKit 的 job 另在后台
-# 每 5 分钟按进程名记一次系统进程的个数与内存（ci_mac_processes.py），查清累积的是什么。用例、断言与时限不变。
+# 每 5 分钟按进程名记一次系统进程的个数与内存（ci_mac_processes.py），查清累积的是什么；记录器只作观测，出错不挡检查（continue-on-error，
+# 问题由 warning 注解报出）。用例、断言与时限不变。
 # 新工作流合并到默认分支之前不能 workflow_dispatch（GitHub 只认默认分支上已有的工作流文件），所以合并前只由推送
 # 本 Phase 的唯一分支触发，合并后可手动触发。不随 main 推送运行，不改 ci.yml 的原六项。
 # 各个 Action 按提交的 SHA 锁定，注释里写对应的版本（与 ci.yml 相同）。
@@ -226,7 +227,8 @@ jobs:
   # （#13～#15，都从整片的第 853 条前后开始），一片跑不完。按 Playwright 的分片各跑一半（E2E_PART=browsers:<片>/2，playwright.config.ts），
   # 两片合起来恰好是原来的浏览器项目（playwright-projects.test.ts 按实际列举核对）。崩溃项目不在这里：被依赖的项目不参与分片，留着它
   # 每片都会把浏览器项目整个跑一遍；它排在两片都通过之后（e2e-webkit-crash）。
-  # 检查前后开始与停止记录系统进程：每 5 分钟按进程名记一次个数与内存，只记可执行文件名（ci_mac_processes.py），记录随产物上传
+  # 检查前后开始与停止记录系统进程：每 5 分钟按进程名记一次个数与内存，只记可执行文件名（内核记的，进程改不了；ci_mac_processes.py），
+  # 记录随产物上传。记录器只作观测：开始、停止这两步出错时检查照常执行、这一片的结论不变（continue-on-error），问题由 warning 注解报出
   e2e-webkit:
     name: Mac pnpm verify --scope=e2e（webkit 浏览器项目 ${{ matrix.shard }}/2）
     runs-on: macos-26
@@ -298,6 +300,7 @@ jobs:
       # 后台记录，等它写下第一条才往下走；检查之后由“停止记录系统进程”一步收尾
       - name: 开始记录系统进程（每 5 分钟，只记进程名）
         timeout-minutes: 5
+        continue-on-error: true
         run: python3 -B tools/test-resources/ci_mac_processes.py start tests/e2e/process-samples
 
       - name: pnpm verify --scope=e2e（本机模式，数据库由上一步提供）
@@ -312,6 +315,7 @@ jobs:
       - name: 停止记录系统进程
         if: always()
         timeout-minutes: 5
+        continue-on-error: true
         run: python3 -B tools/test-resources/ci_mac_processes.py stop tests/e2e/process-samples
 
       - name: 记录环境（结束）
@@ -404,6 +408,7 @@ jobs:
       # 后台记录，等它写下第一条才往下走；检查之后由“停止记录系统进程”一步收尾
       - name: 开始记录系统进程（每 5 分钟，只记进程名）
         timeout-minutes: 5
+        continue-on-error: true
         run: python3 -B tools/test-resources/ci_mac_processes.py start tests/e2e/process-samples
 
       - name: pnpm verify --scope=e2e（本机模式，数据库由上一步提供）
@@ -418,6 +423,7 @@ jobs:
       - name: 停止记录系统进程
         if: always()
         timeout-minutes: 5
+        continue-on-error: true
         run: python3 -B tools/test-resources/ci_mac_processes.py stop tests/e2e/process-samples
 
       - name: 记录环境（结束）

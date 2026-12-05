@@ -1,16 +1,26 @@
 """托管 Mac 的系统进程记录（M6-P2 S11，需求方 2026-12-05 决定）：mac.yml 里跑 WebKit 的 job 在检查期间每 5 分钟按进程名记一次系统进程的
 个数与常驻内存，查清托管 Mac 上连续起约一千个 WebKit 浏览器之后（#13～#15，各种操作一次停 10～16 秒）累积的是什么。
 
-只记可执行文件名（ps 的 comm 只取最后一段），不记路径、参数与命令行；读进程表出错时只记错误的类型。只作观测：不经测试资源运行器、
-不读写台账，结果不作任何验收证据。记录写在 <目录>/samples.jsonl，一次一行：时刻、距开始的秒数、进程总数与常驻内存合计（KiB）、
-各进程名的个数与常驻内存、系统的空闲内存（ci_mac_probe.memory）、读进程表的耗时。
+只记可执行文件名，不记路径、参数与命令行：名字取内核记的可执行文件（libproc 的 proc_pidpath）的文件名，读不到时（进程刚结束、
+可执行文件已被删除）退回内核记的 p_comm（ps 的 ucomm，至多 16 个字符）。两者进程自己都改不了；ps 的 comm 是 argv[0]，进程可以改写
+（PostgreSQL 在 macOS 上把它换成带角色、库名、客户端端口与状态的进程标题），不用它（独立审查 B 的 I-1）。读进程表出错时只记错误的类型。
+只作观测：不经测试资源运行器、不读写台账，结果不作任何验收证据；工作流里开始、停止这两步出错不挡检查，也不改变这一片的结论
+（continue-on-error），问题由 stop 的 ::warning 注解报出（独立审查 B 的 M-3）。记录写在 <目录>/samples.jsonl，一次一行：时刻、
+距开始的秒数、进程总数与常驻内存合计（KiB）、各进程名的个数与常驻内存、退回 p_comm 的进程数、系统的空闲内存（ci_mac_probe.memory）、
+读进程表的耗时。
 
 用法：ci_mac_processes.py <start|stop|loop> <目录>
-  start：在后台起记录进程（新会话，标准输入接空、输出写 <目录>/sampler.log，工作目录 /），等它写下第一条才返回；
-  stop：请它记下最后一条之后退出，核对记录完整（有记录、每行都是完整的 JSON、最后一条是收尾的），在日志里打印摘要、写一条 notice 注解；
+  start：在后台起记录进程（新会话，标准输入接空、输出写 <目录>/sampler.log，工作目录 /），记下它的身份（进程号、进程组与启动时间，
+         <目录>/sampler.pid），等它写下第一条才返回；
+  stop：请它记下最后一条之后退出；到了时限还在、而且确实是记下的那一个进程（身份相同）才结束它的进程组；核对记录完整（有记录、每行
+        都是完整的 JSON、最后一条是收尾的），在日志里打印摘要、写一条 notice 注解，有问题时另写一条 warning 注解（日志只给字节数与
+        摘要，完整的日志随产物上传）；
   loop：记录进程本身（start 起它）：每 INTERVAL_SECONDS 记一次，看到停止的请求或到了 MAX_SECONDS 就记下最后一条退出。
 只在 GitHub 托管的 Mac 上运行（同 ci_mac_probe.py）。
 """
+import ctypes
+import functools
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -24,52 +34,96 @@ import ci_mac_probe as probe
 COMMANDS = ("start", "stop", "loop")
 # 需求方 2026-12-05：每 5 分钟记一次
 INTERVAL_SECONDS = 300
-# 托管 Mac 的 job 时限 330 分钟；停止的一步没能执行时（例如 job 被取消），记录进程最晚在这之后自己结束
+# 托管 Mac 的 job 时限 330 分钟；停止的一步没能执行时（例如 runner 失联），记录进程最晚在这之后自己结束
 MAX_SECONDS = 6 * 3600
 # 等停止的请求时多久看一次
 POLL_SECONDS = 1.0
-START_WAIT_SECONDS = 60
-STOP_WAIT_SECONDS = 60
-# 全部进程的常驻内存（KiB）与可执行文件；comm 在最后一列，名字里可以有空格。macOS 上不用 root 也读得到别的用户的进程的常驻内存
-PS = ("/bin/ps", "-ww", "-axo", "rss=,comm=")
+# 一次记录最慢约 PS_TIMEOUT 加上两条读内存的命令（probe.MEMORY_COMMAND_TIMEOUT 各一次），即 70 秒（独立审查 B 的 M-2）。开始时等第一条
+# 要盖住一次，停止时要盖住进行中的那一次再加收尾的一条；两者连同读身份都在工作流这两步的 5 分钟之内（单测按 mac.yml 核对）
+START_WAIT_SECONDS = 120
+STOP_WAIT_SECONDS = 180
+# 停止时多久核对一次记录进程还在不在
+STOP_POLL_SECONDS = 0.5
+# 全部进程的进程号、常驻内存（KiB）与内核记的名字（ucomm 在最后一列，名字里可以有空格，右边补空格）。macOS 上不用 root 也读得到
+# 别的用户的进程的常驻内存与可执行文件
+PS = ("/bin/ps", "-ww", "-axo", "pid=,rss=,ucomm=")
 PS_TIMEOUT = 30
+# 记录进程的身份：进程组与启动时间（与进程号一起判定是不是同一个进程，进程号会被复用）
+IDENTITY = ("/bin/ps", "-o", "pgid=,lstart=", "-p")
+LIBPROC = "/usr/lib/libproc.dylib"
+# libproc.h 的 PROC_PIDPATHINFO_MAXSIZE（4 * MAXPATHLEN）
+PATH_BYTES = 4096
 NAME_CHARS = 128
 TOP = 10
 SAMPLES = "samples.jsonl"
 PID = "sampler.pid"
 STOP = "stop"
 LOG = "sampler.log"
-LOG_TAIL_BYTES = 2000
 KIB_PER_MIB = 1024
+WARNING_TITLE = "系统进程记录"
 
 # start 起的记录进程：留着引用，免得 Popen 在它还在运行时被回收（会报 ResourceWarning）；进程本身在新会话里独立运行
 _started = []
 
 
-def aggregate(text):
-    """ps 的输出按可执行文件名（comm 的最后一段，至多 NAME_CHARS 个字符）汇总个数与常驻内存；交回 (各名字, 认不出的行数)。"""
+@functools.lru_cache(maxsize=None)
+def _proc_pidpath():
+    function = ctypes.CDLL(LIBPROC, use_errno=True).proc_pidpath
+    function.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32]
+    function.restype = ctypes.c_int
+    return function
+
+
+def executable_path(pid):
+    """内核记的可执行文件路径（libproc 的 proc_pidpath，进程自己改不了）；读不到（进程已经结束、可执行文件已被删除、不是 macOS）时为 None。"""
+    try:
+        function = _proc_pidpath()
+    except (OSError, AttributeError):
+        return None
+    buffer = ctypes.create_string_buffer(PATH_BYTES)
+    length = function(pid, buffer, PATH_BYTES)
+    if length <= 0:
+        return None
+    return os.fsdecode(buffer.raw[:length])
+
+
+def name_of(pid, kernel_name, path_of):
+    """进程名：可执行文件的文件名；读不到时退回内核记的名字（ucomm），也没有时为 ?。至多 NAME_CHARS 个字符。交回 (名字, 是否退回了)。"""
+    path = path_of(pid)
+    name = path.rstrip("/").rsplit("/", 1)[-1] if path else ""
+    if name:
+        return name[:NAME_CHARS], False
+    return (kernel_name or "?")[:NAME_CHARS], True
+
+
+def aggregate(text, path_of=executable_path):
+    """ps 的输出按进程名（name_of）汇总个数与常驻内存；交回 (各名字, 认不出的行数, 退回内核记的名字的进程数)。"""
     names = {}
     unparsed = 0
+    fallbacks = 0
     for line in text.splitlines():
-        if not line.strip():
+        fields = line.split(None, 2)
+        if not fields:
             continue
-        fields = line.strip().split(None, 1)
-        if len(fields) != 2 or not fields[0].isdigit():
+        if len(fields) < 2 or not fields[0].isdigit() or not fields[1].isdigit():
             unparsed += 1
             continue
-        name = fields[1].rstrip("/").rsplit("/", 1)[-1][:NAME_CHARS]
+        name, fallback = name_of(int(fields[0]), fields[2].strip() if len(fields) == 3 else "", path_of)
+        fallbacks += fallback
         entry = names.setdefault(name, {"count": 0, "rssKiB": 0})
         entry["count"] += 1
-        entry["rssKiB"] += int(fields[0])
-    return names, unparsed
+        entry["rssKiB"] += int(fields[1])
+    return names, unparsed, fallbacks
 
 
 def read_ps():
     return subprocess.run(PS, capture_output=True, timeout=PS_TIMEOUT, env=dict(os.environ, **probe.PS_ENV))
 
 
-def snapshot(started, final, reason=None, *, clock=time.monotonic, wall=time.time, ps_runner=read_ps, memory_reader=probe.memory):
-    """记一次：时刻、距开始的秒数、是不是收尾的一条（与原因）、各进程名的个数与常驻内存、系统的空闲内存、读进程表的耗时。"""
+def snapshot(started, final, reason=None, *, clock=time.monotonic, wall=time.time, ps_runner=read_ps, memory_reader=probe.memory,
+             path_of=executable_path):
+    """记一次：时刻、距开始的秒数、是不是收尾的一条（与原因）、各进程名的个数与常驻内存、退回内核记的名字的进程数、系统的空闲内存、
+    读进程表的耗时。"""
     record = {"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(wall())), "elapsedS": round(clock() - started), "final": final}
     if reason is not None:
         record["reason"] = reason
@@ -82,10 +136,10 @@ def snapshot(started, final, reason=None, *, clock=time.monotonic, wall=time.tim
         if done.returncode != 0:
             record["psError"] = "returncode=" + str(done.returncode)
         else:
-            names, unparsed = aggregate(os.fsdecode(done.stdout))
+            names, unparsed, fallbacks = aggregate(os.fsdecode(done.stdout), path_of)
             record.update(processes=sum(entry["count"] for entry in names.values()),
                           rssKiB=sum(entry["rssKiB"] for entry in names.values()),
-                          unparsed=unparsed, byName=dict(sorted(names.items())))
+                          unparsed=unparsed, nameFallbacks=fallbacks, byName=dict(sorted(names.items())))
     record["psDurationMs"] = round((clock() - began) * 1000)
     record["memory"] = memory_reader()
     return record
@@ -194,26 +248,53 @@ def summarize(entries):
     }
 
 
-def alive(pid):
-    """进程还在（是本进程的子进程时先回收已经结束的）。"""
+def identity(pid):
+    """进程的身份：(进程组, 启动时间)；进程不在、读不出时为 None。"""
+    try:
+        done = subprocess.run([*IDENTITY, str(pid)], capture_output=True, timeout=PS_TIMEOUT, env=dict(os.environ, **probe.PS_ENV))
+    except (OSError, subprocess.SubprocessError):
+        return None
+    fields = os.fsdecode(done.stdout).strip().split(None, 1)
+    if done.returncode != 0 or len(fields) != 2 or not fields[0].isdigit():
+        return None
+    return int(fields[0]), fields[1].strip()
+
+
+def running(recorded):
+    """记下的那一个记录进程还在：先回收本进程已经结束的子进程，再核对进程号上的身份（进程组与启动时间）与记下的相同。"""
+    pid = recorded["pid"]
     try:
         reaped, _ = os.waitpid(pid, os.WNOHANG)
         if reaped == pid:
             return False
     except ChildProcessError:
         pass
+    return identity(pid) == (recorded["pgid"], recorded["started"])
+
+
+def read_recorded(pid_file):
+    """start 记下的身份 {pid, pgid, started}；不是这个格式时为 None。"""
     try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    return True
+        recorded = json.loads(pid_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(recorded, dict) or not isinstance(recorded.get("pid"), int) or not isinstance(recorded.get("pgid"), int) \
+            or not isinstance(recorded.get("started"), str):
+        return None
+    return recorded
 
 
-def log_tail(directory):
+def log_digest(directory):
+    """记录进程的日志只给字节数与摘要（日志里可能有异常的正文与路径；完整的日志随产物上传，独立审查 B 的 M-4）。"""
     path = directory / LOG
-    return probe.tail(path.read_bytes(), LOG_TAIL_BYTES) if path.exists() else ""
+    data = path.read_bytes() if path.exists() else b""
+    return {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+
+
+def warning(problems):
+    """一行 warning 注解：记录器的问题（工作流里这两步出错不挡检查，靠它报出）。按工作流命令的规则转义 %、CR、LF。"""
+    text = "；".join(problems)
+    return "::warning title=" + WARNING_TITLE + "::" + text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
 
 
 def start(directory, *, wait=START_WAIT_SECONDS, clock=time.monotonic, sleep=time.sleep):
@@ -227,20 +308,26 @@ def start(directory, *, wait=START_WAIT_SECONDS, clock=time.monotonic, sleep=tim
                                  stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, cwd="/",
                                  start_new_session=True, close_fds=True)
     _started.append(child)
-    (directory / PID).write_text(str(child.pid), encoding="utf-8")
-    deadline = clock() + wait
-    while clock() < deadline:
-        entries, _ = read_samples(directory)
-        if entries:
-            print("开始记录系统进程：每 " + str(INTERVAL_SECONDS) + " 秒一次，记录在 " + str(directory / SAMPLES) + "（进程 " + str(child.pid) + "）")
-            return 0
-        if child.poll() is not None:
-            break
-        sleep(0.2)
+    found = identity(child.pid)
+    if found is not None:
+        (directory / PID).write_text(json.dumps({"pid": child.pid, "pgid": found[0], "started": found[1]}), encoding="utf-8")
+        deadline = clock() + wait
+        while clock() < deadline:
+            entries, _ = read_samples(directory)
+            if entries:
+                print("开始记录系统进程：每 " + str(INTERVAL_SECONDS) + " 秒一次，记录在 " + str(directory / SAMPLES) + "（进程 " + str(child.pid) + "）")
+                return 0
+            if child.poll() is not None:
+                break
+            sleep(0.2)
+    # 没能开始：本进程的子进程，直接结束、回收它（经 Popen，不会误伤别的进程）
     if child.poll() is None:
         child.kill()
-        child.wait(10)
-    print("记录进程没有按时写下第一条（退出码 " + str(child.returncode) + "）：" + log_tail(directory), file=sys.stderr)
+    child.wait(10)
+    reason = "读不到它的身份" if found is None else "没有按时写下第一条"
+    log = log_digest(directory)
+    print("记录进程" + reason + "（退出码 " + str(child.returncode) + "；日志 " + str(log["bytes"]) + " 字节，sha256 " + log["sha256"]
+          + "，随产物上传）", file=sys.stderr)
     return 1
 
 
@@ -249,23 +336,34 @@ def stop(directory, *, wait=STOP_WAIT_SECONDS, clock=time.monotonic, sleep=time.
     if not pid_file.exists():
         print("没有在记录：找不到 " + str(pid_file), file=sys.stderr)
         return 1
-    pid = int(pid_file.read_text(encoding="utf-8").strip())
+    # 先请它记下最后一条之后退出：身份认不出时它也照样会自己结束
     (directory / STOP).touch()
-    deadline = clock() + wait
-    while alive(pid) and clock() < deadline:
-        sleep(0.2)
+    recorded = read_recorded(pid_file)
     problems = []
-    if alive(pid):
-        os.kill(pid, signal.SIGKILL)
-        problems.append("记录进程在 " + str(wait) + " 秒里没有退出，已结束它")
+    if recorded is None:
+        problems.append("认不出记录进程（" + PID + " 不是开始时写下的身份），没有等它，也没有发信号")
+    else:
+        deadline = clock() + wait
+        while running(recorded) and clock() < deadline:
+            sleep(STOP_POLL_SECONDS)
+        # 到了时限还在、而且确实是记下的那一个进程：结束它的进程组（新会话，进程组就是它自己与它起的 ps）
+        if running(recorded):
+            try:
+                os.killpg(recorded["pgid"], signal.SIGKILL)
+            except (ProcessLookupError, PermissionError) as error:
+                problems.append("记录进程在 " + str(wait) + " 秒里没有退出，结束它时出错（" + type(error).__name__ + "）")
+            else:
+                problems.append("记录进程在 " + str(wait) + " 秒里没有退出，已结束它")
     entries, broken = read_samples(directory)
     problems.extend(problems_of(entries, broken))
     summary = summarize(entries)
     if problems:
         summary["problems"] = problems
-        summary["logTail"] = log_tail(directory)
+        summary["log"] = log_digest(directory)
     print(json.dumps(summary, ensure_ascii=False, indent=1))
-    print(probe.notice("系统进程记录", summary))
+    print(probe.notice(WARNING_TITLE, summary))
+    if problems:
+        print(warning(problems))
     return 1 if problems else 0
 
 

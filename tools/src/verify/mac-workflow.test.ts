@@ -8,7 +8,8 @@
 // 只作用于门禁的 job；safari job 的接线另核对（safariJobProblems），起数据库、换 python3、不起 Docker、本机模式、收尾的探测与上传与门禁同样要求。
 // M6-P2 S11 起 WebKit 拆两片（需求方 2026-12-05：托管 Mac 上连续起约一千个 WebKit 浏览器之后各种操作一次停十几秒，#13～#15）：浏览器项目按
 // Playwright 的分片各跑一半，崩溃项目排在两片都通过之后（e2eAssignmentProblems 核对每个浏览器的用例恰好跑一次）；跑 WebKit 的 job 另在后台
-// 每 5 分钟按进程名记一次系统进程的个数与内存（processSamplingProblems）。用例、断言与时限不变。
+// 每 5 分钟按进程名记一次系统进程的个数与内存（processSamplingProblems）；记录器只作观测，它的两步出错不挡检查（continue-on-error，
+// 全工作流只有这两步可以带，独立审查 B 的 M-3）。用例、断言与时限不变。
 import type { Job, Step, Workflow } from './workflow.test-support.ts'
 import { describe, expect, it } from 'vitest'
 import { parse } from 'yaml'
@@ -282,7 +283,9 @@ function e2eAssignmentProblems(text: string): string[] {
 
 /**
  * 系统进程的记录（需求方 2026-12-05）：跑 WebKit 的每个 job 在检查之前恰好一步开始记录（不带 if）、检查之后恰好一步停止记录
- * （if: always()：检查失败时也核对记录完整、留下记录），之后上传的产物带上记录；别的 job 不记。交回不对之处的说明，对时为空
+ * （if: always()：检查失败时也核对记录完整、留下记录），之后上传的产物带上记录；别的 job 不记。记录器只作观测：这两步都带
+ * continue-on-error: true，出错时检查照常执行、这一片的结论不变（问题由 stop 的 warning 注解报出，独立审查 B 的 M-3）。
+ * 交回不对之处的说明，对时为空
  */
 function processSamplingProblems(parsed: Workflow): string[] {
   const webkitJobs = new Set(e2eAssignments(parsed).filter(assignment => assignment.browsers.includes('webkit')).map(assignment => assignment.job))
@@ -310,6 +313,10 @@ function processSamplingProblems(parsed: Workflow): string[] {
       problems.push(`${id}：停止记录要在检查之后`)
     if (job.steps[stop]?.if !== 'always()')
       problems.push(`${id}：停止记录要总是执行（if: always()），检查失败时也核对记录完整、留下记录`)
+    for (const [index, what] of [[start, '开始记录'], [stop, '停止记录']] as const) {
+      if (job.steps[index]?.['continue-on-error'] !== true)
+        problems.push(`${id}：${what}出错不挡检查（continue-on-error: true）`)
+    }
     const upload = job.steps.findIndex(step => step.uses?.startsWith('actions/upload-artifact@') === true)
     const paths = (z.object({ path: z.string() }).loose().safeParse(job.steps[upload]?.with).data?.path ?? '').trim().split('\n').map(line => line.trim())
     if (upload < 0 || !paths.includes(`${PROCESS_SAMPLES}/`))
@@ -609,14 +616,15 @@ describe('M5-P8 托管 Mac 的接线：照开发机的方式跑本机完整门�
     }
   })
 
-  it('检查不会被条件跳过，也没有失败了也算通过的 job 或步骤；收尾的探测与上传总是执行；safari job 只有自检按探测的结论执行', () => {
+  it('检查不会被条件跳过，也没有失败了也算通过的 job 或步骤（只有记录系统进程的两步出错不挡检查）；收尾的探测与上传总是执行；safari job 只有自检按探测的结论执行', () => {
     const { probe, selftest } = safariSteps()
     for (const [id, job] of Object.entries(workflow.jobs)) {
       expect(job.if, `${id}：job 不带 if`).toBeUndefined()
       expect(job['continue-on-error'], id).toBeUndefined()
       for (const step of job.steps) {
         const label = stepLabel(id, step)
-        expect(step['continue-on-error'], label).toBeUndefined()
+        const sampling = [PROCESS_SAMPLING_START, PROCESS_SAMPLING_STOP].includes((step.run ?? '').trim())
+        expect(step['continue-on-error'], label).toBe(sampling ? true : undefined)
         const allowed = step === selftest.step ? [PROBE_USABLE] : runsChecks(step) || step === probe.step ? [undefined] : [undefined, 'always()']
         expect(allowed, label).toContain(step.if)
       }
@@ -689,6 +697,12 @@ describe('M6-P2 S11 托管 Mac 的 WebKit 拆片：跑 WebKit 的 job 记录系�
       const options = z.object({ path: z.string() }).loose().parse(upload.with)
       upload.with = { ...options, path: options.path.split('\n').filter(line => line.trim() !== `${PROCESS_SAMPLES}/`).join('\n') }
     }, 'e2e-webkit-crash：上传的产物要带上 tests/e2e/process-samples/'],
+    ['WebKit 一片的停止记录出错会挡住这一片', (parsed: Workflow) => {
+      delete parsed.jobs['e2e-webkit']!.steps[stepIndex(parsed, 'e2e-webkit', PROCESS_SAMPLING_STOP)]!['continue-on-error']
+    }, 'e2e-webkit：停止记录出错不挡检查'],
+    ['崩溃那一段的开始记录出错会挡住检查', (parsed: Workflow) => {
+      parsed.jobs['e2e-webkit-crash']!.steps[stepIndex(parsed, 'e2e-webkit-crash', PROCESS_SAMPLING_START)]!['continue-on-error'] = false
+    }, 'e2e-webkit-crash：开始记录出错不挡检查'],
     ['Chromium、Chrome 那片也记录', (parsed: Workflow) => {
       const steps = parsed.jobs.e2e!.steps
       steps.splice(steps.findIndex(step => runsChecks(step)), 0, { name: '开始记录系统进程', run: PROCESS_SAMPLING_START })

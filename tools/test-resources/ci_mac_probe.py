@@ -35,6 +35,8 @@ PS_ENV = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LC_ALL": "C", "LANG": "C"}
 TOOLS = (("node", ("node", "--version")), ("pnpm", ("pnpm", "--version")), ("brew", ("brew", "--version")),
          ("postgresql", ("brew", "list", "--versions", POSTGRES_FORMULA)))
 VERSION_CHARS = 200
+# 读内存的两条命令（vm_stat、memory_pressure）各自的时限；系统进程记录据此算等待的时限（ci_mac_processes.py，独立审查 B 的 M-2）
+MEMORY_COMMAND_TIMEOUT = 20
 
 
 def tail(data, limit=TAIL_BYTES):
@@ -84,13 +86,13 @@ def disks():
 def memory():
     """vm_stat 的空闲与可回收页（GiB），以及 memory_pressure 报告的系统空闲百分比。"""
     value = {}
-    text = stdout_of(["/usr/bin/vm_stat"], limit=TEXT_BYTES)
+    text = stdout_of(["/usr/bin/vm_stat"], timeout=MEMORY_COMMAND_TIMEOUT, limit=TEXT_BYTES)
     if text:
         size = re.search(r"page size of (\d+) bytes", text)
         pages = dict((key, int(number)) for key, number in re.findall(r"^Pages (free|inactive|speculative|purgeable):\s+(\d+)\.", text, re.M))
         if size:
             value["freeGiB"] = round(sum(pages.values()) * int(size.group(1)) / GIB, 1)
-    pressure = stdout_of(["/usr/bin/memory_pressure", "-Q"])
+    pressure = stdout_of(["/usr/bin/memory_pressure", "-Q"], timeout=MEMORY_COMMAND_TIMEOUT)
     match = re.search(r"free percentage:\s*(\d+)", pressure or "")
     if match:
         value["freePercent"] = int(match.group(1))
