@@ -406,6 +406,24 @@ describe('编辑模式的通用核心：不带表格成员的编辑器与空扩�
     expect(context.mode.view().save).toBeUndefined()
   })
 
+  it('没能进入（可编辑的打开自检失败）：释放有了回答才回到阅读——随即的检查读不到本页还没放掉的那一代（需求方 2026-12-05 定，托管 Mac #15 的 partial-mirror）', async () => {
+    const answer = deferred<undefined>()
+    const context = setup({ editLease: { release: async () => answer.promise } })
+    await opened(context)
+    const checks = context.api.editStatus.mock.calls.length
+    context.factory.checkWith({ ok: false, failures: [{ kind: 'resource-missing', resource: 'DOC_HYPER_LINK_PLUGIN' }] })
+    const entering = context.mode.enter()
+    await settle()
+    expect(context.editLease.release).toHaveBeenCalledExactlyOnceWith(DOCUMENT_ID, TOKEN)
+    expect(modeOf(context).kind).toBe('entering')
+    expect(context.api.editStatus).toHaveBeenCalledTimes(checks)
+    answer.resolve(undefined)
+    await entering
+    await settle()
+    expect(modeOf(context)).toMatchObject({ kind: 'reading', releaseUnconfirmed: false })
+    expect(context.api.editStatus).toHaveBeenCalledTimes(checks + 1)
+  })
+
   it('交接回应：本浏览器的另一个标签页请求交接时同步回 ack，先保存再交出（不释放，只放弃这一代），回到阅读、说明交给了另一个标签页', async () => {
     const browser = fakeBrowser()
     const context = setup({ browser })

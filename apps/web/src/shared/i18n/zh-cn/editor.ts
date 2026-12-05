@@ -541,10 +541,11 @@ export const editorMessages = {
      */
     elsewhereJustClosed: (reenter: boolean) => `你刚关闭或刷新的页面还有一次保存在进行${reenter ? `。点"${TAKE_OVER_HERE}"会先等它存完（至多 ${PENDING_SAVE_WAIT_SECONDS} 秒）再接着编辑` : '，这里只能阅读'}`,
     /**
-     * 编辑状态里是"自己在别处编辑"，而本页刚退出编辑、没能确认放掉编辑权（释放的结果未知或超过了等待的上限，审查 A13）：多半就是本页的那一代
-     * （同一个页面再申请照样取得），不说成另一个标签页或设备；那一代至多一个有效期后自行到期。reenter 同上
+     * 编辑状态里是"自己在别处编辑"，而本页刚放下编辑权（退出编辑，或者取得之后没能进入编辑）、没能确认放掉（释放的结果未知或超过了等待的上限，
+     * 审查 A13）：多半就是本页的那一代（同一个页面再申请照样取得），不说成另一个标签页或设备；那一代至多一个有效期后自行到期。不说"刚退出编辑"：
+     * 没能进入时用户没有进入过（需求方 2026-12-05 定之后两种都有）。reenter 同上
      */
-    elsewhereThisPage: (reenter: boolean) => `本页刚退出编辑，编辑权还没能确认放掉：最多 ${EDIT_LEASE_TTL_SECONDS} 秒后自动结束，这期间别人还不能编辑${reenter ? `；这一页可以直接点"${TAKE_OVER_HERE}"` : ''}`,
+    elsewhereThisPage: (reenter: boolean) => `本页的编辑权还没能确认放掉：最多 ${EDIT_LEASE_TTL_SECONDS} 秒后自动结束，这期间别人还不能编辑${reenter ? `；这一页可以直接点"${TAKE_OVER_HERE}"` : ''}`,
     /** 服务端给的详情认不出时的通用说法 */
     elsewhereUnknown: '这份文档正在别处编辑，你现在只能阅读',
     /**

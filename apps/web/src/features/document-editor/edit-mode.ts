@@ -24,7 +24,8 @@
 // - opening：载入之后、第一个编辑器就绪之前；
 // - reading：只读的编辑器。canEdit 决定有没有"编辑"；holder 是正在编辑的人（编辑状态或申请被占用时给出）；update 是服务端有没有
 //   更新的版本（loading 时正在按它重建，这期间不能进入编辑，审查 A1）；gone 是这份文档读不到了；notice 是上一次操作留下的说明；
-//   releaseUnconfirmed 是本页刚退出编辑、没能确认放掉编辑权（审查 A13；至多一个有效期，复验 C4）。阅读时读编辑状态：进入阅读时立即一次，之后每 30 秒一次
+//   releaseUnconfirmed 是本页刚放下编辑权（退出编辑，或者取得之后没能进入编辑）、没能确认放掉（审查 A13；至多一个有效期，复验 C4）。阅读时读编辑状态：
+//   进入阅读时立即一次，之后每 30 秒一次
 //   （页面隐藏、会话不是本人时暂停，回到前台、回到本人时立即读一次）；
 // - entering：申请编辑权、按需要取最新的内容、重建为可编辑（交互屏障挡住期间的输入）；
 // - editing：可编辑的编辑器与保存的状态机；
@@ -181,7 +182,8 @@ export type { EditingNotice, IncomingRequest, TakeoverProgress }
  * 退出编辑时等释放的结果，至多这么久（审查 A7）：释放只是让别人早一点能编辑，不影响正确性——没送到的那一代至多一个有效期
  * （EDIT_LEASE_TTL_SECONDS，90 秒）后自行到期，本页再申请时同一个 clientInstanceId 按重试处理、照样取得。请求挂住（代理不回、
  * 连接卡住）时要等浏览器自己超时，页面一直停在"正在退出编辑…"、交互屏障挡着、没有办法取消；5 秒够一次正常的释放（通常几十毫秒），
- * 到了时限照样退出，阅读页如实说明那一代可能还在（releaseUnconfirmed）
+ * 到了时限照样退出，阅读页如实说明那一代可能还在（releaseUnconfirmed）。取得之后没能进入编辑、回到阅读之前等释放同样用它
+ * （需求方 2026-12-05 定：不等时随即的检查可能先于释放到达服务端，见 releaseBeforeReading）
  */
 export const EXIT_RELEASE_WAIT_MS = 5_000
 
@@ -336,10 +338,10 @@ export interface ReadingMode {
   readonly gone: boolean
   readonly notice: ReadingNotice | undefined
   /**
-   * 本页刚退出编辑，没能确认放掉编辑权（释放的结果未知、超过了等待的上限）：那一代可能还在服务端，至多一个有效期后自行到期。
-   * 这期间编辑状态里"自己在别处编辑"多半就是本页的那一代（同一个 clientInstanceId，再点"编辑"就能进入），页面按此说明，
-   * 不说成另一个标签页（审查 A13）；读到持有者不是自己了随之清掉。有时限：退出之后过了一个有效期，那一代必然已经到期，
-   * 之后读到的"自己"一定在别处，随之清掉（复验 C4）
+   * 本页刚放下编辑权——退出编辑，或者取得之后没能进入编辑（需求方 2026-12-05 定）——没能确认放掉（释放的结果未知、超过了等待的上限）：
+   * 那一代可能还在服务端，至多一个有效期后自行到期。这期间编辑状态里"自己在别处编辑"多半就是本页的那一代（同一个 clientInstanceId，
+   * 再点"编辑"就能进入），页面按此说明，不说成另一个标签页（审查 A13）；读到持有者不是自己了随之清掉。有时限：放下之后过了一个有效期，
+   * 那一代必然已经到期，之后读到的"自己"一定在别处，随之清掉（复验 C4）
    */
   readonly releaseUnconfirmed: boolean
   /**
@@ -719,6 +721,12 @@ export interface EditMode<Stage extends string, Extra extends object> {
 
 /** 进入编辑之前的阅读（没有进入成功时回到它）：不会是正在按新的版本重建的那种（那时不能进入编辑，审查 A1） */
 type SettledReading = ReadingMode & { readonly update: 'none' | 'available' }
+
+/** 取得了编辑权之后没能进入、已经放掉了它（startEditing）：请求失败、核对不了的原因（调用方按它说明），与释放的结果（readingReleased） */
+interface NotEntered {
+  readonly error: unknown
+  readonly released: boolean
+}
 
 /** 失去编辑权之后的阅读：被收回、不能编辑了时没有"编辑"（之后随编辑状态更新）；别处在编辑时说明是谁。canTakeOver 是最近一次知道的 */
 function readingAfter(loss: LeaseLoss, notice: ReadingNotice | undefined, canTakeOver: boolean): ReadingMode {
@@ -1538,6 +1546,24 @@ export function createEditMode<Editor extends ModeEditor<View, Stage>, View, Sta
   }
 
   /**
+   * 没能进入编辑、回到阅读之前（需求方 2026-12-05 定，托管 Mac #15 的 partial-mirror）：放掉刚取得的那一代与本机锁（随即），等释放的结果，
+   * 时限同离开编辑（EXIT_RELEASE_WAIT_MS）。不等就回到阅读时，随即的那一次检查可能先于释放到达服务端，读到"自己在别处编辑"，页面给的是
+   * "在此编辑"而不是"编辑"。服务端确认了（手里本来就没有那一代时也算）为 true，结果未知、到了时限为 false（照样往下走，见 readingReleased）
+   */
+  async function releaseBeforeReading(): Promise<boolean> {
+    return within(clock, editing.releaseLease(), clock.now() + EXIT_RELEASE_WAIT_MS, false)
+  }
+
+  /**
+   * 放掉刚取得的那一代之后回到的阅读（没能进入编辑，releaseBeforeReading 的结果）：与退出编辑相同——没能确认放掉时记下 releaseUnconfirmed、
+   * 从此刻起计时（至多一个有效期，watchUnconfirmedRelease）；确认了就清掉之前退出时留下的记号与计时（本页那一代已经不在了）
+   */
+  function readingReleased<Reading extends ReadingMode>(reading: Reading, released: boolean): Reading {
+    watchUnconfirmedRelease(released)
+    return { ...reading, releaseUnconfirmed: !released }
+  }
+
+  /**
    * 编辑权失效（续租或保存得知，续上没有成功；本机锁被抢或拿锁时核对得知已被取代，或者这一代自己失效、交给租约之后续不上）。编辑、退出编辑时
    * 转入失去编辑权；进入编辑还在申请、拿锁、取内容（只读的编辑器还在）时放弃进入、留在阅读；正在新建可编辑的编辑器时等它建好、进入编辑之后再处理
    * （与 P1 一样：建好之后随即停住）。本机证据先保留作退路；被本人接管的位置以另读的服务端 sameSession 为准（locateTakeover），
@@ -1611,7 +1637,7 @@ export function createEditMode<Editor extends ModeEditor<View, Stage>, View, Sta
   /**
    * 没能以可编辑的编辑器进入（以编辑方式重建失败，或者新建的编辑器打开自检失败，M3-P4 设计 §3.12）：编辑权没用上——释放它；以只读重建
    * 选定的那一份内容、回到阅读（reading 按只读的编辑器的打开自检给出阅读的样子）。期间续租得知的与服务端不兼容随之带进阅读。
-   * 只读的也建不起来就是 failed
+   * 只读的也建不起来就是 failed。释放与只读重建同时进行，建好之后、进入阅读之前等释放的结果（releaseBeforeReading）
    */
   async function backToReading(token: number, content: ShownContent, reading: (damaged: OpenCheckFailures | undefined) => ReadingMode, rediscover = false): Promise<'not-entered'> {
     pendingLoss = undefined
@@ -1619,7 +1645,7 @@ export function createEditMode<Editor extends ModeEditor<View, Stage>, View, Sta
     const blocked = pendingBlock
     pendingBlock = undefined
     editing.stopSaving()
-    editing.releaseLease()
+    const releasing = releaseBeforeReading()
     const fallback = await replaceEditor(content.snapshot, { access: 'read', trigger: 'enter', revision: content.revision })
     if (!still(token))
       return 'not-entered'
@@ -1628,7 +1654,10 @@ export function createEditMode<Editor extends ModeEditor<View, Stage>, View, Sta
       return 'not-entered'
     }
     const damaged = openCheckOf(fallback, { access: 'read', trigger: 'enter', revision: content.revision })
-    const next = reading(damaged)
+    const released = await releasing
+    if (!still(token))
+      return 'not-entered'
+    const next = readingReleased(reading(damaged), released)
     const readingToken = enterReading(fallback, content, blocked === undefined ? next : { ...next, blocked })
     // 采用失败后旧来源已销毁；只在本次阅读及原身份仍有效时重新观察，不复用旧清理凭证。
     if (rediscover && still(readingToken) && session === 'active' && options.autosave.page.sessionWritable())
@@ -1643,7 +1672,7 @@ export function createEditMode<Editor extends ModeEditor<View, Stage>, View, Sta
    * 交回 lost（调用方按失效说明，readingAfterLostClaim）；核对不了、读取失败时已经释放编辑权，交回错误（调用方按它说明）；重建失败、打开自检失败时
    * （失败的编辑器绝不保存：保存的状态机根本不建）释放编辑权、以只读重建选定的那一份内容、回到阅读并说明（backToReading）
    */
-  async function startEditing(token: number, held: EditLease, acquired: Pick<Extract<LeaseAcquisition, { kind: 'acquired' }>, 'revision' | 'source' | 'formulasPending' | 'interruption'>, prepare: RecoveryPreparation | undefined): Promise<'entered' | 'not-entered' | 'superseded' | 'lost' | { readonly error: unknown }> {
+  async function startEditing(token: number, held: EditLease, acquired: Pick<Extract<LeaseAcquisition, { kind: 'acquired' }>, 'revision' | 'source' | 'formulasPending' | 'interruption'>, prepare: RecoveryPreparation | undefined): Promise<'entered' | 'not-entered' | 'superseded' | 'lost' | NotEntered> {
     const { revision, formulasPending } = acquired
     editing.acceptLease(held, revision)
     // 新的一代：之前的请求、说明不再算（之后的心跳带来的才算）；异常中断的提醒是这一次申请带回的（用户发起的申请才经这里，续上不经过）
@@ -1675,10 +1704,9 @@ export function createEditMode<Editor extends ModeEditor<View, Stage>, View, Sta
     }
     if (claim.kind === 'unverified') {
       // 核对不了，或者这一代自己失效、交给租约之后续上了或说不准（续上的申请同样说明不了现在）：不抢。尽力释放（是当前的就让出来，不是的话
-      // 服务端什么也不改），说明没能进入编辑、可以再试
-      editing.releaseLease()
+      // 服务端什么也不改；等它的结果），说明没能进入编辑、可以再试
       interruption = undefined
-      return { error: claim.error }
+      return { error: claim.error, released: await releaseBeforeReading() }
     }
     let content: ShownContent = shown
     if (revision !== shown.revision) {
@@ -1689,8 +1717,7 @@ export function createEditMode<Editor extends ModeEditor<View, Stage>, View, Sta
       catch (error) {
         if (!still(token))
           return 'not-entered'
-        editing.releaseLease()
-        return { error }
+        return { error, released: await releaseBeforeReading() }
       }
       if (!still(token))
         return 'not-entered'
@@ -1745,8 +1772,7 @@ export function createEditMode<Editor extends ModeEditor<View, Stage>, View, Sta
         if (!still(token))
           return 'not-entered'
         editing.stopSaving()
-        editing.releaseLease()
-        return { error }
+        return { error, released: await releaseBeforeReading() }
       }
       if (!recoveryCurrent())
         return still(token) ? backToReading(token, content, damaged => ({ ...readingBefore, damaged })) : 'not-entered'
@@ -1865,7 +1891,7 @@ export function createEditMode<Editor extends ModeEditor<View, Stage>, View, Sta
     if (started === 'entered')
       return { kind: 'opened', entered: true, damaged: false }
     if (typeof started === 'object')
-      return notEnteredOnOpen(started.error)
+      return still(token) ? notEnteredOnOpen(started.error, started.released) : { kind: 'opened', entered: false, damaged: false }
     if (started === 'superseded') {
       // 这一代已被取代（M3-P6 设计 §3.13）：照常以只读打开，随即读的编辑状态说明现在谁在编辑
       readingBefore = { ...readingBefore, interruption: undefined, releaseUnconfirmed: false }
@@ -1899,12 +1925,14 @@ export function createEditMode<Editor extends ModeEditor<View, Stage>, View, Sta
 
   /**
    * ?edit=new 没能进入：读不到了（404）、未登录与读取元数据、内容失败相同（页面说明内容不存在、转到登录页）；别的（403、网络、
-   * 服务端出错、令牌失效）内容已经读到、文档本身没有问题——照常以只读打开，说明与"编辑"时相同（审查 A11）
+   * 服务端出错、令牌失效）内容已经读到、文档本身没有问题——照常以只读打开，说明与"编辑"时相同（审查 A11）。released：取得了编辑权、
+   * 已经放掉时释放的结果（readingReleased）；申请本身失败时没有要放掉的，不给
    */
-  function notEnteredOnOpen(error: unknown): OpenOutcome | undefined {
+  function notEnteredOnOpen(error: unknown, released?: boolean): OpenOutcome | undefined {
     if (isNotFoundError(error) || isAuthenticationError(error))
       return { kind: 'load-failed', error }
-    readingBefore = readingAfterFailure(error)
+    const reading = readingAfterFailure(error)
+    readingBefore = released === undefined ? reading : readingReleased(reading, released)
     return undefined
   }
 
@@ -2000,7 +2028,7 @@ export function createEditMode<Editor extends ModeEditor<View, Stage>, View, Sta
     }
     const started = await startEditing(token, acquisition.lease, acquisition, prepare)
     if (typeof started === 'object' && still(token))
-      begin(readingAfterFailure(started.error, forced))
+      begin(readingReleased(readingAfterFailure(started.error, forced), started.released))
     // 这一代已被取代（服务端批准之后、回包到达之前又换了代，M3-P6 设计 §3.13）：回到阅读，随即读的编辑状态说明现在谁在编辑（本浏览器的另一个
     // 标签页在编辑时照常给"在此编辑"）
     if (started === 'superseded' && still(token))
