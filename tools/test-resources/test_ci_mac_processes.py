@@ -1,11 +1,12 @@
-"""托管 Mac 系统进程记录（M6-P2 S11，需求方 2026-12-05）的单测：只记可执行文件名（内核记的，进程自己改不了）与个数、内存，按间隔记、
-收到停止或到时限记下最后一条，stop 先核对是同一个记录进程才发信号、核对记录完整并给出摘要，等待的时限盖得住最慢的一次记录，
-工作流调用的子命令、目录与失败语义和这里一致。"""
+"""托管 Mac 系统进程记录（M6-P2 S11，需求方 2026-12-05）的单测：只记可执行文件名（内核记的，不受进程改写 argv 的影响）与个数、内存，
+按间隔记、收到停止或到时限记下最后一条，stop 先核对是同一个记录进程才发信号（读不出身份时照样等到时限）、核对记录完整并给出摘要，
+没能开始与没在记录时经 warning 报出，等待的时限盖得住最慢的一次记录，工作流调用的子命令、目录与失败语义和这里一致。"""
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -80,6 +81,54 @@ def sampler_steps():
         if match:
             found.append((match.group(1), match.group(2), step))
     return found
+
+
+def reaped_pid():
+    """一个已经结束并回收的进程号：不写死（写死的号可能正好是别的进程）"""
+    ended = subprocess.Popen(["/usr/bin/true"])
+    ended.wait(10)
+    return ended.pid
+
+
+# ps 的 lstart 的写法
+STARTED = "Thu Dec  5 20:00:00 2026"
+
+
+class ScriptedIdentity:
+    """替换读身份的 ps（subprocess.run，不起真实进程）：按 state(此刻) 交回读不出（超时，时钟随之拨过 PS_TIMEOUT）、还在（进程组与启动时间）、
+    不在（ps 什么也不输出、退出码 1，同 macOS 的 ps -p 查不到时）"""
+
+    def __init__(self, clock, pgid, state):
+        self.clock = clock
+        self.pgid = pgid
+        self.state = state
+
+    def __call__(self, argv, **kwargs):
+        assert tuple(argv[:len(sampler.IDENTITY)]) == sampler.IDENTITY, argv
+        state = self.state(self.clock())
+        if state == "unreadable":
+            self.clock.now += sampler.PS_TIMEOUT
+            raise subprocess.TimeoutExpired(argv, sampler.PS_TIMEOUT)
+        if state == "gone":
+            return subprocess.CompletedProcess(argv, 1, stdout=b"", stderr=b"")
+        return subprocess.CompletedProcess(argv, 0, stdout=(str(self.pgid) + " " + STARTED + "\n").encode(), stderr=b"")
+
+
+class FakeChild:
+    """替换 start 起的记录进程（不起真实进程）：kill 之后算结束"""
+
+    def __init__(self, pid):
+        self.pid = pid
+        self.returncode = None
+
+    def poll(self):
+        return self.returncode
+
+    def kill(self):
+        self.returncode = -signal.SIGKILL
+
+    def wait(self, timeout=None):
+        return self.returncode
 
 
 def spawn_in_new_session(*argv):
@@ -270,7 +319,7 @@ class StartStopTests(unittest.TestCase):
                 recorded = json.loads(pid_file.read_text())
             except ValueError:
                 recorded = None
-            if isinstance(recorded, dict) and sampler.running(recorded):
+            if isinstance(recorded, dict) and sampler.state_of(recorded) == sampler.SAME:
                 os.killpg(recorded["pgid"], signal.SIGKILL)
         if self.directory.exists():
             for path in self.directory.iterdir():
@@ -307,7 +356,7 @@ class StartStopTests(unittest.TestCase):
             self.assertEqual((os.getsid(pid), recorded["pgid"]), (pid, pid))
             self.assertEqual(sampler.identity(pid), (recorded["pgid"], recorded["started"]))
             self.assertEqual(sampler.main(["ci_mac_processes.py", "stop", str(self.directory)]), 0)
-        self.assertFalse(sampler.running(recorded))
+        self.assertEqual(sampler.state_of(recorded), sampler.GONE)
         entries = [json.loads(line) for line in (self.directory / sampler.SAMPLES).read_text().splitlines()]
         self.assertEqual([entry["final"] for entry in entries], [False, True])
         self.assertEqual(entries[-1]["reason"], "stop")
@@ -374,6 +423,166 @@ class StartStopTests(unittest.TestCase):
         (self.directory / sampler.PID).write_text(str(ended.pid))
         with patch("builtins.print"), patch.object(sampler.os, "killpg", side_effect=AssertionError("不该发信号")):
             self.assertEqual(sampler.stop(self.directory, wait=0.5), 1)
+
+
+class BrokenNameTests(unittest.TestCase):
+    """退回内核记的名字时，p_comm 按字节截到 16 个，可能截在一个多字节字符中间：记下之前换成合法的 UTF-8，不让记录进程写文件时出错
+    （独立审查 B 复核的 N-3）"""
+
+    def test_a_kernel_name_cut_inside_a_multibyte_character_is_replaced(self):
+        cut = "ab中".encode("utf-8")[:-1]
+        name, fallback = sampler.name_of(1, os.fsdecode(cut), lambda pid: None)
+        self.assertTrue(fallback)
+        self.assertTrue(name.startswith("ab"))
+        self.assertIn("\ufffd", name)
+        name.encode("utf-8")
+
+    def test_a_sample_with_such_a_name_is_written_as_valid_json_lines(self):
+        clock = FakeClock()
+        done = subprocess.CompletedProcess(sampler.PS, 0, stdout=b"  101  1024 " + "ab中".encode("utf-8")[:-1] + b"\n", stderr=b"")
+        record = sampler.snapshot(clock.now, final=False, clock=clock, wall=lambda: 0.0, ps_runner=lambda: done, memory_reader=lambda: {},
+                                  path_of=lambda pid: None)
+        with tempfile.TemporaryDirectory() as temporary:
+            sampler.append(Path(temporary), record)
+            entry = json.loads((Path(temporary) / sampler.SAMPLES).read_text(encoding="utf-8"))
+        (name,) = entry["byName"]
+        self.assertTrue(name.startswith("ab"))
+        self.assertEqual(entry["nameFallbacks"], 1)
+
+
+class RecordedIdentityTests(unittest.TestCase):
+    def test_only_a_sampler_that_leads_its_own_process_group_is_recognized(self):
+        # start 在新会话里起记录进程，进程组就是它自己；进程号大于 1。别的写法一律认不出（不等、不发信号），sampler.pid 写坏了也打不到别的进程组
+        with tempfile.TemporaryDirectory() as temporary:
+            pid_file = Path(temporary) / sampler.PID
+            for content, recognized in [
+                ({"pid": 4321, "pgid": 4321, "started": STARTED}, True),
+                ({"pid": 4321, "pgid": 4320, "started": STARTED}, False),
+                ({"pid": 1, "pgid": 1, "started": STARTED}, False),
+                ({"pid": 0, "pgid": 0, "started": STARTED}, False),
+                ({"pid": -5, "pgid": -5, "started": STARTED}, False),
+                ({"pid": True, "pgid": True, "started": STARTED}, False),
+                ({"pid": 4321, "pgid": 4321}, False),
+                (4321, False),
+            ]:
+                with self.subTest(content=content):
+                    pid_file.write_text(json.dumps(content))
+                    self.assertEqual(sampler.read_recorded(pid_file) is not None, recognized)
+
+
+class StopWaitTests(unittest.TestCase):
+    """stop 的等待（独立审查 B 复核的 N-1）：读不出身份不算已经退出，照样等到时限；到了时限只在确认是同一个进程时才结束它的进程组。
+    不起后台进程：读身份的 ps、waitpid、killpg 都换掉（stop 与记录进程不是父子时 waitpid 是 ECHILD，同 CI 上）。"""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.directory = Path(temporary.name)
+        self.pid = reaped_pid()
+        (self.directory / sampler.SAMPLES).write_text(json.dumps({"elapsedS": 0, "final": False}) + "\n")
+        (self.directory / sampler.PID).write_text(json.dumps({"pid": self.pid, "pgid": self.pid, "started": STARTED}))
+        self.signals = []
+
+    def stop(self, clock, state, wait=sampler.STOP_WAIT_SECONDS):
+        with patch.object(sampler.subprocess, "run", ScriptedIdentity(clock, self.pid, state)), \
+                patch.object(sampler.os, "waitpid", side_effect=ChildProcessError()), \
+                patch.object(sampler.os, "killpg", side_effect=lambda pgid, signum: self.signals.append((pgid, signum))), \
+                patch.object(sampler.os, "kill", side_effect=AssertionError("不该按进程号发信号")), \
+                patch("builtins.print") as printed:
+            code = sampler.stop(self.directory, wait=wait, clock=clock, sleep=clock.sleep)
+        return code, [str(call.args[0]) for call in printed.call_args_list if call.args]
+
+    def test_an_unreadable_identity_does_not_end_the_wait_early(self):
+        # 第一次读身份超时（托管 Mac 上一次停十几秒的时候）；记录进程其实还在记收尾的一条，60 秒后写下、退出
+        clock = FakeClock()
+        began = clock.now
+        exited = []
+
+        def finish():
+            with open(self.directory / sampler.SAMPLES, "a", encoding="utf-8") as file:
+                file.write(json.dumps({"elapsedS": 60, "final": True, "reason": "stop"}) + "\n")
+            exited.append(True)
+        clock.after.append((began + 60, finish))
+        code, lines = self.stop(clock, lambda now: "gone" if exited else "unreadable" if now < began + 1 else "same")
+        self.assertEqual(self.signals, [])
+        self.assertEqual(code, 0)
+        self.assertFalse(any(line.startswith("::warning") for line in lines))
+
+    def test_still_unreadable_at_the_deadline_sends_no_signal_and_says_so(self):
+        clock = FakeClock()
+        began = clock.now
+        code, lines = self.stop(clock, lambda now: "unreadable")
+        self.assertEqual(self.signals, [])
+        self.assertEqual(code, 1)
+        self.assertGreaterEqual(clock.now - began, sampler.STOP_WAIT_SECONDS)
+        warnings = [line for line in lines if line.startswith("::warning title=" + sampler.WARNING_TITLE + "::")]
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("读不出记录进程的身份", warnings[0])
+        self.assertIn("没有发信号", warnings[0])
+
+    def test_still_the_same_process_at_the_deadline_is_ended_by_its_group_with_the_actual_wait(self):
+        clock = FakeClock()
+        code, lines = self.stop(clock, lambda now: "same", wait=30)
+        self.assertEqual(self.signals, [(self.pid, signal.SIGKILL)])
+        self.assertEqual(code, 1)
+        self.assertIn("记录进程在 30 秒里没有退出，已结束它", "\n".join(json.loads(lines[0])["problems"]))
+
+    def test_stop_without_a_pid_file_reports_a_warning(self):
+        # 开始那一步没能起记录进程（没有写下 sampler.pid）：停止那一步同样经 warning 报出，不只写在 job 日志里（独立审查 B 复核的 N-2）
+        (self.directory / sampler.PID).unlink()
+        clock = FakeClock()
+        code, lines = self.stop(clock, lambda now: "gone")
+        self.assertEqual(code, 1)
+        warnings = [line for line in lines if line.startswith("::warning title=" + sampler.WARNING_TITLE + "::")]
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("找不到 " + sampler.PID, warnings[0])
+        self.assertNotIn(str(self.directory), warnings[0])
+
+
+class StartFailureTests(unittest.TestCase):
+    """start 没能开始：结束起的那个进程，原因与日志的字节数、摘要经 warning 报出，不带日志的正文（独立审查 B 复核的 N-2）；读不到身份、
+    刚起就退出、进程组不是它自己时不写 sampler.pid（加固）。不起真实进程：Popen 与读身份的 ps 都换掉。"""
+
+    def start(self, state, pgid_offset=0):
+        directory = Path(tempfile.mkdtemp()) / "process-samples"
+        self.addCleanup(shutil.rmtree, directory.parent)
+        directory.mkdir()
+        log = b"Traceback: /private/should-not-appear\n"
+        (directory / sampler.LOG).write_bytes(log)
+        child = FakeChild(reaped_pid())
+        clock = FakeClock()
+        with patch.object(sampler.subprocess, "Popen", return_value=child), \
+                patch.object(sampler.subprocess, "run", ScriptedIdentity(clock, child.pid + pgid_offset, state)), \
+                patch("builtins.print") as printed:
+            code = sampler.start(directory, wait=5, clock=clock, sleep=clock.sleep)
+        self.assertEqual(code, 1)
+        self.assertIsNotNone(child.poll(), "没能开始时要结束它")
+        lines = [str(call.args[0]) for call in printed.call_args_list if call.args and call.kwargs.get("file") is None]
+        warnings = [line for line in lines if line.startswith("::warning title=" + sampler.WARNING_TITLE + "::")]
+        self.assertEqual(len(warnings), 1, lines)
+        self.assertIn(str(len(log)), warnings[0])
+        self.assertIn(hashlib.sha256(log).hexdigest(), warnings[0])
+        self.assertNotIn("should-not-appear", warnings[0])
+        return directory, warnings[0]
+
+    def test_an_unreadable_identity(self):
+        directory, warning = self.start(lambda now: "unreadable")
+        self.assertIn("读不到它的身份", warning)
+        self.assertFalse((directory / sampler.PID).exists())
+
+    def test_a_child_that_ended_at_once(self):
+        directory, warning = self.start(lambda now: "gone")
+        self.assertIn("刚起就退出了", warning)
+        self.assertFalse((directory / sampler.PID).exists())
+
+    def test_a_child_that_does_not_lead_its_own_process_group(self):
+        directory, warning = self.start(lambda now: "same", pgid_offset=1)
+        self.assertIn("进程组不是它自己", warning)
+        self.assertFalse((directory / sampler.PID).exists())
+
+    def test_no_first_sample_in_time(self):
+        _, warning = self.start(lambda now: "same")
+        self.assertIn("没有按时写下第一条", warning)
 
 
 class BudgetTests(unittest.TestCase):

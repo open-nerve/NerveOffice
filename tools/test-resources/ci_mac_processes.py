@@ -2,19 +2,22 @@
 个数与常驻内存，查清托管 Mac 上连续起约一千个 WebKit 浏览器之后（#13～#15，各种操作一次停 10～16 秒）累积的是什么。
 
 只记可执行文件名，不记路径、参数与命令行：名字取内核记的可执行文件（libproc 的 proc_pidpath）的文件名，读不到时（进程刚结束、
-可执行文件已被删除）退回内核记的 p_comm（ps 的 ucomm，至多 16 个字符）。两者进程自己都改不了；ps 的 comm 是 argv[0]，进程可以改写
-（PostgreSQL 在 macOS 上把它换成带角色、库名、客户端端口与状态的进程标题），不用它（独立审查 B 的 I-1）。读进程表出错时只记错误的类型。
+可执行文件已被删除）退回内核记的 p_comm（ps 的 ucomm，至多 16 个字符）。两者都不受进程改写 argv 的影响；ps 的 comm 是 argv[0]，
+进程可以改写（PostgreSQL 在 macOS 上把它换成带角色、库名、客户端端口与状态的进程标题），不用它（独立审查 B 的 I-1）。名字一律换成合法的
+UTF-8（内核按字节截断的名字可能截在字符中间）。读进程表出错时只记错误的类型。
 只作观测：不经测试资源运行器、不读写台账，结果不作任何验收证据；工作流里开始、停止这两步出错不挡检查，也不改变这一片的结论
-（continue-on-error），问题由 stop 的 ::warning 注解报出（独立审查 B 的 M-3）。记录写在 <目录>/samples.jsonl，一次一行：时刻、
+（continue-on-error），问题经 ::warning 注解报出：没能开始时由 start 报，其余由 stop 报（独立审查 B 的 M-3 与复核的 N-2）。
+记录写在 <目录>/samples.jsonl，一次一行：时刻、
 距开始的秒数、进程总数与常驻内存合计（KiB）、各进程名的个数与常驻内存、退回 p_comm 的进程数、系统的空闲内存（ci_mac_probe.memory）、
 读进程表的耗时。
 
 用法：ci_mac_processes.py <start|stop|loop> <目录>
   start：在后台起记录进程（新会话，标准输入接空、输出写 <目录>/sampler.log，工作目录 /），记下它的身份（进程号、进程组与启动时间，
-         <目录>/sampler.pid），等它写下第一条才返回；
-  stop：请它记下最后一条之后退出；到了时限还在、而且确实是记下的那一个进程（身份相同）才结束它的进程组；核对记录完整（有记录、每行
-        都是完整的 JSON、最后一条是收尾的），在日志里打印摘要、写一条 notice 注解，有问题时另写一条 warning 注解（日志只给字节数与
-        摘要，完整的日志随产物上传）；
+         <目录>/sampler.pid；进程组须是它自己），等它写下第一条才返回；没能开始时结束它，原因经 warning 注解报出；
+  stop：请它记下最后一条之后退出，等它退出；读不出它的身份不算已经退出（独立审查 B 复核的 N-1）。到了时限，发信号之前当场再核对一次，
+        确实是记下的那一个进程（身份相同）才结束它的进程组。核对记录完整（有记录、每行都是完整的 JSON、最后一条是收尾的），在日志里
+        打印摘要、写一条 notice 注解，有问题时另写一条 warning 注解（日志只给字节数与摘要，完整的日志随产物上传）；找不到 sampler.pid
+        （没在记录）时同样写 warning；
   loop：记录进程本身（start 起它）：每 INTERVAL_SECONDS 记一次，看到停止的请求或到了 MAX_SECONDS 就记下最后一条退出。
 只在 GitHub 托管的 Mac 上运行（同 ci_mac_probe.py）。
 """
@@ -50,6 +53,10 @@ PS = ("/bin/ps", "-ww", "-axo", "pid=,rss=,ucomm=")
 PS_TIMEOUT = 30
 # 记录进程的身份：进程组与启动时间（与进程号一起判定是不是同一个进程，进程号会被复用）
 IDENTITY = ("/bin/ps", "-o", "pgid=,lstart=", "-p")
+# 核对记录进程的结果：还在（身份相同）；不在了（已经回收、ps 查不到，或者进程号上已是别的进程）；读不出（超时、出错、输出认不出）
+SAME = "same"
+GONE = "gone"
+UNREADABLE = "unreadable"
 LIBPROC = "/usr/lib/libproc.dylib"
 # libproc.h 的 PROC_PIDPATHINFO_MAXSIZE（4 * MAXPATHLEN）
 PATH_BYTES = 4096
@@ -75,7 +82,8 @@ def _proc_pidpath():
 
 
 def executable_path(pid):
-    """内核记的可执行文件路径（libproc 的 proc_pidpath，进程自己改不了）；读不到（进程已经结束、可执行文件已被删除、不是 macOS）时为 None。"""
+    """内核记的可执行文件路径（libproc 的 proc_pidpath，不受进程改写 argv 的影响）；读不到（进程已经结束、可执行文件已被删除、不是 macOS）
+    时为 None。"""
     try:
         function = _proc_pidpath()
     except (OSError, AttributeError):
@@ -87,13 +95,24 @@ def executable_path(pid):
     return os.fsdecode(buffer.raw[:length])
 
 
+def readable(name):
+    """换成合法的 UTF-8：fsdecode 把不成字符的字节换成孤立的代理字符（内核按字节截到 16 个的 p_comm 可能截在一个字符中间），原样写进记录
+    会出错，换成 U+FFFD（独立审查 B 复核的 N-3）。"""
+    try:
+        data = name.encode("utf-8", "surrogateescape")
+    except UnicodeEncodeError:
+        data = name.encode("utf-8", "replace")
+    return data.decode("utf-8", "replace")
+
+
 def name_of(pid, kernel_name, path_of):
-    """进程名：可执行文件的文件名；读不到时退回内核记的名字（ucomm），也没有时为 ?。至多 NAME_CHARS 个字符。交回 (名字, 是否退回了)。"""
+    """进程名：可执行文件的文件名；读不到时退回内核记的名字（ucomm），也没有时为 ?。换成合法的 UTF-8，至多 NAME_CHARS 个字符。
+    交回 (名字, 是否退回了)。"""
     path = path_of(pid)
     name = path.rstrip("/").rsplit("/", 1)[-1] if path else ""
     if name:
-        return name[:NAME_CHARS], False
-    return (kernel_name or "?")[:NAME_CHARS], True
+        return readable(name)[:NAME_CHARS], False
+    return readable(kernel_name or "?")[:NAME_CHARS], True
 
 
 def aggregate(text, path_of=executable_path):
@@ -249,37 +268,48 @@ def summarize(entries):
 
 
 def identity(pid):
-    """进程的身份：(进程组, 启动时间)；进程不在、读不出时为 None。"""
+    """进程的身份：(进程组, 启动时间)。进程不在时为 GONE：ps 正常结束、什么也不输出（macOS 的 ps -p 查不到时退出码 1）；读不出（超时、出错、
+    输出认不出）时为 UNREADABLE。读不出不等于不在（独立审查 B 复核的 N-1）。"""
     try:
         done = subprocess.run([*IDENTITY, str(pid)], capture_output=True, timeout=PS_TIMEOUT, env=dict(os.environ, **probe.PS_ENV))
     except (OSError, subprocess.SubprocessError):
-        return None
-    fields = os.fsdecode(done.stdout).strip().split(None, 1)
+        return UNREADABLE
+    text = os.fsdecode(done.stdout).strip()
+    if done.returncode == 1 and not text and not done.stderr.strip():
+        return GONE
+    fields = text.split(None, 1)
     if done.returncode != 0 or len(fields) != 2 or not fields[0].isdigit():
-        return None
+        return UNREADABLE
     return int(fields[0]), fields[1].strip()
 
 
-def running(recorded):
-    """记下的那一个记录进程还在：先回收本进程已经结束的子进程，再核对进程号上的身份（进程组与启动时间）与记下的相同。"""
+def state_of(recorded):
+    """记下的那一个记录进程现在是 SAME、GONE 还是 UNREADABLE：先回收本进程已经结束的子进程（stop 与它不是父子时是 ECHILD），再核对进程号上的
+    身份（进程组与启动时间）与记下的相同；进程号上已是别的进程时为 GONE。"""
     pid = recorded["pid"]
     try:
         reaped, _ = os.waitpid(pid, os.WNOHANG)
         if reaped == pid:
-            return False
+            return GONE
     except ChildProcessError:
         pass
-    return identity(pid) == (recorded["pgid"], recorded["started"])
+    found = identity(pid)
+    if found in (GONE, UNREADABLE):
+        return found
+    return SAME if found == (recorded["pgid"], recorded["started"]) else GONE
 
 
 def read_recorded(pid_file):
-    """start 记下的身份 {pid, pgid, started}；不是这个格式时为 None。"""
+    """start 记下的身份 {pid, pgid, started}。不是这个格式、进程号不大于 1、进程组不是它自己（start 在新会话里起它）时为 None：认不出就
+    不等、不发信号，sampler.pid 写坏了也打不到别的进程组。"""
     try:
         recorded = json.loads(pid_file.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    if not isinstance(recorded, dict) or not isinstance(recorded.get("pid"), int) or not isinstance(recorded.get("pgid"), int) \
-            or not isinstance(recorded.get("started"), str):
+    if not isinstance(recorded, dict):
+        return None
+    pid, pgid, started = recorded.get("pid"), recorded.get("pgid"), recorded.get("started")
+    if type(pid) is not int or type(pgid) is not int or not isinstance(started, str) or pid <= 1 or pgid != pid:
         return None
     return recorded
 
@@ -309,7 +339,14 @@ def start(directory, *, wait=START_WAIT_SECONDS, clock=time.monotonic, sleep=tim
                                  start_new_session=True, close_fds=True)
     _started.append(child)
     found = identity(child.pid)
-    if found is not None:
+    if found == UNREADABLE:
+        reason = "读不到它的身份"
+    elif found == GONE:
+        reason = "刚起就退出了"
+    elif found[0] != child.pid:
+        # 新会话里它就是进程组的组长：不是的话 stop 不能按进程组结束它，不开始（加固）
+        reason = "进程组不是它自己"
+    else:
         (directory / PID).write_text(json.dumps({"pid": child.pid, "pgid": found[0], "started": found[1]}), encoding="utf-8")
         deadline = clock() + wait
         while clock() < deadline:
@@ -320,14 +357,15 @@ def start(directory, *, wait=START_WAIT_SECONDS, clock=time.monotonic, sleep=tim
             if child.poll() is not None:
                 break
             sleep(0.2)
+        reason = "没有按时写下第一条"
     # 没能开始：本进程的子进程，直接结束、回收它（经 Popen，不会误伤别的进程）
     if child.poll() is None:
         child.kill()
     child.wait(10)
-    reason = "读不到它的身份" if found is None else "没有按时写下第一条"
     log = log_digest(directory)
-    print("记录进程" + reason + "（退出码 " + str(child.returncode) + "；日志 " + str(log["bytes"]) + " 字节，sha256 " + log["sha256"]
-          + "，随产物上传）", file=sys.stderr)
+    # 原因经 warning 注解报出（这一步出错不挡检查，只有注解看得到，独立审查 B 复核的 N-2）；日志只给字节数与摘要
+    print(warning(["没能开始记录：记录进程" + reason + "（退出码 " + str(child.returncode) + "；日志 " + str(log["bytes"]) + " 字节，sha256 "
+                   + log["sha256"] + "，随产物上传）"]))
     return 1
 
 
@@ -335,6 +373,7 @@ def stop(directory, *, wait=STOP_WAIT_SECONDS, clock=time.monotonic, sleep=time.
     pid_file = directory / PID
     if not pid_file.exists():
         print("没有在记录：找不到 " + str(pid_file), file=sys.stderr)
+        print(warning(["没有在记录：找不到 " + PID + "（开始那一步没能起记录进程，原因见它的 warning）"]))
         return 1
     # 先请它记下最后一条之后退出：身份认不出时它也照样会自己结束
     (directory / STOP).touch()
@@ -343,17 +382,26 @@ def stop(directory, *, wait=STOP_WAIT_SECONDS, clock=time.monotonic, sleep=time.
     if recorded is None:
         problems.append("认不出记录进程（" + PID + " 不是开始时写下的身份），没有等它，也没有发信号")
     else:
-        deadline = clock() + wait
-        while running(recorded) and clock() < deadline:
+        began = clock()
+        deadline = began + wait
+        # 只有确实不在了才提前结束等待：读不出身份（托管 Mac 上一次停十几秒时 ps 会超时）照样等到时限（独立审查 B 复核的 N-1）
+        state = state_of(recorded)
+        while state != GONE and clock() < deadline:
             sleep(STOP_POLL_SECONDS)
-        # 到了时限还在、而且确实是记下的那一个进程：结束它的进程组（新会话，进程组就是它自己与它起的 ps）
-        if running(recorded):
-            try:
-                os.killpg(recorded["pgid"], signal.SIGKILL)
-            except (ProcessLookupError, PermissionError) as error:
-                problems.append("记录进程在 " + str(wait) + " 秒里没有退出，结束它时出错（" + type(error).__name__ + "）")
-            else:
-                problems.append("记录进程在 " + str(wait) + " 秒里没有退出，已结束它")
+            state = state_of(recorded)
+        if state != GONE:
+            waited = str(round(clock() - began))
+            # 到了时限：发信号之前当场再核对一次，确实是记下的那一个进程才结束它的进程组（新会话，进程组就是它自己与它起的 ps）
+            state = state_of(recorded)
+            if state == SAME:
+                try:
+                    os.killpg(recorded["pgid"], signal.SIGKILL)
+                except (ProcessLookupError, PermissionError) as error:
+                    problems.append("记录进程在 " + waited + " 秒里没有退出，结束它时出错（" + type(error).__name__ + "）")
+                else:
+                    problems.append("记录进程在 " + waited + " 秒里没有退出，已结束它")
+            elif state == UNREADABLE:
+                problems.append("等了 " + waited + " 秒，读不出记录进程的身份，没有发信号")
     entries, broken = read_samples(directory)
     problems.extend(problems_of(entries, broken))
     summary = summarize(entries)
