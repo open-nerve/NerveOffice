@@ -2215,6 +2215,74 @@ describe('进入编辑（M3-P2 设计 §3.4）', () => {
       expect(context.api.editStatus).toHaveBeenCalledOnce()
     })
 
+    it('以可编辑重建失败、等释放期间卸载：释放有了回答之后不回到阅读、不读编辑状态', async () => {
+      const answer = deferred<undefined>()
+      const context = setup({ editLease: { release: async () => answer.promise } })
+      await opened(context)
+      context.factory.failNext()
+      const entering = context.mode.enter()
+      await settle()
+      expect(context.editLease.release).toHaveBeenCalledOnce()
+      // 只读的那一个已经建好，正在等释放
+      expect(context.factory.last().access).toBe('read')
+      expect(modeOf(context.mode).kind).toBe('entering')
+      context.mode.dispose()
+      const checks = context.api.editStatus.mock.calls.length
+      const before = modeOf(context.mode)
+      answer.resolve(undefined)
+      await entering
+      await settle()
+      expect(modeOf(context.mode)).toEqual(before)
+      expect(context.api.editStatus).toHaveBeenCalledTimes(checks)
+      await context.time.advance(EDIT_LEASE_TTL_SECONDS * 1000)
+      expect(context.api.editStatus).toHaveBeenCalledTimes(checks)
+    })
+
+    it('以可编辑重建失败、等释放期间换了人、释放没能确认：照常回到阅读、记下没能确认放掉（会话的问题由页面说明）；会话不是本人时不读编辑状态，到期也不读', async () => {
+      const answer = deferred<undefined>()
+      const context = setup({ editLease: { release: async () => answer.promise } })
+      await opened(context)
+      context.factory.failNext()
+      const entering = context.mode.enter()
+      await settle()
+      expect(modeOf(context.mode).kind).toBe('entering')
+      // 会话变了不作废这件事（只有卸载、开始别的事才作废，同进入编辑的其他步骤）；以旧会话发出的释放被拒
+      context.mode.setSession('other-user')
+      const checks = context.api.editStatus.mock.calls.length
+      answer.reject(new NetworkError('断网'))
+      await entering
+      await settle()
+      expect(readingOf(context.mode)).toMatchObject({ notice: { kind: 'editor-failed' }, releaseUnconfirmed: true })
+      expect(context.api.editStatus).toHaveBeenCalledTimes(checks)
+      await context.time.advance(EDIT_LEASE_TTL_SECONDS * 1000)
+      expect(context.api.editStatus).toHaveBeenCalledTimes(checks)
+    })
+
+    it('?edit=new 取服务端的内容失败、等释放期间卸载：释放有了回答之后不以只读打开、不读编辑状态', async () => {
+      const answer = deferred<undefined>()
+      const context = setup({ editLease: { acquire: async () => ({ ...ACQUIRED, revision: 5 }), release: async () => answer.promise }, api: { contentIfChanged: async () => Promise.reject(new NetworkError('断网')) } })
+      const opening = context.mode.open({ ...LOADED, canEdit: true }, { enterEdit: true })
+      await settle()
+      expect(context.editLease.release).toHaveBeenCalledOnce()
+      context.mode.dispose()
+      answer.resolve(undefined)
+      expect(await opening).toEqual({ kind: 'opened', entered: false, damaged: false })
+      await settle()
+      expect(context.factory.created).toEqual([])
+      expect(context.api.editStatus).not.toHaveBeenCalled()
+    })
+
+    it('强制接管取得之后取服务端的内容失败、释放的结果未知：回到阅读说明没能强制接管，记下本页那一代没能确认放掉', async () => {
+      const failure = new NetworkError('断网')
+      const context = await adminReading({ editLease: { acquire: async () => ({ ...ACQUIRED, revision: 5 }), release: async () => Promise.reject(new NetworkError('断网')) }, api: { contentIfChanged: async () => Promise.reject(failure) } })
+      // 服务端还记着本页那一代（释放没送到）
+      context.api.editStatus.mockResolvedValue(adminStatus(3, SELF_EDITING))
+      await context.mode.forceTakeOver()
+      await settle()
+      expect(context.editLease.release).toHaveBeenCalledOnce()
+      expect(readingOf(context.mode)).toMatchObject({ notice: { kind: 'force-failed', error: failure }, releaseUnconfirmed: true, holder: { sameUser: true } })
+    })
+
     it('之前退出时没能确认放掉、再进入又没能进入而这次释放确认了：记号清掉，之前的到期计时作废', async () => {
       let releases = 0
       const context = setup({ editLease: { release: async () => {
@@ -2352,7 +2420,7 @@ describe('退出编辑（M3-P2 设计 §3.4）', () => {
     expect(context.time.pending()).toBe(1)
   })
 
-  it('没能确认放掉之后：读到的持有者是自己时留着这个记号（页面按"本页刚退出"说明）；读到没有人在编辑了随之清掉（审查 A13）', async () => {
+  it('没能确认放掉之后：读到的持有者是自己时留着这个记号（页面按"本页的编辑权还没能确认放掉"说明）；读到没有人在编辑了随之清掉（审查 A13）', async () => {
     const context = setup({ editLease: { release: async () => Promise.reject(new NetworkError('断网')) } })
     await editing(context)
     context.api.editStatus.mockResolvedValue(status(3, SELF_EDITING))
