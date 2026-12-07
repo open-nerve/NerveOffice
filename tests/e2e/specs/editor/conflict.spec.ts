@@ -12,55 +12,17 @@
 // 这里核对的是"前一个的编辑权到期之后"：后一个的下一次检查（阅读时每 30 秒，用 Playwright 的时钟拨过去）读到没人在编辑，才是"编辑"。
 // 两个人（US-M3-11）：甲断网、编辑权到期，乙接手并保存；甲回来之后的保存一定被拒，甲的内容另存为副本（服务端按快照新建，
 // 放在哪里按甲在原文档所在空间的新建权限，标题带上失效时的时间）。期间没人保存过时自动续上的情形在 lease-recovery.spec.ts
-import type { Page, Request } from '@playwright/test'
 import type { Workbook } from '../../support/sheet.ts'
-import { EDIT_LEASE_HEARTBEAT_SECONDS } from '@nerve-office/contracts'
 import { createDocumentIn, createFolderIn, createTeamSpace, createUser, expireEditLease, withDatabase } from '../../support/database.ts'
 import { expect, test } from '../../support/fixtures.ts'
 import { currentLocalKey, diskSnapshot, readLocalDisk } from '../../support/local-draft.ts'
 import { shownName } from '../../support/people.ts'
 import { loginThroughApi } from '../../support/session.ts'
-import { cellOf, createSheetThroughApi, disconnectTab, editingNotice, EDITOR_TEST_TIMEOUT, enterEditButton, enterEditing, expectFoundOnce, headerAnnouncement, isSaveRequest, leaveEditor, lostNotice, openAndEnterEditing, openReader, requestEditButton, saveAndWait, saveButton, savedContent, saveStatus, takeOverHereButton, typeInCell, waitForEditorAccess, waitForLostToReading } from '../../support/sheet.ts'
+import { awaitLostLeaseHeartbeat, cellOf, createSheetThroughApi, disconnectTab, editingNotice, EDITOR_TEST_TIMEOUT, enterEditButton, enterEditing, expectFoundOnce, headerAnnouncement, isSaveRequest, leaveEditor, lostNotice, openAndEnterEditing, openReader, requestEditButton, saveAndWait, saveButton, savedContent, saveStatus, takeOverHereButton, typeInCell, waitForEditorAccess, waitForLostToReading } from '../../support/sheet.ts'
 import { recordStatusWrites, spokenWrites } from '../../support/status-writes.ts'
 
 // 打开编辑器的用例：整份 spec 放宽时限（support/sheet.ts 里有实测数字与理由）
 test.describe.configure({ timeout: EDITOR_TEST_TIMEOUT })
-
-/** 拨钟的一步（毫秒）：远小于页面给编辑权请求设的 10 秒时限 */
-const CLOCK_STEP_MS = 500
-
-/**
- * 断网时被抢走本机锁：恢复后由下一次真实续租得知旧租约失效；只认本次等待开始后发出的请求。
- * 逐段拨到下一次心跳（至多一个心跳间隔），续租已发出就不再拨。一跳 10 秒会让页面此刻在途的请求（续租得到 409 之后的重新申请）
- * 当即到达页面的 10 秒时限，被页面取消、按网络失败处理，失效说明要等再下一次心跳（P8 实施记录“第 7 轮产物的只读分析”）；
- * 写法同 handover-takeover.spec.ts 的“已在途就不拨时间；逐段到点”
- */
-async function awaitLostLeaseHeartbeat(page: Page, documentId: string, reconnect: () => Promise<void>): Promise<void> {
-  const sent = new Set<Request>()
-  const record = (request: Request): void => {
-    if (request.method() === 'PUT' && new URL(request.url()).pathname === `/api/documents/${documentId}/edit-lease`)
-      sent.add(request)
-  }
-  page.on('request', record)
-  try {
-    const answered = page.waitForResponse(response => sent.has(response.request()))
-    await reconnect()
-    let advanced = 0
-    await expect.poll(async () => {
-      if (sent.size === 0 && advanced < EDIT_LEASE_HEARTBEAT_SECONDS * 1_000) {
-        await page.clock.fastForward(CLOCK_STEP_MS)
-        advanced += CLOCK_STEP_MS
-      }
-      return sent.size
-    }, { message: '旧页的下一次续租已发出', intervals: [50] }).toBeGreaterThan(0)
-    const response = await answered
-    expect(response.status(), await response.text()).toBe(409)
-    expect(await response.json()).toMatchObject({ error: { code: 'EDIT_LEASE_LOST' } })
-  }
-  finally {
-    page.off('request', record)
-  }
-}
 
 /**
  * 页面所在的时区里 at 这一刻写到分钟（与页面写进副本标题的写法相同：lost-copy.ts 的 conflictCopyLabel，例如"2026-10-04 15:30"）。
