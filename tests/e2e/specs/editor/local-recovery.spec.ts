@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto'
 import { acquiredEditLeaseSchema } from '@nerve-office/contracts'
 import { recordWrites, saveParam } from '../../support/autosave.ts'
 import { CURRENT_CLIENT } from '../../support/client-format.ts'
-import { clickNeedingConnection } from '../../support/connection-click.ts'
+import { clickNeedingConnection, controlChanged } from '../../support/connection-click.ts'
 import { archiveSpace, createDocumentIn, createTeamSpace, createUser, revisionOf, writeVersion } from '../../support/database.ts'
 import { shownCell } from '../../support/editor-probe.ts'
 import { e2eOrigin } from '../../support/environment.ts'
@@ -323,7 +323,10 @@ test.describe('US-M4-03 手动恢复与冲突处理', { tag: '@test-build' }, ()
     expect((await readLocalDisk(page, h.key)).draft).toEqual(h.seeded.disk)
     expect(await revisionOf(h.documentId)).toBe(2)
     await page.unroute(url)
-    await notice(page).getByRole('button', { name: '重新检查本机修改' }).click()
+    // 开始了的样子：说明里有"正在检查本机修改…"（点下去的那个事件里就有），或者按钮换了、不在了（DEF-096）
+    const recheck = notice(page).getByRole('button', { name: '重新检查本机修改' })
+    const recheckChanged = controlChanged(page, recheck)
+    await clickNeedingConnection(page, recheck, '重新检查本机修改', { started: async () => await recheckChanged() || await notice(page).getByText('正在检查本机修改…', { exact: true }).count() > 0 })
     await expect(notice(page).getByText(/中断前的保存已由云端确认/)).toBeVisible()
     expect(writes.saves).toHaveLength(2)
     expect(writes.saves[1]?.url()).toBe(writes.saves[0]?.url())
@@ -394,7 +397,8 @@ test.describe('US-M4-03 手动恢复与冲突处理', { tag: '@test-build' }, ()
     const retry = notice(page).getByRole('button', { name: '重试另存为副本' })
     await expect(retry).toBeEnabled()
     expect((await readLocalDisk(page, h.key)).draft).toEqual(seeded.disk)
-    await retry.click()
+    // 第一次的失败是注入的，这一下（第二次）照常放行：经助手点（DEF-096）
+    await clickNeedingConnection(page, retry, '重试另存为副本')
     await expect(notice(page).getByRole('link', { name: '打开副本（新标签页）' })).toBeVisible()
     expect(sent).toHaveLength(2)
     expect(sent[1]?.url()).toBe(sent[0]?.url())

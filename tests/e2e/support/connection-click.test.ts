@@ -1,7 +1,7 @@
 // 点需要联网的控件（connection-click.ts，DEF-096，M6-P3 设计 §3.1）的判定：只有"没开始、而且页面上有'需要联网'的说明"才认作离线时被忽略；
 // 认出来之后再点一次，第二次仍被忽略就失败；别的情形照原样往下等，由原来的断言报出，不盲目重试
 import { describe, expect, it } from 'vitest'
-import { clickOutcome, CONNECTION_REQUIRED, controlChangedFrom, ignoredClickNote, nextAfterClick } from './connection-click.ts'
+import { clickOutcome, CONNECTION_REQUIRED, controlChangedFrom, destroyedByNavigation, ignoredClickNote, nextAfterClick } from './connection-click.ts'
 
 describe('点需要联网的控件：这一下的结果', () => {
   it('看到开始了：不论有没有那句说明，都是开始了', () => {
@@ -64,5 +64,20 @@ describe('点需要联网的控件：认出来时写进注解与报错的说法'
     const note = ignoredClickNote('确认创建并导入', '当前无法连接服务，请联网后重试。')
     expect(note).toContain('"当前无法连接服务，请联网后重试。"')
     expect(note).not.toContain(CONNECTION_REQUIRED)
+  })
+})
+
+describe('点需要联网的控件：看的这一眼正赶上整页跳转', () => {
+  // Playwright 在查询期间主框架换了文档时的报错（playwright-core 各引擎同一说法，有的带句号）
+  it('查询期间旧页面随整页跳转销毁：认作页面换了文档', () => {
+    expect(destroyedByNavigation(new Error('locator.allTextContents: Execution context was destroyed, most likely because of a navigation'))).toBe(true)
+    expect(destroyedByNavigation(new Error('page.evaluate: Execution context was destroyed, most likely because of a navigation.'))).toBe(true)
+  })
+
+  it('别的报错照样抛出：页面或浏览器关掉、超时、Worker 的执行上下文没了、不是 Error', () => {
+    expect(destroyedByNavigation(new Error('locator.count: Target page, context or browser has been closed'))).toBe(false)
+    expect(destroyedByNavigation(new Error('locator.isEnabled: Timeout 30000ms exceeded.'))).toBe(false)
+    expect(destroyedByNavigation(new Error('Execution context was destroyed'))).toBe(false)
+    expect(destroyedByNavigation('Execution context was destroyed, most likely because of a navigation')).toBe(false)
   })
 })

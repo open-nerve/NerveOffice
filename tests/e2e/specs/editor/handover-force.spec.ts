@@ -52,13 +52,22 @@ function forceDescription(holder: TestUser): RegExp {
   return new RegExp(`^${literal(plainName(holder))} 正在编辑（最后活动(?:不到 1| \\d+) 分钟前）。强制接管会立即结束对方的编辑权：对方还没保存的修改不会写进这份文档，可以在自己的页面上另存为副本。这次操作会记入审计。$`)
 }
 
-/** 用键盘按"强制接管"、在确认框里用键盘确认（焦点从按钮进确认框，关掉之后交还） */
+/**
+ * 用键盘按"强制接管"、在确认框里用键盘确认（焦点从按钮进确认框，关掉之后交还）。照原样按：这一下本身处在有意断网之中、核对它的结果
+ * （409、网络失败）的用这个（DEF-096 的归类）
+ */
 async function forceWithKeyboard(page: Page): Promise<void> {
   await forceTakeOverButton(page).focus()
   await page.keyboard.press('Enter')
   const confirm = forceDialog(page).getByRole('button', { name: '强制接管', exact: true })
   await confirm.focus()
   await page.keyboard.press('Enter')
+}
+
+/** 同上，经 DEF-096 的助手按：按完等结果的那一次（撤掉故障之后），按下时浏览器短暂离线、这一下被忽略的，等联网恢复之后再按一次 */
+async function forceWithKeyboardNeedingConnection(page: Page): Promise<void> {
+  await clickNeedingConnection(page, forceTakeOverButton(page), '强制接管', { press: 'Enter' })
+  await clickNeedingConnection(page, forceDialog(page).getByRole('button', { name: '强制接管', exact: true }), '强制接管（确认框）', { press: 'Enter' })
 }
 
 /** 另存为副本之后的说明里新文档的 id（链接在新标签页打开它） */
@@ -148,8 +157,7 @@ test.describe('US-M3-09 强制接管', () => {
     await forceTakeOverButton(anotherDevice).focus()
     await anotherDevice.keyboard.press('Enter')
     await expect(forceDialog(anotherDevice).getByText(forceDescription(grantee))).toBeVisible()
-    await forceDialog(anotherDevice).getByRole('button', { name: '强制接管', exact: true }).focus()
-    await anotherDevice.keyboard.press('Enter')
+    await clickNeedingConnection(anotherDevice, forceDialog(anotherDevice).getByRole('button', { name: '强制接管', exact: true }), '强制接管（确认框）', { press: 'Enter' })
     await waitForEditorAccess(anotherDevice, 'edit')
     expect(takeovers).toEqual(['force'])
     // 焦点在重建出来的编辑器里（新建的编辑器把焦点放进它的输入框），不留在页头、不落到 body
@@ -250,7 +258,7 @@ test.describe('US-M3-09 强制接管', () => {
     await expect(editorSurface(anotherDevice)).toHaveAttribute('data-editor-access', 'read')
 
     await anotherDevice.unroute(acquisition)
-    await forceWithKeyboard(anotherDevice)
+    await forceWithKeyboardNeedingConnection(anotherDevice)
     await waitForEditorAccess(anotherDevice, 'edit')
     expect(await editLeaseTakeover(documentId)).toBe('forced')
   })

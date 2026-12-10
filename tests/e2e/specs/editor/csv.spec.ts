@@ -2,6 +2,7 @@ import type { Page } from '@playwright/test'
 import type { Workbook } from '../../support/sheet.ts'
 import { Buffer } from 'node:buffer'
 import { readFile } from 'node:fs/promises'
+import { confirmCsvImport, openCsvImport } from '../../support/csv.ts'
 import { createUser } from '../../support/database.ts'
 import { probeSnapshot } from '../../support/editor-probe.ts'
 import { expect, test } from '../../support/fixtures.ts'
@@ -11,14 +12,14 @@ import { cellOf, createSheetThroughApi, EDITOR_TEST_TIMEOUT, exitEditing, openAn
 test.describe.configure({ timeout: EDITOR_TEST_TIMEOUT })
 
 async function previewCsv(page: Page, text: string): Promise<void> {
-  await page.getByRole('button', { name: '导入 CSV', exact: true }).click()
+  await openCsvImport(page)
   const picking = page.waitForEvent('filechooser')
   await page.getByRole('button', { name: '选择文件', exact: true }).click()
   await (await picking).setFiles({ name: 'sample.csv', mimeType: 'text/csv', buffer: Buffer.from(text, 'utf8') })
 }
 
 async function confirmCsv(page: Page): Promise<void> {
-  await page.getByRole('button', { name: '确认导入', exact: true }).click()
+  await confirmCsvImport(page)
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect(page.getByText('CSV 已导入新工作表，后续沿用自动保存。', { exact: true })).toBeVisible()
 }

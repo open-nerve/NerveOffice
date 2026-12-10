@@ -257,9 +257,12 @@ export async function clickEditEntry(page: Page, button: Locator, name: string, 
   await clickNeedingConnection(page, button, name, { ...options, started: async () => enteringStarted(page) })
 }
 
-/** 点"退出编辑"，等只读的编辑器就绪（M3-P2：先保存、释放编辑权、以只读重建）；点击时短暂离线同"编辑"（DEF-096） */
-export async function exitEditing(page: Page, stage: 'ready' | 'steady' = 'ready'): Promise<void> {
-  await clickNeedingConnection(page, exitEditButton(page), '退出编辑', { started: async () => exitingStarted(page) })
+/**
+ * 点"退出编辑"，等只读的编辑器就绪（M3-P2：先保存、释放编辑权、以只读重建）；点击时短暂离线同"编辑"（DEF-096）。press 是用键盘按的键
+ * （例如 'Enter'：焦点先移到按钮上），省略时用鼠标点
+ */
+export async function exitEditing(page: Page, stage: 'ready' | 'steady' = 'ready', options: { readonly press?: string } = {}): Promise<void> {
+  await clickNeedingConnection(page, exitEditButton(page), '退出编辑', { ...options, started: async () => exitingStarted(page) })
   await waitForEditorAccess(page, 'read', stage)
 }
 
@@ -415,6 +418,16 @@ export async function expectFoundOnce(page: Page, text: string): Promise<void> {
 /** 点保存并等到"已保存到云端"；点击时浏览器短暂离线、这一下被忽略的，等联网恢复之后再点一次（DEF-096） */
 export async function saveAndWait(page: Page): Promise<void> {
   await clickNeedingConnection(page, saveButton(page), '保存', { started: async () => saveStarted(page) })
+  await expect(saveStatus(page)).toHaveText('已保存到云端')
+}
+
+/**
+ * 按保存的快捷键（Cmd/Ctrl+S，编辑器页自己的）并等到"已保存到云端"。快捷键与页头的"保存"是同一个保存：按下的时候离线就不上传，
+ * 页头说已离线、等待同步，测试构建暂停了定时的上传，联网之后不会自己存（DEF-096）。认出这种情形时等联网恢复、"保存"重新可用，再按一次；
+ * 焦点留在原处（例如还开着的单元格编辑器），不移到按钮上。开始了的样子同 saveAndWait
+ */
+export async function saveByShortcutAndWait(page: Page): Promise<void> {
+  await clickNeedingConnection(page, saveButton(page), '保存（Cmd/Ctrl+S）', { trigger: async () => page.keyboard.press('ControlOrMeta+s'), started: async () => saveStarted(page) })
   await expect(saveStatus(page)).toHaveText('已保存到云端')
 }
 

@@ -23,7 +23,7 @@ import { pressUniverShortcut } from '../../support/keyboard.ts'
 import { canvasOrigin, clickImage, expectImageAt } from '../../support/read-only-checks.ts'
 import { sampleWithoutImagesFor } from '../../support/read-only-sample.ts'
 import { loginThroughApi, loginThroughUi } from '../../support/session.ts'
-import { cellOf, createSheetThroughApi, EDITOR_TEST_TIMEOUT, editorSurface, enterEditing, exitEditButton, exitEditing, isSaveRequest, lostNotice, openAndEnterEditing, reloadAndEnterEditing, resourceOf, ribbon, saveAndCapture, saveAndWait, saveButton, savedContent, saveStatus, selectCell, typeInCell, waitForEditorAccess, waitForLostToReading, wouldPromptOnLeave } from '../../support/sheet.ts'
+import { cellOf, createSheetThroughApi, EDITOR_TEST_TIMEOUT, editorSurface, enterEditing, exitEditButton, exitEditing, isSaveRequest, lostNotice, openAndEnterEditing, reloadAndEnterEditing, resourceOf, ribbon, saveAndCapture, saveAndWait, saveButton, saveByShortcutAndWait, savedContent, saveStatus, selectCell, typeInCell, waitForEditorAccess, waitForLostToReading, wouldPromptOnLeave } from '../../support/sheet.ts'
 
 // 打开编辑器的用例：整份 spec 放宽时限（support/sheet.ts 里有实测数字与理由）
 test.describe.configure({ timeout: EDITOR_TEST_TIMEOUT })
@@ -128,8 +128,7 @@ test.describe('US-M3-02 修改自动保存，保存状态如实显示', { tag: '
     await typeInCell(page, 'A1', 'button')
     await saveAndWait(page)
     await typeInCell(page, 'A2', 'shortcut')
-    await page.keyboard.press('ControlOrMeta+s')
-    await expect(saveStatus(page)).toHaveText('已保存到云端')
+    await saveByShortcutAndWait(page)
     expect(await revisionOf(documentId)).toBe(3)
     // 没改再按：照样上传（兜住变更检测看不见的改动），内容相同，服务端只写回执
     const answered = page.waitForResponse(response => isSaveRequest(response.request()))

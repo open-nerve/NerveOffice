@@ -5,7 +5,7 @@ import { recordWrites, uploadedText } from '../../support/autosave.ts'
 import { createDocument, createUser } from '../../support/database.ts'
 import { expect, test } from '../../support/fixtures.ts'
 import { loginThroughApi } from '../../support/session.ts'
-import { appendSheet, cellOf, createSheetThroughApi, EDITOR_TEST_TIMEOUT, isSaveRequest, openAndEnterEditing, openCellEditor, saveAndWait, saveButton, savedContent, saveStatus, selectCell, typeInCell, wouldPromptOnLeave } from '../../support/sheet.ts'
+import { appendSheet, cellOf, createSheetThroughApi, EDITOR_TEST_TIMEOUT, isSaveRequest, openAndEnterEditing, openCellEditor, saveAndWait, saveButton, saveByShortcutAndWait, savedContent, saveStatus, selectCell, typeInCell, wouldPromptOnLeave } from '../../support/sheet.ts'
 
 // 打开编辑器的用例：整份 spec 放宽时限（support/sheet.ts 里有实测数字与理由）
 test.describe.configure({ timeout: EDITOR_TEST_TIMEOUT })
@@ -191,8 +191,7 @@ test.describe('US-M1-05 保存到云端，看到真实的保存状态', () => {
     // 接着键入、回车：都在 A3 里，A4 原来的内容还在
     await page.keyboard.type('cd')
     await page.keyboard.press('Enter')
-    await page.keyboard.press('ControlOrMeta+s')
-    await expect(saveStatus(page)).toHaveText('已保存到云端')
+    await saveByShortcutAndWait(page)
     const saved = (await savedContent(page, documentId)).snapshot
     expect([cellOf(saved, 'A1')?.v, cellOf(saved, 'A3')?.v, cellOf(saved, 'A4')?.v]).toEqual(['one', 'abcd', 'keep me'])
   })
@@ -222,8 +221,7 @@ test.describe('US-M1-05 保存到云端，看到真实的保存状态', () => {
     await typeInCell(page, 'A2', '=A1*2')
     await saveAndWait(page)
     await typeInCell(page, 'A1', '5', false)
-    await page.keyboard.press('ControlOrMeta+s')
-    await expect(saveStatus(page)).toHaveText('已保存到云端')
+    await saveByShortcutAndWait(page)
     const saved = (await savedContent(page, documentId)).snapshot
     expect(cellOf(saved, 'A1')?.v).toBe(5)
     expect(cellOf(saved, 'A2')).toMatchObject({ f: '=A1*2', v: 10 })
@@ -232,8 +230,7 @@ test.describe('US-M1-05 保存到云端，看到真实的保存状态', () => {
   test('单元格还在编辑时按保存：内容先提交再保存', async ({ page }) => {
     const documentId = await openNewSheet(page, 'save-while-editing')
     await typeInCell(page, 'C3', 'typing', false)
-    await page.keyboard.press('ControlOrMeta+s')
-    await expect(saveStatus(page)).toHaveText('已保存到云端')
+    await saveByShortcutAndWait(page)
     expect(cellOf((await savedContent(page, documentId)).snapshot, 'C3')?.v).toBe('typing')
   })
 
@@ -278,8 +275,7 @@ test.describe('US-M1-05 保存到云端，看到真实的保存状态', () => {
     await saveAndWait(page)
     // 改依赖之后不等，立即保存：保存要等公式收齐
     await typeInCell(page, 'A1', '5')
-    await page.keyboard.press('ControlOrMeta+s')
-    await expect(saveStatus(page)).toHaveText('已保存到云端')
+    await saveByShortcutAndWait(page)
     const saved = (await savedContent(page, documentId)).snapshot
     expect(cellOf(saved, 'A2')).toMatchObject({ f: '=A1*2', v: 10 })
     expect(cellOf(saved, 'A3')).toMatchObject({ f: '=SUM(A1:A2)', v: 15 })
@@ -293,8 +289,7 @@ test.describe('US-M1-05 保存到云端，看到真实的保存状态', () => {
     // 两处的脏区不相交，SDK 不停下这一轮，而是算完之后再开始下一轮（录制的序列见单元测试的 EDIT_DURING_CALCULATION）
     await typeInCell(page, 'D1', '1000')
     await typeInCell(page, 'D2', '2000')
-    await page.keyboard.press('ControlOrMeta+s')
-    await expect(saveStatus(page)).toHaveText('已保存到云端')
+    await saveByShortcutAndWait(page)
     await expect(page.getByText('公式结果尚未保存，请稍后再保存一次')).toHaveCount(0)
 
     const saved = (await savedContent(page, documentId)).snapshot
@@ -314,8 +309,7 @@ test.describe('US-M1-05 保存到云端，看到真实的保存状态', () => {
     await typeInCell(page, 'A1', '=', false)
     await page.getByRole('tab', { name: '工作表2' }).click()
     await selectCell(page, 'B2')
-    await page.keyboard.press('ControlOrMeta+s')
-    await expect(saveStatus(page)).toHaveText('已保存到云端')
+    await saveByShortcutAndWait(page)
     const saved = (await savedContent(page, documentId)).snapshot
     const first = saved.sheetOrder.find(id => saved.sheets[id]?.name === '工作表1') ?? ''
     expect(cellOf(saved, 'A1', first)).toMatchObject({ f: '=工作表2!B2', v: 5 })
@@ -330,8 +324,7 @@ test.describe('US-M1-05 保存到云端，看到真实的保存状态', () => {
     await typeInCell(page, 'A1', '=工作表1!A1+1')
     await page.getByRole('tab', { name: '工作表1' }).click()
     await typeInCell(page, 'A1', '7')
-    await page.keyboard.press('ControlOrMeta+s')
-    await expect(saveStatus(page)).toHaveText('已保存到云端')
+    await saveByShortcutAndWait(page)
     const saved = (await savedContent(page, documentId)).snapshot
     const second = saved.sheetOrder.find(id => saved.sheets[id]?.name === '工作表2') ?? ''
     expect(cellOf(saved, 'A1', second)).toMatchObject({ v: 8 })

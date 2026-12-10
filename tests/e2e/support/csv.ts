@@ -6,6 +6,22 @@ import { sheetSnapshotFor } from '@nerve-office/contracts'
 import { clickNeedingConnection, controlChanged } from './connection-click.ts'
 import { expect } from './fixtures.ts'
 
+/**
+ * 表格编辑器里点"导入 CSV"，打开导入的对话框（DEF-096）：开始了的样子是对话框打开（按钮随之落到 aria-hidden 之下）。离线时按钮原生不可用，
+ * 抢在重绘之前落下的点击页面说暂时不能导入、不打开对话框：这一下被忽略，等联网恢复之后再点一次
+ */
+export async function openCsvImport(page: Page): Promise<void> {
+  const button = page.getByRole('button', { name: '导入 CSV', exact: true })
+  const changed = controlChanged(page, button)
+  const dialog = page.getByRole('dialog', { name: '导入 CSV', exact: true })
+  await clickNeedingConnection(page, button, '导入 CSV', { started: async () => await changed() || await dialog.count() > 0 })
+}
+
+/** 点导入对话框里的"确认导入"（DEF-096）：开始了的样子按控件本身的变化（换成"正在导入…"、标成忙，或者对话框关掉） */
+export async function confirmCsvImport(page: Page): Promise<void> {
+  await clickNeedingConnection(page, page.getByRole('button', { name: '确认导入', exact: true }), '确认导入')
+}
+
 /** 正式文件输入，不向产品控制器注入解析结果。 */
 export async function chooseCsv(page: Page, data: string | Uint8Array): Promise<void> {
   const picking = page.waitForEvent('filechooser')

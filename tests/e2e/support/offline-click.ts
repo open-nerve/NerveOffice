@@ -38,8 +38,12 @@ export function def096Notes(): readonly string[] {
   return test.info().annotations.filter(annotation => annotation.type === 'DEF-096').map(annotation => annotation.description ?? '')
 }
 
-/** 做 action（经助手点那个控件、等结果），助手认出之后隔 RESTORE_AFTER_MS 恢复联网；没认出就等 action 结束再恢复。action 的失败照样抛出 */
+/**
+ * 做 action（经助手点那个控件、等结果），助手认出之后隔 RESTORE_AFTER_MS 恢复联网；没认出就等 action 结束再恢复。action 的失败照样抛出。
+ * 只看这次 action 记下的注解：先记下调用时已有几笔（action 点下去之前不会有它的那一笔），之前的步骤记过的不算
+ */
 export async function restoreAfterRecognition(context: BrowserContext, action: Promise<void>): Promise<void> {
+  const before = def096Notes().length
   let outcome: Outcome | undefined
   const settled = action.then(() => {
     outcome = { ok: true }
@@ -48,7 +52,7 @@ export async function restoreAfterRecognition(context: BrowserContext, action: P
   })
   // 经函数读：outcome 在回调里改，直接读会被类型收窄成 undefined
   const current = (): Outcome | undefined => outcome
-  while (current() === undefined && def096Notes().length === 0)
+  while (current() === undefined && def096Notes().length === before)
     await delay(POLL_MS)
   if (current() === undefined)
     await delay(RESTORE_AFTER_MS)

@@ -29,7 +29,7 @@ import { expectEntriesUnchanged, grantClipboard, OTHER_READ_ONLY_ENTRIES, PROBE_
 import { ALERT, closePermissionAlert, OPENED, scene, watch } from '../../support/read-only.ts'
 import { withSaveFirst } from '../../support/save-before-heartbeat.ts'
 import { loginThroughApi } from '../../support/session.ts'
-import { appendSheet, cellOf, clickToEdit, createSheetThroughApi, createSheetThroughUi, editingBy, editingNotice, EDITOR_TEST_TIMEOUT, editorSurface, enterEditButton, enterEditing, exitEditButton, exitEditing, isSaveRequest, lostNotice, openAndEnterEditing, openReader, READING_NOTE, readingNote, requestEditButton, saveAndWait, saveButton, savedContent, saveStatus, selectCell, sheetTab, typeInCell, waitForEditorAccess, waitForLostToReading, wouldPromptOnLeave } from '../../support/sheet.ts'
+import { appendSheet, cellOf, clickEditEntry, clickToEdit, createSheetThroughApi, createSheetThroughUi, editingBy, editingNotice, EDITOR_TEST_TIMEOUT, editorSurface, enterEditButton, enterEditing, exitEditButton, exitEditing, isSaveRequest, lostNotice, openAndEnterEditing, openReader, READING_NOTE, readingNote, requestEditButton, saveAndWait, saveButton, savedContent, saveStatus, selectCell, sheetTab, typeInCell, waitForEditorAccess, waitForLostToReading, wouldPromptOnLeave } from '../../support/sheet.ts'
 
 // 打开编辑器的用例：整份 spec 放宽时限（support/sheet.ts 里有实测数字与理由）
 test.describe.configure({ timeout: EDITOR_TEST_TIMEOUT })
@@ -520,7 +520,7 @@ test.describe('US-M3-12 失去编辑权之后另存为副本（M3-P2 设计 §3.
     expect(await wouldPromptOnLeave(page)).toBe(true)
 
     // 键盘按"另存为副本"：副本建好；按最新的内容重建又失败，留在失去编辑权——说明已另存为副本、链接照旧，可以重新加载，离开不再提示
-    await page.keyboard.press('Enter')
+    await clickNeedingConnection(page, saveCopy, '另存为副本', { press: 'Enter' })
     await expect(lost).toContainText(/已另存为副本《共同的表（冲突副本 \d{4}-\d{2}-\d{2} \d{2}:\d{2}）》。/)
     await expect(lost).toContainText('没能载入最新的版本')
     await expect(page.getByText('编辑器加载失败，请刷新页面重试')).toHaveCount(0)
@@ -616,13 +616,10 @@ test.describe('US-M3-01 进入、退出编辑没有成功时焦点留在页头�
     await loginThroughApi(page, await createUser('focus-success'))
     const documentId = await createSheetThroughApi(page)
     await openReader(page, documentId)
-    await enterEditButton(page).focus()
-    await page.keyboard.press('Enter')
+    await clickEditEntry(page, enterEditButton(page), '编辑', { press: 'Enter' })
     await waitForEditorAccess(page, 'edit')
     await expect.poll(async () => focusPlace(page)).toBe('editor')
-    await exitEditButton(page).focus()
-    await page.keyboard.press('Enter')
-    await waitForEditorAccess(page, 'read')
+    await exitEditing(page, 'ready', { press: 'Enter' })
     await expect.poll(async () => focusPlace(page)).toBe('editor')
   })
 

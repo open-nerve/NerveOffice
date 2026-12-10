@@ -9,7 +9,7 @@ import { expect, test } from '../../support/fixtures.ts'
 import { def096Notes, offlineButLooksEnabled, restoreAfterRecognition } from '../../support/offline-click.ts'
 import { plainName } from '../../support/people.ts'
 import { loginThroughApi } from '../../support/session.ts'
-import { createFromList, EDITOR_TEST_TIMEOUT } from '../../support/sheet.ts'
+import { createFromList, EDITOR_TEST_TIMEOUT, waitForEditorAccess } from '../../support/sheet.ts'
 
 // 新建之后打开编辑器的用例：整份 spec 放宽时限（support/sheet.ts 里有实测数字与理由）
 test.describe.configure({ timeout: EDITOR_TEST_TIMEOUT })
@@ -23,6 +23,22 @@ test.describe('US-M1-04 新建表格并进入编辑：点"新建表格"时浏览
     await offlineButLooksEnabled(context, page, button)
     await restoreAfterRecognition(context, createFromList(page, '新建表格'))
     expect(def096Notes()).toHaveLength(1)
+    await expect(page).toHaveURL(/\/documents\/[\da-f-]{36}$/)
+  })
+})
+
+test.describe('US-M1-04 新建表格并进入编辑：点"新建表格"之后看的那一眼正赶上整页跳转（DEF-096）', () => {
+  // M6-P3 S1 第三轮的回归里撞上的竞争：平台页的"正在新建…"晚一个任务才画出，助手看那一眼时按钮原样、地址也没换；接着找那句说明时
+  // 新建已经完成、整页跳到编辑器页，旧页面随之销毁，Playwright 报 Execution context was destroyed。确定地造出这一刻：
+  // 开始的样子换成一次一直等到旧页面销毁的查询（点下去之后页面换了文档，与换了地址一样算开始了）
+  test('点"新建表格"之后整页跳转、那一眼的查询正赶上旧页面销毁：算开始了，照原样往下等，不记注解', async ({ page }) => {
+    await loginThroughApi(page, await createUser('def096-navigate'))
+    await page.goto('/')
+    const button = page.getByRole('button', { name: '新建表格', exact: true })
+    await expect(button).toBeVisible()
+    await clickNeedingConnection(page, button, '新建表格', { started: async () => page.evaluate(async () => new Promise<boolean>(() => {})) })
+    await waitForEditorAccess(page, 'edit')
+    expect(def096Notes()).toHaveLength(0)
     await expect(page).toHaveURL(/\/documents\/[\da-f-]{36}$/)
   })
 })
