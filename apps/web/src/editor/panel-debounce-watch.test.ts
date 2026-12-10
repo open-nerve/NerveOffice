@@ -6,6 +6,7 @@ import { PANEL_SETTLE_MARGIN_MS, watchPanelDebounces } from './panel-debounce-wa
 
 const NOTE_MS = PANEL_DEBOUNCES.find(debounce => debounce.panel === 'note')?.delayMs ?? Number.NaN
 const DV_MS = PANEL_DEBOUNCES.find(debounce => debounce.panel === 'data-validation')?.delayMs ?? Number.NaN
+const SIDEBAR_MS = PANEL_DEBOUNCES.find(debounce => debounce.panel === 'sidebar')?.delayMs ?? Number.NaN
 
 /**
  * 假的时钟：schedule 记下计时器，advance 到点执行；early 让计时器比它排定的时刻早 early 毫秒执行（时钟与计时器有出入）。
@@ -52,6 +53,15 @@ function page() {
       document.body.append(note)
       return note
     },
+    /** SDK 的右侧侧栏（ui 的 Sidebar：关上时只把 aria-expanded 改为 false，里面的面板还在），里面一个输入框 */
+    openSidebar: (expanded: boolean): HTMLElement => {
+      const sidebar = document.createElement('section')
+      sidebar.dataset.uComp = 'sidebar'
+      sidebar.setAttribute('aria-expanded', String(expanded))
+      sidebar.innerHTML = '<input id="sidebar-input">'
+      document.body.append(sidebar)
+      return sidebar
+    },
     openDataValidation: (): HTMLElement => {
       const panel = document.createElement('div')
       panel.dataset.uComp = 'data-validation-detail'
@@ -80,11 +90,37 @@ afterEach(() => {
 })
 
 describe('面板的防抖（M3-P4 设计 §3.4）', () => {
-  it('登记的两种面板：批注浮层 300 ms、数据验证面板 1 秒（SDK 的时长）', () => {
+  it('登记的面板：批注浮层 300 ms、数据验证面板 1 秒、右侧侧栏展开时 300 ms（SDK 的时长；侧栏取其中最长的，Codex 合并前评审 CX2）', () => {
     expect(PANEL_DEBOUNCES.map(debounce => [debounce.panel, debounce.selector, debounce.delayMs])).toEqual([
       ['note', 'textarea[data-u-comp="note-textarea"]', 300],
       ['data-validation', '[data-u-comp="data-validation-detail"]', 1000],
+      ['sidebar', '[data-u-comp="sidebar"][aria-expanded="true"]', 300],
     ])
+  })
+
+  it('右侧侧栏（段落设置、图片的变换面板）：收起时的输入不算（SDK 关上侧栏只藏起来、不卸载里面的面板）；展开时键入，到 300 ms（加余量）才到点', async () => {
+    const time = fakeTime()
+    const { openSidebar } = page()
+    const sidebar = openSidebar(false)
+    const watch = watchPanelDebounces(document, { now: time.now, schedule: time.schedule })
+    const listener = vi.fn()
+    watch.onChange(listener)
+    typeInto(sidebar.querySelector('input') ?? sidebar)
+    expect(watch.pending()).toBe(false)
+    expect(listener).not.toHaveBeenCalled()
+    sidebar.setAttribute('aria-expanded', 'true')
+    typeInto(sidebar.querySelector('input') ?? sidebar)
+    expect(watch.pending()).toBe(true)
+    expect(listener).toHaveBeenCalledOnce()
+    const settled = settledFlag(watch.settled())
+    await time.advance(SIDEBAR_MS + PANEL_SETTLE_MARGIN_MS - 1)
+    expect(settled.done()).toBe(false)
+    expect(watch.pending()).toBe(true)
+    await time.advance(1)
+    expect(settled.done()).toBe(true)
+    expect(watch.pending()).toBe(false)
+    expect(listener).toHaveBeenCalledTimes(2)
+    watch.dispose()
   })
 
   it('没有面板开着时的输入：不算防抖中，不等也不通知', async () => {

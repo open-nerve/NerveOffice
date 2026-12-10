@@ -6,7 +6,7 @@ import type { MockInstance } from 'vitest'
 // 核对：M0 样本以编辑、只读建出，打开自检、捕获与修改序号；表格专属的成员按固定值回答；损坏的资源给出打开自检的失败；
 // 不合格的快照什么都不建；就绪超时与 dispose 都把已建的销毁干净
 import type { DocProfileContext } from './profile/doc-profile.ts'
-import { canonicalContentText } from '@nerve-office/contracts'
+import { canonicalContentText, DOC_TEMPLATE } from '@nerve-office/contracts'
 import { ErrorService, IConfigService, LifecycleStages, LocalUndoRedoService, OBJECT_PERMISSION_CONFIG_KEY, Univer } from '@univerjs/core'
 import { FUniver } from '@univerjs/core/facade'
 import { FDocument, FDocumentPermission } from '@univerjs/docs/facade'
@@ -14,7 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import M0_DOC_ALL from '../../../../packages/contracts/src/documents/testdata/m0-doc-all.json' with { type: 'json' }
 import { DocEditorLoadError } from './doc-editor-error.ts'
 import { createDocEditor } from './doc-editor.ts'
-import { withExtraSectionBreak, withHeaderFooter, withTraditionalFlavor } from './doc-normalize.test-support.ts'
+import { linksOf, withBodyLink, withExtraSectionBreak, withHeaderFooter, withHeaderLink, withTraditionalFlavor } from './doc-normalize.test-support.ts'
 import { normalizeDocSnapshot } from './doc-normalize.ts'
 import { readDocViewState, restoreDocViewStateWhenReady } from './doc-view-state.ts'
 import { EDITOR_ACCESS_ATTRIBUTE, READY_TIMEOUT_MS } from './editor-instance.ts'
@@ -408,6 +408,81 @@ describe('文字文档编辑器：守卫与粘贴的处理（M6-P2 S5 spec §3�
   })
 })
 
+describe('文字文档编辑器：侧栏面板的防抖（Codex 合并前评审 CX2）', () => {
+  // docs-ui 的段落设置把行距攒 16 毫秒才写进文档、drawing-ui 的图片变换面板按 300 毫秒防抖（都在 SDK 的右侧侧栏里，关上侧栏只藏起来）：
+  // 这段时间退出编辑或失去编辑权，捕获的是写进之前的内容。编辑器与表格共用面板的防抖（panel-debounce-watch.ts），这里核对接线
+
+  /** SDK 的右侧侧栏（ui 的 Sidebar 的 DOM 标记），里面一个输入框 */
+  function sidebar(expanded: boolean): { readonly element: HTMLElement, readonly input: HTMLInputElement } {
+    const element = document.createElement('section')
+    element.dataset.uComp = 'sidebar'
+    element.setAttribute('aria-expanded', String(expanded))
+    const input = document.createElement('input')
+    element.append(input)
+    document.body.append(element)
+    return { element, input }
+  }
+
+  function typeInto(element: Element): void {
+    element.dispatchEvent(new InputEvent('input', { bubbles: true }))
+  }
+
+  it('没有展开的侧栏：输入不算，settlePanels 立即兑现', async () => {
+    const { editor } = await open('edit')
+    const collapsed = sidebar(false)
+    try {
+      typeInto(collapsed.input)
+      expect(editor.uncommittedInput()).toBe('none')
+      const started = performance.now()
+      await editor.settlePanels()
+      expect(performance.now() - started).toBeLessThan(100)
+    }
+    finally {
+      collapsed.element.remove()
+      await editor.dispose()
+    }
+  })
+
+  it('侧栏展开时键入：到 SDK 的防抖到点之前算还没写进模型的输入（开始与到点各通知一次），settlePanels 等到点；页头里的不算；销毁之后是 none、不再通知', async () => {
+    const chrome = document.createElement('header')
+    const field = document.createElement('input')
+    chrome.append(field)
+    document.body.append(chrome)
+    const expanded = sidebar(true)
+    const facade = steppedLifecycle()
+    const creating = createDocEditor({ container: document.createElement('div'), snapshot: SAMPLE, access: 'edit', pageUi: chrome })
+    facade.reach(LifecycleStages.Ready)
+    facade.reach(LifecycleStages.Rendered)
+    const editor = await creating
+    try {
+      const listener = vi.fn()
+      editor.onUncommittedInputChange(listener)
+      typeInto(field)
+      expect(editor.uncommittedInput()).toBe('none')
+      typeInto(expanded.input)
+      expect(editor.uncommittedInput()).toBe('pending')
+      expect(listener).toHaveBeenCalledOnce()
+      const started = performance.now()
+      await editor.settlePanels()
+      expect(performance.now() - started).toBeGreaterThanOrEqual(250)
+      expect(editor.uncommittedInput()).toBe('none')
+      expect(listener).toHaveBeenCalledTimes(2)
+      typeInto(expanded.input)
+      expect(editor.uncommittedInput()).toBe('pending')
+      expect(listener).toHaveBeenCalledTimes(3)
+      await editor.dispose()
+      expect(editor.uncommittedInput()).toBe('none')
+      typeInto(expanded.input)
+      expect(listener).toHaveBeenCalledTimes(3)
+    }
+    finally {
+      await editor.dispose()
+      expanded.element.remove()
+      chrome.remove()
+    }
+  })
+})
+
 describe('文字文档编辑器：视图状态（M6-P2 S5 spec §10）', () => {
   /** 重建之前取出的视图状态：样本正文里的两个字与一段滚动 */
   const VIEW = { scroll: { x: 0, y: 240 }, selection: { start: 2, end: 4 } }
@@ -514,6 +589,43 @@ describe('文字文档编辑器：加载时的规范（M6-P2 S6 spec §4）', ()
       }
     })
   }
+
+  // Codex 合并前评审 CX3：规范删掉了链接区间而链接资源里还留着那一条时，SDK 加载之后的链接资源比交给它的少（docs-hyper-link 按区间重写），
+  // 打开自检把“只剩这一条”的判为资源被清空（文档不能编辑），捕获的也与规范的结果不同
+  for (const [name, make] of [
+    ['链接只落在多余的分节符上', () => withBodyLink(withExtraSectionBreak(BASE), 'on-break', BASE.body!.paragraphs![0]!.startIndex + 1, BASE.body!.paragraphs![0]!.startIndex + 1)],
+    ['页眉里的链接', () => withHeaderLink(withHeaderFooter(BASE), 'in-header')],
+  ] as const) {
+    it(`${name}：规范连同链接资源的条目一起去掉；打开自检通过（真实的链接 hook），打开之后立即捕获与规范的结果相同`, async () => {
+      const broken = make()
+      const { editor } = await open('edit', JSON.stringify(broken))
+      try {
+        expect(editor.openCheck).toEqual({ ok: true })
+        expectSameSnapshot(editor.capture(), normalizeDocSnapshot(broken).data)
+      }
+      finally {
+        await editor.dispose()
+      }
+    })
+  }
+
+  it('文档里只有这一个链接、落在多余的分节符上（Codex 的反例）：打开自检通过，链接资源与正文一样为空', async () => {
+    const minimal = structuredClone(DOC_TEMPLATE) as unknown as Partial<IDocumentData>
+    minimal.body = {
+      dataStream: '甲\r\n乙\r\n',
+      paragraphs: [{ startIndex: 1, paragraphId: 'p1' }, { startIndex: 4, paragraphId: 'p2' }],
+      sectionBreaks: [{ startIndex: 2, sectionId: 's1' }, { startIndex: 5, sectionId: 's2' }],
+    }
+    const broken = withBodyLink(minimal, 'link1', 2, 2)
+    const { editor } = await open('edit', JSON.stringify(broken))
+    try {
+      expect(editor.openCheck).toEqual({ ok: true })
+      expect(linksOf(JSON.parse(editor.capture()) as Partial<IDocumentData>)).toEqual([])
+    }
+    finally {
+      await editor.dispose()
+    }
+  })
 
   it('阅读时：同样显示规范后的内容，变更计数从 0 起（只显示、不保存）', async () => {
     const broken = withTraditionalFlavor(withHeaderFooter(withExtraSectionBreak(BASE)))

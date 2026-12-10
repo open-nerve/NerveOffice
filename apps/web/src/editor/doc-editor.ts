@@ -19,7 +19,8 @@
 // 任何一步失败都按相反的顺序销毁已经创建的一切并抛出（加载的各个阶段抛 DocEditorLoadError，带原因；其余意外的错误原样抛出），
 // 页面显示"编辑器加载失败"。打开自检的失败不是加载失败：编辑器照常返回，结果在 openCheck 上，能不能编辑由编辑器页决定。
 // 建好之后：重建时交来的视图状态（doc-view-state.ts，S5）等主视口排好再恢复选区与滚动位置，不挡创建、不让创建失败，编辑器销毁时停下。
-// 接口对齐会话层的 ModeEditor（S4 由装配接上）：表格专属的成员（单元格编辑、公式收齐、面板防抖，ADR-027 §4 名字不改）按固定值回答。
+// 接口对齐会话层的 ModeEditor（S4 由装配接上）：表格专属的成员（单元格编辑、公式收齐，ADR-027 §4 名字不改）按固定值回答；面板防抖与表格
+// 共用 panel-debounce-watch.ts（SDK 右侧侧栏里的段落设置、图片变换攒着还没写进文档的输入，M6-P2 的 Codex 合并前评审 CX2）。
 // 视图状态（S5 spec §10）：阅读与编辑之间重建时，重建之前取出（viewState）、重建之后恢复正文里的主选区与主视口的滚动位置；
 // 选区与滚动经内部 API 的窄封装读（internal-api 的 doc-view.ts），设选区经 Facade。
 // 这个文件与它静态引用到的都不连带表格与公式的包（tools/src/lint/doc-editor-closure.test.ts 核对；S4 再按构建产物核对）
@@ -34,6 +35,7 @@ import type { DocumentSnapshot } from './document-snapshot.ts'
 import type { EditorAccess } from './editor-access.ts'
 import type { EditorImageAccess } from './images/platform-image-io.ts'
 import type { EditorLifecycle, LifecycleWatch } from './lifecycle-watch.ts'
+import type { PanelDebounceWatch } from './panel-debounce-watch.ts'
 import type { OpenCheck } from './profile/open-check.ts'
 import type { UncommittedInput } from './uncommitted-input.ts'
 import { UniverInstanceType } from '@univerjs/core'
@@ -52,6 +54,7 @@ import { createPlatformImageIo } from './images/platform-image-io.ts'
 import { closeImagePreview, docMainSelection, docMainViewport, invalidateImageRendering } from './internal-api/common-ui.ts'
 import { createResourceLoadGuard } from './internal-api/common.ts'
 import { watchLifecycle } from './lifecycle-watch.ts'
+import { watchPanelDebounces } from './panel-debounce-watch.ts'
 import { installDocEntryGuards } from './profile/doc-entry-guards.ts'
 import { DOC_ZH_CN } from './profile/doc-locale.ts'
 import { installDocPastePolicy } from './profile/doc-paste-policy.ts'
@@ -74,9 +77,12 @@ export interface DocEditor {
   readonly onLifecycle: (listener: (stage: EditorLifecycle) => void) => () => void
   /** 表格专属（单元格编辑器）：文字文档没有，恒为假 */
   readonly isCellEditing: () => boolean
-  /** 表格专属（单元格与面板里还没写进模型的输入）：恒为 none */
+  /**
+   * 还没写进模型的输入：SDK 右侧侧栏里的改动（段落设置的行距、图片的变换面板）到它的防抖到点之前是 pending（panel-debounce-watch.ts，
+   * Codex 合并前评审 CX2）；没有单元格编辑器，不会是 open；销毁之后是 none
+   */
   readonly uncommittedInput: () => UncommittedInput
-  /** 表格专属：不发通知 */
+  /** 上面的变了：开始与到点各通知一次 */
   readonly onUncommittedInputChange: (listener: () => void) => () => void
   /** 表格专属：没有要提交的单元格，立即交回 true */
   readonly commitCellEditing: () => Promise<boolean>
@@ -90,7 +96,7 @@ export interface DocEditor {
   readonly composing: () => boolean
   /** 组字开始或结束 */
   readonly onCompositionChange: (listener: () => void) => () => void
-  /** 表格专属（面板的防抖）：立即兑现 */
+  /** 等调用这一刻侧栏里防抖中的改动写进模型（同表格，panel-debounce-watch.ts 的 settled）：退出编辑、失去编辑权与按保存的捕获之前用 */
   readonly settlePanels: () => Promise<void>
   /** 捕获：JSON.stringify(save())。规范化与内容哈希由会话层按页面上报的档案处理（M6-P1）；销毁之后抛错 */
   readonly capture: () => string
@@ -129,6 +135,7 @@ interface MountedDocEditor {
   readonly changes: ChangeCounter
   readonly lifecycle: LifecycleWatch
   readonly composition: CompositionWatch
+  readonly panels: PanelDebounceWatch
   readonly openCheck: OpenCheck
 }
 
@@ -214,9 +221,11 @@ async function mount(options: CreateDocEditorOptions, snapshot: DocumentSnapshot
   cleanup.defer(changes.dispose)
   const lifecycle = watchLifecycle({ univerAPI })
   cleanup.defer(lifecycle.dispose)
-  // 组合输入：只看页面上的 DOM 事件，与 SDK 无关；随编辑器销毁
+  // 组合输入与面板的防抖（同表格，Codex 合并前评审 CX2）：只看页面上的 DOM 事件，与 SDK 无关；随编辑器销毁
   const composition = watchComposition(container.ownerDocument, { ignoreWithin: options.pageUi })
   cleanup.defer(composition.dispose)
+  const panels = watchPanelDebounces(container.ownerDocument, { ignoreWithin: options.pageUi })
+  cleanup.defer(panels.dispose)
 
   // 打开自检的"之前"一侧：SDK 会改动交给 createDocument 的对象，先把载入的快照里的资源取出一份
   const resourcesBefore = structuredClone(snapshot.data.resources)
@@ -247,7 +256,7 @@ async function mount(options: CreateDocEditorOptions, snapshot: DocumentSnapshot
   readOnly?.clearUndoStack()
   // 就绪之后再核对一次 hook 集合与这之前记下的加载问题：防 SDK 把注册挪到更晚
   const openCheck = recheckReady(created, { profile: DOC_PROFILE_ID, hookNames: resourceGuard.hookNames(), loadFailures: resourceGuard.loadFailures() })
-  return { univer, univerAPI, fDocument, changes, lifecycle, composition, openCheck }
+  return { univer, univerAPI, fDocument, changes, lifecycle, composition, panels, openCheck }
 }
 
 /**
@@ -296,7 +305,7 @@ export async function createDocEditor(options: CreateDocEditorOptions): Promise<
     cleanup.run()
     throw error
   }
-  const { fDocument, changes, lifecycle, composition, openCheck } = mounted
+  const { fDocument, changes, lifecycle, composition, panels, openCheck } = mounted
 
   let disposed = false
   /** 这一次销毁（第一次调用 dispose 时完成）：重复调用交回的都是它 */
@@ -328,15 +337,15 @@ export async function createDocEditor(options: CreateDocEditorOptions): Promise<
     lifecycle: () => lifecycle.current() ?? 'rendered',
     onLifecycle: lifecycle.onChange,
     isCellEditing: () => false,
-    uncommittedInput: () => 'none',
-    onUncommittedInputChange: noNotices,
+    uncommittedInput: () => !disposed && panels.pending() ? 'pending' : 'none',
+    onUncommittedInputChange: panels.onChange,
     commitCellEditing: async () => true,
     settleFormulas: async () => 'settled',
     formulasSettled: () => true,
     onFormulaProgress: noNotices,
     composing: () => !disposed && composition.composing(),
     onCompositionChange: composition.onChange,
-    settlePanels: async () => {},
+    settlePanels: async () => panels.settled(),
     capture() {
       if (disposed)
         throw new Error('文字文档编辑器已经销毁')

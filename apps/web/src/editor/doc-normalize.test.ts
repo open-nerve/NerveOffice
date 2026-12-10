@@ -4,7 +4,7 @@ import type { IDocumentData } from '@univerjs/core'
 import { analyzeDocSectionBreaks, DOC_MODERN_FLAVOR, DOC_TABLE_TOKENS, docSectionBreaksAllowed, isDeepEmpty } from '@nerve-office/contracts'
 import { describe, expect, it } from 'vitest'
 import M0_DOC_ALL from '../../../../packages/contracts/src/documents/testdata/m0-doc-all.json' with { type: 'json' }
-import { withExtraSectionBreak, withInserted } from './doc-normalize.test-support.ts'
+import { LINKS_RESOURCE, linksOf, withBodyLink, withExtraSectionBreak, withHeaderFooter, withHeaderLink, withInserted } from './doc-normalize.test-support.ts'
 import { normalizeDocSnapshot } from './doc-normalize.ts'
 
 type Snapshot = Partial<IDocumentData>
@@ -159,7 +159,7 @@ describe('文字文档加载时的规范：分节符', () => {
     input.documentStyle = { ...input.documentStyle, documentFlavor: 1 }
     expect(analyzeDocSectionBreaks(input.body).tablesWellFormed).toBe(false)
     const result = normalizeDocSnapshot(input)
-    expect(result.details).toEqual({ flavor: true, headerFooter: false, removedSectionBreaks: 0, droppedSectionEntries: 0 })
+    expect(result.details).toEqual({ flavor: true, headerFooter: false, removedSectionBreaks: 0, droppedSectionEntries: 0, removedLinks: 0 })
     expect(result.data.body).toEqual(input.body)
     expect(docSectionBreaksAllowed(result.data.body)).toBe(false)
   })
@@ -182,13 +182,78 @@ describe('文字文档加载时的规范：分节符', () => {
   })
 })
 
+describe('文字文档加载时的规范：链接资源随规范删掉的链接区间（Codex 合并前评审 CX3）', () => {
+  /** 多余分节符的下标：withExtraSectionBreak 插在第一个段落结尾之后 */
+  const extraBreak = (): number => sample().body!.paragraphs![0]!.startIndex + 1
+
+  it('链接区间只落在多余的分节符上（Codex 的反例）：区间随字符删去，链接资源里这一条一并去掉，与正文一致', () => {
+    const input = withBodyLink({
+      id: 'cx3',
+      documentStyle: { documentFlavor: DOC_MODERN_FLAVOR },
+      body: { dataStream: '甲\r\n乙\r\n', paragraphs: [{ startIndex: 1, paragraphId: 'p1' }, { startIndex: 4, paragraphId: 'p2' }], sectionBreaks: [{ startIndex: 2, sectionId: 's1' }, { startIndex: 5, sectionId: 's2' }] },
+      resources: [{ name: LINKS_RESOURCE, data: '' }],
+    }, 'link1', 2, 2)
+    expect(linksOf(input)).toEqual([{ id: 'link1', payload: 'https://example.com/link1' }])
+    const result = normalizeDocSnapshot(input)
+    expect(result.changed).toBe(true)
+    expect(result.details).toMatchObject({ removedSectionBreaks: 1, removedLinks: 1 })
+    expect(result.data.body?.dataStream).toBe('甲\r乙\r\n')
+    expect(result.data.body?.customRanges).toEqual([])
+    expect(linksOf(result.data)).toEqual([])
+  })
+
+  it('样本里另有链接：只去掉落在多余分节符上的那一条，其余条目与先后不变，逐字节回到原样本', () => {
+    const input = withBodyLink(withExtraSectionBreak(sample()), 'on-break', extraBreak(), extraBreak())
+    expect(linksOf(input)).toHaveLength(3)
+    const result = normalizeDocSnapshot(input)
+    expect(result.details).toMatchObject({ removedSectionBreaks: 1, removedLinks: 1 })
+    expect(result.data).toEqual(sample())
+  })
+
+  it('页眉里的链接：页眉页脚清空，链接资源里这一条一并去掉，别的与只清空页眉页脚相同', () => {
+    const input = withHeaderLink(withHeaderFooter(sample()), 'in-header')
+    expect(linksOf(input)).toHaveLength(3)
+    const result = normalizeDocSnapshot(input)
+    expect(result.details).toMatchObject({ headerFooter: true, removedLinks: 1 })
+    expect(result.data).toEqual(normalizeDocSnapshot(withHeaderFooter(sample())).data)
+  })
+
+  it('区间缩短但还在的：条目不动', () => {
+    const input = withBodyLink(withExtraSectionBreak(sample()), 'spans-break', extraBreak() - 1, extraBreak())
+    const result = normalizeDocSnapshot(input)
+    expect(result.details).toMatchObject({ removedSectionBreaks: 1, removedLinks: 0 })
+    expect(result.data.body?.customRanges?.find(range => range.rangeId === 'spans-break')).toMatchObject({ startIndex: extraBreak() - 1, endIndex: extraBreak() - 1 })
+    expect(linksOf(result.data)).toEqual(linksOf(input))
+  })
+
+  it('规范之前就没有区间的条目：不动（不是规范造成的，打开自检与服务端照常判）', () => {
+    const input = withBodyLink(withExtraSectionBreak(sample()), 'on-break', extraBreak(), extraBreak())
+    const resource = input.resources!.find(item => item.name === LINKS_RESOURCE)!
+    const links = linksOf(input) as unknown[]
+    resource.data = JSON.stringify({ links: [...links, { id: 'orphan', payload: 'https://example.com/orphan' }] })
+    const result = normalizeDocSnapshot(input)
+    expect(result.details.removedLinks).toBe(1)
+    expect(linksOf(result.data)).toEqual([...(linksOf(sample()) as unknown[]), { id: 'orphan', payload: 'https://example.com/orphan' }])
+  })
+
+  it('链接资源解析不了：原样交回（服务端照常拒收），区间照常随字符删去', () => {
+    const input = withBodyLink(withExtraSectionBreak(sample()), 'on-break', extraBreak(), extraBreak())
+    const resource = input.resources!.find(item => item.name === LINKS_RESOURCE)!
+    resource.data = resource.data.slice(0, 30)
+    const result = normalizeDocSnapshot(input)
+    expect(result.details).toMatchObject({ removedSectionBreaks: 1, removedLinks: 0 })
+    expect(result.data.resources!.find(item => item.name === LINKS_RESOURCE)!.data).toBe(resource.data)
+    expect(result.data.body).toEqual(sample().body)
+  })
+})
+
 describe('文字文档加载时的规范：三样都有', () => {
   it('旧版式、页眉页脚、多余的分节符一起：规范之后通过三条规则，逐字节回到原样本', () => {
     const input = withExtraSectionBreak(sample(), 1)
     input.documentStyle = { ...input.documentStyle, documentFlavor: 1, defaultHeaderId: 'h1' }
     input.headers = { h1: { headerId: 'h1', body: { dataStream: '页眉\r\n' } } }
     const result = normalizeDocSnapshot(input)
-    expect(result.details).toEqual({ flavor: true, headerFooter: true, removedSectionBreaks: 1, droppedSectionEntries: 0 })
+    expect(result.details).toEqual({ flavor: true, headerFooter: true, removedSectionBreaks: 1, droppedSectionEntries: 0, removedLinks: 0 })
     expectNormal(result.data)
     expect(result.data).toEqual(sample())
   })

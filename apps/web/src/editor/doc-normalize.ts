@@ -8,11 +8,17 @@
 //   重复的、写法不对的（不指向 \n）条目只去掉条目，正文的字符一个也不删。结构不对或文末不是分节符时分节符原样交回，保存时由服务端拒收、
 //   页面说明原因（同下一段）：控制符不在这里修。归类按原始下标做（与服务端共用 contracts 的 analyzeDocSectionBreaks），删字从后往前，
 //   前面的下标不受影响。
-// 脚注尾注、目录块、链接与资源不在这里规范：保存时由服务端拒收、页面说明原因（spec §3.6）。正常流程里不规范的数据只可能来自缺陷或绕过
-// 客户端的请求
+// 上面两条删掉的链接区间（页眉页脚里的、只落在多余分节符上的）在链接资源里的条目一并去掉（Codex 合并前评审 CX3）：docs-hyper-link 加载时
+// 按区间的 rangeId 认条目、保存时按区间重写，留着的话 SDK 加载之后的链接资源比交给它的少——打开自检把变空的判为资源被清空（文档不能编辑），
+// 保存时服务端按 resource-mismatch 拒收。只去掉规范之前有区间、规范之后哪里都没有了的 id，别的条目与先后不动。
+// 脚注尾注、目录块、别的链接与资源不在这里规范：保存时由服务端拒收、页面说明原因（spec §3.6）；规范之前就对不上的链接资源照旧由打开自检
+// 与服务端判。正常流程里不规范的数据只可能来自缺陷或绕过客户端的请求
 import type { IDocumentBody, IDocumentData, ISectionBreak } from '@univerjs/core'
-import { analyzeDocSectionBreaks, DOC_MODERN_FLAVOR, isDeepEmpty } from '@nerve-office/contracts'
+import { analyzeDocSectionBreaks, DOC_MODERN_FLAVOR, HYPERLINK_RANGE_TYPE, isDeepEmpty } from '@nerve-office/contracts'
 import { deleteFromDocBody } from './internal-api/common.ts'
+
+/** 链接资源（插件档案 v1 §3）：docs-hyper-link 的 toJson 写 {"links":[{ id: 区间的 rangeId, payload: 地址 }]} */
+const LINKS_RESOURCE = 'DOC_HYPER_LINK_PLUGIN'
 
 /** core 的 IHeaderAndFooterBase：documentStyle 与每个分节符条目上的六个页眉页脚 id */
 const HEADER_FOOTER_IDS = ['defaultHeaderId', 'defaultFooterId', 'evenPageHeaderId', 'evenPageFooterId', 'firstPageHeaderId', 'firstPageFooterId'] as const
@@ -29,6 +35,8 @@ export interface DocNormalizationDetails {
   readonly removedSectionBreaks: number
   /** 只去掉的条目（写法不对、下标上不是 \n、重复） */
   readonly droppedSectionEntries: number
+  /** 链接资源里去掉的条目（上面删掉了它在页眉页脚与正文里的全部区间） */
+  readonly removedLinks: number
 }
 
 export interface DocNormalization {
@@ -90,12 +98,78 @@ function normalizeSectionBreaks(body: IDocumentBody | undefined): { removed: num
   return { removed: deletions.length, dropped }
 }
 
+function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+  return typeof value === 'object' && value !== null
+}
+
+/** 页眉、页脚与正文里链接区间的 rangeId：docs-hyper-link 读写链接资源时看的就是这几处 */
+function linkRangeIds(data: Snapshot): Set<string> {
+  const ids = new Set<string>()
+  const collect = (body: unknown): void => {
+    const ranges: unknown = isRecord(body) ? body.customRanges : undefined
+    if (!Array.isArray(ranges))
+      return
+    for (const range of ranges as readonly unknown[]) {
+      if (isRecord(range) && range.rangeType === HYPERLINK_RANGE_TYPE && typeof range.rangeId === 'string')
+        ids.add(range.rangeId)
+    }
+  }
+  for (const segments of [data.headers, data.footers]) {
+    if (isRecord(segments)) {
+      for (const segment of Object.values(segments))
+        collect(isRecord(segment) ? segment.body : undefined)
+    }
+  }
+  collect(data.body)
+  return ids
+}
+
+/** 一份链接资源去掉 removed 里的条目之后的 data 与去掉的条数；不是链接资源、空串、解析不了、不是 {"links":[...]}、没有要去掉的时为 undefined */
+function withoutLinks(resource: unknown, removed: ReadonlySet<string>): { readonly data: string, readonly count: number } | undefined {
+  if (!isRecord(resource) || resource.name !== LINKS_RESOURCE || typeof resource.data !== 'string' || resource.data === '')
+    return undefined
+  let value: unknown
+  try {
+    value = JSON.parse(resource.data)
+  }
+  catch {
+    return undefined
+  }
+  if (!isRecord(value) || !Array.isArray(value.links))
+    return undefined
+  const links = (value.links as readonly unknown[]).filter(link => !(isRecord(link) && typeof link.id === 'string' && removed.has(link.id)))
+  const count = value.links.length - links.length
+  return count === 0 ? undefined : { data: JSON.stringify({ ...value, links }), count }
+}
+
+/**
+ * 链接资源（见文件头）：before 是规范之前各处链接区间的 id，规范之后哪里都不再有的，从每一份能解析的链接资源里去掉对应的条目，别的条目与
+ * 先后不动；空串、解析不了的、不是 {"links":[...]} 的原样交回。交回去掉的条目数
+ */
+function pruneRemovedLinks(data: Snapshot, before: ReadonlySet<string>): number {
+  const after = linkRangeIds(data)
+  const removed = new Set([...before].filter(id => !after.has(id)))
+  if (removed.size === 0 || !Array.isArray(data.resources))
+    return 0
+  let count = 0
+  for (const resource of data.resources) {
+    const pruned = withoutLinks(resource, removed)
+    if (pruned === undefined)
+      continue
+    resource.data = pruned.data
+    count += pruned.count
+  }
+  return count
+}
+
 /** 规范一份快照（见文件头）：先拷贝，传进来的不改 */
 export function normalizeDocSnapshot(input: Snapshot): DocNormalization {
   const data = structuredClone(input)
+  const linksBefore = linkRangeIds(data)
   const flavor = normalizeFlavor(data)
   const headerFooter = normalizeHeaderFooter(data)
   const { removed, dropped } = normalizeSectionBreaks(data.body)
-  const details: DocNormalizationDetails = { flavor, headerFooter, removedSectionBreaks: removed, droppedSectionEntries: dropped }
-  return { data, changed: flavor || headerFooter || removed > 0 || dropped > 0, details }
+  const removedLinks = pruneRemovedLinks(data, linksBefore)
+  const details: DocNormalizationDetails = { flavor, headerFooter, removedSectionBreaks: removed, droppedSectionEntries: dropped, removedLinks }
+  return { data, changed: flavor || headerFooter || removed > 0 || dropped > 0 || removedLinks > 0, details }
 }

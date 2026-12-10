@@ -19,6 +19,7 @@ from unittest.mock import patch
 
 import ci_mac_probe as probe
 import ci_mac_processes as sampler
+from child_group import signal_child_group
 
 # GitHub 托管的 Mac 上这三个变量的取值（同 test_ci_mac_probe.py）
 HOSTED_ENV = {"GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "github-hosted", "RUNNER_OS": "macOS"}
@@ -146,14 +147,92 @@ class StuckChild(FakeChild):
 
 
 def spawn_in_new_session(*argv):
-    """在新会话里起一个真实进程（同记录进程的起法），用例结束时一定结束并回收它。"""
-    child = subprocess.Popen(list(argv), start_new_session=True, stdin=subprocess.DEVNULL)
+    """在新会话里起一个真实进程（同记录进程的起法）。只在 StartStopTests 里用：它的收尾结束、回收用例在新会话里起的进程（SessionProcesses）"""
+    return subprocess.Popen(list(argv), start_new_session=True, stdin=subprocess.DEVNULL)
 
-    def cleanup():
-        if child.poll() is None:
-            child.kill()
-        child.wait(10)
-    return child, cleanup
+
+class Interrupted(BaseException):
+    """StartStopTests 收到 SIGINT、SIGTERM：抛出它结束用例本身（见 SessionProcesses）。不是 Exception：起记录进程的 start 里接住意外异常的
+    那一层不接它"""
+
+
+def resume(signum, previous):
+    """收尾之后照原来的处理继续：默认处理是结束本进程（SIGINT、SIGTERM 都是），Python 装的处理照常调用（unittest 下 SIGINT 是
+    default_int_handler：抛 KeyboardInterrupt）；原来忽略的就不再做什么"""
+    if previous in (signal.SIG_DFL, None):
+        signal.signal(signum, signal.SIG_DFL)
+        os.kill(os.getpid(), signum)
+    elif callable(previous):
+        previous(signum, None)
+
+
+class SessionProcesses:
+    """StartStopTests 在新会话里起的真实进程（记录进程与模拟它的 sleep；Codex 合并前评审 CX1）。它们另起会话：run.py 取消时只向测试命令的
+    进程组转发 SIGINT、SIGTERM，它们收不到；用例没收好时也不随测试进程结束（记录进程会一直记到 6 小时的上限）。
+    - 登记（popen）：用例期间 subprocess.Popen 换成它，带 start_new_session 的记下 Popen 对象——按起它的对象认，不按进程号与读身份的 ps
+      认（ps 超时就认不出）。从起到记下的这一段收到的信号推迟到记下之后：中途抛出会丢掉刚起的进程；
+    - 收尾（end）：还在运行的，向它的进程组发 SIGKILL（child_group.signal_child_group：已回收的不再按组号发），等它退出；交回没能确认退出的
+      进程号。用例的记录在这之后才删，没能确认时保留并报错（AGENTS.md：仍有写入者的资源保留并报告）；
+    - 中断（guard）：整个用例（setUp、用例本身与 cleanup）在它里面跑。收到 SIGINT、SIGTERM 时抛出 Interrupted（unittest 记作出错，照常执行
+      cleanup），离开时再收尾一次，然后照原来的处理继续（resume）。不能只靠 cleanup：unittest（Python 3.9）在 KeyboardInterrupt 时不执行
+      addCleanup，SIGTERM 的默认处理不给 Python 收尾的机会。"""
+
+    SIGNALS = (signal.SIGINT, signal.SIGTERM)
+
+    def __init__(self):
+        self.popen_class = subprocess.Popen
+        self.started = []
+        self.pending = []
+        self.previous = {}
+        self.deferring = False
+
+    def handle(self, signum, frame):
+        self.pending.append(signum)
+        if not self.deferring:
+            raise Interrupted(signum)
+
+    def popen(self, *args, **kwargs):
+        if not kwargs.get("start_new_session"):
+            return self.popen_class(*args, **kwargs)
+        self.deferring = True
+        try:
+            child = self.popen_class(*args, **kwargs)
+            self.started.append(child)
+        finally:
+            self.deferring = False
+        if self.pending:
+            raise Interrupted(self.pending[0])
+        return child
+
+    def end(self):
+        left = []
+        for child in self.started:
+            try:
+                signal_child_group(child, signal.SIGKILL)
+                child.wait(sampler.KILL_WAIT_SECONDS)
+            except (OSError, subprocess.TimeoutExpired):
+                left.append(child.pid)
+        return left
+
+    @contextlib.contextmanager
+    def guard(self):
+        for signum in self.SIGNALS:
+            self.previous[signum] = signal.signal(signum, self.handle)
+        try:
+            with patch.object(subprocess, "Popen", self.popen):
+                yield
+        finally:
+            # 收尾期间再来的信号只记下；收尾之后恢复原来的处理
+            self.deferring = True
+            try:
+                left = self.end() if self.pending else []
+            finally:
+                for signum, handler in self.previous.items():
+                    signal.signal(signum, signal.SIG_DFL if handler is None else handler)
+            if left:
+                print("收到信号之后，新会话里起的进程 " + "、".join(map(str, left)) + " 没有退出", file=sys.stderr)
+            if self.pending:
+                resume(self.pending[0], self.previous[self.pending[0]])
 
 
 class NameTests(unittest.TestCase):
@@ -321,20 +400,23 @@ class SummaryTests(unittest.TestCase):
 
 
 class StartStopTests(unittest.TestCase):
+    """起真实进程的用例：在新会话里起的进程都经 SessionProcesses 记下，收尾时结束、确认退出之后才删记录，中途收到 SIGINT、SIGTERM 时
+    同样先结束它们（Codex 合并前评审 CX1）"""
+
+    def run(self, result=None):
+        self.sessions = SessionProcesses()
+        with self.sessions.guard():
+            return super().run(result)
+
     def setUp(self):
         self.directory = Path(tempfile.mkdtemp()) / "process-samples"
         self.addCleanup(self.cleanup)
 
     def cleanup(self):
-        # 真实起停的用例万一没收好：只结束确实是这次起的记录进程（同一个进程号、进程组与启动时间）
-        pid_file = self.directory / sampler.PID
-        if pid_file.exists():
-            try:
-                recorded = json.loads(pid_file.read_text())
-            except ValueError:
-                recorded = None
-            if isinstance(recorded, dict) and sampler.state_of(recorded) == sampler.SAME:
-                os.killpg(recorded["pgid"], signal.SIGKILL)
+        # 用例在新会话里起的进程都确认退出了才删它的记录；没能确认（结束之后仍在）时保留目录并报错
+        left = self.sessions.end()
+        if left:
+            raise RuntimeError("新会话里起的进程 " + "、".join(map(str, left)) + " 结束之后没有退出，保留 " + str(self.directory.parent))
         if self.directory.exists():
             for path in self.directory.iterdir():
                 path.unlink()
@@ -393,8 +475,7 @@ class StartStopTests(unittest.TestCase):
         self.assertNotIn("只在 GitHub 托管的 Mac 上运行", message)
 
     def test_stop_ends_a_stuck_sampler_by_its_process_group_and_reports_it(self):
-        child, cleanup = spawn_in_new_session("/bin/sleep", "60")
-        self.addCleanup(cleanup)
+        child = spawn_in_new_session("/bin/sleep", "60")
         pgid, started = sampler.identity(child.pid)
         self.write_unfinished({"pid": child.pid, "pgid": pgid, "started": started})
         with patch("builtins.print") as printed:
@@ -412,8 +493,7 @@ class StartStopTests(unittest.TestCase):
 
     def test_stop_does_not_signal_a_process_that_is_not_the_recorded_sampler(self):
         # 记录进程早已结束、进程号被别的进程用了：启动时间对不上，不发信号
-        child, cleanup = spawn_in_new_session("/bin/sleep", "60")
-        self.addCleanup(cleanup)
+        child = spawn_in_new_session("/bin/sleep", "60")
         pgid, _ = sampler.identity(child.pid)
         self.write_unfinished({"pid": child.pid, "pgid": pgid, "started": "Thu Jan  1 00:00:00 1970"})
         with patch("builtins.print"), patch.object(sampler.os, "killpg", side_effect=AssertionError("不该发信号")), \
@@ -438,6 +518,126 @@ class StartStopTests(unittest.TestCase):
         with patch("builtins.print"), patch.object(sampler.os, "killpg", side_effect=AssertionError("不该发信号")):
             self.assertEqual(sampler.stop(self.directory, wait=0.5), 1)
 
+
+
+class SessionChild(FakeChild):
+    """替换在新会话里起的进程（不起真实进程）：向它的进程组发信号（换掉的 os.killpg）之后算结束；ends 为假时发了也不结束（wait 到时限）"""
+
+    def __init__(self, pid, ends=True):
+        super().__init__(pid)
+        self.ends = ends
+
+    def signaled(self, signum):
+        if self.ends:
+            self.returncode = -signum
+
+    def wait(self, timeout=None):
+        if self.returncode is None:
+            raise subprocess.TimeoutExpired("sampler", timeout)
+        return self.returncode
+
+
+class StartStopFixtureTests(unittest.TestCase):
+    """StartStopTests 的收尾（Codex 合并前评审 CX1）：用例在新会话里起的进程，确认退出了才删它的记录，没能确认时保留并报错；用例中途收到
+    SIGINT、SIGTERM 时先结束这些进程、等它们退出，再照原来的处理继续。不起真实进程：新会话里起的换成假进程，读身份、发信号与结束本进程
+    （os.kill）都换掉；信号多半直接调处理函数——只有一条真的发 SIGTERM，只在处理已经装上时才安全（没接住就会结束整个测试进程）。"""
+
+    def setUp(self):
+        self.events = []
+
+    def probe(self, child, body, popen=None):
+        """跑一个 StartStopTests 的用例：在新会话里起 child（换掉的 Popen 交回它）、写下记录（同真实起停：sampler.pid 记它的身份），再执行
+        body(用例)。读身份一律读不出（托管 Mac 上 ps 超时的时候）。交回 (用例, 结果)；用例的目录留着时由这里删"""
+        def killpg(pgid, signum):
+            self.events.append(("killpg", pgid, signum))
+            if pgid == child.pid:
+                child.signaled(signum)
+
+        def kill(pid, signum):
+            self.events.append(("kill", pid, signum))
+
+        class Probe(StartStopTests):
+            def test_probe(inner):
+                subprocess.Popen(["sampler"], start_new_session=True, stdin=subprocess.DEVNULL)
+                inner.directory.mkdir()
+                (inner.directory / sampler.PID).write_text(json.dumps({"pid": child.pid, "pgid": child.pid, "started": STARTED}))
+                (inner.directory / sampler.SAMPLES).write_text(json.dumps({"elapsedS": 0, "final": False}) + "\n")
+                (inner.directory / sampler.LOG).write_text("")
+                body(inner)
+
+        test = Probe("test_probe")
+        result = unittest.TestResult()
+        started = patch.object(subprocess, "Popen", side_effect=popen) if popen else patch.object(subprocess, "Popen", return_value=child)
+        try:
+            with started, patch.object(sampler, "state_of", return_value=sampler.UNREADABLE), \
+                    patch.object(os, "killpg", side_effect=killpg), patch.object(os, "kill", side_effect=kill):
+                test.run(result)
+        finally:
+            if hasattr(test, "directory"):
+                self.addCleanup(shutil.rmtree, test.directory.parent, True)
+        return test, result
+
+    def test_a_process_that_does_not_end_keeps_its_records_and_fails_the_test(self):
+        # 读不出身份时原来照样删（Codex 的实测）：现在按起它的 Popen 认，结束它的进程组，等不到它退出就保留记录、报出保留在哪里
+        child = SessionChild(reaped_pid(), ends=False)
+        test, result = self.probe(child, lambda inner: None)
+        self.assertEqual(self.events, [("killpg", child.pid, signal.SIGKILL)])
+        for name in (sampler.PID, sampler.SAMPLES, sampler.LOG):
+            self.assertTrue((test.directory / name).exists(), name + "：没能确认退出，记录要留着")
+        self.assertEqual(len(result.errors), 1, result.errors)
+        self.assertIn("保留 " + str(test.directory.parent), result.errors[0][1])
+
+    def test_records_are_removed_once_the_started_process_has_ended(self):
+        child = SessionChild(reaped_pid())
+        test, result = self.probe(child, lambda inner: None)
+        self.assertEqual(self.events, [("killpg", child.pid, signal.SIGKILL)])
+        self.assertEqual((result.errors, result.failures), ([], []))
+        self.assertFalse(test.directory.parent.exists())
+
+    def test_a_sigterm_during_the_test_ends_the_started_process_first_then_this_process(self):
+        # run.py 取消时把 SIGTERM 转给测试命令的进程组：新会话里的进程收不到，默认处理也不给 Python 收尾的机会
+        child = SessionChild(reaped_pid())
+        before = signal.getsignal(signal.SIGTERM)
+
+        def body(inner):
+            signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
+            raise AssertionError("收到信号之后不该再往下执行")
+        test, result = self.probe(child, body)
+        self.assertEqual(self.events, [("killpg", child.pid, signal.SIGKILL), ("kill", os.getpid(), signal.SIGTERM)])
+        self.assertIs(signal.getsignal(signal.SIGTERM), before)
+        self.assertEqual(len(result.errors), 1, result.errors)
+        self.assertIn("Interrupted", result.errors[0][1])
+        self.assertFalse(test.directory.parent.exists())
+
+    def test_a_sigint_ends_the_started_process_first_then_raises_keyboard_interrupt(self):
+        child = SessionChild(reaped_pid())
+        previous = signal.signal(signal.SIGINT, signal.default_int_handler)
+        self.addCleanup(signal.signal, signal.SIGINT, previous)
+        with self.assertRaises(KeyboardInterrupt):
+            self.probe(child, lambda inner: signal.getsignal(signal.SIGINT)(signal.SIGINT, None))
+        self.assertEqual(self.events, [("killpg", child.pid, signal.SIGKILL)])
+        self.assertIs(signal.getsignal(signal.SIGINT), signal.default_int_handler)
+
+    def test_a_signal_while_starting_a_process_waits_until_the_process_is_recorded(self):
+        # 起进程的中途（Popen 返回、记下之前）收到信号：推迟到记下之后，不丢掉刚起的进程
+        child = SessionChild(reaped_pid())
+
+        def popen(*args, **kwargs):
+            signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
+            return child
+        test, result = self.probe(child, lambda inner: None, popen=popen)
+        self.assertEqual(self.events, [("killpg", child.pid, signal.SIGKILL), ("kill", os.getpid(), signal.SIGTERM)])
+        self.assertEqual(len(result.errors), 1, result.errors)
+        self.assertIn("Interrupted", result.errors[0][1])
+        self.assertFalse(test.directory.parent.exists())
+
+    def test_a_real_sigterm_is_handled_the_same_way(self):
+        # 真的发一次（处理已经装上时才安全）：核对装上的就是这里的处理，而不只是直接调用它
+        child = SessionChild(reaped_pid())
+        test, result = self.probe(child, lambda inner: signal.raise_signal(signal.SIGTERM))
+        self.assertEqual(self.events, [("killpg", child.pid, signal.SIGKILL), ("kill", os.getpid(), signal.SIGTERM)])
+        self.assertIn("Interrupted", result.errors[0][1])
+        self.assertFalse(test.directory.parent.exists())
 
 class BrokenNameTests(unittest.TestCase):
     """退回内核记的名字时，p_comm 按字节截到 16 个，可能截在一个多字节字符中间：记下之前换成合法的 UTF-8，不让记录进程写文件时出错

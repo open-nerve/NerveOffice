@@ -6,18 +6,20 @@
 //   段落的 namedStyleType），点功能区的“撤销”回到之前、“重做”回到之后；
 // - 段落设置侧栏在撤销、重做之后会整个重建（见 expectParagraphStep）：每一步等重做引起的那次重建完，下一步才去点侧栏；
 // - 每个用例最后保存、重新打开：保存的与内存里的相同，重开之后与保存的相同；
-// - 三个浏览器跑同一份断言，写进文档的值是同一组常量。
+// - 三个浏览器跑同一份断言，写进文档的值是同一组常量；
+// - 侧栏里攒着、还没写进文档的改动（行距），退出编辑之前先等它写进去（M6-P2 的 Codex 合并前评审 CX2，最后一组）。
 // 用到探针（只在测试构建里）：标签 @test-build
 import type { Page } from '@playwright/test'
 import type { DocBody, UiStep } from '../../support/doc-format.ts'
-import { caretPoint, chooseFromRibbon, docRibbonItem, expectSavedAndReopened, expectUiStep, LINE_INSET, paragraphOf, stylesOf } from '../../support/doc-format.ts'
-import { docCommandMark, docCommands, focusDoc, setDocSelection } from '../../support/doc-probe.ts'
+import { pauseTime } from '../../support/autosave.ts'
+import { bodyOf, caretPoint, chooseFromRibbon, docRibbonItem, expectSavedAndReopened, expectUiStep, LINE_INSET, paragraphOf, stylesOf } from '../../support/doc-format.ts'
+import { docCommandMark, docCommands, docSnapshot, focusDoc, setDocSelection } from '../../support/doc-probe.ts'
 import { docScene } from '../../support/doc-read-only.ts'
 import { DOC_SAMPLE_TEXT } from '../../support/doc-samples.ts'
 import { expect, test } from '../../support/fixtures.ts'
 import { watch } from '../../support/read-only.ts'
 import { loginThroughApi } from '../../support/session.ts'
-import { EDITOR_TEST_TIMEOUT, openAndEnterEditing } from '../../support/sheet.ts'
+import { EDITOR_TEST_TIMEOUT, editorSurface, exitEditButton, openAndEnterEditing, savedContent, waitForEditorAccess } from '../../support/sheet.ts'
 
 // 打开编辑器的用例：整份 spec 放宽时限（support/sheet.ts 里有实测数字与理由）
 test.describe.configure({ timeout: EDITOR_TEST_TIMEOUT })
@@ -330,6 +332,34 @@ test.describe('US-M6-02 设置文字与段落格式', { tag: '@test-build' }, ()
     })
 
     await expectSavedAndReopened(page, documentId)
+    expect(watched.pageErrors).toEqual([])
+  })
+})
+
+// 侧栏里攒着、还没写进文档的改动（M6-P2 的 Codex 合并前评审 CX2）：docs-ui 的段落设置侧栏把行距攒 16 毫秒（useFirstParagraphLineSpacing
+// 的 bufferTime）才写进文档。编辑器在 SDK 的右侧侧栏展开时把其中的输入算作“还没写进模型”（internal-api 的 PANEL_DEBOUNCES，按侧栏里
+// 最长的 300 毫秒等），退出编辑之前等它写进去；原来文字文档不等，16 毫秒之内退出就丢了这次改动。16 毫秒比点击与捕获之间的间隔还短，
+// 真实的时间里原来的实现也常常碰巧通过：时间经 Playwright 的时钟停住（打开之前装上），改完行距之后 SDK 攒的那 16 毫秒与编辑器的等待
+// 都只在恢复之后到点；页面挂上交互屏障（退出已经开始，原来这时已经捕获完、不再上传）之后再恢复
+test.describe('US-M6-02 侧栏里还没写进文档的改动：退出编辑之前先写进去', { tag: '@test-build' }, () => {
+  test('段落设置侧栏改了行距、SDK 攒着还没写进文档时退出编辑（时间停住）：服务器上的行距是改过的', async ({ page }) => {
+    await page.clock.install()
+    const { documentId, watched } = await openSample(page, 'dfm-panel-exit')
+    const target = '正文段落'
+    const point = await caretPoint(page, target, 1)
+    await page.mouse.click(point.x + 1, point.y + LINE_INSET, { button: 'right' })
+    await page.getByText('段落设置', { exact: true }).click()
+    await expect(paragraphSidebar(page)).toBeVisible()
+    const before = paragraphStyleOf(bodyOf(await docSnapshot(page)), target).lineSpacing
+    expect(before, '前提：原来的行距不是 2').not.toBe(2)
+    await pauseTime(page)
+    await sidebarRow(page, '行距').locator('input').fill('2')
+    expect(paragraphStyleOf(bodyOf(await docSnapshot(page)), target).lineSpacing, '前提：时间停住，行距还没写进文档').toBe(before)
+    await exitEditButton(page).click()
+    await expect(editorSurface(page)).toHaveAttribute('data-editor-state', 'loading')
+    await page.clock.resume()
+    await waitForEditorAccess(page, 'read')
+    expect(paragraphStyleOf(bodyOf((await savedContent(page, documentId)).text), target), '服务器上的行距').toMatchObject({ lineSpacing: 2, spacingRule: 0 })
     expect(watched.pageErrors).toEqual([])
   })
 })

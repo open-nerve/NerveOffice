@@ -422,3 +422,18 @@ S11 整个 Phase 的审查（A M-1、C M-4）指出：S5、S6、S10 的内部 AP
   - 没有聚焦的单元。
 
   SDK 改了选法时，这组用例失败。
+
+## M6-P2 合并前评审的补充：右侧侧栏里面板的防抖（2026-12-10）
+
+Codex 合并前评审 CX2：文字文档改了“段落设置”的行距之后马上退出编辑或失去编辑权，捕获的是改之前的内容。核实之后，图片侧栏的变换面板有同样的缺口，并且表格与文字文档共用这个面板。需求方 2026-12-10 选“侧栏展开就等”（不改 SDK）。登记表（`registry.ts` 的 `PANEL_DEBOUNCES`）与它的测试已同步。
+
+- **SDK 的行为**（1.0.1）：
+  - docs-ui 的段落设置：行距与行距规则经 `bufferTime(16)` 攒起来，才执行 `DocParagraphSettingCommand`；卸载时退订，攒着的丢掉。缩进、段前段后立即执行。
+  - drawing-ui 的图片变换面板（`DrawingTransform`）：宽、高、横纵位置经 lodash 的 `debounce(…, 300)` 才通知写模型。文字文档的图片侧栏与表格的图片侧栏共用它；表格自 M5 有图片起同样漏等（M3-P4 S4 的审计当时记下“图片进不来”，M5 开放图片时没有补上）。
+  - ui 的侧栏关上时只把 `visible` 置假，里面的面板不卸载、DOM 还在；两个面板的根元素都没有标记。
+- **登记**：`PANEL_DEBOUNCES` 加 `sidebar` 一项。
+  - 选择器是展开着的侧栏：`[data-u-comp="sidebar"][aria-expanded="true"]`（ui 的 `Sidebar` 自己写的属性）。
+  - 时长取侧栏里两个面板中最长的 300 ms。段落设置多等不到 0.3 秒；侧栏里别的面板（条件格式等）的输入同样多等至多 0.3 秒，数据验证的详情照旧按自己的 1 秒。
+  - 时长按面板写成常量再取最大，审计结论写在 `panel-debounces.ts` 的文件头，其中包括文字文档档案其余界面包里的延迟只管界面。
+- **文字文档的接线**：`DocEditor` 的 `settlePanels`、`uncommittedInput`、`onUncommittedInputChange` 不再是固定值，与表格一样接 `watchPanelDebounces`。没有单元格编辑器，所以只会是 `none` 或 `pending`。见 ADR-027 的同日补充。
+- **回归**：单元测试 `panel-debounce-watch.test.ts`（清单与收起、展开）、`doc-editor.test.ts`（接线）；E2E 两条，时间停住时改了之后立即退出编辑，服务器上是改过的：文字文档段落设置的行距、表格图片变换面板的宽度。SDK 改了时长或写法时，这两条先失败。
