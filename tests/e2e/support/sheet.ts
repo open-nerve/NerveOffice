@@ -424,7 +424,8 @@ export async function saveAndWait(page: Page): Promise<void> {
 /**
  * 按保存的快捷键（Cmd/Ctrl+S，编辑器页自己的）并等到"已保存到云端"。快捷键与页头的"保存"是同一个保存：按下的时候离线就不上传，
  * 页头说已离线、等待同步，测试构建暂停了定时的上传，联网之后不会自己存（DEF-096）。认出这种情形时等联网恢复、"保存"重新可用，再按一次；
- * 焦点留在原处（例如还开着的单元格编辑器），不移到按钮上。开始了的样子同 saveAndWait
+ * 焦点留在原处，不移到按钮上（第一下时可能还在开着的单元格编辑器里：按下时单元格随即提交，这一下被忽略也一样，再按时它已经关了）。
+ * 开始了的样子同 saveAndWait
  */
 export async function saveByShortcutAndWait(page: Page): Promise<void> {
   await clickNeedingConnection(page, saveButton(page), '保存（Cmd/Ctrl+S）', { trigger: async () => page.keyboard.press('ControlOrMeta+s'), started: async () => saveStarted(page) })

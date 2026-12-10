@@ -53,12 +53,12 @@ function forceDescription(holder: TestUser): RegExp {
 }
 
 /**
- * 用键盘按"强制接管"、在确认框里用键盘确认（焦点从按钮进确认框，关掉之后交还）。照原样按：这一下本身处在有意断网之中、核对它的结果
- * （409、网络失败）的用这个（DEF-096 的归类）
+ * 用键盘按"强制接管"、在确认框里用键盘确认（焦点从按钮进确认框，关掉之后交还）。打开确认框的第一下经 DEF-096 的助手按：它不发请求，
+ * 用例接着在确认框里按，不核对它本身。确认框里的第二下照原样按：调用处核对的就是它的结果（409；有意断网时没能强制接管），
+ * 按下时浏览器短暂离线、这一下被忽略的，由调用处的断言报出（DEF-096 的归类）
  */
 async function forceWithKeyboard(page: Page): Promise<void> {
-  await forceTakeOverButton(page).focus()
-  await page.keyboard.press('Enter')
+  await clickNeedingConnection(page, forceTakeOverButton(page), '强制接管', { press: 'Enter' })
   const confirm = forceDialog(page).getByRole('button', { name: '强制接管', exact: true })
   await confirm.focus()
   await page.keyboard.press('Enter')
