@@ -16,7 +16,7 @@ import { createUser, editLeaseEpoch, editLeaseTakeover, expireEditLease } from '
 import { expect, test } from '../../support/fixtures.ts'
 import { currentLocalKey, diskSnapshot, readLocalDisk } from '../../support/local-draft.ts'
 import { loginThroughApi } from '../../support/session.ts'
-import { cellOf, createSheetThroughApi, disconnectTab, editingNotice, EDITOR_TEST_TIMEOUT, enterEditButton, enterEditing, lostNotice, openAndEnterEditing, openReader, saveAndWait, saveButton, savedContent, takeOverHereButton, typeInCell, waitForEditorAccess, waitForLostToReading } from '../../support/sheet.ts'
+import { awaitLostLeaseHeartbeat, cellOf, createSheetThroughApi, disconnectTab, editingNotice, EDITOR_TEST_TIMEOUT, enterEditButton, enterEditing, lostNotice, openAndEnterEditing, openReader, saveAndWait, saveButton, savedContent, takeOverHereButton, typeInCell, waitForEditorAccess, waitForLostToReading } from '../../support/sheet.ts'
 
 // 打开编辑器的用例：整份 spec 放宽时限（support/sheet.ts 里有实测数字与理由）
 test.describe.configure({ timeout: EDITOR_TEST_TIMEOUT })
@@ -219,9 +219,10 @@ test.describe('US-M3-08 同一个浏览器里的标签页：编辑权随本机�
     await saveAndWait(other)
     await expect(lostNotice(other)).toHaveCount(0)
 
-    // 前一个连上了：下一次心跳得知那一代已被换掉，续上时被本浏览器的另一个标签页占着——失去编辑权（心跳已有的处理），以只读显示本页的内容
-    await asleep.reconnect()
-    await page.clock.fastForward(10_000)
+    // 前一个连上了：下一次心跳得知那一代已被换掉，续上时被本浏览器的另一个标签页占着——失去编辑权（心跳已有的处理），以只读显示本页的内容。
+    // 逐段拨到下一次心跳、续租发出就不再拨：原来一跳 10 秒，连上那一刻心跳刚好到点时，续上的申请在途、被这一跳当即超时取消，失效说明要等
+    // 再下一次心跳（CI #118 的 WebKit，M6-P2 实施记录“最终一轮”）
+    await awaitLostLeaseHeartbeat(page, documentId, asleep.reconnect)
     const lost = lostNotice(page)
     await expect(lost).toContainText('编辑权已失效：你在另一个标签页或设备上正在编辑这份文档。本页的修改没有保存：可以另存为副本，或者放弃这些修改。')
     await expect(lost.getByRole('button', { name: '放弃本页的修改', exact: true })).toBeVisible()

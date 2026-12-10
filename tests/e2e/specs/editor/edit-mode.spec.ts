@@ -5,7 +5,8 @@
 //   阅读时只剩公式 Worker，编辑时另有本机草稿 Worker；退出后回到 1 个（M4-P2）；
 // - 进入、退出没有成功（403、被占用、退出时保存失败）时焦点留在页头：按钮留着或者交给返回链接（审查 A2）；
 // - 以服务端当前的修订为基准：阅读期间别人保存过，点"编辑"先按 If-None-Match 取最新的内容再进入；
-// - 重建之前取出视图状态（当前工作表、左上角可见的行列、主选区），就绪之后恢复（风险表"重建丢掉用户的视图"）；
+// - 重建之前取出视图状态（当前工作表、左上角可见的行列、主选区），就绪之后恢复（风险表"重建丢掉用户的视图"）；退出时单元格还开着的，
+//   先提交（等同回车），交给阅读的是提交之后的视图（M6-P2 S11，需求方 2026-12-04 定）；
 // - 公式计算进行中切换：销毁的旧编辑器留下的计时器到点时不再抛出没接住的异常（SDK 的进度计时器调已销毁的语言服务，
 //   internal-api 的 disposalSafeLocaleOverride）；
 // - 阅读时页头里一行静态说明"阅读时显示的是已保存的版本，不是实时内容"（M3-P6，A14：已知限制在产品中可见），编辑时没有。
@@ -312,7 +313,48 @@ test.describe('阅读与编辑的切换保留视图（M3-P2 设计 §3.3）', { 
     expect(await editorView(page)).toEqual(expected)
     await expect(saveStatus(page)).toHaveText('已保存到云端')
   })
+
+  // M6-P2 S11 审查 B M-1（需求方 2026-12-04 定：表格回到 M6 之前的结果）：开始退出时单元格还开着，退出先提交（等同回车），
+  // 阅读的视图是提交之后的。S5 起视图在开始切换的那一刻留住，曾把提交之前的视图交给阅读
+  test('退出编辑时单元格还开着（没按回车）：退出先提交、存上，阅读的选区像按了回车一样下移一格', async ({ page }) => {
+    await loginThroughApi(page, await createUser('view-state-open-cell'))
+    const documentId = await createSheetThroughApi(page)
+    await openAndEnterEditing(page, documentId)
+    await typeInCell(page, 'B2', '7', false)
+    expect(await cellEditorOpen(page), '单元格编辑器开着、还没提交').toBe(true)
+    expect(await editorView(page)).toMatchObject({ sheet: '工作表1', range: 'B2', current: 'B2' })
+
+    await exitEditing(page)
+    expect(await editorView(page)).toMatchObject({ sheet: '工作表1', range: 'B3', current: 'B3' })
+    expect(cellOf((await savedContent(page, documentId)).snapshot, 'B2')?.v).toBe(7)
+  })
+
+  test('退出编辑时正在写跨表的公式（点了另一张表、选了引用，没按回车）：退出先提交，阅读回到公式所在的表，选区在公式的下一格', async ({ page }) => {
+    await loginThroughApi(page, await createUser('view-state-ref-sheet'))
+    const documentId = await createSheetThroughApi(page)
+    await openAndEnterEditing(page, documentId)
+    await appendSheet(page)
+    await expect(sheetTab(page, '工作表2')).toHaveAttribute('aria-selected', 'true')
+    await sheetTab(page, '工作表1').click()
+    await expect(sheetTab(page, '工作表1')).toHaveAttribute('aria-selected', 'true')
+    await typeInCell(page, 'A1', '=', false)
+    await sheetTab(page, '工作表2').click()
+    await expect(sheetTab(page, '工作表2')).toHaveAttribute('aria-selected', 'true')
+    await selectCell(page, 'B2')
+    expect(await cellEditorOpen(page), '公式还在编辑、没有提交').toBe(true)
+    expect(await editorView(page)).toMatchObject({ sheet: '工作表2' })
+
+    await exitEditing(page)
+    await expect(sheetTab(page, '工作表1')).toHaveAttribute('aria-selected', 'true')
+    expect(await editorView(page)).toMatchObject({ sheet: '工作表1', range: 'A2', current: 'A2' })
+    expect(cellOf((await savedContent(page, documentId)).snapshot, 'A1')?.f).toMatch(/工作表2.*B2/)
+  })
 })
+
+/** 单元格编辑器开着（经探针的公开 Facade） */
+async function cellEditorOpen(page: Page): Promise<boolean> {
+  return page.evaluate(() => window.__nerveEditorProbe?.univerAPI.getActiveWorkbook().isCellEditing() === true)
+}
 
 /** 计算进行中切换用的表：A 列的公式个数与 E 列的行数 */
 const HEAVY_ROWS = 1000

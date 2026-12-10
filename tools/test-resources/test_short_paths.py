@@ -1,6 +1,7 @@
 """Managed KiB fixtures only; no browser, database, container or VM is started."""
 import json
 import contextlib
+import hashlib
 import io
 import os
 from pathlib import Path
@@ -454,6 +455,39 @@ class HandleDiagnosticTests(unittest.TestCase):
         self.assert_incomplete_query_preserves(
             b"p156\nfNOFD\nn/proc/156/fd (opendir: Permission denied)\n", "NOFD")
 
+    def test_lsof_fd_information_errors_are_incomplete(self):
+        # lsof(8): FD "err" is an "FD information error (see NAME column)": lsof could not read that process's
+        # descriptors, so the process was not inspected. macOS lsof names it "FD info error: ...", "FILEPORT info
+        # error: ..." and so on (M6-P2 S11). Whatever the platform, type or name, the query is incomplete.
+        names = ("FD info error: Operation not permitted", "FILEPORT info error: Operation not permitted",
+                 "thread info error: Invalid argument", "GLOBAL-STDOUT-SECRET")
+        for platform in ("darwin", "linux"):
+            for name in names:
+                for type_field in ("", "tunknown\n"):
+                    output = f"p438\nferr\n{type_field}n{name}\n".encode()
+                    with self.subTest(platform=platform, name=name, typed=bool(type_field)), patch("sys.platform", platform):
+                        self.assert_incomplete_query_preserves(output, "inspection-error")
+
+    def test_lsof_fd_information_error_sample_keeps_its_class(self):
+        # Only lsof's fixed spellings with the C-locale errno texts are shown; any other name keeps its length and hash.
+        secret = "FD info error: GLOBAL-STDOUT-SECRET"
+        output = f"p438\nferr\nnFD info error: Operation not permitted\nferr\nn{secret}\n"
+        with patch("sys.platform", "darwin"):
+            count, samples = lsof_incomplete_records(output)
+        self.assertEqual(count, 2)
+        self.assertEqual([(s["pid"], s["fd"], s["reason"], s["operation"]) for s in samples], [(438, "err", "inspection-error", "info")] * 2)
+        self.assertEqual([(s["name"], s["nameRedacted"]) for s in samples],
+                         [("FD info error: Operation not permitted", False), ("<info-error>", True)])
+        self.assertEqual((samples[1]["nameBytes"], samples[1]["nameSha256"]), (len(secret), hashlib.sha256(secret.encode()).hexdigest()))
+
+    def test_hosted_allowance_treats_fd_information_errors_like_nofd(self):
+        # The hosted Linux allowance (DEF-080) already skips NOFD and other inspection errors; err joins that class
+        # and nothing else about the allowance changes (a record without a type is still counted there).
+        typed = "p438\nferr\ntunknown\nnFD info error: Operation not permitted\n"
+        self.assertEqual(lsof_incomplete_records(typed, allow_unresolved=True), (0, []))
+        untyped = "p438\nferr\nnFD info error: Operation not permitted\n"
+        self.assertEqual([s["reason"] for s in lsof_incomplete_records(untyped, allow_unresolved=True)[1]], ["missing-type-field"])
+
     def test_per_fd_readlink_failure_is_incomplete_without_nofd_or_stderr(self):
         self.assert_incomplete_query_preserves(
             b"p144\nf20\nn/proc/144/fd/20 (readlink: Permission denied)\n", "readlink")
@@ -563,6 +597,48 @@ class HandleDiagnosticTests(unittest.TestCase):
         for platform, name in (("darwin", "/proc/144/fd/20 (readlink: Permission denied)"), ("linux", "")):
             answer = subprocess.CompletedProcess(["lsof"], 0, f"p144\nf20\ntPIPE\nn{name}\n".encode(), b"")
             with self.subTest(platform=platform), self.configured_query({}, platform=platform, answer=answer):
+                with self.assertRaises(RuntimeError):
+                    open_paths(self.repo)
+
+    def test_actual_mac_fileport_is_an_open_file(self):
+        # Darwin's lsof lists a fileport (a descriptor wrapped in a Mach port) as FD "fp.". Seen in the hosted
+        # Mac stream after opening real Safari (M6-P2 S10, Mac #14); fileport_makeport reproduces this shape.
+        output = "p438\nffp.\ntREG\nn/other/state.db\n"
+        answer = subprocess.CompletedProcess(["lsof"], 0, output.encode(), b"")
+        with self.configured_query({}, platform="darwin", answer=answer):
+            self.assertEqual(lsof_incomplete_records(output), (0, []))
+            self.assertEqual(open_paths(self.repo), [])
+
+    def test_mac_fileport_inside_owned_root_still_counts_as_open(self):
+        name = str(self.repo / "held.txt")
+        answer = subprocess.CompletedProcess(["lsof"], 0, f"p438\nffp.\ntREG\nn{name}\n".encode(), b"")
+        with self.configured_query({}, platform="darwin", answer=answer):
+            self.assertEqual(open_paths(self.repo), [name])
+
+    def test_fileport_spelling_is_exact_and_darwin_only(self):
+        # A bare "fp" is an ordinary letter-led FD name (like cwd, txt) and was never rejected; only the dotted spellings matter.
+        cases = [("linux", "fp."), ("freebsd", "fp.")] + [("darwin", value) for value in ("fp..", "xfp.", "fp.1", "FP.", "fp. ", ".fp.")]
+        for platform, value in cases:
+            answer = subprocess.CompletedProcess(["lsof"], 0, f"p438\nf{value}\ntREG\nn/other/state.db\n".encode(), b"")
+            with self.subTest(platform=platform, value=value), self.configured_query({}, platform=platform, answer=answer):
+                with self.assertRaises(RuntimeError):
+                    open_paths(self.repo)
+
+    def test_mac_fileport_of_directories_pipes_and_sockets_is_checked_like_other_descriptors(self):
+        # Seen with fileport_makeport on the process itself (increment review of 7d8e12e4): a fileport can also wrap
+        # a directory, a pipe or a socket, and lsof prints the same type and name as for an ordinary descriptor.
+        # Names that are not absolute paths are not compared with the inspected root, as for any other descriptor.
+        output = ("p438\nffp.\ntDIR\nn/other/dir\nffp.\ntPIPE\nn->0x1f2e3d4c5b6a7980\n"
+                  "ffp.\ntunix\nn->0x0123456789abcdef\nffp.\ntunix\nns.sock\n")
+        answer = subprocess.CompletedProcess(["lsof"], 0, output.encode(), b"")
+        with self.configured_query({}, platform="darwin", answer=answer):
+            self.assertEqual(lsof_incomplete_records(output), (0, []))
+            self.assertEqual(open_paths(self.repo), [])
+
+    def test_mac_fileport_names_are_validated_like_other_files(self):
+        for name in ("", "/other/state.db (stat: Permission denied)", "can't identify protocol"):
+            answer = subprocess.CompletedProcess(["lsof"], 0, f"p438\nffp.\ntREG\nn{name}\n".encode(), b"")
+            with self.subTest(name=name), self.configured_query({}, platform="darwin", answer=answer):
                 with self.assertRaises(RuntimeError):
                     open_paths(self.repo)
 

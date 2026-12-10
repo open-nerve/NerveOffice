@@ -230,5 +230,5 @@ test('US-M5-13 丢失创建响应后失去新建权限，原请求仍能核对�
   expect((await documents(page, space.id)).items.map(item => item.id)).toEqual([id])
   expect(await savedContent(page, id)).toEqual(original)
   await expect(page.getByRole('link', { name: '打开已创建文档' })).toHaveAttribute('href', `/documents/${id}`)
-  await expect(page.locator('#sheet-editor')).toBeHidden()
+  await expect(page.locator('#document-editor')).toBeHidden()
 })

@@ -59,8 +59,9 @@ describe('新建文档的请求', () => {
   it('类型与 requestId 必填，标题可选；标题去掉首尾空白', () => {
     expect(createDocumentRequestSchema.parse({ type: 'sheet', requestId })).toEqual({ type: 'sheet', requestId })
     expect(createDocumentRequestSchema.parse({ type: 'sheet', title: ' 周报 ', requestId })).toEqual({ type: 'sheet', title: '周报', requestId })
+    expect(createDocumentRequestSchema.parse({ type: 'doc', requestId })).toEqual({ type: 'doc', requestId })
     expect(createDocumentRequestSchema.safeParse({ type: 'sheet' }).success).toBe(false)
-    expect(createDocumentRequestSchema.safeParse({ type: 'doc', requestId }).success).toBe(false)
+    expect(createDocumentRequestSchema.safeParse({ type: 'slides', requestId }).success).toBe(false)
     expect(createDocumentRequestSchema.safeParse({ type: 'sheet', requestId: 'abc' }).success).toBe(false)
   })
 

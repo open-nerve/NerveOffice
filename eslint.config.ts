@@ -248,17 +248,22 @@ const EDITOR_UNIVER_SOURCE_PATTERNS = [NO_UNIVER_PRO, NO_NODE_MODULES_PATH, NO_U
 // lint 看不出来、由审查保证的（写进 ADR-010）：Facade 对象上的方法调用（它们本来就是公开 API，其中的内部对象经返回值流出时
 // 认不出来）、经注入器按字符串或变量取服务、对 SDK 对象的私有字段的其他访问写法
 const UNIVER_PUBLIC_VALUES: Readonly<Record<string, readonly string[]>> = {
-  '@univerjs/core': ['CellValueType', 'CommandType', 'LifecycleStages', 'LocaleType', 'LogLevel', 'mergeLocales', 'Univer'],
+  '@univerjs/core': ['CellValueType', 'CommandType', 'LifecycleStages', 'LocaleType', 'LogLevel', 'mergeLocales', 'Univer', 'UniverInstanceType'],
   '@univerjs/core/facade': ['FUniver'],
   '@univerjs/data-validation': ['UniverDataValidationPlugin'],
   '@univerjs/docs': ['UniverDocsPlugin'],
   '@univerjs/docs-drawing': ['UniverDocsDrawingPlugin'],
+  '@univerjs/docs-drawing-ui': ['UniverDocsDrawingUIPlugin'],
+  '@univerjs/docs-find-replace': ['UniverDocsFindReplacePlugin'],
+  '@univerjs/docs-hyper-link': ['UniverDocsHyperLinkPlugin'],
+  '@univerjs/docs-hyper-link-ui': ['UniverDocsHyperLinkUIPlugin'],
   '@univerjs/docs-ui': ['UniverDocsUIPlugin'],
   '@univerjs/drawing': ['UniverDrawingPlugin'],
   '@univerjs/drawing-ui': ['UniverDrawingUIPlugin'],
   '@univerjs/engine-formula': ['UniverFormulaEnginePlugin'],
   '@univerjs/engine-render': ['DeviceInputEventType', 'UniverRenderEnginePlugin'],
   '@univerjs/find-replace': ['UniverFindReplacePlugin'],
+  '@univerjs/protocol': ['UnitAction'],
   '@univerjs/rpc': ['UniverRPCMainThreadPlugin', 'UniverRPCWorkerThreadPlugin'],
   '@univerjs/sheets': ['UniverSheetsPlugin'],
   '@univerjs/sheets-conditional-formatting': ['UniverSheetsConditionalFormattingPlugin'],
@@ -314,18 +319,18 @@ const EDITOR_PROBE_MODULES = {
 
 // ---- 编辑器页的测试构建探针同样只能动态引入（M4-P1 设计 §3.1）----
 /**
- * 编辑器页的功能（M6-P1 设计 §3.1）：表格编辑器与共用编辑会话层。它们与编辑器适配层一起组成编辑器页的包（不进平台页面），
- * 带着本机发件箱与测试构建的探针；按路径写的规则用它（minimatch 的花括号）
+ * 编辑器页的功能（M6-P1 设计 §3.1）：表格编辑器与共用编辑会话层，M6-P2 S4 起另有文字文档编辑器（doc-editor）。它们与编辑器适配层一起组成
+ * 编辑器页的包（不进平台页面），带着本机发件箱与测试构建的探针；按路径写的规则用它（minimatch 的花括号）
  */
-const EDITOR_PAGE_FEATURES = '{sheet-editor,document-editor}'
+const EDITOR_PAGE_FEATURES = '{sheet-editor,document-editor,doc-editor}'
 // 编辑器页功能里 testing/ 下的文件（发件箱的浏览器层探针与崩溃探针、刷新诊断，M6-P1 起在 document-editor 里）只在测试构建里，由会话层的
 // start.tsx（M6-P1 S8c 起；之前是表格编辑器的 start.tsx）在 e2e 分支、地址带 outboxProbe 等时动态 import()；editor/testing/ 同样只在测试构建里
 // （表格的启动装配 sheet-editor/start.tsx 在 e2e 分支动态引入其中的自动保存控制与交接日志）。静态导入（含 import type）与再导出都会让
-// 生产代码依赖它们（副作用可能留在生产构建里），所以两个功能里测试代码之外的文件对路径里有 testing 这一段的模块只能动态引入。
+// 生产代码依赖它们（副作用可能留在生产构建里），所以这几个功能里测试代码之外的文件对路径里有 testing 这一段的模块只能动态引入。
 // testing/ 里的文件之间照常静态引用；页面自检的挂接（selftest-hook.ts）本身只在测试构建里（表格的 start.tsx 动态引入它），对 editor/testing/ 的类型引用不在此列
 const EDITOR_PAGE_PROBE_MODULES = {
   regex: String.raw`(?:^|/)testing(?:/|$)`,
-  message: '编辑器页的测试构建探针（features/{sheet-editor,document-editor}/**/testing/**）与编辑器的 testing/ 只在测试构建里，只能经动态 import() 引入（start.tsx 的 e2e 分支）：静态导入（含 import type）与再导出会让生产代码依赖它们（M4-P1 设计 §3.1）',
+  message: '编辑器页的测试构建探针（features/{sheet-editor,document-editor,doc-editor}/**/testing/**）与编辑器的 testing/ 只在测试构建里，只能经动态 import() 引入（start.tsx 的 e2e 分支）：静态导入（含 import type）与再导出会让生产代码依赖它们（M4-P1 设计 §3.1）',
 }
 
 // 测试与测试辅助只被测试静态引用：nerve/test-code-only-in-tests 按路径拦下的是静态导入，动态导入在这里拦（复验 R3）
@@ -847,16 +852,23 @@ const LAZY_TEXTS: readonly { readonly file: string, readonly feature: string }[]
 const WEB_TEST_CODE = ['**/*.test.{ts,tsx}', '**/*.test-support.{ts,tsx}']
 
 /**
- * 页面自检与 E2E 共用的文件（M3-P2 设计 §3.5，相对编辑器元素的路径）：只读入口的清单与预期、比较口径、自检结果的格式、
+ * 页面自检与 E2E 共用的文件（M3-P2 设计 §3.5，相对编辑器元素的路径）：只读入口的清单与预期（表格；文字文档的，M6-P2 S5）、比较口径、自检结果的格式、
  * 模式切换的计时（S5：E2E 的实测与真实 Safari 的自检用同一套）、捕获时机复核的样本（M3-P4 S1：E2E 的生成器写库，自检按它核对）、
  * 测试构建的自动保存控制（M3-P4 设计 §3.14：E2E 用它挂在 window 上的名字、sessionStorage 的键与日志的写法）、交接日志（M3-P5 设计 §3.13 的
- * 观察钩子：E2E 与真实 Safari 的页面自检用它挂在 window 上的名字与记录的写法）、计算中重建的真实准备交错（M4-P2 S4）。
+ * 观察钩子：E2E 与真实 Safari 的页面自检用它挂在 window 上的名字与记录的写法）、计算中重建的真实准备交错（M4-P2 S4）、文字文档自检落笔的地方与
+ * 预期的值（M6-P2 S10：自检、计划与服务器上的核对共用）。
  * 它们在 editor/testing/ 下（只在测试构建里），E2E 经模块边界的例外引用它们，所以它们不引用任何模块（nerve/editor-testing-shared）
  */
-const SELFTEST_SHARED_FILES = ['testing/read-only-entries.ts', 'testing/content-compare.ts', 'testing/selftest-report.ts', 'testing/switch-timing.ts', 'testing/local-save-timing.ts', 'testing/local-save-report.ts', 'testing/capture-samples.ts', 'testing/autosave-control.ts', 'testing/handover-log.ts', 'testing/rebuild-calculation-gate.ts', 'testing/selftest-reload-diagnostics.ts']
+const SELFTEST_SHARED_FILES = ['testing/read-only-entries.ts', 'testing/doc-read-only-entries.ts', 'testing/doc-selftest-edits.ts', 'testing/content-compare.ts', 'testing/selftest-report.ts', 'testing/switch-timing.ts', 'testing/local-save-timing.ts', 'testing/local-save-report.ts', 'testing/capture-samples.ts', 'testing/autosave-control.ts', 'testing/handover-log.ts', 'testing/rebuild-calculation-gate.ts', 'testing/selftest-reload-diagnostics.ts']
 
 /** 链接地址判定的跨引擎用例（M3-P3 设计 §3.2，相对 contracts 元素的路径）：Node 的单元测试与 E2E 共用的测试辅助 */
 const LINK_ADDRESS_CASES_FILE = 'documents/link-address.test-support.ts'
+
+/**
+ * M0 的文字文档样本（M6-P2 S3，相对 contracts 元素的路径）：文字文档编辑器的单元测试在 jsdom 里用真实的 SDK 载入、捕获它
+ * （web 的测试拿不到 node:fs，只能按模块引入）。它是测试数据，不经 contracts 的入口转出，生产代码引用不到它
+ */
+const M0_DOC_SAMPLE_FILE = 'documents/testdata/m0-doc-all.json'
 
 // 动态 import() 同样是引用（复验 C3）：ts/no-restricted-imports 只看 import 与 export 声明，下面两块按路径的限制挡不住动态引入——
 // 自检的入口页动态引入 shared/api 时 lint 放行，测试构建里两个页面的入口块照样多出 api、preload-helper（实测）。
@@ -1242,7 +1254,7 @@ export default antfu(
     // 与页面自检的挂接之外的文件，在 nerve/test-code-only-in-tests 的基础上加这条限制。同名规则后者整体覆盖前者：测试与测试辅助的限制一并带上
     name: 'nerve/editor-page-probe-dynamic-only',
     files: [`apps/web/src/features/${EDITOR_PAGE_FEATURES}/**`],
-    ignores: [...TEST_CODE, `apps/web/src/features/${EDITOR_PAGE_FEATURES}/**/testing/**`, 'apps/web/src/features/sheet-editor/selftest-hook.ts'],
+    ignores: [...TEST_CODE, `apps/web/src/features/${EDITOR_PAGE_FEATURES}/**/testing/**`, 'apps/web/src/features/{sheet-editor,doc-editor}/selftest-hook.ts'],
     rules: {
       'ts/no-restricted-imports': ['error', { patterns: [TEST_MODULES, EDITOR_PAGE_PROBE_MODULES] }],
     },
@@ -1424,7 +1436,8 @@ export default antfu(
     },
   },
   {
-    // 内部 API 只经两个出口引用（M2-P6 复验 N4）：编辑器里 internal-api 之外的文件（测试也一样）只能引用 internal-api/index.ts 与 ui.ts。
+    // 内部 API 只经出口引用（M2-P6 复验 N4）：编辑器里 internal-api 之外的文件（测试也一样）只能引用 internal-api/index.ts 与 ui.ts（表格，
+    // 含公式 Worker），以及不连带表格包的 common.ts 与 common-ui.ts（文字文档与共用的适配件，M6-P2 S3）。
     // 出口导出的每一项在 registry.ts 登记，登记表的自测核对出口与登记一一对应、并扫描 internal-api 里每个文件对 @univerjs/* 的引用都归到
     // 登记的某一项；绕过出口直接引用里面的文件（例如 formula-protocol.ts），引到的东西就不经登记。
     // 按解析之后的路径判断：静态导入、import type、再导出与动态 import() 都算，路径的写法（../internal-api/./x.ts、绕一圈的相对路径）拦得住。
@@ -1440,8 +1453,8 @@ export default antfu(
         zones: [{
           target: 'apps/web/src/editor',
           from: 'apps/web/src/editor/internal-api',
-          except: ['./index.ts', './ui.ts'],
-          message: '内部 API 只经两个出口引用：internal-api/index.ts 与 ui.ts。要用里面别的文件的东西，经出口导出并在 registry.ts 登记（M2-P6 复验 N4）',
+          except: ['./index.ts', './ui.ts', './common.ts', './common-ui.ts'],
+          message: '内部 API 只经四个出口引用：internal-api/index.ts、ui.ts、common.ts 与 common-ui.ts。要用里面别的文件的东西，经出口导出并在 registry.ts 登记（M2-P6 复验 N4，M6-P2 S3）',
         }],
       }],
     },
@@ -1518,17 +1531,49 @@ export default antfu(
             ],
             allow: { to: { element: { type: 'web-editor', fileInternalPath: PUBLIC_ENTRY } } },
           },
+          // 适配层按类型的公开入口（M6-P2 S4 spec §3）：load-errors.ts 只转出两类编辑器的加载失败（不连带编辑器），编辑器页在知道类型之前就要
+          // 认出它们——表格的轻 kit（start.tsx）引用它，编辑器页的入口静态引入 kit 也不带进表格编辑器
+          {
+            from: { element: { type: 'web-feature', captured: { feature: 'sheet-editor' }, fileInternalPath: 'start.tsx' } },
+            allow: { to: { element: { type: 'web-editor', fileInternalPath: 'load-errors.ts' } } },
+          },
+          // 同上，文字文档的轻 kit（doc-editor 的 start.ts）与它的测试；组合处的测试（editor-kit.test.ts）核对合成的 kit 两类的加载失败都认
+          {
+            from: [
+              { element: { type: 'web-feature', captured: { feature: 'doc-editor' }, fileInternalPath: ['start.ts', 'start.test.ts'] } },
+              { element: { type: 'web-entry', captured: { entry: 'editor' }, fileInternalPath: 'editor-kit.test.ts' } },
+            ],
+            allow: { to: { element: { type: 'web-editor', fileInternalPath: 'load-errors.ts' } } },
+          },
+          // 文字文档的公开入口 doc.ts（M6-P2 S4 spec §3）只给文字文档的功能：值引用只在分块的根（assembly.ts，选中文字文档时动态引入），轻 kit 只引类型
+          // （编辑器页入口的静态闭包里没有 Univer 的包，tools/src/lint/doc-editor-closure.test.ts 核对）。文字文档的功能不能引用表格的 index.ts（上面没给它开）
+          {
+            from: { element: { type: 'web-feature', captured: { feature: 'doc-editor' } } },
+            allow: { to: { element: { type: 'web-editor', fileInternalPath: 'doc.ts' } } },
+          },
+          // 轻 kit 只引类型（S11 审查 B M-3）：放在上一条后面覆盖它，值引用在写的时候就报，不等入口闭包的测试与构建后的核对
+          {
+            from: { element: { type: 'web-feature', captured: { feature: 'doc-editor' }, fileInternalPath: 'start.ts' } },
+            disallow: { to: { element: { type: 'web-editor', fileInternalPath: 'doc.ts' } }, dependency: { kind: 'value' } },
+            message: '文字文档的轻 kit（doc-editor 的 start.ts）只引 editor/doc.ts 的类型：值引用会把文字文档编辑器与 Univer 带进编辑器页入口的静态闭包（M6-P2 S4 spec §3）',
+          },
           // 真实 Safari 的页面自检（M3-P2 设计 §3.5）：编辑器的 testing/ 只在测试构建里，这里只开三个口子——
           // E2E 引用与自检共用的文件（SELFTEST_SHARED_FILES：清单、比较口径、结果的格式，都不引用别的模块）；
           // 自检的入口页（entries/selftest）引用结果的格式（登录失败时同样交出结果）；
-          // 编辑器页的挂接（sheet-editor 的 selftest-hook.ts，start.tsx 只在测试构建里动态引入它）动态引入自检模块
+          // 编辑器页的挂接（sheet-editor 的 selftest-hook.ts，start.tsx 只在测试构建里动态引入它）动态引入自检模块；M6-P2 S10（spec §2）起挂接按地址里的
+          // 场景认领，静态引用场景的名单（selftest-report.ts，它不引用任何模块；挂接本身只在测试构建里、只被 kit 动态引入，不进生产构建）
           { from: { element: { type: 'e2e-tests' } }, allow: { to: { element: { type: 'web-editor', fileInternalPath: SELFTEST_SHARED_FILES } } } },
           // 清理前只读观测只引用零依赖的诊断格式，不把编辑器页实现带进 Node 驱动。
           { from: { element: { type: 'web-feature', captured: { feature: 'document-editor' }, fileInternalPath: 'recovery/testing/reload-diagnostics.ts' } }, allow: { to: { element: { type: 'web-editor', fileInternalPath: 'testing/selftest-reload-diagnostics.ts' } } } },
           { from: { element: { type: 'web-entry', captured: { entry: 'selftest' } } }, allow: { to: { element: { type: 'web-editor', fileInternalPath: 'testing/selftest-report.ts' } } } },
           {
             from: { element: { type: 'web-feature', captured: { feature: 'sheet-editor' }, fileInternalPath: ['selftest-hook.ts', 'selftest-hook.test.ts'] } },
-            allow: { to: { element: { type: 'web-editor', fileInternalPath: 'testing/selftest.ts' } } },
+            allow: { to: { element: { type: 'web-editor', fileInternalPath: ['testing/selftest.ts', 'testing/selftest-report.ts'] } } },
+          },
+          // 文字文档的挂接（doc-editor 的 selftest-hook.ts，M6-P2 S10 spec §2）同理：动态引入文字文档的自检模块，静态引用场景的名单
+          {
+            from: { element: { type: 'web-feature', captured: { feature: 'doc-editor' }, fileInternalPath: ['selftest-hook.ts', 'selftest-hook.test.ts'] } },
+            allow: { to: { element: { type: 'web-editor', fileInternalPath: ['testing/doc-selftest.ts', 'testing/selftest-report.ts'] } } },
           },
           // 测试构建的自动保存控制（M3-P4 设计 §3.14）与交接日志（M3-P5 设计 §3.13）：表格的启动装配（sheet-editor 的 start.tsx，M6-P1 S8c 起是 kit 的
           // testHooks 加载器）只在测试构建里动态引入它们
@@ -1562,6 +1607,8 @@ export default antfu(
           // 链接地址判定的跨引擎用例（M3-P3 设计 §3.2）：同一份表在 Node 的单元测试与三个浏览器的 E2E 里都跑（E2E 经探针调用页面里打包的
           // canonicalLink）。它是测试辅助，不经 contracts 的入口转出（生产代码引用不到它），这里只给 E2E 开这一个文件
           { from: { element: { type: 'e2e-tests' } }, allow: { to: { element: { type: 'contracts', fileInternalPath: LINK_ADDRESS_CASES_FILE } } } },
+          // M0 的文字文档样本（M6-P2 S3）：只给文字文档编辑器与加载时规范（M6-P2 S6）的单元测试开这一个文件
+          { from: { element: { type: 'web-editor', fileInternalPath: '{doc-editor,doc-normalize}.test.ts' } }, allow: { to: { element: { type: 'contracts', fileInternalPath: M0_DOC_SAMPLE_FILE } } } },
           // 后端：模块之间只经对方的 index.ts；一个模块只能引用自己的表定义；表定义之间经 index.ts 互相引用（外键）
           { from: { element: { type: 'api-module' } }, allow: { to: { element: { type: 'api-module', captured: { module: '{{from.element.captured.module}}' } } } } },
           { from: { element: { type: 'api-schema' } }, allow: { to: { element: { type: ['api-schema', 'contracts'], fileInternalPath: PUBLIC_ENTRY } } } },
@@ -1611,6 +1658,7 @@ export default antfu(
             message: '平台页面的入口不得引用编辑器，编辑器不进入平台页面的包（规范 §1.2）',
           },
           // 编辑器页带着 Univer：只由编辑器页的入口组合，平台的应用层、其他入口与其他功能都不引用它（P4 设计 §3.1；门禁 budgets 另外兜底）。
+          // M6-P2 S4 起两类编辑器各一个功能（表格的 sheet-editor、文字文档的 doc-editor），彼此也不引用：编辑器页的入口把两份 kit 合成一份。
           // 放在允许的策略之后，覆盖"功能模块之间经公开入口"的允许；同一个功能内部的引用不经过这条检查
           {
             from: [
@@ -1618,30 +1666,30 @@ export default antfu(
               { element: { type: 'web-entry', captured: { entry: '!editor' } } },
               { element: { type: 'web-feature' } },
             ],
-            disallow: { to: { element: { type: 'web-feature', captured: { feature: 'sheet-editor' } } } },
-            message: '编辑器页（features/sheet-editor）只由编辑器页的入口引用：它带着 Univer，平台页面的包里不能有它（P4 设计 §3.1）',
+            disallow: { to: { element: { type: 'web-feature', captured: { feature: '{sheet-editor,doc-editor}' } } } },
+            message: '编辑器页（features/sheet-editor、features/doc-editor）只由编辑器页的入口引用：它们带着 Univer，平台页面的包里不能有它们，两类编辑器彼此也不引用（P4 设计 §3.1；M6-P2 S4）',
           },
-          // 共用编辑会话层（M6-P1 设计 §3.1，S6 spec §3）：依赖方向是 sheet-editor → document-editor。它只由编辑器页引用（编辑器页的入口与表格编辑器，
-          // P2 的文字文档编辑器到时加进来），平台的应用层、其他入口与其他功能都不引用它：它带着本机发件箱与编辑权的协议，不进平台页面的包。
+          // 共用编辑会话层（M6-P1 设计 §3.1，S6 spec §3）：依赖方向是两类编辑器（sheet-editor、doc-editor，M6-P2 S4）→ document-editor。它只由编辑器页引用
+          // （编辑器页的入口与两类编辑器），平台的应用层、其他入口与其他功能都不引用它：它带着本机发件箱与编辑权的协议，不进平台页面的包。
           // 同样放在允许的策略之后覆盖"功能模块之间经公开入口"；同一个功能内部的引用不经过这条检查
           {
             from: [
               { element: { type: 'web-app' } },
               { element: { type: 'web-entry', captured: { entry: '!editor' } } },
-              { element: { type: 'web-feature', captured: { feature: '!sheet-editor' } } },
+              { element: { type: 'web-feature', captured: { feature: '!{sheet-editor,doc-editor}' } } },
             ],
             disallow: { to: { element: { type: 'web-feature', captured: { feature: 'document-editor' } } } },
-            message: '共用编辑会话层（features/document-editor）只由编辑器页引用（编辑器页的入口与 features/sheet-editor）：它带着本机发件箱与编辑权的协议，平台页面的包里不能有它（M6-P1 设计 §3.1）',
+            message: '共用编辑会话层（features/document-editor）只由编辑器页引用（编辑器页的入口、features/sheet-editor 与 features/doc-editor）：它带着本机发件箱与编辑权的协议，平台页面的包里不能有它（M6-P1 设计 §3.1）',
           },
-          // 会话层不引用表格编辑器：上一条"编辑器页只由编辑器页的入口引用"本来就拦着，这一条放在它后面，报出依赖方向的说明（后者覆盖前者）
+          // 会话层不引用两类编辑器：上一条"编辑器页只由编辑器页的入口引用"本来就拦着，这一条放在它后面，报出依赖方向的说明（后者覆盖前者）
           {
             from: { element: { type: 'web-feature', captured: { feature: 'document-editor' } } },
-            disallow: { to: { element: { type: 'web-feature', captured: { feature: 'sheet-editor' } } } },
-            message: '共用编辑会话层（features/document-editor）不引用表格编辑器（features/sheet-editor）：依赖方向是 sheet-editor → document-editor，表格的部分经扩展点挂接（M6-P1 设计 §3.1、§3.5）',
+            disallow: { to: { element: { type: 'web-feature', captured: { feature: '{sheet-editor,doc-editor}' } } } },
+            message: '共用编辑会话层（features/document-editor）不引用两类编辑器（features/sheet-editor、features/doc-editor）：依赖方向是它们 → document-editor，按类型的部分经扩展点挂接（M6-P1 设计 §3.1、§3.5；M6-P2 S4）',
           },
-          // 表格编辑器的测试经会话层的测试入口（index.test-support.ts）取假件与测试用的内部常量；生产代码只经公开入口（M6-P1 S6 spec §2）
+          // 两类编辑器的测试经会话层的测试入口（index.test-support.ts）取假件与测试用的内部常量；生产代码只经公开入口（M6-P1 S6 spec §2；文字文档 M6-P2 S4）
           {
-            from: { element: { type: 'web-feature', captured: { feature: 'sheet-editor' }, fileInternalPath: WEB_TEST_CODE } },
+            from: { element: { type: 'web-feature', captured: { feature: '{sheet-editor,doc-editor}' }, fileInternalPath: WEB_TEST_CODE } },
             allow: { to: { element: { type: 'web-feature', captured: { feature: 'document-editor' }, fileInternalPath: 'index.test-support.ts' } } },
           },
           // 测试构建的探针在会话层的 testing/ 下（发件箱与崩溃探针、刷新诊断）：表格编辑器里只有页面自检的挂接（selftest-hook.ts）在测试构建里
@@ -1653,6 +1701,12 @@ export default antfu(
               to: { element: { type: 'web-feature', captured: { feature: 'document-editor' }, fileInternalPath: '**/testing/**' } },
               dependency: { nodeKind: 'dynamic-import' },
             },
+          },
+          // 页面自检的挂接里与类型无关的部分（等 steady、页面日志、放行离开提示）在会话层的 testing/selftest-page.ts（M6-P2 S10 spec §2.2）：
+          // 两类的挂接静态引用它（挂接本身只在测试构建里、只被 kit 动态引入，静态引用不会进生产构建；门禁 artifacts 按来源核对）
+          {
+            from: { element: { type: 'web-feature', captured: { feature: '{sheet-editor,doc-editor}' }, fileInternalPath: 'selftest-hook.ts' } },
+            allow: { to: { element: { type: 'web-feature', captured: { feature: 'document-editor' }, fileInternalPath: 'testing/selftest-page.ts' } } },
           },
           // 会话层的启动（start.tsx 的 startEditorPage，M6-P1 S8c，S8 spec §3.3）是组合处专用的窄入口：只有编辑器页的入口直接引用它，
           // 会话层的公开入口只转出它的类型。表格编辑器（P2 起还有文字文档编辑器）照旧只经公开入口取会话层的部件，模块图里不多出页面外壳

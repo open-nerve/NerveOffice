@@ -1,7 +1,7 @@
 // 页面自检在页面上的操作（selftest-dom.ts）：合成的按键带上 SDK 换算绑定要的 keyCode 与按平台取的修饰键；点击与右键的事件顺序；
 // 按角色与名称找元素（不用 SDK 的 DOM 标记）；关上之后透明的弹出层不算显示出来。
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { accessibleName, byExactText, byRole, clickAt, dialogTitled, isShown, keyboardTarget, pressKeys, rightClickAt, sheetTab, univerIsMac, waitFor } from './selftest-dom.ts'
+import { accessibleName, byExactText, byRole, clickAt, dialogTitled, isShown, keyboardTarget, pointerDownAt, pressKeys, rightClickAt, sheetTab, univerIsMac, waitFor } from './selftest-dom.ts'
 
 afterEach(() => {
   document.body.innerHTML = ''
@@ -78,6 +78,14 @@ describe('合成的指针事件', () => {
     expect((events[0] as PointerEvent).pointerType).toBe('mouse')
   })
 
+  it('只按下左键（文字文档功能区的下拉在按下时打开，M6-P2 S10）：pointerdown、mousedown，不松开、不送 click', () => {
+    const target = document.createElement('div')
+    const events = record(target, ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) as MouseEvent[]
+    pointerDownAt(target, 7, 8)
+    expect(events.map(event => [event.type, event.button, event.buttons, event.clientX, event.clientY, event.ctrlKey])).toEqual([['pointerdown', 0, 1, 7, 8, false], ['mousedown', 0, 1, 7, 8, false]])
+    expect((events[0] as PointerEvent).pointerType).toBe('mouse')
+  })
+
   it('右键：按下时就送出 contextmenu（苹果的平台上浏览器的顺序），不送 click', () => {
     const target = document.createElement('div')
     const events = record(target, ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'contextmenu']) as MouseEvent[]
@@ -101,6 +109,12 @@ describe('按角色与名称找元素', () => {
     expect(byRole('button', { name: '确', root: alert })).toHaveLength(0)
     expect(byExactText('这份文档只能查看，不能修改。').map(element => element.tagName)).toEqual(['SPAN'])
     expect(dialogTitled('搜索功能')).toBeUndefined()
+  })
+
+  it('下拉菜单里的项（menuitem，文字文档的段落样式下拉，M6-P2 S10）按名称完全相同找', () => {
+    document.body.innerHTML = '<div role="menu"><div role="menuitem">正文</div><div role="menuitem"><span>标题1</span></div><div role="menuitem">标题10</div></div>'
+    expect(byRole('menuitem').map(item => accessibleName(item))).toEqual(['正文', '标题1', '标题10'])
+    expect(byRole('menuitem', { name: '标题1' })).toHaveLength(1)
   })
 
   it('工作表标签按标签栏的可访问名称（"工作表标签页"）找，功能区的标签页不算', () => {

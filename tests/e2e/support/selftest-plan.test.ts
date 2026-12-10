@@ -5,10 +5,12 @@ import type { SelftestStep, StoredDocument } from './selftest-plan.ts'
 import { sheetSnapshotFor } from '@nerve-office/contracts'
 import { describe, expect, it } from 'vitest'
 import { BIG_SHEET } from '../../../apps/web/src/editor/testing/capture-samples.ts'
-import { CAPTURE_SCENARIOS, COMPOSITION_NOTE, ENTER_EXIT_EDIT, HANDOVER_SCENARIOS, HIDDEN_SAVE_EDITS, PAUSED_HOLDER_EDITS, REFRESH_SAVE_EDIT, REQUEST_SCENARIOS, REQUEST_WAITER_EDIT, SELFTEST_REPORT_FORMAT, SELFTEST_SCENARIOS, TAKEOVER_EDITS } from '../../../apps/web/src/editor/testing/selftest-report.ts'
+import { DOC_COMPOSITION, DOC_ENTER_EXIT_TYPING, DOC_FORMAT_EDITS, docFormatProblems } from '../../../apps/web/src/editor/testing/doc-selftest-edits.ts'
+import { CAPTURE_SCENARIOS, COMPOSITION_NOTE, DOC_SELFTEST_SCENARIOS, ENTER_EXIT_EDIT, HANDOVER_SCENARIOS, HIDDEN_SAVE_EDITS, isDocSelftestScenario, PAUSED_HOLDER_EDITS, REFRESH_SAVE_EDIT, REQUEST_SCENARIOS, REQUEST_WAITER_EDIT, SELFTEST_REPORT_FORMAT, SELFTEST_SCENARIOS, TAKEOVER_EDITS } from '../../../apps/web/src/editor/testing/selftest-report.ts'
 import { bigSheetFor, formulaSampleFor } from './capture-samples.ts'
+import { docSampleFor } from './doc-samples.ts'
 import { SAMPLE_FORMULAS } from './read-only-sample.ts'
-import { problemsOf, S3_WAITER_STEPS, SELFTEST_PAGE, SELFTEST_STEPS, selftestPageUrl, stepsOf, storedProblems } from './selftest-plan.ts'
+import { DOC_SELFTEST_STEPS, problemsOf, S3_WAITER_STEPS, SELFTEST_PAGE, SELFTEST_STEPS, selftestPageUrl, stepsOf, storedProblems } from './selftest-plan.ts'
 
 function user(username: string): TestUser {
   return { id: `${username}-id`, username, displayName: username, password: `${username} 的密码 &=#`, personalSpaceId: 'space' }
@@ -343,5 +345,148 @@ describe('主线程模式在计算中重建（M3-P4 设计 §3.14：S5 的规避
     expect(SELFTEST_STEPS.some(step => step.id === 'formula-timing-main' && step.scenario === 'formula-timing' && step.formula === 'main-thread')).toBe(true)
     const poisoned = { id: 'formula.rebuild-during-calc', pass: false, detail: '在计算中重建之后，新的编辑器里强制重算，350/811 个与定义不同（其中 #NAME? ×350）：重!C151（{}）', ms: 9000 }
     expect(problemsOf(report({ scenario: 'formula-timing', page: { state: 'ready', readOnly: false }, checks: [poisoned] }))).toEqual([`formula.rebuild-during-calc：${poisoned.detail}`])
+  })
+})
+
+/** 文字文档样本的正文（SDK 保存的形状，用到的部分） */
+interface SampleBody {
+  readonly dataStream: string
+  readonly textRuns: readonly { readonly st: number, readonly ed: number, readonly ts?: Readonly<Record<string, unknown>> }[]
+  readonly paragraphs: readonly { readonly startIndex: number, readonly paragraphStyle?: Readonly<Record<string, unknown>>, readonly bullet?: Readonly<Record<string, unknown>> }[]
+}
+
+const DOC_SAMPLE = JSON.parse(docSampleFor('unit-1')) as { readonly body: SampleBody }
+
+/** 五项格式都设上：按 DOC_FORMAT_EDITS 的预期写进正文（文字的样式放在最前，先被找到） */
+function withFormats(body: SampleBody): SampleBody {
+  let next = body
+  for (const edit of DOC_FORMAT_EDITS) {
+    const start = next.dataStream.indexOf(edit.target)
+    const paragraph = next.paragraphs.findIndex(item => item.startIndex >= start + edit.target.length)
+    const { expected } = edit
+    if ('text' in expected) {
+      next = { ...next, textRuns: [{ st: start + edit.select.from, ed: start + edit.select.to, ts: expected.text }, ...next.textRuns] }
+      continue
+    }
+    next = {
+      ...next,
+      paragraphs: next.paragraphs.map((item, index) => {
+        if (index !== paragraph)
+          return item
+        return 'paragraph' in expected ? { ...item, paragraphStyle: { ...item.paragraphStyle, ...expected.paragraph } } : { ...item, bullet: { listType: expected.list, nestingLevel: 0 } }
+      }),
+    }
+  }
+  return next
+}
+
+/** 在 before 之前插入 text：之后的文字样式与段落随之后移 */
+function withInserted(body: SampleBody, before: string, text: string): SampleBody {
+  const at = body.dataStream.indexOf(before)
+  if (at < 0)
+    throw new Error(`样本里没有“${before}”`)
+  return {
+    dataStream: `${body.dataStream.slice(0, at)}${text}${body.dataStream.slice(at)}`,
+    textRuns: body.textRuns.map(run => ({ ...run, st: run.st >= at ? run.st + text.length : run.st, ed: run.ed > at ? run.ed + text.length : run.ed })),
+    paragraphs: body.paragraphs.map(item => ({ ...item, startIndex: item.startIndex >= at ? item.startIndex + text.length : item.startIndex })),
+  }
+}
+
+describe('文字文档的页面自检（M6-P2 S10 spec §4）：步骤、结果与服务器上的核对', () => {
+  const DOC_STEPS = stepsOf(DOC_SELFTEST_STEPS, PEOPLE, DOC_SELFTEST_STEPS.map(definition => `${definition.id}-doc`))
+
+  function storedDoc(revision: number, body: SampleBody, revisions = revision): StoredDocument {
+    return { revision, revisions, formulasPending: false, snapshot: JSON.stringify({ ...DOC_SAMPLE, body: { ...DOC_SAMPLE.body, ...body } }) }
+  }
+  const docStep = (scenario: (typeof DOC_SELFTEST_SCENARIOS)[number]): Pick<SelftestStep, 'scenario' | 'documentId'> => ({ scenario, documentId: `${scenario}-doc` })
+
+  it('四个场景各一步、都用文字文档的样本：查看者阅读，作者设格式、进入退出、组字；不混进表格的默认 29 步，标识不重', () => {
+    expect(DOC_STEPS.map(step => [step.id, step.scenario, step.account.username])).toEqual([
+      ['doc-read-only', 'doc-read-only', 'viewer'],
+      ['doc-format', 'doc-format', 'author'],
+      ['doc-enter-exit', 'doc-enter-exit', 'author'],
+      ['doc-composition', 'doc-composition', 'author'],
+    ])
+    expect(DOC_SELFTEST_STEPS.map(definition => definition.scenario)).toEqual([...DOC_SELFTEST_SCENARIOS])
+    expect(DOC_SELFTEST_STEPS.every(definition => definition.sample === 'doc' && definition.formula === undefined)).toBe(true)
+    expect(SELFTEST_STEPS.some(definition => definition.sample === 'doc' || isDocSelftestScenario(definition.scenario))).toBe(false)
+    expect(SELFTEST_STEPS).toHaveLength(29)
+    expect(new Set([...SELFTEST_STEPS, ...DOC_SELFTEST_STEPS].map(definition => definition.id)).size).toBe(SELFTEST_STEPS.length + DOC_SELFTEST_STEPS.length)
+  })
+
+  it('doc-enter-exit 与 doc-format 共用文档、直接打开编辑器页（同一个浏览器里 doc-format 已经登录），地址不带账户；别的各自一份、经入口页', () => {
+    expect(DOC_STEPS.map(step => [step.id, step.documentId, step.opens, step.sharesDocumentOf ?? '—'])).toEqual([
+      ['doc-read-only', 'doc-read-only-doc', 'entry', '—'],
+      ['doc-format', 'doc-format-doc', 'entry', '—'],
+      ['doc-enter-exit', 'doc-format-doc', 'editor', 'doc-format'],
+      ['doc-composition', 'doc-composition-doc', 'entry', '—'],
+    ])
+    const step = DOC_STEPS.find(item => item.id === 'doc-enter-exit')
+    if (step === undefined)
+      throw new Error('没有 doc-enter-exit 这一步')
+    const url = new URL(selftestPageUrl('http://127.0.0.1:4100', step, 'http://127.0.0.1:4200/report?step=2'))
+    expect([url.pathname, url.searchParams.get('selftest'), url.searchParams.get('next'), url.hash]).toEqual(['/documents/doc-format-doc', 'doc-enter-exit', 'http://127.0.0.1:4200/report?step=2', ''])
+    expect(url.href).not.toContain('author')
+    const entry = DOC_STEPS.find(item => item.id === 'doc-format')
+    if (entry === undefined)
+      throw new Error('没有 doc-format 这一步')
+    const fragment = new URLSearchParams(new URL(selftestPageUrl('http://127.0.0.1:4100', entry, 'http://127.0.0.1:4200/report?step=1')).hash.slice(1))
+    expect([fragment.get('user'), fragment.get('document'), fragment.get('scenario')]).toEqual(['author', 'doc-format-doc', 'doc-format'])
+  })
+
+  it('doc-enter-exit 同 enter-exit：另核对交回了两次切换的耗时；doc-format 只记退出的那一次，不要求', () => {
+    const timing = (id: string, steady: number | null) => ({ id, ms: { ready: 400, steady } })
+    const reading = { page: { state: 'ready', readOnly: true } } as const
+    expect(problemsOf(report({ ...reading, scenario: 'doc-enter-exit', timings: [timing('switch.enter', 2100), timing('switch.exit', 2600)] }))).toEqual([])
+    expect(problemsOf(report({ ...reading, scenario: 'doc-enter-exit', timings: [timing('switch.enter', 2100)] }))).toEqual(['没有交回 switch.exit 的耗时'])
+    expect(problemsOf(report({ ...reading, scenario: 'doc-enter-exit' }))).toEqual(['没有交回 switch.enter 的耗时', '没有交回 switch.exit 的耗时'])
+    expect(problemsOf(report({ ...reading, scenario: 'doc-enter-exit', failure: '自检中途出错' }))).toEqual(['没能跑完：自检中途出错'])
+    expect(problemsOf(report({ scenario: 'doc-format', page: { state: 'ready', readOnly: false } }))).toEqual([])
+    expect(problemsOf(report({ scenario: 'doc-read-only' }))).toEqual([])
+  })
+
+  it('doc-read-only：修订号恰好 1（没有保存过）', () => {
+    expect(storedProblems(docStep('doc-read-only'), storedDoc(1, DOC_SAMPLE.body))).toEqual([])
+    expect(storedProblems(docStep('doc-read-only'), storedDoc(2, DOC_SAMPLE.body))).toEqual(['文档 doc-read-only-doc 的修订号是 2、修订记录 2 条（应当都是 1：没有保存过）'])
+  })
+
+  it('doc-format：至少 2（点“保存”一次；共用文档的 doc-enter-exit 之后再存一次），五项格式都在；样本原样时五项各一条问题', () => {
+    const formatted = withFormats(DOC_SAMPLE.body)
+    expect(docFormatProblems(formatted)).toEqual([])
+    expect(storedProblems(docStep('doc-format'), storedDoc(2, formatted))).toEqual([])
+    expect(storedProblems(docStep('doc-format'), storedDoc(3, withInserted(formatted, DOC_ENTER_EXIT_TYPING.before, DOC_ENTER_EXIT_TYPING.text)))).toEqual([])
+    expect(storedProblems(docStep('doc-format'), storedDoc(1, formatted))).toEqual(['文档 doc-format-doc 的修订号是 1、修订记录 1 条（应当至少 2、两者相同：点“保存”存了一次；共用文档的 doc-enter-exit 退出编辑时再存一次）'])
+    expect(storedProblems(docStep('doc-format'), storedDoc(2, formatted, 1))).toHaveLength(1)
+    const unformatted = storedProblems(docStep('doc-format'), storedDoc(2, DOC_SAMPLE.body))
+    expect(unformatted).toEqual(docFormatProblems(DOC_SAMPLE.body).map(problem => `服务器上存下的内容：${problem}`))
+    expect(unformatted).toHaveLength(DOC_FORMAT_EDITS.length)
+  })
+
+  it('doc-enter-exit：恰好 3（doc-format 与退出编辑各存一次），五项格式都在，打的字在标题这一段的开头；少存、多存、没打上、打错地方都算问题', () => {
+    const formatted = withFormats(DOC_SAMPLE.body)
+    const typed = withInserted(formatted, DOC_ENTER_EXIT_TYPING.before, DOC_ENTER_EXIT_TYPING.text)
+    expect(storedProblems(docStep('doc-enter-exit'), storedDoc(3, typed))).toEqual([])
+    expect(storedProblems(docStep('doc-enter-exit'), storedDoc(2, typed))).toEqual(['文档 doc-enter-exit-doc 的修订号是 2、修订记录 2 条（应当都是 3：doc-format 点“保存”、这一步退出编辑时各存一次）'])
+    expect(storedProblems(docStep('doc-enter-exit'), storedDoc(4, typed))).toHaveLength(1)
+    const missing = `服务器上存下的内容：正文里没有打在“${DOC_ENTER_EXIT_TYPING.before}”之前的“${DOC_ENTER_EXIT_TYPING.text}”`
+    expect(storedProblems(docStep('doc-enter-exit'), storedDoc(3, formatted))).toEqual([missing])
+    // 打在了标题这一段的末尾
+    expect(storedProblems(docStep('doc-enter-exit'), storedDoc(3, withInserted(formatted, '\r副标题', DOC_ENTER_EXIT_TYPING.text)))).toEqual([missing])
+    // 格式丢了：五项各一条
+    expect(storedProblems(docStep('doc-enter-exit'), storedDoc(3, withInserted(DOC_SAMPLE.body, DOC_ENTER_EXIT_TYPING.before, DOC_ENTER_EXIT_TYPING.text)))).toHaveLength(DOC_FORMAT_EDITS.length)
+  })
+
+  it('doc-composition：至少 2（自动保存在组字结束之后上传），正文恰是样本在一级标题之前插入选定的字；拼音残留、没写进去都算问题', () => {
+    const composed = withInserted(DOC_SAMPLE.body, DOC_COMPOSITION.before, DOC_COMPOSITION.commit)
+    expect(storedProblems(docStep('doc-composition'), storedDoc(2, composed))).toEqual([])
+    expect(storedProblems(docStep('doc-composition'), storedDoc(4, composed))).toEqual([])
+    expect(storedProblems(docStep('doc-composition'), storedDoc(1, composed))).toEqual(['文档 doc-composition-doc 的修订号是 1、修订记录 1 条（应当至少 2、两者相同：自动保存在组字结束之后上传）'])
+    const wanted = `${DOC_COMPOSITION.commit}${DOC_COMPOSITION.before}`
+    const residue = withInserted(DOC_SAMPLE.body, DOC_COMPOSITION.before, `ni hao${DOC_COMPOSITION.commit}`)
+    expect(storedProblems(docStep('doc-composition'), storedDoc(2, residue))).toEqual([`服务器上存下的内容：落笔的这一段是“ni hao${wanted}”（应当是“${wanted}”：样本在“${DOC_COMPOSITION.before}”之前插入选定的“${DOC_COMPOSITION.commit}”，没有拼音残留）`])
+    expect(storedProblems(docStep('doc-composition'), storedDoc(2, DOC_SAMPLE.body))).toEqual([`服务器上存下的内容：落笔的这一段是“${DOC_COMPOSITION.before}”（应当是“${wanted}”：样本在“${DOC_COMPOSITION.before}”之前插入选定的“${DOC_COMPOSITION.commit}”，没有拼音残留）`])
+    // 落笔的这一段对，别处多了拼音
+    const elsewhere = withInserted(composed, '居中段落', 'n')
+    expect(storedProblems(docStep('doc-composition'), storedDoc(2, elsewhere))).toEqual([`服务器上存下的内容：落笔的这一段是“${wanted}”，正文别处与样本不同`])
   })
 })

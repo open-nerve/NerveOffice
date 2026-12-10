@@ -7,7 +7,7 @@
 ## 材料
 
 - `sources.json`：398 个材料的路径、URL、字节数、SHA-256，共约 193 MiB。含 29 个原生/构建源码归档、5 份补丁、librsvg 发布归档 Cargo.lock 的全部 357 份 crate，以及 GPL/LGPL 与同提交许可补件。
-- `inputs/`：15 份材料的原样副本（构建归档、补丁、许可补件）。其中上游 PR 补丁等 URL 可能继续变化；libtiff 4.7.2 与 fontconfig 2.18.3 的 GitLab 归档下载曾返回 HTTP 406，因此这两份已审原件也随仓库保存。分发使用仓库中已有副本并验证原大小与摘要，清单保留原 URL，不用变化后的网络内容悄悄替换。
+- `inputs/`：16 份材料的原样副本（构建归档、补丁、许可补件）。其中上游 PR 补丁等 URL 可能继续变化；libtiff 4.7.2 与 fontconfig 2.18.3 的 GitLab 归档下载曾返回 HTTP 406，因此这两份已审原件也随仓库保存；libimagequant 2.4.1 的上游在 2026-11-24 把 `v2.4.1` 标签改指了别的提交，GitHub 按标签生成的归档随之改变，已审原件同样随仓库保存（M6-P2，见 ADR-021）。分发使用仓库中已有副本并验证原大小与摘要，清单保留原 URL，不用变化后的网络内容悄悄替换。
 - `notices-index.json`：每份许可/声明的原始归档路径、摘要与编码，以及缺少独立 LICENSE 的 13 个 crate 的补齐方式。
 - [完整许可正文](../../apps/api/third-party-licenses/native-images/LICENSE)：GPLv3、LGPLv3、上游附带库声明，以及原生/Rust 来源中的许可和原始版权声明。三个平台包的 `LICENSE` 通过仓库内链接共享这份正文，现有服务端许可生成器读取全文。
 

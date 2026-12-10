@@ -15,6 +15,7 @@ import { fakeLeaseClock, settle } from '../../shared/outbox/fake-lease-clock.tes
 import { DEFAULT_AUTOSAVE_LIMITS } from './autosave.ts'
 import { HEARTBEAT_MS } from './edit-lease.ts'
 import { createEditMode } from './edit-mode.ts'
+import { deferred } from './editing-session.test-support.ts'
 import { memoryIssuedRequest } from './issued-request.test-support.ts'
 import { fakeBrowser } from './same-browser.test-support.ts'
 import { channelNameOf, sameBrowserFor } from './same-browser.ts'
@@ -110,6 +111,13 @@ interface FakeEditor {
   disposed: boolean
   /** 改一处：正文换成 body，修改序号加一 */
   readonly edit: (body: string) => void
+  /** 视图变了（例如页面改了版面、视口把滚动夹小）：之后 viewState 交回它 */
+  readonly moveView: (view: View) => void
+  /**
+   * 开一个单元格编辑（表格：键入了 body、还没按回车）。提交（等同回车）时正文换成 body、修改序号加一，视图换成 committed
+   * （选区下移；跨表引用时回到公式所在的表）
+   */
+  readonly openCell: (body: string, committed: View) => void
 }
 
 function listen(listeners: Set<() => void>) {
@@ -134,25 +142,39 @@ function fakeFactory(events: string[]) {
     const index = created.length
     let content = input.snapshot
     let seq = 0
+    let view: View = { index }
+    let cell: { readonly body: string, readonly committed: View } | undefined
     const changes = new Set<() => void>()
+    const inputs = new Set<() => void>()
     const fake: FakeEditor = {
       input,
       disposed: false,
       editor: {
         changeSeq: () => seq,
         onChange: listen(changes),
-        uncommittedInput: () => 'none',
-        onUncommittedInputChange: listen(new Set()),
+        // 与表格编辑器相同：单元格里键入了、还没提交，算还没写进模型的输入
+        uncommittedInput: () => cell === undefined ? 'none' : 'pending',
+        onUncommittedInputChange: listen(inputs),
         formulasSettled: () => true,
         onFormulaProgress: listen(new Set()),
         composing: () => false,
         onCompositionChange: listen(new Set()),
-        isCellEditing: () => false,
-        commitCellEditing: async () => true,
+        isCellEditing: () => cell !== undefined,
+        commitCellEditing: async () => {
+          if (cell !== undefined) {
+            content = textOf(cell.body)
+            seq += 1
+            view = cell.committed
+            cell = undefined
+            inputs.forEach(listener => listener())
+            changes.forEach(listener => listener())
+          }
+          return true
+        },
         settlePanels: async () => {},
         settleFormulas: async () => 'settled',
         capture: () => content,
-        viewState: () => fake.disposed ? undefined : { index },
+        viewState: () => fake.disposed ? undefined : view,
         dispose: async () => {
           fake.disposed = true
           events.push(`editor-dispose:${index}`)
@@ -166,6 +188,13 @@ function fakeFactory(events: string[]) {
         content = textOf(body)
         seq += 1
         changes.forEach(listener => listener())
+      },
+      moveView: (next) => {
+        view = next
+      },
+      openCell: (body, committed) => {
+        cell = { body, committed }
+        inputs.forEach(listener => listener())
       },
     }
     created.push(fake)
@@ -377,6 +406,24 @@ describe('编辑模式的通用核心：不带表格成员的编辑器与空扩�
     expect(context.mode.view().save).toBeUndefined()
   })
 
+  it('没能进入（可编辑的打开自检失败）：释放有了回答才回到阅读——随即的检查读不到本页还没放掉的那一代（需求方 2026-12-05 定，托管 Mac #15 的 partial-mirror）', async () => {
+    const answer = deferred<undefined>()
+    const context = setup({ editLease: { release: async () => answer.promise } })
+    await opened(context)
+    const checks = context.api.editStatus.mock.calls.length
+    context.factory.checkWith({ ok: false, failures: [{ kind: 'resource-missing', resource: 'DOC_HYPER_LINK_PLUGIN' }] })
+    const entering = context.mode.enter()
+    await settle()
+    expect(context.editLease.release).toHaveBeenCalledExactlyOnceWith(DOCUMENT_ID, TOKEN)
+    expect(modeOf(context).kind).toBe('entering')
+    expect(context.api.editStatus).toHaveBeenCalledTimes(checks)
+    answer.resolve(undefined)
+    await entering
+    await settle()
+    expect(modeOf(context)).toMatchObject({ kind: 'reading', releaseUnconfirmed: false })
+    expect(context.api.editStatus).toHaveBeenCalledTimes(checks + 1)
+  })
+
   it('交接回应：本浏览器的另一个标签页请求交接时同步回 ack，先保存再交出（不释放，只放弃这一代），回到阅读、说明交给了另一个标签页', async () => {
     const browser = fakeBrowser()
     const context = setup({ browser })
@@ -432,6 +479,89 @@ describe('编辑模式的通用核心：不带表格成员的编辑器与空扩�
     await context.time.advance(HEARTBEAT_MS * 2)
     expect(context.editLease.renew).not.toHaveBeenCalled()
     expect(listener).not.toHaveBeenCalled()
+  })
+})
+
+describe('视图状态在开始切换的那一刻取出（M6-P2 S5，需求方 2026-12-02 定）', () => {
+  it('进入编辑：开始进入时（页面挂屏障、改页头之前）就取出；之后旧编辑器的视图变了（WebKit 上视口随版面把滚动夹小），交给新编辑器的仍是那一刻的', async () => {
+    const answer = deferred<AcquiredEditLease>()
+    const context = setup({ editLease: { acquire: async () => answer.promise } })
+    await opened(context)
+    const reader = context.factory.last()
+    const entering = context.mode.enter()
+    expect(modeOf(context).kind).toBe('entering')
+    reader.moveView({ index: 42 })
+    answer.resolve(ACQUIRED)
+    await entering
+    expect(context.factory.last().input).toEqual({ access: 'edit', snapshot: LOADED.snapshot, viewState: { index: 0 } })
+  })
+
+  it('没进成（申请失败、回到阅读）：那一刻取出的作废；之后再进入，取的是再进入那一刻的', async () => {
+    const context = setup()
+    await opened(context)
+    const reader = context.factory.last()
+    context.editLease.acquire.mockRejectedValueOnce(new Error('网络中断'))
+    await context.mode.enter()
+    expect(modeOf(context)).toMatchObject({ kind: 'reading', canEdit: true, notice: { kind: 'enter-failed' } })
+    expect(context.factory.created).toHaveLength(1)
+    reader.moveView({ index: 55 })
+    await context.mode.enter()
+    expect(context.factory.last().input).toMatchObject({ access: 'edit', viewState: { index: 55 } })
+  })
+
+  it('退出编辑：开始退出时就取出；之后可编辑的编辑器的视图变了，交给只读编辑器的仍是那一刻的', async () => {
+    const released = deferred<void>()
+    const context = setup({ editLease: { release: async () => released.promise } })
+    await editing(context)
+    const writer = context.factory.last()
+    const exiting = context.mode.exit()
+    await settle()
+    expect(modeOf(context).kind).toBe('exiting')
+    writer.moveView({ index: 77 })
+    released.resolve()
+    await exiting
+    expect(context.factory.last().input).toMatchObject({ access: 'read', viewState: { index: 1 } })
+  })
+
+  it('失去编辑权：开始时就取出；页面收到“模式变了”的通知才改版面，这时视图随之变了，只读重建时用的仍是那一刻的', async () => {
+    const context = setup()
+    await editing(context)
+    const writer = context.factory.last()
+    writer.edit('本页的')
+    context.mode.subscribe(() => {
+      if (modeOf(context).kind === 'losing')
+        writer.moveView({ index: 88 })
+    })
+    context.editLease.renew.mockRejectedValue(DENIED)
+    await context.time.advance(HEARTBEAT_MS)
+    await settle()
+    expect(modeOf(context).kind).toBe('lost')
+    expect(context.factory.last().input).toMatchObject({ access: 'read', snapshot: textOf('本页的'), viewState: { index: 1 } })
+  })
+
+  // M6-P2 S11 审查 B M-1（需求方 2026-12-04 定：表格回到 M6 之前的结果）：开始切换时单元格还开着，提交（等同回车）会移动视图，
+  // 交给下一个的是提交之后的
+  it('退出编辑时单元格还开着（没按回车）：退出先提交，交给只读编辑器的是提交之后的视图', async () => {
+    const context = setup()
+    await editing(context)
+    const writer = context.factory.last()
+    writer.openCell('本页的', { index: 31 })
+    await context.mode.exit()
+    expect(modeOf(context).kind).toBe('reading')
+    expect(await savedSnapshots(context)).toEqual([textOf('本页的')])
+    expect(context.factory.last().input).toMatchObject({ access: 'read', viewState: { index: 31 } })
+  })
+
+  it('失去编辑权时单元格还开着：捕获之前先提交，只读重建时用提交之后的视图', async () => {
+    const context = setup()
+    await editing(context)
+    const writer = context.factory.last()
+    writer.openCell('本页的', { index: 32 })
+    context.editLease.renew.mockRejectedValue(DENIED)
+    await context.time.advance(HEARTBEAT_MS)
+    await settle()
+    expect(modeOf(context)).toMatchObject({ kind: 'lost', inputLeft: false })
+    expect(context.factory.last().input).toMatchObject({ access: 'read', snapshot: textOf('本页的'), viewState: { index: 32 } })
   })
 })
 

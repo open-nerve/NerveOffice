@@ -8,7 +8,7 @@ import type { LoggedIn } from '../support/session-client.ts'
 import { Buffer } from 'node:buffer'
 import { randomUUID } from 'node:crypto'
 import zlib from 'node:zlib'
-import { createdDocumentSchema, createdFolderSchema, CSRF_TOKEN_HEADER, documentListResponseSchema, errorResponseSchema, sheetSnapshotFor, UNIVER_SDK_VERSION } from '@nerve-office/contracts'
+import { createdDocumentSchema, createdFolderSchema, CSRF_TOKEN_HEADER, docTemplateSnapshotFor, documentListResponseSchema, errorResponseSchema, sheetSnapshotFor, UNIVER_SDK_VERSION } from '@nerve-office/contracts'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createAccount } from '../support/accounts.ts'
 import { startTestApp, TEST_PUBLIC_ORIGIN } from '../support/api-app.ts'
@@ -128,6 +128,28 @@ describe('US-M1-04 新建表格', () => {
     expect(new Set(rows.map(row => row.unit_id)).size).toBe(2)
     for (const row of rows)
       expect(row.unit_id).not.toBe(row.id)
+  })
+})
+
+describe('US-M6-01 新建文字文档（M6-P2 S7）', () => {
+  it('201：文字文档的元数据（doc@1、修订号 1、可编辑），默认标题“未命名文字文档”；内容是文字文档的模板换上文档自己的 unitId', async () => {
+    const document = await created(aliceSession, { type: 'doc', requestId: randomUUID() })
+    expect(document).toMatchObject({ title: '未命名文字文档', type: 'doc', spaceId: alice.personalSpaceId, revision: 1, profile: 'doc@1', formatVersion: 1, permissions: { canEdit: true } })
+    const row = await database.query(async client => (await client.query<{ unit_id: string, profile: string, snapshot: Buffer }>(
+      'SELECT d.unit_id, d.profile, c.snapshot FROM documents d JOIN document_contents c ON c.document_id = d.id WHERE d.id = $1',
+      [document.id],
+    )).rows[0])
+    expect(row?.profile).toBe('doc@1')
+    expect(zlib.gunzipSync(row?.snapshot ?? Buffer.alloc(0)).toString('utf8')).toBe(docTemplateSnapshotFor(row?.unit_id ?? ''))
+  })
+
+  it('同一个 requestId 换了类型：409 REQUEST_ID_CONFLICT，只有先到的那一份', async () => {
+    const requestId = randomUUID()
+    await created(aliceSession, { type: 'sheet', title: '周报', requestId })
+    const response = await create(aliceSession, { type: 'doc', title: '周报', requestId })
+    expect(response.status).toBe(409)
+    expect((await errorOf(response)).code).toBe('REQUEST_ID_CONFLICT')
+    expect(await countWhere('SELECT count(*) FROM document_revisions WHERE request_id = $1', [requestId])).toBe(1)
   })
 })
 
@@ -279,8 +301,6 @@ describe('US-M2-07 新建到指定的文件夹（M2-P4）', () => {
 describe('新建的校验与防护', () => {
   it.each([
     ['类型不合法', { type: 'slides', requestId: randomUUID() }],
-    // M6-P1 设计 §3.2：文字文档的新建模板在 M6-P2 随编辑器生成，之前新建只收表格
-    ['文字文档暂不能新建', { type: 'doc', requestId: randomUUID() }],
     ['没有类型', { requestId: randomUUID() }],
     ['没有 requestId', { type: 'sheet' }],
     ['requestId 不是 UUID', { type: 'sheet', requestId: 'abc' }],

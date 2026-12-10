@@ -1,7 +1,9 @@
 // 实际导入配置，核对生产部署与默认门禁选到的文件及依赖；不复制项目生成逻辑。
 import { execFileSync } from 'node:child_process'
 import process from 'node:process'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
+import { z } from 'zod'
 
 interface Project {
   readonly name: string
@@ -14,7 +16,7 @@ interface Project {
   readonly restart: boolean
 }
 
-function projects(external: boolean, browsers: string): Project[] {
+function projects(external: boolean, browsers: string, part?: string): Project[] {
   return configured(`
     const accepts = (project, file) => {
       const matches = rule => (Array.isArray(rule) ? rule : [rule]).some(pattern => pattern.test(file));
@@ -31,29 +33,37 @@ function projects(external: boolean, browsers: string): Project[] {
       editor: accepts(project, '/specs/editor/conflict.spec.ts'),
       restart: accepts(project, '/specs/deploy/restart.spec.ts'),
     }))));
-  `, external, browsers) as Project[]
+  `, external, browsers, part) as Project[]
 }
 
-/** 在子进程里导入配置（变量 config），执行 body，取它写到标准输出的 JSON */
-function configured(body: string, external: boolean, browsers: string): unknown {
+/** 读配置的子进程的环境：不借用外层的受管资源，端口与库是假的（只读，不连） */
+function configEnv(external: boolean, browsers: string, part: string | undefined): NodeJS.ProcessEnv {
+  return {
+    ...process.env,
+    NERVE_TEST_RUN_ID: undefined,
+    NERVE_TEST_SCRATCH: undefined,
+    NERVE_TEST_OUTPUT_DIR: undefined,
+    CI: 'false',
+    E2E_BROWSERS: browsers,
+    E2E_PART: part,
+    E2E_PORT: '48123',
+    E2E_BASE_URL: external ? 'https://production.test' : undefined,
+    E2E_DATABASE_URL: 'postgresql://test:test@127.0.0.1:1/config_only',
+  }
+}
+
+/** 在子进程里导入配置（变量 config），执行 body，取它写到标准输出的 JSON；part 是 E2E_PART（不给时不设） */
+function configured(body: string, external: boolean, browsers: string, part?: string): unknown {
   const source = `
     import config from ${JSON.stringify(new URL('../playwright.config.ts', import.meta.url).href)};
     ${body}
   `
   // 只读配置检查显式走列举路径，不借用外层 coverage 的受管资源。
   return JSON.parse(execFileSync(process.execPath, ['--conditions=@nerve-office/source', '--input-type=module', '-e', source, '--', '--list'], {
-    env: {
-      ...process.env,
-      NERVE_TEST_RUN_ID: undefined,
-      NERVE_TEST_SCRATCH: undefined,
-      NERVE_TEST_OUTPUT_DIR: undefined,
-      CI: 'false',
-      E2E_BROWSERS: browsers,
-      E2E_PORT: '48123',
-      E2E_BASE_URL: external ? 'https://production.test' : undefined,
-      E2E_DATABASE_URL: 'postgresql://test:test@127.0.0.1:1/config_only',
-    },
+    env: configEnv(external, browsers, part),
     encoding: 'utf8',
+    // 子进程的标准错误只进抛出的错误（配置报错时据此核对），不刷在测试输出里
+    stdio: ['ignore', 'pipe', 'pipe'],
     timeout: 10_000,
   })) as unknown
 }
@@ -91,4 +101,98 @@ describe('Playwright 生产崩溃项目的实际配置', () => {
     for (const project of actual.filter(project => project.name.startsWith('crash-')))
       expect(project).toMatchObject({ productionCrash: true, probeCrash: false, dependencies: ['chrome', 'webkit'] })
   })
+})
+
+const E2E_DIRECTORY = fileURLToPath(new URL('..', import.meta.url))
+const PLAYWRIGHT_CLI = fileURLToPath(new URL('../node_modules/@playwright/test/cli.js', import.meta.url))
+
+const listedSuiteSchema: z.ZodType<ListedSuite> = z.lazy(() => z.object({
+  title: z.string(),
+  specs: z.array(z.object({ title: z.string(), file: z.string(), line: z.number(), column: z.number(), tests: z.array(z.object({ projectName: z.string() }).loose()) }).loose()).default([]),
+  suites: z.array(listedSuiteSchema).default([]),
+}).loose())
+interface ListedSuite {
+  readonly title: string
+  readonly specs: readonly { readonly title: string, readonly file: string, readonly line: number, readonly column: number, readonly tests: readonly { readonly projectName: string }[] }[]
+  readonly suites: readonly ListedSuite[]
+}
+
+/** Playwright 实际会跑的用例（只读列举 --list，不起浏览器与服务）：每条写成“项目 文件:行:列 标题路径” */
+function listed(browsers: string, part?: string): string[] {
+  const output = execFileSync(process.execPath, [PLAYWRIGHT_CLI, 'test', '--list', '--reporter=json'], {
+    cwd: E2E_DIRECTORY,
+    env: { ...configEnv(false, browsers, part), NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} --conditions=@nerve-office/source` },
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+    maxBuffer: 64 * 1024 * 1024,
+    timeout: 120_000,
+  })
+  const tests: string[] = []
+  const walk = (suite: ListedSuite, path: readonly string[]): void => {
+    for (const spec of suite.specs) {
+      for (const test of spec.tests)
+        tests.push(`${test.projectName} ${spec.file}:${spec.line}:${spec.column} ${[...path, spec.title].join(' › ')}`)
+    }
+    for (const child of suite.suites)
+      walk(child, [...path, child.title])
+  }
+  for (const suite of z.object({ suites: z.array(listedSuiteSchema) }).loose().parse(JSON.parse(output)).suites)
+    walk(suite, [])
+  return tests
+}
+
+/** 配置的 shard（不分片时为 null） */
+function shardOf(browsers: string, part?: string): unknown {
+  return configured('process.stdout.write(JSON.stringify(config.shard ?? null));', false, browsers, part)
+}
+
+describe('只跑其中一段（E2E_PART，托管 Mac 的 WebKit 拆片，需求方 2026-12-05）', () => {
+  it('不设时一次跑全部、不分片（本机与 CI 的原六项照旧）', () => {
+    expect(shardOf('webkit')).toBeNull()
+    expect(projects(false, 'webkit').map(project => project.name)).toEqual(['webkit', 'crash-webkit'])
+  })
+
+  it.each([[1, 2], [2, 2], [3, 3]])('browsers:%i/%i 只有浏览器项目、没有依赖，取 Playwright 分片的这一片（被依赖的项目不参与分片，所以崩溃项目不在这一段）', (current, total) => {
+    const part = `browsers:${current}/${total}`
+    const actual = projects(false, 'webkit', part)
+    expect(actual.map(project => project.name)).toEqual(['webkit'])
+    expect(actual[0]).toMatchObject({ dependencies: [], editor: true, productionCrash: false, probeCrash: false, restart: false })
+    expect(shardOf('webkit', part)).toEqual({ current, total })
+    expect(projects(false, 'chromium,chrome', part).map(project => project.name)).toEqual(['chromium', 'chrome'])
+  })
+
+  it('after-browsers 只有崩溃与重启项目，不再依赖浏览器项目（工作流排在各片都通过之后），不分片；工作进程与时限照旧', () => {
+    const webkit = projects(false, 'webkit', 'after-browsers')
+    expect(webkit.map(project => project.name)).toEqual(['crash-webkit'])
+    expect(webkit[0]).toMatchObject({ dependencies: [], productionCrash: true, probeCrash: true, editor: false, restart: false, workers: 1, timeout: 300_000 })
+    expect(shardOf('webkit', 'after-browsers')).toBeNull()
+    const chromium = projects(false, 'chromium', 'after-browsers')
+    expect(chromium.map(project => project.name)).toEqual(['crash-chromium', 'restart'])
+    expect(chromium[0]).toMatchObject({ dependencies: [], workers: 1, timeout: 300_000 })
+    expect(chromium[1]).toMatchObject({ restart: true, dependencies: ['crash-chromium'], workers: 1, timeout: 120_000 })
+  })
+
+  it.each(['', 'browsers', 'browsers:0/2', 'browsers:3/2', 'browsers:1/1', 'browsers:1/2x', 'browsers:01/2', 'crash', 'after-browsers ', 'browsers:1/2,after-browsers'])('不认得的写法（%j）让配置报错，不悄悄跑全部或少跑', (part) => {
+    expect(() => projects(false, 'webkit', part)).toThrow(/E2E_PART/)
+  })
+})
+
+describe('拆开的几段按 Playwright 实际列举：合起来恰好是原来那一片（用例不变）', () => {
+  it('WebKit：browsers:1/2 与 2/2 互不重叠、合起来恰好是原来的浏览器项目，after-browsers 恰好是原来的崩溃项目', () => {
+    const whole = listed('webkit')
+    const browserTests = whole.filter(test => test.startsWith('webkit '))
+    const crashTests = whole.filter(test => test.startsWith('crash-webkit '))
+    expect(browserTests.length + crashTests.length).toBe(whole.length)
+    expect(browserTests.length).toBeGreaterThan(0)
+    expect(crashTests.length).toBeGreaterThan(0)
+    const first = listed('webkit', 'browsers:1/2')
+    const second = listed('webkit', 'browsers:2/2')
+    expect(first.length).toBeGreaterThan(0)
+    expect(second.length).toBeGreaterThan(0)
+    expect(new Set(first).size).toBe(first.length)
+    expect(new Set(second).size).toBe(second.length)
+    expect(first.filter(test => second.includes(test))).toEqual([])
+    expect([...first, ...second].sort()).toEqual([...browserTests].sort())
+    expect(listed('webkit', 'after-browsers').sort()).toEqual([...crashTests].sort())
+  }, 300_000)
 })

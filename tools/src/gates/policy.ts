@@ -1,5 +1,5 @@
 import type { ArtifactPolicy } from './artifacts.ts'
-import type { EntryBudget, WorkerBudget } from './budgets.ts'
+import type { EntryBudget, LazyPageBudget, WorkerBudget } from './budgets.ts'
 // 门禁的策略数据（规范 §3，00 号计划书 §3.3）。每一项的新增与放宽都要写明原因，经代码审查。
 
 /** 包管理配置的底线。 */
@@ -134,13 +134,14 @@ export const ARTIFACT_POLICY: ArtifactPolicy = {
    * 出现即违规的关键字（不区分大小写；只扫描生产构建 apps/web/dist）：Pro、许可证校验、第三方统计与遥测上报；
    * 以及编辑器的 E2E 探针挂在 window 上的名字（M2-P3 设计 §3.7）、页面自检结果的格式标识（M3-P2 设计 §3.5，
    * editor/testing/selftest-report.ts 的 SELFTEST_REPORT_FORMAT）与切换的计时挂在 window 上的名字（editor/testing/switch-timing.ts 的
-   * SWITCH_TIMING_OPTIONS，M3-P2 复核 B2）、自动保存的控制挂在 window 上的名字与它在 sessionStorage 里的键（editor/testing/autosave-control.ts，
+   * SHEET_SWITCH_TIMING_OPTIONS 与 DOC_SWITCH_TIMING_OPTIONS 共用的 globalName，M3-P2 复核 B2）、自动保存的控制挂在 window 上的名字与它在 sessionStorage 里的键（editor/testing/autosave-control.ts，
    * M3-P4 设计 §3.14）、交接日志挂在 window 上的名字（editor/testing/handover-log.ts，M3-P5 设计 §3.13）、发件箱的浏览器层探针与崩溃用例的探针
-   * 挂在 window 上的名字（features/document-editor/outbox/testing/outbox-probe.ts、crash-probe.ts，M4-P1 设计 §3.1、§3.7）：它们只在测试构建里（dist-e2e），
+   * 挂在 window 上的名字（features/document-editor/outbox/testing/outbox-probe.ts、crash-probe.ts，M4-P1 设计 §3.1、§3.7）、文字文档编辑器的 E2E 探针
+   * 挂在 window 上的名字（editor/testing/doc-probe.ts，M6-P2 S3）：它们只在测试构建里（dist-e2e），
    * 生产构建里连名字都不能有。
    * 测试专用的模块主要按来源认（artifacts.ts 的 TEST_ONLY_SOURCES），这几个名字是兜底
    */
-  forbiddenKeywords: ['univerjs-pro', 'univer-pro', 'licensekey', 'license-key', 'license_key', 'posthog', 'sentry', 'google-analytics', 'googletagmanager', 'gtag(', 'mixpanel', 'grpc', 'protobuf', '__nerveEditorProbe', 'nerve-office.editor-selftest', '__nerveSwitchTiming', '__nerveAutosaveControl', 'nerve-office.autosave-hold', '__nerveHandoverLog', '__nerveOutboxProbe', '__nerveCrashProbe'],
+  forbiddenKeywords: ['univerjs-pro', 'univer-pro', 'licensekey', 'license-key', 'license_key', 'posthog', 'sentry', 'google-analytics', 'googletagmanager', 'gtag(', 'mixpanel', 'grpc', 'protobuf', '__nerveEditorProbe', 'nerve-office.editor-selftest', '__nerveSwitchTiming', '__nerveAutosaveControl', 'nerve-office.autosave-hold', '__nerveHandoverLog', '__nerveOutboxProbe', '__nerveCrashProbe', '__nerveDocProbe'],
 }
 
 /** 漏洞扫描的例外：GHSA 编号、原因与到期日（到期后必须重新评审）。 */
@@ -161,11 +162,23 @@ export const AUDIT_EXCEPTIONS: readonly AuditException[] = []
  * 共用的模块转出时（第二批找出的那种回退），入口会多出两个小块（实测 4 个文件），体积只多约 1.6 KiB、还在预算之内，lint 也只拦得住
  * 经 shared/api/index.ts 转出这一条路，这里从结果上兜住。M5-P4 的独立预览形成第三组合理共享关系，
  * 上限调整为 3；平台体积上限不变，预览完整可达 JS 另设上限，并禁止引入本机草稿 Worker。
+ * M6-P2 为 react-router 的安全升级把平台的体积上限由 180 KiB 放到 182 KiB（需求方 2026-12-03 决定，ADR-008）。
  */
 export const ENTRY_BUDGETS: readonly EntryBudget[] = [
-  { entry: 'index.html', label: '平台页面', maxGzipBytes: 180 * 1024, maxInitialFiles: 3, reason: '原 180 KiB 不变；M5-P4 新增独立预览后为入口、三个页面共用、平台与编辑器共用三块。保持预览不引入草稿运行时，沿自动分块；设计与基线对照见 P4-S3 复核' },
-  { entry: 'editor.html', label: '表格编辑器页', maxGzipBytes: 2350 * 1024, reason: 'M1-P4：生产档案 sheet@1 实测 1991 KiB（Univer 约占九成，与 M0 候选档案的 1.93–1.96 MiB 相当），预算比实测多约 18%' },
+  { entry: 'index.html', label: '平台页面', maxGzipBytes: 182 * 1024, maxInitialFiles: 3, reason: 'M5-P4 新增独立预览后为入口、三个页面共用、平台与编辑器共用三块。保持预览不引入草稿运行时，沿自动分块；设计与基线对照见 P4-S3 复核。M6-P2：react-router 8.4.0 有两条高危通告，升到 8.5.3 之后首屏由 179.75 KiB 增至 181.12 KiB（增量全在 react-router 本身），原 180 KiB 放不下；需求方 2026-12-03 决定放到 182 KiB' },
+  { entry: 'editor.html', label: '编辑器页（类型未知时）', maxGzipBytes: 300 * 1024, reason: 'M6-P2 S4：编辑器按类型在取到文档信息之后才引入（各类的首屏见 LAZY_PAGE_BUDGETS），入口只剩会话层、各类的轻 kit 与新建表格页的轻启动；实测 248.0 KiB（React、会话层、contracts 与 zod 等，没有 Univer 的包；第三批 246.6 KiB，第四批加上文字文档的轻 kit、合成 kit 与两类共用的快照被拒说明），预算比实测多约 21%。原表格编辑器页的 2350 KiB（M1-P4 实测 1991 KiB）移到表格编辑器页的那一项' },
   { entry: 'history-preview.html', label: '历史只读预览', maxGzipBytes: 2350 * 1024, maxReachableGzipBytes: 3300 * 1024, reason: 'M5-P4-S3：首屏沿编辑器 2350 KiB；全可达 JS 另设 3300 KiB（初测 3060 KiB，旧编辑器已有约 1 MiB 延迟语言包）。不运行编辑会话或草稿维护' },
+]
+
+/**
+ * 入口之后按需引入的页面的首屏（M6-P2 S4 spec §10）：编辑器页取到文档信息之后才引入那一类的分块，新建表格页先引入它的分块。
+ * 这一页的首屏是入口的静态闭包加上分块根的静态闭包。表格的两页沿原来 editor.html 的 2350 KiB（S4 之前它们都在入口的首屏里）；
+ * 两类共用的 Univer 部分（核心、文字文档与界面）由构建拆成共用块，随那一类的分块一起加载，计入两类各自的首屏
+ */
+export const LAZY_PAGE_BUDGETS: readonly LazyPageBudget[] = [
+  { entry: 'editor.html', root: 'src/features/sheet-editor/assembly.ts', label: '表格编辑器页', maxGzipBytes: 2350 * 1024, reason: 'M6-P2 S4：表格编辑器改为选中表格时引入，上限沿 M1-P4 定的 2350 KiB（改前 editor.html 首屏实测 2161.9 KiB；第四批之后 2168.1 KiB：两类共用的 Univer 部分拆成共用块，块与块之间的引用列表多约 6 KiB）' },
+  { entry: 'editor.html', root: 'src/features/sheet-editor/csv-create-start.tsx', label: '从 CSV 新建表格页', maxGzipBytes: 2350 * 1024, reason: 'M6-P2 S4：新建表格页改为先引入它的分块，它连带表格编辑器；上限同表格编辑器页' },
+  { entry: 'editor.html', root: 'src/features/doc-editor/assembly.ts', label: '文字文档编辑器页', maxGzipBytes: 1350 * 1024, forbiddenMarkers: ['SHEET_PLUGIN', 'SHEET_UI_PLUGIN', 'UNIVER_ENGINE_FORMULA_PLUGIN', 'SHEETS_FORMULA_PLUGIN'], reason: 'M6-P2 S4：文字文档编辑器在选中文字文档时引入。实测 1227.8 KiB：入口 248.0 KiB，加上文字文档分块与两类共用的 Univer 块约 980 KiB（M0 量的文字文档编辑器 0.99 MiB）；预算比实测多约 10%，留给 P3～P5 的粘贴、图片与表格，超出时按实测与理由调整。首屏里不能有表格与公式的插件：表格、表格界面、公式引擎与表格公式的插件名在产物里以字符串出现' },
 ]
 
 /** 入口能创建的 Worker：各自的脚本与静态依赖另列预算，包含按需启动的本机草稿 Worker。 */

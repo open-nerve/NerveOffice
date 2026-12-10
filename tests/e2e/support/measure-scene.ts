@@ -7,7 +7,7 @@
 import type { Locator, Page } from '@playwright/test'
 import type { ResourceEnd, SwitchDirection, SwitchMark, SwitchTiming, SwitchTimingRecorder } from '../../../apps/web/src/editor/testing/switch-timing.ts'
 import type { SnapshotFor, TestUser } from './database.ts'
-import { installSwitchTiming, summarizeSwitch, SWITCH_TIMING_OPTIONS } from '../../../apps/web/src/editor/testing/switch-timing.ts'
+import { installSwitchTiming, SHEET_SWITCH_TIMING_OPTIONS, summarizeSwitch } from '../../../apps/web/src/editor/testing/switch-timing.ts'
 import { createDocumentIn, createTeamSpace, createUser, writeVersion } from './database.ts'
 import { expect } from './fixtures.ts'
 
@@ -28,7 +28,7 @@ export async function measureScene(prefix: string, title: string, snapshotFor: S
 
 /** 这个页面之后的每个文档在开始之前都装上计时（每次导航、刷新都是新的记录器） */
 export async function installTiming(page: Page): Promise<void> {
-  await page.addInitScript(installSwitchTiming, SWITCH_TIMING_OPTIONS)
+  await page.addInitScript(installSwitchTiming, SHEET_SWITCH_TIMING_OPTIONS)
 }
 
 interface Recorded {
@@ -42,13 +42,13 @@ async function recorded(page: Page): Promise<Recorded> {
     if (recorder === undefined)
       throw new Error('页面上没有切换的计时：先 installTiming')
     return { marks: recorder.marks(), resources: recorder.resources() }
-  }, SWITCH_TIMING_OPTIONS.globalName)
+  }, SHEET_SWITCH_TIMING_OPTIONS.globalName)
 }
 
 async function clearTiming(page: Page): Promise<void> {
   await page.evaluate((name) => {
     (window as unknown as Record<string, SwitchTimingRecorder | undefined>)[name]?.clear()
-  }, SWITCH_TIMING_OPTIONS.globalName)
+  }, SHEET_SWITCH_TIMING_OPTIONS.globalName)
 }
 
 /** 等到这次切换的编辑器到了 steady（按记下的时刻判断），返回整理好的时刻 */

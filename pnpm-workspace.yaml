@@ -30,7 +30,8 @@ patchedDependencies:
   # ADR-022：单元格元素缓存走平台鉴权与实例登记；取消不回退原 URL，先登记再等待读取。
   # DEF-081：浮图锚点按工作表绝对坐标换算，视口的滚动与缩放不进入存下的锚点。
   '@univerjs/core@1.0.1': patches/@univerjs__core@1.0.1.patch
-  # ADR-010、UR-039：恢复输入焦点时修复留在旧控件的原生光标，保留现有选区和 IME。
+  # ADR-010、UR-039：恢复输入焦点时修复留在旧控件的原生光标，保留现有选区和 IME；UR-041：链接悬停按语义去重；
+  # UR-044：文字文档的尺寸控制器开始订阅时补算一次正文位置（它晚于挂画布那次尺寸通知登记）。
   '@univerjs/docs-ui@1.0.1': patches/@univerjs__docs-ui@1.0.1.patch
   # ADR-022：浮图初次加载及桌面/移动更新统一走实例 IO，迟到结果检查来源和场景存活。
   '@univerjs/drawing-ui@1.0.1': patches/@univerjs__drawing-ui@1.0.1.patch
@@ -94,19 +95,26 @@ catalog:
   '@types/pg': 8.23.1
   '@types/react': 19.3.0
   '@types/react-dom': 19.3.0
-  # Univer：表格编辑器 sheet@1 用到的包（插件档案 v1 §1），全部是同一个精确版本（00 号计划书 §3.2，门禁 deps 按 UNIVER_POLICY 核对）。
-  # 用 1.0.1 而不是 1.0.0：两者的产物相同（内嵌的版本号除外），1.0.0 的一部分包是人工发布、没有来源证明，过不了 trustPolicy
+  # Univer：表格编辑器 sheet@1 与文字文档编辑器 doc@1 用到的包（插件档案 v1 §1、§2），全部是同一个精确版本（00 号计划书 §3.2，门禁 deps 按 UNIVER_POLICY 核对）。
+  # 用 1.0.1 而不是 1.0.0：两者的产物相同（内嵌的版本号除外），1.0.0 的一部分包是人工发布、没有来源证明，过不了 trustPolicy。
+  # docs-drawing-ui、docs-find-replace、docs-hyper-link、docs-hyper-link-ui 由 M6-P2 补装（总设计 §2.2 第 3 条）：都是 Apache-2.0，2026-09-24 发布，带来源证明，没有安装脚本，依赖只有已有的 @univerjs/* 1.0.1 与 icons
   '@univerjs/core': 1.0.1
   '@univerjs/data-validation': 1.0.1
   '@univerjs/design': 1.0.1
   '@univerjs/docs': 1.0.1
   '@univerjs/docs-drawing': 1.0.1
+  '@univerjs/docs-drawing-ui': 1.0.1
+  '@univerjs/docs-find-replace': 1.0.1
+  '@univerjs/docs-hyper-link': 1.0.1
+  '@univerjs/docs-hyper-link-ui': 1.0.1
   '@univerjs/docs-ui': 1.0.1
   '@univerjs/drawing': 1.0.1
   '@univerjs/drawing-ui': 1.0.1
   '@univerjs/engine-formula': 1.0.1
   '@univerjs/engine-render': 1.0.1
   '@univerjs/find-replace': 1.0.1
+  # 只用 UnitAction（编辑器身份的只读动作，M6-P2 S3）：core 与 docs 的产物本来就从它引用这个枚举，加为直接依赖不多打包代码，也不新增包
+  '@univerjs/protocol': 1.0.1
   '@univerjs/rpc': 1.0.1
   '@univerjs/sheets': 1.0.1
   '@univerjs/sheets-conditional-formatting': 1.0.1
@@ -158,7 +166,7 @@ catalog:
   radix-ui: 1.6.7
   react: 19.3.0
   react-dom: 19.3.0
-  react-router: 8.4.0
+  react-router: 8.5.3
   reflect-metadata: 0.2.2
   rxjs: 7.8.2
   # 产物扫描按 XML 解析 SVG（实体、处理指令、格式错误），仓库工具用（复验 TA6）；与 jsdom 用的是同一个版本

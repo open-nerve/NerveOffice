@@ -20,7 +20,7 @@ import { problemOf } from '../../shared/lib/validation.ts'
 import { Alert, AlertDescription, Badge, Button, buttonVariants, FieldProblem, Input, Label, Notice, RetryButton, Skeleton } from '../../shared/ui/index.ts'
 import { DetailRefreshProblem } from '../../shared/ui/refresh-problem.tsx'
 import { sessionQueryOptions } from '../auth/index.ts'
-import { NewCsvLink, NewSheetButton, SpaceContents, targetSpacesOf, useOrganizeRefreshChecked } from '../documents/index.ts'
+import { NewCsvLink, NewDocumentButtons, SpaceContents, targetSpacesOf, useOrganizeRefreshChecked } from '../documents/index.ts'
 import { useForgetMissingSpace } from './missing-space.ts'
 import { SpaceNotFound } from './space-not-found.tsx'
 import { renameSpace, spaceQueryOptions, SPACES_QUERY_KEY, spacesQueryOptions } from './spaces-api.ts'
@@ -106,7 +106,7 @@ interface SpaceHeaderProps {
 }
 
 /**
- * 页头：名称（个人空间显示"我的空间"）、类型与状态、我的角色；只显示能做的操作（新建表格、成员、改名）。
+ * 页头：名称（个人空间显示"我的空间"）、类型与状态、我的角色；只显示能做的操作（新建表格与文字文档、成员、改名）。
  * 页头的操作被拒绝（403、404，M2-P6 复核 S2、S5）：页面按新的权限重新请求，改名的表单关掉，按钮可能随之消失；
  * 原因写在页头下方的说明里（403 用服务端说的原因），说明接住焦点。
  * 留着之前的页头、重新请求却失败了（DEF-040）：名称下面说明空间信息没能刷新、原因与重试（与列表的"没能刷新"同一个说明）；
@@ -158,9 +158,9 @@ function SpaceHeader({ space, query, folderId, titleRef, onDenied }: SpaceHeader
           {space.permissions.canRename && !renaming && (
             <Button ref={renameRef} variant="outline" onClick={() => setRenaming(true)}>{text.rename}</Button>
           )}
-          {/* 新建到当前位置：在文件夹里时建进那个文件夹（M2-P4） */}
+          {/* 新建到当前位置：在文件夹里时建进那个文件夹（M2-P4）。能新建的每一类一个按钮，共用一次新建（M6-P2 S7） */}
           {space.permissions.canCreateDocuments && (
-            <NewSheetButton spaceId={space.id} folderId={folderId} onDenied={error => denied(messages.documents.createDenied(describeError(error).message))} />
+            <NewDocumentButtons spaceId={space.id} folderId={folderId} onDenied={(type, error) => denied(messages.documents.createDenied(type, describeError(error).message))} />
           )}
           {space.status === 'active' && space.permissions.canCreateDocuments && <NewCsvLink spaceId={space.id} folderId={folderId} />}
         </div>

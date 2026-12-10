@@ -197,6 +197,24 @@ def lsof_query_command():
     return ["/usr/bin/sudo", "-n", "--", "/usr/bin/lsof", "-nP", "-F", "pfnt"]
 
 
+# Darwin's lsof lists a fileport (a descriptor wrapped in a Mach port and passed between processes) with this FD.
+# Observed in the hosted Mac stream after opening real Safari (M6-P2 S10, Mac #14) and reproduced with
+# fileport_makeport: an ordinary record (t, then n), the full path for a file or directory, "->0x..." for a pipe
+# or socketpair. Its type and name are validated like any other descriptor; an absolute path still counts as open
+# inside the inspected root, and other names are not compared, as for any descriptor. Off Darwin it stays rejected.
+DARWIN_FILEPORT_FD = "fp."
+
+# lsof(8) writes FD "err" for an "FD information error (see NAME column)": it could not read that process's
+# descriptors (macOS names it "FD info error: ...", "FILEPORT info error: ..." and so on), so the process was not
+# inspected. On any platform and whatever the type or name, this is an inspection error (M6-P2 S11); like NOFD it is
+# skipped only where inspection errors are (the hosted Linux allowance).
+LSOF_FD_INFORMATION_ERROR = "err"
+# Diagnostics show such a name only in macOS lsof's fixed spellings with the C-locale errno texts that are shown
+# elsewhere; any other name keeps only its length and hash, like unknown error text after a path.
+LSOF_INFO_ERROR_NAME = re.compile(r"(?:FD|FILEPORT|thread|region) info error: "
+                                  r"(?:No such file or directory|Permission denied|Operation not permitted|Stale file handle)")
+
+
 def lsof_incomplete_records(output, service_pids=(), *, allow_unresolved=False):
     """Validate p/f/t/n before filtering; names may contain lsof errors, not paths."""
     pid = descriptor = descriptor_field = name = file_type = None
@@ -232,6 +250,9 @@ def lsof_incomplete_records(output, service_pids=(), *, allow_unresolved=False):
             marker = next((suffix for suffix in (" (deleted)", " (revoked)") if prefix.endswith(suffix)), "")
             shown_name = "/memfd:<redacted>" if name.startswith("/memfd:") else "<absolute-path>"
             shown_name += marker + (" " + annotation[0].lstrip() if annotation else "")
+        elif name is not None and descriptor == LSOF_FD_INFORMATION_ERROR and LSOF_INFO_ERROR_NAME.fullmatch(name) is None:
+            redacted = True
+            shown_name = "<info-error>"
         shown_bytes = os.fsencode(shown_name) if shown_name is not None else None
         raw_type = os.fsencode(file_type) if file_type is not None else None
         sample = {"pid": pid, "fd": descriptor, "reason": reason, "operation": operation,
@@ -246,9 +267,10 @@ def lsof_incomplete_records(output, service_pids=(), *, allow_unresolved=False):
         if descriptor is None and descriptor_field is not None:
             raw_fd = os.fsencode(descriptor_field)
             # Diagnostic only: none of these spellings becomes an accepted FD.
-            # Keep numeric/punctuation candidates and the fixed Darwin spelling;
+            # Keep numeric/punctuation candidates and the fixed Darwin spelling
+            # (rejected off Darwin, see DARWIN_FILEPORT_FD);
             # arbitrary text/paths are represented only by their length and hash.
-            safe_fd = descriptor_field == 'fp.' or re.fullmatch(r'[0-9*?. +_-]*', descriptor_field) is not None
+            safe_fd = descriptor_field == DARWIN_FILEPORT_FD or re.fullmatch(r'[0-9*?. +_-]*', descriptor_field) is not None
             sample.update(fdRaw=os.fsdecode(raw_fd[:64]) if safe_fd else '<redacted-fd>',
                           fdBytes=len(raw_fd), fdSha256=hashlib.sha256(raw_fd).hexdigest(),
                           fdTruncated=len(raw_fd) > 64, fdRedacted=not safe_fd)
@@ -261,6 +283,8 @@ def lsof_incomplete_records(output, service_pids=(), *, allow_unresolved=False):
             problem("missing-type-field")
         if descriptor == "NOFD":
             problem("NOFD", "opendir")
+        elif descriptor == LSOF_FD_INFORMATION_ERROR:
+            problem("inspection-error", "info")
         elif name is None:
             problem("missing-name-field")
         elif name == "":
@@ -300,7 +324,8 @@ def lsof_incomplete_records(output, service_pids=(), *, allow_unresolved=False):
         elif field == "f":
             finish_file()
             descriptor_field = value
-            descriptor = value if re.fullmatch(r"(?:[0-9]{1,10}|[A-Za-z][A-Za-z0-9_-]{0,31})", value) else None
+            fileport = sys.platform == "darwin" and value == DARWIN_FILEPORT_FD
+            descriptor = value if fileport or re.fullmatch(r"(?:[0-9]{1,10}|[A-Za-z][A-Za-z0-9_-]{0,31})", value) else None
             name = file_type = None
             process_has_file = True
             if pid is None or descriptor is None:

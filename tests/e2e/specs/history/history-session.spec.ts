@@ -47,7 +47,7 @@ async function plainHistory(page: Page) {
 }
 
 const scenes = [
-  { label: '无图', pictures: false, prepare: plainHistory, assertCanvas: async (page: Page) => expect(page.locator('#sheet-editor')).toBeVisible() },
+  { label: '无图', pictures: false, prepare: plainHistory, assertCanvas: async (page: Page) => expect(page.locator('#document-editor')).toBeVisible() },
   { label: '含图', pictures: true, prepare: async (page: Page) => prepareHistory(page, 'history-idle-images'), assertCanvas: expectHistoryImage },
 ]
 for (const scenario of scenes) {
@@ -63,7 +63,7 @@ for (const scenario of scenes) {
     page.on('request', request => requests.push(`${request.method()} ${new URL(request.url()).pathname}`))
     // D-06（M5R-M-04）：资格未变时的周期复核只核验，画布不隐藏、不进加载态。记下预览画布在复核期间的每次变化
     await page.evaluate(() => {
-      const surface = document.querySelector('#sheet-editor')
+      const surface = document.querySelector('#document-editor')
       if (!(surface instanceof HTMLElement))
         throw new Error('没有预览画布')
       const seen: string[] = []
@@ -92,7 +92,7 @@ for (const scenario of scenes) {
       await page.route(`**${detail}`, async route => route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: { code: 'INTERNAL_ERROR', message: '预览重载对照', requestId: 'history-reload' } }) }))
       await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
       await expect(page.getByRole('button', { name: '重试', exact: true })).toBeVisible()
-      await expect(page.locator('#sheet-editor')).toBeHidden()
+      await expect(page.locator('#document-editor')).toBeHidden()
       await expect(page.locator('canvas[id^="univer-sheet-main-canvas_"]')).toHaveCount(0)
       await page.unroute(`**${detail}`)
     }
@@ -120,7 +120,7 @@ for (const scenario of scenes) {
     await expireSessions(scene.owner)
     await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
     await expect(page.getByRole('alert')).toContainText('登录已失效')
-    await expect(page.locator('#sheet-editor')).toBeHidden()
+    await expect(page.locator('#document-editor')).toBeHidden()
     await expect(page.locator('canvas[id^="univer-sheet-main-canvas_"]')).toHaveCount(0)
     const endedCount = requests.length
     await page.evaluate(() => window.dispatchEvent(new Event('online')))

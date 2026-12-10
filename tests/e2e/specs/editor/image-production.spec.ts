@@ -10,6 +10,7 @@ import { createUser } from '../../support/database.ts'
 // nameBox 只是名称框（公开界面）的定位器，不用探针
 import { nameBox } from '../../support/editor-probe.ts'
 import { expect, test } from '../../support/fixtures.ts'
+import { liftFaultAndRetryImages } from '../../support/image-editor.ts'
 import { pressUniverShortcut } from '../../support/keyboard.ts'
 import { loginThroughApi } from '../../support/session.ts'
 import { cellOf, createSheetThroughApi, EDITOR_TEST_TIMEOUT, enterEditing, exitEditing, openAndEnterEditing, reloadAndEnterEditing, resourceOf, ribbon, saveAndCapture, saveAndWait, savedContent, selectCell, sheetCanvas, typeInCell, waitForEditorAccess } from '../../support/sheet.ts'
@@ -227,8 +228,7 @@ test('逐图像素反例：只让 GIF 读取失败，另外三张图不能掩盖
     await expectImageAt(page, snapshot, 'float', index)
   expect(imageVisible(await imagePixelsAt(page, 'float', 3, gif), 3)).toBe(false)
   expect(sources((await savedContent(page, documentId)).snapshot)).toEqual(sources(snapshot))
-  await page.unroute(route)
-  await page.getByRole('button', { name: '重新加载图片', exact: true }).click()
+  await liftFaultAndRetryImages(page, async () => page.unroute(route))
   await expectImageAt(page, snapshot, 'float', 3)
 })
 

@@ -13,27 +13,37 @@
 //   时间线在 ./selftest-handover.ts，请求编辑的编排（另一方由驱动脚本经接口扮演）与判定在 ./selftest-request.ts；
 // - 真实浏览器的前置复核（M4-P1 S1，设计 §3.6）：首屏与公式冻结、捕获成本、存储、密钥交给 Worker、Worker 的停顿，各一步或几步（运行次数 runs 由
 //   驱动脚本给，进地址）；页面只交回事实与计时，判定在 ./probe-verdicts.ts。写满（storage-quota）不在步骤里：只在 Playwright 的 Chromium 系经 CDP 覆盖配额时做。
+// - 文字文档的页面自检（M6-P2 S10 spec §4，DOC_SELFTEST_STEPS）：四个场景各一步，写库时文档的类型是 doc、样本是 docSampleFor（不经表格的图片受管化）；
+//   在服务器上该有的样子按共用的常量（apps/web/src/editor/testing/doc-selftest-edits.ts）核对：五项格式、进入退出时打的字、组字选定的字。
 // 这里只有纯函数与读写库的辅助，不起浏览器
-import type { HandoverScenario, ProbeScenario, RequestScenario, SelftestFormulaMode, SelftestReport, SelftestScenario } from '../../../apps/web/src/editor/testing/selftest-report.ts'
+import type { DocSelftestBody } from '../../../apps/web/src/editor/testing/doc-selftest-edits.ts'
+import type { DocSelftestScenario, HandoverScenario, ProbeScenario, RequestScenario, SelftestFormulaMode, SelftestReport, SelftestScenario } from '../../../apps/web/src/editor/testing/selftest-report.ts'
 import type { SnapshotFor, TestUser } from './database.ts'
 import { Buffer } from 'node:buffer'
 import zlib from 'node:zlib'
 import { sheetSnapshotFor } from '@nerve-office/contracts'
 import { BIG_SHEET, BULK_SAMPLE_BYTES, cellCount, verifyFormulaSnapshot } from '../../../apps/web/src/editor/testing/capture-samples.ts'
-import { COMPOSITION_NOTE, ENTER_EXIT_EDIT, FORMULA_MODE_PARAM, FORMULA_MODE_VALUES, HIDDEN_SAVE_EDITS, isProbeScenario, NEXT_PARAM, PAUSED_HOLDER_EDITS, REFRESH_SAVE_EDIT, REQUEST_WAITER_EDIT, RUNS_PARAM, selftestEditorUrl, selftestPassed, TAKEOVER_EDITS } from '../../../apps/web/src/editor/testing/selftest-report.ts'
+import { DOC_COMPOSITION, DOC_ENTER_EXIT_TYPING, docFormatProblems, insertedBefore, uniqueOffset } from '../../../apps/web/src/editor/testing/doc-selftest-edits.ts'
+import { COMPOSITION_NOTE, ENTER_EXIT_EDIT, FORMULA_MODE_PARAM, FORMULA_MODE_VALUES, HIDDEN_SAVE_EDITS, isDocSelftestScenario, isProbeScenario, NEXT_PARAM, PAUSED_HOLDER_EDITS, REFRESH_SAVE_EDIT, REQUEST_WAITER_EDIT, RUNS_PARAM, selftestEditorUrl, selftestPassed, TAKEOVER_EDITS } from '../../../apps/web/src/editor/testing/selftest-report.ts'
 import { bigSheetFor, bulkSampleFor, formulaSampleFor, perfSampleFor } from './capture-samples.ts'
-import { createDocumentIn, createTeamSpace, createUser, withDatabase } from './database.ts'
+import { createDocDocument, createDocumentIn, createTeamSpace, createUser, withDatabase } from './database.ts'
+import { docSampleFor } from './doc-samples.ts'
 import { materializeReadOnlyImages } from './managed-read-only-sample.ts'
 import { readOnlySampleFor, SAMPLE_FORMULAS, sampleWithoutFormulaValuesFor, sampleWithoutImagesFor } from './read-only-sample.ts'
 
 /** 自检的入口页（只在测试构建里，vite.config.ts 的 TEST_ONLY_INPUTS） */
 export const SELFTEST_PAGE = '/selftest.html'
 
-/** 一步用哪份样本（M4-P1 S1 另有按字节数生成的明细表 bulk-1m、bulk-5m 与性能基线的 perf-50k） */
-export type SelftestSample = 'read-only' | 'read-only-formulas' | 'without-images' | 'template' | 'formulas' | 'big-sheet' | 'bulk-1m' | 'bulk-5m' | 'perf-50k'
+/**
+ * 一步用哪份样本：表格的（M4-P1 S1 另有按字节数生成的明细表 bulk-1m、bulk-5m 与性能基线的 perf-50k），以及文字文档的 doc
+ * （E2E 的文字文档样本 docSampleFor，M6-P2 S10）
+ */
+export type SelftestSample = SheetSample | 'doc'
 
-/** 样本怎么生成（写库时换上文档自己的 unitId） */
-const SAMPLES: Readonly<Record<SelftestSample, SnapshotFor>> = {
+type SheetSample = 'read-only' | 'read-only-formulas' | 'without-images' | 'template' | 'formulas' | 'big-sheet' | 'bulk-1m' | 'bulk-5m' | 'perf-50k'
+
+/** 表格的样本怎么生成（写库时换上文档自己的 unitId） */
+const SHEET_SAMPLES: Readonly<Record<SheetSample, SnapshotFor>> = {
   'read-only': readOnlySampleFor,
   'read-only-formulas': sampleWithoutFormulaValuesFor,
   'without-images': sampleWithoutImagesFor,
@@ -45,6 +55,9 @@ const SAMPLES: Readonly<Record<SelftestSample, SnapshotFor>> = {
   'perf-50k': perfSampleFor,
 }
 
+/** 一步的场景：表格的（SELFTEST_SCENARIOS）或文字文档的（DOC_SELFTEST_SCENARIOS，M6-P2 S10） */
+export type SelftestStepScenario = SelftestScenario | DocSelftestScenario
+
 /**
  * 一步的定义：标识（结果交回时按它对上）、场景、谁（作者能编辑，查看者只能看）、样本，可选的公式模式（测试构建的开关）。
  * 交接的复核（M3-P5）另有：sharesDocumentOf——与那一步用同一份文档（另开的 B 打开 A 正在编辑的那一份）；opens——怎样打开：entry 是自检的
@@ -53,7 +66,7 @@ const SAMPLES: Readonly<Record<SelftestSample, SnapshotFor>> = {
  */
 export interface SelftestStepDefinition {
   readonly id: string
-  readonly scenario: SelftestScenario
+  readonly scenario: SelftestStepScenario
   readonly role: 'author' | 'viewer'
   readonly sample: SelftestSample
   readonly formula?: SelftestFormulaMode
@@ -113,11 +126,22 @@ export const S3_WAITER_STEPS: readonly SelftestStepDefinition[] = [
   { id: 'request-waiter-cancelled', scenario: 'request-waiter-cancelled', role: 'author', sample: 'template' },
 ]
 
+/**
+ * 文字文档的页面自检（M6-P2 S10 spec §4）：四个场景各一步，都用文字文档的样本，单独选择（不混进表格的默认 29 步）。
+ * doc-enter-exit 与 doc-format 共用文档（重新打开、核对 doc-format 存下的五项格式），直接打开编辑器页：同一个浏览器里 doc-format 已经以作者登录
+ */
+export const DOC_SELFTEST_STEPS: readonly SelftestStepDefinition[] = [
+  { id: 'doc-read-only', scenario: 'doc-read-only', role: 'viewer', sample: 'doc' },
+  { id: 'doc-format', scenario: 'doc-format', role: 'author', sample: 'doc' },
+  { id: 'doc-enter-exit', scenario: 'doc-enter-exit', role: 'author', sample: 'doc', sharesDocumentOf: 'doc-format', opens: 'editor' },
+  { id: 'doc-composition', scenario: 'doc-composition', role: 'author', sample: 'doc' },
+]
+
 /** 跑一步自检要的：用谁登录、打开哪份文档、跑哪个场景（与公式模式）、怎样打开（入口页或者直接打开编辑器页） */
 export interface SelftestStep {
   /** 这一步的标识（结果交回时带着，按它对上） */
   readonly id: string
-  readonly scenario: SelftestScenario
+  readonly scenario: SelftestStepScenario
   readonly account: { readonly username: string, readonly password: string }
   readonly documentId: string
   /** 准备样本后的修订基线；受管图片经正式保存为 2，其余默认 1。 */
@@ -170,6 +194,23 @@ export function stepsOf(definitions: readonly SelftestStepDefinition[], people: 
 }
 
 /**
+ * 按一步的定义写一份文档（作者建在团队空间里），交回它的 id 与准备后的修订号：文字文档的样本类型是 doc、修订号 1；
+ * 表格的样本带图时再经真实上传与保存受管化（materializeReadOnlyImages），以准备后的修订为基线
+ */
+async function createStepDocument(spaceId: string, author: TestUser, definition: SelftestStepDefinition): Promise<{ readonly documentId: string, readonly initialRevision: number }> {
+  const title = `自检 ${definition.id}`
+  const { sample } = definition
+  if (sample === 'doc')
+    return { documentId: await createDocDocument(author, title, { spaceId, snapshotFor: docSampleFor }), initialRevision: 1 }
+  let snapshot = ''
+  const documentId = await createDocumentIn(spaceId, author, title, { snapshotFor: (unitId) => {
+    snapshot = SHEET_SAMPLES[sample](unitId)
+    return snapshot
+  } })
+  return { documentId, initialRevision: await materializeReadOnlyImages(author, documentId, snapshot) }
+}
+
+/**
  * 写库造场景：团队空间与账户（与 support/read-only.ts 的 scene 相同的空间与角色，另加协作者：编辑者，请求编辑的两条路里经接口扮演另一方），
  * 每一步一份文档（作者建的；共用文档的那一步不另建）。runs：真实浏览器的复核的运行次数（驱动脚本给；Playwright 的校准不给）
  */
@@ -186,12 +227,7 @@ export async function selftestScene(prefix: string, definitions: readonly Selfte
       documentIds.push('')
       continue
     }
-    let snapshot = ''
-    const documentId = await createDocumentIn(space.id, author, `自检 ${definition.id}`, { snapshotFor: (unitId) => {
-      snapshot = SAMPLES[definition.sample](unitId)
-      return snapshot
-    } })
-    const initialRevision = await materializeReadOnlyImages(author, documentId, snapshot)
+    const { documentId, initialRevision } = await createStepDocument(space.id, author, definition)
     documentIds.push(documentId)
     revisions.set(documentId, initialRevision)
   }
@@ -223,6 +259,9 @@ function formulaKey(sheetId: string, cell: string): string {
 /** enter-exit 交回的两次切换的耗时（进入、退出），各自到 steady 的时刻都要有 */
 const SWITCH_TIMINGS = ['switch.enter', 'switch.exit'] as const
 
+/** 要交回两次切换的耗时的场景：表格的 enter-exit 与文字文档的 doc-enter-exit（M6-P2 S10） */
+const SWITCH_TIMED_SCENARIOS: ReadonlySet<string> = new Set(['enter-exit', 'doc-enter-exit'])
+
 /**
  * 交接的场景（M3-P5）交回的路：每个场景认得的几种（selftest-report.ts 的 path）。请求编辑的两条路（M3-P6）：请求方只认设计的那一条；被盖屏的持有者
  * 两条都认——被暂停了走到到期（lost-after-pause），或者没被暂停、空闲满 2 分钟自动交出（handed-over：真实 Safari 怎样对待被挡住的编辑器页正是要复核的）。
@@ -243,8 +282,8 @@ export const HANDOVER_PATHS: Readonly<Partial<Record<SelftestScenario, readonly 
 
 /**
  * 一步的结果有什么问题（空数组就是通过）：页面上的检查（selftestPassed 的口径）之外，read-only-formulas 另核对样本里的几个公式
- * 算出了预期的值（与 read-only.spec.ts"公式在 Worker 里算出结果"同一组）；enter-exit 另核对交回了两次切换的耗时；交接的场景另核对交回了
- * 认得的路（HANDOVER_PATHS）
+ * 算出了预期的值（与 read-only.spec.ts"公式在 Worker 里算出结果"同一组）；enter-exit 与 doc-enter-exit 另核对交回了两次切换的耗时；
+ * 交接的场景另核对交回了认得的路（HANDOVER_PATHS）
  */
 export function problemsOf(report: SelftestReport): string[] {
   const problems: string[] = []
@@ -263,7 +302,7 @@ export function problemsOf(report: SelftestReport): string[] {
         problems.push(`公式 ${formula.cell}（${formula.formula}）算出 ${JSON.stringify(actual)}，应当是 ${JSON.stringify(formula.value)}`)
     }
   }
-  if (report.scenario === 'enter-exit' && report.failure === undefined) {
+  if (SWITCH_TIMED_SCENARIOS.has(report.scenario) && report.failure === undefined) {
     for (const id of SWITCH_TIMINGS) {
       const timing = report.timings?.find(item => item.id === id)
       if (timing === undefined || typeof timing.ms.ready !== 'number' || typeof timing.ms.steady !== 'number')
@@ -452,7 +491,70 @@ function probeExpectation(scenario: ProbeScenario): ServerExpectation {
   }
 }
 
-function serverExpectation(scenario: SelftestScenario, path: string | undefined): ServerExpectation | 'none' | undefined {
+/** 服务器上一份文字文档的正文（快照的 body；没有时是空的） */
+function docBodyOf(snapshot: string): DocSelftestBody {
+  return (JSON.parse(snapshot) as { readonly body?: DocSelftestBody }).body ?? { dataStream: '' }
+}
+
+/** 文字文档样本原来的正文（写库时只换 unitId，正文与 unitId 无关） */
+const DOC_SAMPLE_DATA_STREAM = docBodyOf(docSampleFor('selftest')).dataStream
+
+/** doc-format：五项格式都在 */
+function docFormatContentProblems(snapshot: string): string[] {
+  return docFormatProblems(docBodyOf(snapshot))
+}
+
+/** doc-enter-exit：五项格式都在（doc-format 存下的），打的字在标题这一段的开头 */
+function docEnterExitProblems(snapshot: string): string[] {
+  const body = docBodyOf(snapshot)
+  const { before, text } = DOC_ENTER_EXIT_TYPING
+  const typed = uniqueOffset(body.dataStream, `${text}${before}`) === undefined ? [`正文里没有打在“${before}”之前的“${text}”`] : []
+  return [...docFormatProblems(body), ...typed]
+}
+
+/**
+ * doc-composition：正文恰是样本在一级标题之前插入选定的字（落笔处是选定的字、哪里都没有拼音残留）。不对时说明落笔的这一段
+ * （从插入处到段落结尾）；这一段对、别处不同时说明别处不同
+ */
+function docCompositionProblems(snapshot: string): string[] {
+  const { dataStream } = docBodyOf(snapshot)
+  const { before, commit } = DOC_COMPOSITION
+  const expected = insertedBefore(DOC_SAMPLE_DATA_STREAM, before, commit)
+  if (dataStream === expected)
+    return []
+  const at = DOC_SAMPLE_DATA_STREAM.indexOf(before)
+  const paragraphOf = (text: string): string => {
+    const end = text.indexOf('\r', at)
+    return text.slice(at, end < 0 ? undefined : end)
+  }
+  const landed = paragraphOf(dataStream)
+  const wanted = paragraphOf(expected)
+  return [landed === wanted ? `落笔的这一段是“${wanted}”，正文别处与样本不同` : `落笔的这一段是“${landed}”（应当是“${wanted}”：样本在“${before}”之前插入选定的“${commit}”，没有拼音残留）`]
+}
+
+/**
+ * 文字文档的页面自检（M6-P2 S10 spec §4）在服务器上该有的样子：
+ * - doc-read-only：没有保存过；
+ * - doc-format：点“保存”存了一次，含五项格式；共用文档的 doc-enter-exit 退出编辑时再存一次（真实 Safari 的驱动跑完全部步骤才核对），所以至少 2；
+ * - doc-enter-exit：doc-format 与这一步退出编辑各存一次，恰好 3，含五项格式与打的字；
+ * - doc-composition：自动保存照常，组字结束之后上传（上传几次随时序），至少 2，正文恰是样本插入选定的字
+ */
+function docExpectation(scenario: DocSelftestScenario): ServerExpectation {
+  switch (scenario) {
+    case 'doc-read-only':
+      return { revision: 1, why: '没有保存过', cells: [] }
+    case 'doc-format':
+      return { revision: { atLeast: 2 }, why: '点“保存”存了一次；共用文档的 doc-enter-exit 退出编辑时再存一次', cells: [], content: docFormatContentProblems }
+    case 'doc-enter-exit':
+      return { revision: 3, why: 'doc-format 点“保存”、这一步退出编辑时各存一次', cells: [], content: docEnterExitProblems }
+    case 'doc-composition':
+      return { revision: { atLeast: 2 }, why: '自动保存在组字结束之后上传', cells: [], content: docCompositionProblems }
+  }
+}
+
+function serverExpectation(scenario: SelftestStepScenario, path: string | undefined): ServerExpectation | 'none' | undefined {
+  if (isDocSelftestScenario(scenario))
+    return docExpectation(scenario)
   if (isProbeScenario(scenario))
     return probeExpectation(scenario)
   switch (scenario) {
@@ -498,8 +600,8 @@ function serverExpectation(scenario: SelftestScenario, path: string | undefined)
  * 只看不改的几步没有新增保存；change-detection 在动作/捕获检查之后显式保存一次，页面已核对服务端内容与最终快照相同；
  * enter-exit 恰好保存了一次，内容里有它改的那一格（ENTER_EXIT_EDIT）；自动保存照常运行的几步（formula-timing、auto-height、
  * large-copy、composition）至少保存了一次，存下的内容另核对（全部公式按定义、大表每一行的字号与自动行高、复制品的格数、批注的文字）；
- * hidden-save 恰好两次（修订号 3），内容里有它写的两格（HIDDEN_SAVE_EDITS）；交接的几步随走的路（path，handoverExpectation）。
- * 修订记录的条数都与修订号相同，"公式待更新"都不在
+ * hidden-save 恰好两次（修订号 3），内容里有它写的两格（HIDDEN_SAVE_EDITS）；交接的几步随走的路（path，handoverExpectation）；
+ * 文字文档的四步见 docExpectation。修订记录的条数都与修订号相同，"公式待更新"都不在
  */
 export function storedProblems(step: Pick<SelftestStep, 'scenario' | 'documentId' | 'initialRevision'>, stored: StoredDocument | undefined, path?: string): string[] {
   const expected = serverExpectation(step.scenario, path)

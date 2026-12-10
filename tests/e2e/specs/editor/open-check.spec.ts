@@ -8,14 +8,15 @@
 // - ?edit=new 的"先取后放"：只能先取得编辑权、按它以可编辑新建，自检失败就释放（租约结束的原因是 released）、以只读重建，没有保存请求；
 // - 档案不全（测试构建的故障开关 profileFault，不注册指定的插件组）：说明编辑器没有完整载入、请重新加载页面。
 // 数据的几条不依赖测试构建（页面上看得到的与请求），容器 E2E 里照样跑；用到探针与故障开关的标 @test-build（外部模式按标签排除）
-import type { Page, Request } from '@playwright/test'
+import type { Request } from '@playwright/test'
 import type { SnapshotFor } from '../../support/database.ts'
+import type { ExpectedFailure } from '../../support/open-check-report.ts'
 import { sheetSnapshotFor } from '@nerve-office/contracts'
-import { CURRENT_CLIENT } from '../../support/client-format.ts'
 import { createDocument, createUser, editLeaseEndReason, revisionOf } from '../../support/database.ts'
 import { probeOpenCheck } from '../../support/editor-probe.ts'
 import { expect, test } from '../../support/fixtures.ts'
 import { largeSheetFor } from '../../support/large-sheet.ts'
+import { damagedNotice, expectedReport, recordReports, reportsOf } from '../../support/open-check-report.ts'
 import { readOnlySampleFor, SAMPLE_SHEETS } from '../../support/read-only-sample.ts'
 import { loginThroughApi } from '../../support/session.ts'
 import { EDITOR_TEST_TIMEOUT, enterEditButton, enterEditing, isSaveRequest, openReader, saveStatus, waitForEditorAccess } from '../../support/sheet.ts'
@@ -59,47 +60,6 @@ function truncated(name: string): (resources: Resources) => void {
     const entry = resourceNamed(resources, name)
     entry.data = entry.data.slice(0, Math.floor(entry.data.length / 2))
   }
-}
-
-/** 这个页面发出的打开自检的上报（POST /api/documents/{id}/open-check-failures） */
-function recordReports(page: Page): Request[] {
-  const reports: Request[] = []
-  page.on('request', (request) => {
-    if (request.method() === 'POST' && new URL(request.url()).pathname.endsWith('/open-check-failures'))
-      reports.push(request)
-  })
-  return reports
-}
-
-/** 上报的请求体与服务端的回答 */
-async function reportsOf(requests: readonly Request[]): Promise<{ readonly status: number | undefined, readonly body: unknown }[]> {
-  return Promise.all(requests.map(async request => ({ status: (await request.response())?.status(), body: request.postDataJSON() as unknown })))
-}
-
-interface ExpectedFailure {
-  readonly kind: string
-  readonly resource: string
-  readonly error?: string
-}
-
-/**
- * 期望的请求体：修订号、打开方式、起因、失败清单与页面的构建与格式，此外什么也没有（不带快照、资源的 data、异常的 message）。
- * 镜像里的页面的构建另附 +提交号（support/client-format.ts）
- */
-function expectedReport(access: 'read' | 'edit', trigger: string, failures: readonly ExpectedFailure[], revision = 1): unknown {
-  return {
-    revision,
-    access,
-    trigger,
-    failures,
-    ...CURRENT_CLIENT,
-    clientBuild: expect.stringMatching(new RegExp(`^${CURRENT_CLIENT.clientBuild.replaceAll('.', '\\.')}(?:\\+[\\w.-]+)?$`)),
-  }
-}
-
-/** 页头下面打开自检失败的说明（提示条） */
-function damagedNotice(page: Page) {
-  return page.locator('#editor-chrome').getByRole('alert').filter({ hasText: /已阻止编辑|没有完整载入/ })
 }
 
 const DOCUMENTS: readonly (readonly [name: string, snapshotFor: SnapshotFor])[] = [

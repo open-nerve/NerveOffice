@@ -1,0 +1,41 @@
+// doc@1 的界面语言（M6-P2 S3）：只合并 zhCN，按档案里带界面的插件列出（1.0.1 里 docs、drawing、docs-drawing、docs-hyper-link、
+// docs-find-replace、engine-render 没有语言包）。SDK 的 mergeLocales 只合并第一层，各包的第一层正好是自己的包名，互不重叠（单元测试核对）。
+// 平台对 SDK 文字的覆盖照表格的写法（locale-override.ts 的 overrideLanguagePack，M6-P2 S5 由 locale.ts 挪去共用）。
+// 不引用 locale.ts：它连带表格与公式的语言包
+import type { ILanguagePack } from '@univerjs/core'
+import { mergeLocales } from '@univerjs/core'
+import DesignZhCN from '@univerjs/design/locale/zh-CN'
+import DocsDrawingUIZhCN from '@univerjs/docs-drawing-ui/locale/zh-CN'
+import DocsHyperLinkUIZhCN from '@univerjs/docs-hyper-link-ui/locale/zh-CN'
+import DocsUIZhCN from '@univerjs/docs-ui/locale/zh-CN'
+import DrawingUIZhCN from '@univerjs/drawing-ui/locale/zh-CN'
+import FindReplaceZhCN from '@univerjs/find-replace/locale/zh-CN'
+import UIZhCN from '@univerjs/ui/locale/zh-CN'
+import { overrideLanguagePack, READ_ONLY_TEXT_PREFIX } from './locale-override.ts'
+
+/** 只读时被拦下的操作的说法（与表格的只读提示一致）：SDK 拒绝时的提示与只读时入口守卫的说明都用它 */
+export const DOC_READ_ONLY_MESSAGE = `${READ_ONLY_TEXT_PREFIX}不能修改。`
+/** 入口守卫取消本期不提供的功能时的说明（S5 spec §5；doc-entry-guards.ts） */
+export const DOC_UNSUPPORTED_MESSAGE = '文字文档暂不支持这项功能。'
+/** 过渡期守卫取消以后的 Phase 开放的功能时的说明：不说"出错" */
+export const DOC_LATER_MESSAGE = '这项功能将在后续版本开放。'
+
+/**
+ * SDK 拒绝操作时的提示改成只读的说法（M6-P2 S5 spec §3 第 7 条）。1.0.1 起，整份文档设为只读之后（read-only/doc-read-only.ts），
+ * docs 的 DocPermissionController 在执行前拒绝编辑类命令，经 ErrorService 报出；ui 的 ErrorController 弹出这条提示，同一目标
+ * 3 秒内只弹一次。原文"该内容已受保护，无法执行此操作。"是给保护写的；平台不配置 objectPermissionTypes、不用 SDK 的保护，
+ * 能编辑时权限点都允许，所以它只在只读时出现。说法与表格的只读提示一致（locale.ts 的 READ_ONLY_PERMISSION_TEXTS）
+ */
+export const DOC_READ_ONLY_TEXTS: ILanguagePack = {
+  ui: { objectPermission: { operationDenied: DOC_READ_ONLY_MESSAGE } },
+}
+
+export const DOC_ZH_CN: ILanguagePack = overrideLanguagePack(mergeLocales(
+  DesignZhCN,
+  UIZhCN,
+  DocsUIZhCN,
+  DrawingUIZhCN,
+  DocsDrawingUIZhCN,
+  DocsHyperLinkUIZhCN,
+  FindReplaceZhCN,
+), DOC_READ_ONLY_TEXTS)

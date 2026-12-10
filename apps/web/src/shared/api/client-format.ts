@@ -34,8 +34,11 @@ export function clientFormatOf(type: DocumentType): PageClientFormat {
   }
 }
 
-/** 本构建能打开的文档类型（S8 spec §2.6）：编辑器页的装配表与它一致（start.tsx 的 satisfies）。P1 只有表格，P2 给文字文档装配时一并加上 */
-export const OPENABLE_DOCUMENT_TYPES = ['sheet'] as const satisfies readonly [DocumentType, ...DocumentType[]]
+/**
+ * 本构建能打开的文档类型（S8 spec §2.6）：编辑器页的装配表与它一致（组合处 entries/editor/editor-kit.ts 合成两类的 kit，它的测试核对合成的装配表
+ * 正好是这些类型）。M6-P2 S4 起有文字文档：草稿页与后台维护随之把 doc@1 的草稿当作可读
+ */
+export const OPENABLE_DOCUMENT_TYPES = ['sheet', 'doc'] as const satisfies readonly [DocumentType, ...DocumentType[]]
 export type OpenableDocumentType = (typeof OPENABLE_DOCUMENT_TYPES)[number]
 
 /** 不空的一组档案：恢复的可读判定与其中任意一个可读即为可读 */

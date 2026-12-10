@@ -1,10 +1,10 @@
 // 编辑器页的操作与核对（P4 设计 §3.10）。
 // Univer 把表格画在画布上，单元格没有可访问的元素：选中单元格只能按位置点击画布，位置按模板的默认行高、列宽与表头的大小算；
 // 内容按接口取回的快照核对（服务器上保存的才算数）。页头、按钮与提示照常按角色与名称定位。
-import type { SaveContentResponse } from '@nerve-office/contracts'
+import type { CreatableDocumentType, SaveContentResponse } from '@nerve-office/contracts'
 import type { Locator, Page, Request, Route } from '@playwright/test'
 import { gunzipSync } from 'node:zlib'
-import { revisionFromEtag, saveContentResponseSchema, SHEET_TEMPLATE } from '@nerve-office/contracts'
+import { EDIT_LEASE_HEARTBEAT_SECONDS, revisionFromEtag, saveContentResponseSchema, SHEET_TEMPLATE } from '@nerve-office/contracts'
 import { editLeaseEndReason } from './database.ts'
 import { e2eOrigin } from './environment.ts'
 import { expect } from './fixtures.ts'
@@ -45,10 +45,10 @@ const GEOMETRY = {
 }
 
 /**
- * Univer 挂载的容器（编辑器页的 #sheet-editor，作为 UniverUIPlugin 的 container 传入，SDK 把它登记为根容器）：
+ * Univer 挂载的容器（编辑器页的 #document-editor，作为 UniverUIPlugin 的 container 传入，SDK 把它登记为根容器）：
  * 页面的状态写在它的 data-editor-state 上；SDK 只派发目标在它（或别的登记过的容器）里的按键
  */
-export const EDITOR_SURFACE = '#sheet-editor'
+export const EDITOR_SURFACE = '#document-editor'
 
 export function editorSurface(page: Page): Locator {
   return page.locator(EDITOR_SURFACE)
@@ -478,6 +478,43 @@ export async function disconnectTab(page: Page): Promise<{ readonly reconnect: (
   }
 }
 
+/** 拨钟的一步（毫秒）：远小于页面给编辑权请求设的 10 秒时限（editor-api.ts 的 LEASE_REQUEST_TIMEOUT_MS） */
+const LEASE_CLOCK_STEP_MS = 500
+
+/**
+ * disconnectTab 断开的一页恢复（reconnect）之后，由下一次真实续租得知旧租约失效（409 EDIT_LEASE_LOST）；只认本次等待开始后发出的请求。
+ * 逐段拨到下一次心跳（至多一个心跳间隔），续租已发出就不再拨。一跳 10 秒会让页面此刻在途的请求（续租得到 409 之后的重新申请）
+ * 当即到达页面的 10 秒时限，被页面取消、按网络失败处理，失效说明要等再下一次心跳：连上的那一刻心跳刚好到点时就是这样
+ * （M5-P8 实施记录“第 7 轮产物的只读分析”的 conflict.spec.ts；M6-P2 实施记录“最终一轮”的 handover-same-browser.spec.ts）。
+ * 写法同 handover-takeover.spec.ts 的“已在途就不拨时间；逐段到点”
+ */
+export async function awaitLostLeaseHeartbeat(page: Page, documentId: string, reconnect: () => Promise<void>): Promise<void> {
+  const sent = new Set<Request>()
+  const record = (request: Request): void => {
+    if (request.method() === 'PUT' && new URL(request.url()).pathname === `/api/documents/${documentId}/edit-lease`)
+      sent.add(request)
+  }
+  page.on('request', record)
+  try {
+    const answered = page.waitForResponse(response => sent.has(response.request()))
+    await reconnect()
+    let advanced = 0
+    await expect.poll(async () => {
+      if (sent.size === 0 && advanced < EDIT_LEASE_HEARTBEAT_SECONDS * 1_000) {
+        await page.clock.fastForward(LEASE_CLOCK_STEP_MS)
+        advanced += LEASE_CLOCK_STEP_MS
+      }
+      return sent.size
+    }, { message: '旧页的下一次续租已发出', intervals: [50] }).toBeGreaterThan(0)
+    const response = await answered
+    expect(response.status(), await response.text()).toBe(409)
+    expect(await response.json()).toMatchObject({ error: { code: 'EDIT_LEASE_LOST' } })
+  }
+  finally {
+    page.off('request', record)
+  }
+}
+
 export interface SavedContent {
   /** 快照的 JSON 原文（接口原样下发的 gzip 解压之后） */
   readonly text: string
@@ -533,14 +570,19 @@ export function cellOf(snapshot: Workbook, a1: string, sheetId = snapshot.sheetO
   return snapshot.sheets[sheetId]?.cellData[row]?.[column]
 }
 
-/** 经接口新建一份表格（不经界面） */
-export async function createSheetThroughApi(page: Page, title?: string): Promise<string> {
+/** 经接口新建一份文档（不经界面）：表格或文字文档（M6-P2 S7 起） */
+export async function createDocumentThroughApi(page: Page, type: CreatableDocumentType, title?: string): Promise<string> {
   const session = await page.request.get('/api/auth/session')
   const { csrfToken } = await session.json() as { csrfToken: string }
   const response = await page.request.post('/api/documents', {
-    data: { type: 'sheet', requestId: crypto.randomUUID(), ...(title === undefined ? {} : { title }) },
+    data: { type, requestId: crypto.randomUUID(), ...(title === undefined ? {} : { title }) },
     headers: { 'origin': e2eOrigin(), 'x-csrf-token': csrfToken },
   })
   expect(response.status(), await response.text()).toBe(201)
   return (await response.json() as { id: string }).id
+}
+
+/** 经接口新建一份表格（不经界面） */
+export async function createSheetThroughApi(page: Page, title?: string): Promise<string> {
+  return createDocumentThroughApi(page, 'sheet', title)
 }

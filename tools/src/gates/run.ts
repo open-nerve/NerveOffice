@@ -16,7 +16,7 @@ import { commandJson, listFiles, packageName, readJson, readText, readWorkspaceC
 import { checkStories, parseDesignStoryIds, parseRegistry, testsFromPlaywrightList, testsFromVitestList } from '../stories/stories.ts'
 import { checkFileTypes, checkTestOnlyArtifacts, checkTestOnlySources, classifyArtifact, scanArtifacts } from './artifacts.ts'
 import { checkAudit } from './audit.ts'
-import { checkBudgets, entryWorkers, reachableFiles, viteManifestSchema, workerClosure } from './budgets.ts'
+import { checkBudgets, checkLazyPageBudgets, entryWorkers, reachableFiles, viteManifestSchema, workerClosure } from './budgets.ts'
 import { checkContainerImages } from './container-images.ts'
 import { checkGraphComplete, checkSingletons, checkUniver, checkUniverCatalog, collectInstalled } from './dependency-graph.ts'
 import { bundledPackagesSchema, checkLicenseBundle, checkLicenseText, checkLicenseTextFile, LICENSE_TEXT_FILE } from './license-bundle.ts'
@@ -27,7 +27,7 @@ import { MODULE_SOURCES_FILE, moduleSourcesSchema } from './module-sources.ts'
 import { checkPins } from './pins.ts'
 import { checkPnpmConfig, checkPnpmfiles, PNPMFILE_NAMES } from './pnpm-config.ts'
 import { auditReportSchema, licenseReportSchema, lsOutputSchema } from './pnpm-outputs.ts'
-import { ARTIFACT_POLICY, AUDIT_EXCEPTIONS, EDITOR_ENTRIES, ENTRY_BUDGETS, LICENSE_EXCEPTIONS, PLATFORM_ENTRIES, PNPM_POLICY, PRODUCTION_LICENSES, SINGLETON_PACKAGES, UNIVER_POLICY, WORKER_BUDGETS } from './policy.ts'
+import { ARTIFACT_POLICY, AUDIT_EXCEPTIONS, EDITOR_ENTRIES, ENTRY_BUDGETS, LAZY_PAGE_BUDGETS, LICENSE_EXCEPTIONS, PLATFORM_ENTRIES, PNPM_POLICY, PRODUCTION_LICENSES, SINGLETON_PACKAGES, UNIVER_POLICY, WORKER_BUDGETS } from './policy.ts'
 import { runSchemaGate } from './schema-gate.ts'
 
 export const GATE_NAMES = ['pins', 'config', 'stories', 'migrations', 'schema', 'deps', 'licenses', 'artifacts', 'budgets', 'audit'] as const
@@ -275,14 +275,19 @@ export function budgetsGate(distDir: string): GateOutcome {
   const manifest = readManifest(distDir)
   if (manifest === undefined)
     return { name: 'budgets', title, violations: [{ rule: 'budgets/missing-build', subject: relative(REPO_ROOT, distDir), detail: '没有构建清单，先执行 pnpm build' }], notes: [] }
+  const output = {
+    files: filesIn(distDir),
+    gzipSize: (file: string) => gzipSync(readFileSync(join(distDir, file))).length,
+    readText: (file: string) => readFileSync(join(distDir, file), 'utf8'),
+  }
+  const entries = checkBudgets(manifest, ENTRY_BUDGETS, WORKER_BUDGETS, output)
+  // 入口之后按需引入的页面（M6-P2 S4 spec §10）：编辑器页按类型引入的编辑器、新建表格页
+  const lazyPages = checkLazyPageBudgets(manifest, LAZY_PAGE_BUDGETS, output)
   return {
     name: 'budgets',
     title,
-    ...checkBudgets(manifest, ENTRY_BUDGETS, WORKER_BUDGETS, {
-      files: filesIn(distDir),
-      gzipSize: file => gzipSync(readFileSync(join(distDir, file))).length,
-      readText: file => readFileSync(join(distDir, file), 'utf8'),
-    }),
+    violations: [...entries.violations, ...lazyPages.violations],
+    notes: [...entries.notes, ...lazyPages.notes],
   }
 }
 

@@ -14,13 +14,15 @@ import type { Workbook } from '../../support/sheet.ts'
 import { canonicalContentText } from '@nerve-office/contracts'
 import { autosaveLog, capturesOf, clearAutosaveLog, holdSaves, logNow, pauseTime, recordWrites, releaseAutosave, saveParam, setPageHidden, settleAfterEdit, skipAhead, uploadedText, uploadsOf } from '../../support/autosave.ts'
 import { archiveSpace, createDocument, createDocumentIn, createTeamSpace, createUser, editLeaseEndReason, expireSessions, revisionOf } from '../../support/database.ts'
-import { probeFormulasSettled, probeSnapshot, setCellValue } from '../../support/editor-probe.ts'
+import { cellRect, probeFormulasSettled, probeSnapshot, setCellValue } from '../../support/editor-probe.ts'
 import { expect, test } from '../../support/fixtures.ts'
 import { expectFormulaCombination, formulaCombinationFor } from '../../support/formula-combination.ts'
+import { drawingsIn, prepareImageDocument } from '../../support/image-editor.ts'
 import { pressUniverShortcut } from '../../support/keyboard.ts'
+import { canvasOrigin, clickImage, expectImageAt } from '../../support/read-only-checks.ts'
 import { sampleWithoutImagesFor } from '../../support/read-only-sample.ts'
 import { loginThroughApi, loginThroughUi } from '../../support/session.ts'
-import { cellOf, createSheetThroughApi, EDITOR_TEST_TIMEOUT, enterEditing, exitEditButton, exitEditing, isSaveRequest, lostNotice, openAndEnterEditing, reloadAndEnterEditing, resourceOf, ribbon, saveAndCapture, saveButton, savedContent, saveStatus, selectCell, typeInCell, waitForEditorAccess, waitForLostToReading, wouldPromptOnLeave } from '../../support/sheet.ts'
+import { cellOf, createSheetThroughApi, EDITOR_TEST_TIMEOUT, editorSurface, enterEditing, exitEditButton, exitEditing, isSaveRequest, lostNotice, openAndEnterEditing, reloadAndEnterEditing, resourceOf, ribbon, saveAndCapture, saveButton, savedContent, saveStatus, selectCell, typeInCell, waitForEditorAccess, waitForLostToReading, wouldPromptOnLeave } from '../../support/sheet.ts'
 
 // 打开编辑器的用例：整份 spec 放宽时限（support/sheet.ts 里有实测数字与理由）
 test.describe.configure({ timeout: EDITOR_TEST_TIMEOUT })
@@ -675,6 +677,36 @@ test.describe('面板的防抖：退出编辑之前先让面板里最后的改�
     expect(resourceOf(snapshot, 'SHEET_DATA_VALIDATION_PLUGIN')).toMatchObject({
       [FIRST_SHEET]: [{ type: 'decimal', operator: 'equal', formula1: '250', ranges: [{ startRow: 2, startColumn: 2, endRow: 2, endColumn: 2 }] }],
     })
+  })
+
+  /**
+   * 右侧侧栏里图片的变换面板（M6-P2 的 Codex 合并前评审 CX2）：drawing-ui 的 DrawingTransform 把宽度按 300 ms 的防抖写进图片，原来不在
+   * 要等的面板里，到点之前退出就丢了。时间经 Playwright 的时钟停住（打开之前装上）：改完宽度之后 SDK 的防抖与编辑器的等待都只在恢复之后
+   * 到点，不靠点击与捕获之间碰巧短于 300 ms；页面挂上交互屏障（退出已经开始，原来这时已经捕获完、不再上传）之后再恢复
+   */
+  test('图片侧栏里改了宽度之后立即退出编辑（SDK 300 ms 之后才写进图片，时间停住）：服务器上的宽度是改过的', async ({ page }) => {
+    await page.clock.install()
+    const { documentId } = await prepareImageDocument(page)
+    await openAndEnterEditing(page, documentId, 'steady')
+    // C3 上的浮动图片（120×80，左上角在 C3）：等它画出来再点它的中心，图片旁边的浮动菜单里点“编辑”，右侧侧栏打开“编辑图片”
+    const origin = await canvasOrigin(page)
+    const c3 = await cellRect(page, 'C3')
+    const center = { x: origin.x + c3.startX + 60, y: origin.y + c3.startY + 40 }
+    await expectImageAt(page, center)
+    await clickImage(page, 'edit', center)
+    await page.locator('[data-u-comp="rect-popup"] [aria-haspopup="menu"]').click()
+    await page.getByRole('menuitem', { name: '编辑', exact: true }).click()
+    const sidebar = page.locator('[data-u-comp="sidebar"]').filter({ hasText: '编辑图片' })
+    await expect(sidebar).toBeVisible()
+    const width = sidebar.getByText('宽度 (px)', { exact: true }).locator('xpath=..').locator('input')
+    await pauseTime(page)
+    await width.fill('200')
+    expect(drawingsIn(await probeSnapshot(page)).first?.transform.width, '前提：时间停住，宽度还没写进图片').toBe(120)
+    await exitEditButton(page).click()
+    await expect(editorSurface(page)).toHaveAttribute('data-editor-state', 'loading')
+    await page.clock.resume()
+    await waitForEditorAccess(page, 'read')
+    expect(drawingsIn((await savedContent(page, documentId)).text).first?.transform.width, '服务器上的宽度').toBe(200)
   })
 })
 

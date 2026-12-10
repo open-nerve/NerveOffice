@@ -2,19 +2,19 @@
   "adr": "docs/adr/ADR-010-编辑器适配层与内部API登记.md",
   "package": "@univerjs/docs-ui",
   "version": "1.0.1",
-  "reason": "UR-039：输入框已聚焦但原生光标留在旧控件时恢复收字位置，保留有效选区、IME 和焦点转移。UR-041：悬停事件按发布时的链接类型、区间、URL 与有效 tooltip 去重，同 ID 的新语义仍交付，等价事件保持去重；连续命中范围后离开恢复原 cursor。",
+  "reason": "UR-039：输入框已聚焦但原生光标留在旧控件时恢复收字位置，保留有效选区、IME 和焦点转移。UR-041：悬停事件按发布时的链接类型、区间、URL 与有效 tooltip 去重，同 ID 的新语义仍交付，等价事件保持去重；连续命中范围后离开恢复原 cursor。UR-044：文字文档的尺寸控制器随 onRendered 登记、错过挂画布时那一次尺寸通知，开始订阅时补算一次正文位置，不再等容器下一次变尺寸。",
   "files": [
     {
       "path": "lib/es/index.js",
       "originalSha256": "2b741eb24a496b63fec527147b454502df77e22aab337031a93f3a46ff4a68c9",
-      "patchedSha256": "1f6d59eb7353450e2d2a375ffa75a5d76994ef5a825389a19dc7751e1aa27a9e"
+      "patchedSha256": "5bd6a9c77109270a860140a24eca720097c8e67636cc8117c95cb64ff34ee03f"
     },
     {
       "path": "lib/cjs/index.js",
       "originalSha256": "c22ee098a2e1e5e53641fa7dc3cd55ed38b6cdf4e20e6d29387e37a1b3a25812",
-      "patchedSha256": "bafa000ce10643adbd0400299379c3a112ec76c653ebfb018f3696ead5c32006"
+      "patchedSha256": "295a1bb516c20f47a6db07f3e8e9618a63fd0f4dd15341c75e3829cbb09311a7"
     }
   ],
   "patch": "patches/@univerjs__docs-ui@1.0.1.patch",
-  "patchSha256": "fdf8bb431dd62f5a0b01f2c9bf4e04b52ab2e54445513073941d2d9ae11f1a83"
+  "patchSha256": "8af1d682810dfdfa1f9be75ae5fb3de624caea616018df09fd25bf2a1d0c42e8"
 }

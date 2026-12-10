@@ -15,7 +15,8 @@
 // - 请求编辑的两条路（M3-P6 设计 §3.10，DEF-062：请求方在后台停在交给了我、回到前台才进入；持有者被暂停时自动交出走到到期）在 ./selftest-request.ts；
 // - 真实浏览器的前置复核（M4-P1 设计 §3.6，S1：存储、密钥交给 Worker、写满、Worker 的停顿、捕获成本与性能基线，以及生产发件箱的停顿与各段）在
 //   ./selftest-storage.ts、./selftest-stall.ts、./selftest-cost.ts、./selftest-outbox.ts：只交回事实（facts）与计时，判定在驱动脚本里；次数按地址里的 runs。
-// 一次运行的共用部分（编辑器页交给自检的、一项检查怎么记、命令日志的查询）在 ./selftest-session.ts。
+// 一次运行的共用部分（编辑器页交给自检的、一项检查怎么记、命令日志的查询）在 ./selftest-session.ts；开始与交回（地址里的场景与 next、
+// 页面被隐藏的时刻、结果的拼装与整页交回）与文字文档的自检（./doc-selftest.ts）共用，在 ./selftest-run.ts（M6-P2 S10）。
 // 只读的入口里能用 Facade 与合成事件执行的部分才在这里；可信的键盘输入、输入法与鼠标的拖动由 Playwright 的 WebKit 覆盖
 // （read-only.spec.ts、read-only-shortcuts.spec.ts），Worker 作用域里的错误这里看不到（设计 §3.5 第 4 条）。
 // 等待都等确定的信号（命令被取消、被拦下、执行完，提示出现），不用固定时长；每项有时限，超时记为不通过、接着做下一项；
@@ -25,7 +26,7 @@ import type { EntryOutcome, EntryScope, FacadeEntry } from './read-only-entries.
 import type { KeyCombo } from './selftest-dom.ts'
 import type { SelftestCheck, SelftestReport, SelftestScenario, SelftestTimelineEntry, SelftestTiming } from './selftest-report.ts'
 import type { SelftestApi, SelftestHost, Session } from './selftest-session.ts'
-import type { SwitchDirection, SwitchTimingRecorder } from './switch-timing.ts'
+import type { SwitchTimingRecorder } from './switch-timing.ts'
 import { canonicalJson, documentChangeAttemptsIn, documentChangesIn, sameContent } from './content-compare.ts'
 import { contextMenusIn, FACADE_ENTRIES, FORMULA_MUTATION_CELL, FORMULA_MUTATION_ID, PERMISSION_ALERT_TITLE, PROTECTION_WORDING, SHORTCUT_OUTCOMES, writeFormulaMutation } from './read-only-entries.ts'
 import { holdTimedAutosave } from './selftest-autosave.ts'
@@ -34,13 +35,14 @@ import { COST_SCENARIO_RUNNERS } from './selftest-cost.ts'
 import { accessibleName, byExactText, byRole, centerOf, clickAt, dialogTitled, isShown, isVisible, keyboardTarget, nextFrames, pressKeys, rightClickAt, sheetCanvas, sheetTab, univerIsMac, waitFor } from './selftest-dom.ts'
 import { HANDOVER_EXPECTS_HIDDEN, HANDOVER_SCENARIO_RUNNERS } from './selftest-handover.ts'
 import { OUTBOX_SCENARIO_RUNNERS } from './selftest-outbox.ts'
-import { encodeSelftestReport, ENTER_EXIT_EDIT, isSelftestScenario, NEXT_PARAM, nextProblem, reportUrl, RUNS_MAX, RUNS_PARAM, runsOfValue, SELFTEST_PARAM, SELFTEST_REPORT_FORMAT } from './selftest-report.ts'
+import { ENTER_EXIT_EDIT, isSelftestScenario, RUNS_MAX, RUNS_PARAM, runsOfValue } from './selftest-report.ts'
 import { REQUEST_EXPECTS_HIDDEN, REQUEST_SCENARIO_RUNNERS } from './selftest-request.ts'
-import { adoptEditor, check, CHECK_TIMEOUT_MS, chromeButton, describe, describeCommand, describeView, differences, fail, fetchServerContent, has, lastSeq, SCENARIO_BUDGET_MS, seenSince, SIGNAL_TIMEOUT_MS, SWITCH_TIMEOUT_MS, truncate, untilSwitched } from './selftest-session.ts'
+import { deliverReport, hiddenFailure, notReadyProblem, selftestReportOf, selftestTarget, watchHidden } from './selftest-run.ts'
+import { adoptEditor, check, CHECK_TIMEOUT_MS, chromeButton, describe, describeCommand, describeView, differences, fail, fetchServerContent, has, hitTarget, lastSeq, SCENARIO_BUDGET_MS, seenSince, SIGNAL_TIMEOUT_MS, SWITCH_TIMEOUT_MS, switchBy, truncate } from './selftest-session.ts'
 import { productionStallBudgetMs, STALL_SCENARIO_RUNNERS, stallBudgetMs } from './selftest-stall.ts'
 import { STORAGE_SCENARIO_RUNNERS } from './selftest-storage.ts'
 import { requestBudgetMs } from './selftest-waiter-variants.ts'
-import { installSwitchTiming, summarizeSwitch, SWITCH_TIMING_OPTIONS, switchDurations } from './switch-timing.ts'
+import { installSwitchTiming, SHEET_SWITCH_TIMING_OPTIONS } from './switch-timing.ts'
 
 export { watchCrashSelftest } from './selftest-crash.ts'
 export { prepareLocalSaveSelftest } from './selftest-local-save.ts'
@@ -125,31 +127,6 @@ function cellPoint(session: Session, a1: string): { readonly x: number, readonly
   const box = canvas.getBoundingClientRect()
   const rect = session.api.getActiveWorkbook().getActiveSheet().getRange(a1).getCell()
   return { x: box.left + (rect.startX + rect.endX) / 2, y: box.top + (rect.startY + rect.endY) / 2 }
-}
-
-/** 元素的简短写法（给不通过时的说明） */
-function describeElement(element: Element | null): string {
-  if (element === null)
-    return '页面外'
-  const role = element.getAttribute('role')
-  const label = element.getAttribute('aria-label')
-  return `${element.tagName.toLowerCase()}${role === null ? '' : `[role=${role}]`}${label === null ? '' : `[aria-label=${label}]`}`
-}
-
-/**
- * 页面上这一点的元素，真实的点击也落在它上面：等到它在 within 里（关掉的对话框淡出时，它的遮罩还会挡一会儿，
- * 与 Playwright 点击之前等元素能接收事件同样的看法）
- */
-async function hitTarget(point: { readonly x: number, readonly y: number }, within: Element): Promise<Element> {
-  const found = (): Element | undefined => {
-    const target = document.elementFromPoint(point.x, point.y)
-    return target !== null && within.contains(target) ? target : undefined
-  }
-  await waitFor(() => found() !== undefined, SIGNAL_TIMEOUT_MS)
-  const target = found()
-  if (target === undefined)
-    fail(`(${Math.round(point.x)}, ${Math.round(point.y)}) 被 ${describeElement(document.elementFromPoint(point.x, point.y))} 挡着`)
-  return target
 }
 
 /**
@@ -576,20 +553,10 @@ async function editChromeScenario(session: Session): Promise<void> {
 
 // ---- 进入、退出编辑（M3-P2 S5） ----
 
-/** 点页头里的按钮（真实的按钮，合成的点击），等切换完；记下这次切换的耗时，返回说明 */
-async function switchBy(session: Session, timing: SwitchTimingRecorder, button: string, direction: Extract<SwitchDirection, 'enter' | 'exit'>): Promise<string> {
-  const target = chromeButton(session, button)
-  if (target === undefined)
-    fail(`页头没有"${button}"（${describeView(session)}）`)
+/** 点页头里的按钮切换（./selftest-session.ts 的 switchBy），换上新的编辑器的探针 */
+async function switchSheetBy(session: Session, timing: SwitchTimingRecorder, button: string, direction: 'enter' | 'exit'): Promise<string> {
   const previous = session.probe
-  timing.clear()
-  target.click()
-  await untilSwitched(session, direction === 'enter' ? 'editing' : 'reading', direction === 'enter' ? 'entering' : 'exiting')
-  adoptEditor(session, previous)
-  const ms = switchDurations(summarizeSwitch(direction, timing.marks(), timing.resources()))
-  session.timings.push({ id: `switch.${direction}`, ms })
-  const network = direction === 'enter' ? `申请编辑权 ${ms.acquire ?? '—'} ms` : `保存 ${ms.save ?? '—'} ms、释放 ${ms.release ?? '—'} ms`
-  return `点击到可以操作 ${ms.ready ?? '—'} ms（页头 ${ms.header ?? '—'} ms；${network}；重建 ${ms.rebuild ?? '—'} ms），到 steady ${ms.steady ?? '—'} ms`
+  return switchBy(session, timing, button, direction, () => adoptEditor(session, previous))
 }
 
 /** 快照里一格的值 */
@@ -603,7 +570,7 @@ function cellValue(snapshotText: string, sheetId: string, row: number, column: n
  * 那些（与 read-only 同一份清单）、撤销与重做、界面都核对一遍。前一步没做成时后面的不做（记为不通过，看得到卡在哪里）
  */
 async function enterExitScenario(session: Session): Promise<void> {
-  const timing = installSwitchTiming(SWITCH_TIMING_OPTIONS)
+  const timing = installSwitchTiming(SHEET_SWITCH_TIMING_OPTIONS)
   const { sheetId, row, column, value } = ENTER_EXIT_EDIT
   const reading = await check(session, 'page.reading', async () => {
     if (session.host.page.readOnly !== true)
@@ -613,7 +580,7 @@ async function enterExitScenario(session: Session): Promise<void> {
     return '阅读：页头有"编辑"，没有保存按钮'
   })
   const entered = reading && await check(session, 'switch.enter', async () => {
-    const seen = await switchBy(session, timing, '编辑', 'enter')
+    const seen = await switchSheetBy(session, timing, '编辑', 'enter')
     if (chromeButton(session, '保存') === undefined || chromeButton(session, '退出编辑') === undefined)
       fail('进入了编辑，页头没有"保存""退出编辑"')
     return `进入编辑：${seen}`
@@ -628,7 +595,7 @@ async function enterExitScenario(session: Session): Promise<void> {
     return `能编辑：经 Facade 在"${ENTER_EXIT_EDIT.sheetName}"表 ${ENTER_EXIT_EDIT.cell} 写入"${value}"`
   })
   const exited = edited && await check(session, 'switch.exit', async () => {
-    const seen = await switchBy(session, timing, '退出编辑', 'exit')
+    const seen = await switchSheetBy(session, timing, '退出编辑', 'exit')
     if (chromeButton(session, '编辑') === undefined || chromeButton(session, '保存') !== undefined)
       fail(`退出之后页头不是阅读的样子（${describeView(session)}）`)
     return `退出编辑（先保存）：${seen}`
@@ -716,23 +683,14 @@ export async function runEditorSelftest(host: SelftestHost, scenario: string, ru
     failure = `不认识的场景 ${scenario}`
   else if (runs === null)
     failure = `地址里的 ${RUNS_PARAM} 只能是 1 到 ${RUNS_MAX} 的整数`
-  else if (host.page.state !== 'ready')
-    failure = `编辑器页没有就绪（${host.page.state}${host.page.detail === undefined ? '' : `：${host.page.detail}`}）`
-  else if (probe === undefined)
-    failure = '页面里没有编辑器的探针（不是测试构建？）'
+  else
+    failure = notReadyProblem(host.page) ?? (probe === undefined ? '页面里没有编辑器的探针（不是测试构建？）' : undefined)
   if (failure === undefined && probe !== undefined && isSelftestScenario(scenario)) {
     const api = probe.univerAPI as unknown as SelftestApi
     const budgetMs = budgetOf(scenario, runs ?? undefined)
     const session: Session = { host, probe, api, unitId: api.getActiveWorkbook().getId(), opened: probe.snapshot(), checks, timings, deadline: performance.now() + budgetMs, budgetMs, facts: {}, runs: runs ?? undefined }
-    // 页面中途被隐藏（浏览器窗口被挡住、切到别的标签页）：Safari 几秒之后就暂停它，余下的检查不再做，趁计时器还在走把结果交回去。
-    // 自检开始时已经隐藏了（到 steady 之前就被挡住：挂接只在页面一开始就隐藏时不等 steady）同样算：不然每项都在没有动画帧的页面上超时
-    // hidden-save 本来就要页面在中途变成隐藏（EXPECTS_HIDDEN），不按这一条处理
-    const onVisibility = (): void => {
-      if (document.visibilityState === 'hidden' && !EXPECTS_HIDDEN.has(scenario))
-        session.hiddenAt ??= new Date().toISOString()
-    }
-    onVisibility()
-    document.addEventListener('visibilitychange', onVisibility)
+    // 页面中途被隐藏时余下的检查不再做（./selftest-run.ts 的 watchHidden）；hidden-save 本来就要页面在中途变成隐藏（EXPECTS_HIDDEN），不按这一条处理
+    const stopWatchingHidden = watchHidden(session, EXPECTS_HIDDEN.has(scenario))
     // 定时的自动保存先一律暂停（不依赖打开时的状态，审查 B1）；捕获时机的场景按需要放开（./selftest-autosave.ts）
     holdTimedAutosave()
     try {
@@ -742,43 +700,15 @@ export async function runEditorSelftest(host: SelftestHost, scenario: string, ru
       failure = `自检中途出错：${describe(error)}`
     }
     finally {
-      document.removeEventListener('visibilitychange', onVisibility)
+      stopWatchingHidden()
     }
-    if (failure === undefined && session.hiddenAt !== undefined)
-      failure = `页面在 ${session.hiddenAt} 被隐藏，余下的检查没有做`
+    failure ??= hiddenFailure(session)
     formulaValues = session.formulaValues
     path = session.path
     timeline = session.timeline
     facts = Object.keys(session.facts).length === 0 ? undefined : session.facts
   }
-  return {
-    format: SELFTEST_REPORT_FORMAT,
-    scenario,
-    documentId: host.documentId,
-    userAgent: navigator.userAgent,
-    startedAt: host.startedAt,
-    finishedAt: new Date().toISOString(),
-    page: host.page,
-    visibility: host.visibility(),
-    checks,
-    pageErrors: host.pageErrors().map(text => truncate(text)),
-    consoleErrors: host.consoleErrors().map(text => truncate(text)),
-    ignoredNotices: host.ignoredNotices().map(text => truncate(text)),
-    formulaValues,
-    timings: timings.length === 0 ? undefined : timings,
-    path,
-    timeline,
-    facts,
-    failure,
-  }
-}
-
-/** 自检没有运行的原因：写在页面的最上面（手工打开时看得到），页面的其余部分照常 */
-function showProblem(text: string): void {
-  const notice = document.createElement('p')
-  notice.setAttribute('role', 'alert')
-  notice.textContent = text
-  document.body.prepend(notice)
+  return selftestReportOf(host, scenario, { checks, timings, failure, formulaValues, path, timeline, facts })
 }
 
 /**
@@ -787,14 +717,10 @@ function showProblem(text: string): void {
  * 原因写在页面上，返回 undefined：带着任意 next 打开测试构建的编辑器页，既不会动这份文档（enter-exit 要保存），也不会把结果带出本机
  */
 export async function runSelftestAndReport(host: SelftestHost): Promise<SelftestReport | undefined> {
-  const params = new URL(window.location.href).searchParams
-  const next = params.get(NEXT_PARAM)
-  const problem = next === null ? undefined : nextProblem(next)
-  if (problem !== undefined) {
-    showProblem(`页面自检没有运行：${problem}`)
+  const target = selftestTarget()
+  if (target === undefined)
     return undefined
-  }
-  const report = await runEditorSelftest(host, params.get(SELFTEST_PARAM) ?? '', runsOfValue(params.get(RUNS_PARAM)))
+  const report = await runEditorSelftest(host, target.scenario, runsOfValue(target.params.get(RUNS_PARAM)))
   if (host.localPause !== undefined) {
     await host.localPause.report(report)
     return report
@@ -805,10 +731,6 @@ export async function runSelftestAndReport(host: SelftestHost): Promise<Selftest
     host.allowLeave()
     return report
   }
-  if (next !== null) {
-    const url = reportUrl(next, await encodeSelftestReport(report))
-    host.allowLeave()
-    window.location.replace(url)
-  }
+  await deliverReport(host, target.next, report)
   return report
 }

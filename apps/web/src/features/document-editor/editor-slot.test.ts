@@ -1,6 +1,6 @@
 // 编辑器槽位：同一个容器里至多一个编辑器、至多一次创建在途（审查 A1）；视图状态交给下一个；接上之后随编辑器的生命周期。
 // 销毁可能要等（例如表格在主线程公式模式下先停下正在算的一轮，M3-P4 设计 §3.14）：旧的销毁完才新建，同一个容器里不同时有两个实例。
-// M6-P1 S7：槽位按编辑器的类型泛型化，假件只实现槽位要求的四样（SlotEditor）；创建的选项用中性的一组，核对槽位原样交给工厂
+// M6-P1 S7：槽位按编辑器的类型泛型化，假件只实现槽位要求的几样（SlotEditor，M6-P2 S11 起多了单元格编辑开着没有）；创建的选项用中性的一组，核对槽位原样交给工厂
 // （表格的选项与"重算只在为真时带上"在 sheet-editor/sheet-editor-slot.ts，由 edit-mode 的用例核对）。
 import type { EditorAccess, SlotEditor } from './editor-slot.ts'
 import { describe, expect, it, vi } from 'vitest'
@@ -13,7 +13,7 @@ interface TestView { readonly index: number }
 /** 假件的生命周期阶段（与表格编辑器的两段同名，槽位不认具体的取值） */
 type TestStage = 'rendered' | 'steady'
 
-/** 只实现槽位要求的四样 */
+/** 只实现槽位要求的五样 */
 type TestEditor = SlotEditor<TestView | undefined, TestStage>
 
 /** 创建的选项：中性的两项 */
@@ -35,6 +35,12 @@ interface FakeEditor {
   /** 之后的 dispose 要等 finishDispose 才销毁完（主线程模式下等正在算的一轮停下） */
   holdDispose: () => void
   finishDispose: () => void
+  /** 编辑器的视图变了（例如页面改了版面、视口把滚动夹小）：之后 viewState 交回它 */
+  moveTo: (view: TestView) => void
+  /** viewState 被调用的次数 */
+  viewReads: () => number
+  /** 单元格编辑开着（表格：键入了、还没按回车）：isCellEditing 交回它 */
+  cellEditing: boolean
 }
 
 /** 第 n 个编辑器给出的视图状态 */
@@ -71,6 +77,8 @@ function fakeFactory() {
     const listeners = new Set<(stage: TestStage) => void>()
     let held = heldFromStart.has(index)
     let finish: () => void = () => {}
+    let view = viewStateOf(index)
+    let reads = 0
     const fake: FakeEditor = {
       access: options.access,
       snapshot: options.snapshot,
@@ -85,13 +93,22 @@ function fakeFactory() {
         held = true
       },
       finishDispose: () => finish(),
+      moveTo: (next) => {
+        view = next
+      },
+      viewReads: () => reads,
+      cellEditing: false,
       editor: {
+        isCellEditing: () => fake.cellEditing,
         lifecycle: () => stage,
         onLifecycle: (listener) => {
           listeners.add(listener)
           return () => listeners.delete(listener)
         },
-        viewState: () => fake.disposed ? undefined : viewStateOf(index),
+        viewState: () => {
+          reads += 1
+          return fake.disposed ? undefined : view
+        },
         dispose: async () => {
           fake.disposed = true
           if (held) {
@@ -448,5 +465,95 @@ describe('销毁要等时（M3-P4 设计 §3.14：主线程模式下先停下正
     context.factory.gate(1).release()
     expect(await replacing).toBeDefined()
     expect(context.factory.aliveAtCreate()).toEqual([0, 0])
+  })
+})
+
+describe('开始切换时留住视图状态（M6-P2 S5，需求方 2026-12-02 定）', () => {
+  it('留住之后再换编辑器：交给下一个的是留住时的那一份，不再现取；之后视图变了（例如页面改了版面、视口把滚动夹小）也不影响', async () => {
+    const context = setup()
+    const reader = await replaced(context, 'read', 'A')
+    context.slot.holdViewState()
+    const reads = reader.viewReads()
+    reader.moveTo({ index: 99 })
+    const writer = await replaced(context, 'edit', 'B')
+    expect(writer.viewState).toEqual(viewStateOf(0))
+    expect(reader.viewReads()).toBe(reads)
+  })
+
+  it('作废之后再换：照常现取', async () => {
+    const context = setup()
+    const reader = await replaced(context, 'read', 'A')
+    context.slot.holdViewState()
+    reader.moveTo({ index: 99 })
+    context.slot.dropHeldViewState()
+    const writer = await replaced(context, 'edit', 'B')
+    expect(writer.viewState).toEqual({ index: 99 })
+  })
+
+  it('留住的只用一次：换过之后再换，现取接上的那个编辑器的', async () => {
+    const context = setup()
+    await replaced(context, 'read', 'A')
+    context.slot.holdViewState()
+    const writer = await replaced(context, 'edit', 'B')
+    writer.moveTo({ index: 7 })
+    const reader = await replaced(context, 'read', 'C')
+    expect(reader.viewState).toEqual({ index: 7 })
+  })
+
+  it('再留一次不覆盖第一次（开始切换那一刻的最早）；没有接上的编辑器时什么也不留', async () => {
+    const context = setup()
+    context.slot.holdViewState()
+    const reader = await replaced(context, 'read', 'A')
+    expect(reader.viewState).toBeUndefined()
+    context.slot.holdViewState()
+    reader.moveTo({ index: 5 })
+    context.slot.holdViewState()
+    const writer = await replaced(context, 'edit', 'B')
+    expect(writer.viewState).toEqual(viewStateOf(0))
+  })
+
+  it('清空时用的也是留住的那一份：之后新建的照样恢复它', async () => {
+    const context = setup()
+    const reader = await replaced(context, 'read', 'A')
+    context.slot.holdViewState()
+    reader.moveTo({ index: 99 })
+    context.slot.clear()
+    const next = await replaced(context, 'read', 'A')
+    expect(next.viewState).toEqual(viewStateOf(0))
+  })
+})
+
+describe('留住视图时单元格还开着（M6-P2 S11 审查 B M-1，需求方 2026-12-04 定：表格回到 M6 之前的结果）', () => {
+  it('取下之前已经提交（等同回车：选区下移，跨表引用时回到公式所在的表）：交给下一个的是提交之后现取的视图', async () => {
+    const context = setup()
+    const writer = await replaced(context, 'edit', 'A')
+    writer.cellEditing = true
+    context.slot.holdViewState()
+    writer.cellEditing = false
+    writer.moveTo({ index: 42 })
+    const reader = await replaced(context, 'read', 'B')
+    expect(reader.viewState).toEqual({ index: 42 })
+  })
+
+  it('取下时还开着（提交不了，例如失去编辑权时提交失败）：照旧用留住的那一份', async () => {
+    const context = setup()
+    const writer = await replaced(context, 'edit', 'A')
+    writer.cellEditing = true
+    context.slot.holdViewState()
+    writer.moveTo({ index: 42 })
+    const reader = await replaced(context, 'read', 'B')
+    expect(reader.viewState).toEqual(viewStateOf(0))
+  })
+
+  it('清空时按同一条：留住时开着、清空之前已经提交，之后新建的恢复提交之后的视图', async () => {
+    const context = setup()
+    const writer = await replaced(context, 'edit', 'A')
+    writer.cellEditing = true
+    context.slot.holdViewState()
+    writer.cellEditing = false
+    writer.moveTo({ index: 42 })
+    context.slot.clear()
+    const next = await replaced(context, 'read', 'A')
+    expect(next.viewState).toEqual({ index: 42 })
   })
 })

@@ -1,0 +1,204 @@
+// 文字文档页面自检落笔的地方与预期的值（M6-P2 S10 spec §3.5）：自检（doc-selftest.ts）、计划与服务器上的核对
+// （tests/e2e/support/selftest-plan.ts）、真实 Safari 的驱动与 Playwright 的校准共用一份，免得各自漂移。
+// - 落笔的地方按文字找（uniqueOffset：在正文里只出现一次才算），每项落在样本（tests/e2e/support/doc-samples.ts）里不同的一段，
+//   前一项的改动不影响后一项的定位；与样本的一致性（只出现一次、互不重叠，也不碰只读入口落笔的地方）由 E2E 的单元测试核对；
+// - 写进文档的值按键的子集核对（sameValue）：只看这一项改的键，SDK 另写的键（标题的 headingId、列表的 listId 等）不管；
+// - doc-format 的五项每种入口各一项（spec §3.2 的表）；doc-enter-exit 的打字、doc-composition 的组字各插在一段的开头。
+// 这个文件不引用任何模块（eslint.config.ts 的 SELFTEST_SHARED_FILES）：E2E 也引用它，Playwright 的进程里不能带进 Univer 与 web 的其他代码。
+
+/** 正文（用到的部分，SDK 保存的形状：段落的 startIndex 是段落结尾 \r 的下标；文字的样式从 st 到 ed 之前） */
+export interface DocSelftestBody {
+  readonly dataStream: string
+  readonly textRuns?: readonly { readonly st: number, readonly ed: number, readonly ts?: Readonly<Record<string, unknown>> }[]
+  readonly paragraphs?: readonly {
+    readonly startIndex: number
+    readonly paragraphStyle?: Readonly<Record<string, unknown>>
+    readonly bullet?: { readonly listType?: string }
+  }[]
+}
+
+/** text 在 dataStream 里出现了几次（重叠的也算） */
+function occurrences(dataStream: string, text: string): number {
+  let count = 0
+  for (let at = dataStream.indexOf(text); at >= 0; at = dataStream.indexOf(text, at + 1))
+    count += 1
+  return count
+}
+
+/** text 在 dataStream 里的起点：只出现一次时；没有或不止一次时 undefined（不知道改的是哪一处） */
+export function uniqueOffset(dataStream: string, text: string): number | undefined {
+  return occurrences(dataStream, text) === 1 ? dataStream.indexOf(text) : undefined
+}
+
+/** 没找到落笔的地方时的说明 */
+function notFound(dataStream: string, text: string): string {
+  return occurrences(dataStream, text) === 0 ? `正文里没有“${text}”` : `“${text}”在正文里不止一处`
+}
+
+/**
+ * actual 含 expected 的全部内容：对象按键的子集（嵌套的对象也是），数组逐项、长度相同，基本值严格相等（Object.is）。
+ * 实际多出的键不管
+ */
+export function sameValue(actual: unknown, expected: unknown): boolean {
+  if (Array.isArray(expected))
+    return Array.isArray(actual) && actual.length === expected.length && expected.every((item, index) => sameValue(actual[index], item))
+  if (typeof expected === 'object' && expected !== null) {
+    if (typeof actual !== 'object' || actual === null || Array.isArray(actual))
+      return false
+    const record = actual as Readonly<Record<string, unknown>>
+    return Object.entries(expected).every(([key, value]) => sameValue(record[key], value))
+  }
+  return Object.is(actual, expected)
+}
+
+/** 一项格式的入口 */
+export type DocFormatEntry
+  /** 功能区上命令 id 是 item 的按钮 */
+  = | { readonly kind: 'ribbon-button', readonly item: string }
+  /** 功能区上的分体按钮（左半边是按钮，右半边打开样式的下拉）：点左半边 */
+    | { readonly kind: 'ribbon-split-button', readonly item: string }
+  /** 功能区上的下拉：点开，选名字是 option 的一项 */
+    | { readonly kind: 'ribbon-dropdown', readonly item: string, readonly option: string }
+  /** 快捷键：Ctrl（macOS 上 Cmd）加这个键（key、code 与 keyCode 照浏览器的 KeyboardEvent，SDK 按 keyCode 认） */
+    | { readonly kind: 'shortcut', readonly key: string, readonly code: string, readonly keyCode: number }
+  /** 右键菜单的“段落设置”打开侧栏，侧栏里标签是 field 的数字框填 value */
+    | { readonly kind: 'paragraph-setting', readonly field: string, readonly value: string }
+
+/** 一项写进文档的 */
+export type DocFormatExpected
+  /** 选中的每个字的样式含这些 */
+  = | { readonly text: Readonly<Record<string, unknown>> }
+  /** 光标所在的段落的样式含这些 */
+    | { readonly paragraph: Readonly<Record<string, unknown>> }
+  /** 光标所在的段落是这种列表（listType）的列表项 */
+    | { readonly list: string }
+
+/** doc-format 的一项格式 */
+export interface DocFormatEdit {
+  readonly id: 'bold' | 'italic' | 'heading' | 'list' | 'indent'
+  readonly name: string
+  /** 落笔的文字（样本里只出现一次，不跨段） */
+  readonly target: string
+  /** 选中 target 里从 from 到 to 之前的字；相同时是光标 */
+  readonly select: { readonly from: number, readonly to: number }
+  readonly entry: DocFormatEntry
+  /** 等它执行完的命令 */
+  readonly command: string
+  /** 之后的撤销、重做：功能区的“撤销”“重做”，或快捷键 Ctrl/Cmd+Z、Ctrl/Cmd+Y */
+  readonly undoRedo: 'ribbon' | 'shortcut'
+  readonly expected: DocFormatExpected
+}
+
+/**
+ * doc-format 的五项（spec §3.2）：每种入口各一项，落在样本里不同的段落（二到五级标题与副标题；只读入口落笔的地方在正文段落、
+ * 居中与右对齐两段和文末，不碰）。左缩进打开侧栏，排在最后，之后关掉侧栏。
+ * - 加粗：样本里的标题段落没有文字的样式（标题的粗细来自段落样式，SDK 按文字的样式判断该加还是该去），点了就是加粗；
+ * - 标题 1：二级标题（namedStyleType 5）改成标题 1（4），大纲的层级是 0；
+ * - 有序列表：五级标题这一段成为有序列表的列表项。
+ */
+export const DOC_FORMAT_EDITS: readonly DocFormatEdit[] = [
+  {
+    id: 'bold',
+    name: '加粗',
+    target: '三级标题',
+    select: { from: 0, to: 2 },
+    entry: { kind: 'ribbon-button', item: 'doc.command.set-inline-format-bold' },
+    command: 'doc.command.set-inline-format-bold',
+    undoRedo: 'ribbon',
+    expected: { text: { bl: 1 } },
+  },
+  {
+    id: 'italic',
+    name: '斜体',
+    target: '四级标题',
+    select: { from: 0, to: 2 },
+    entry: { kind: 'shortcut', key: 'i', code: 'KeyI', keyCode: 73 },
+    command: 'doc.command.set-inline-format-italic',
+    undoRedo: 'ribbon',
+    expected: { text: { it: 1 } },
+  },
+  {
+    id: 'heading',
+    name: '标题 1',
+    target: '二级标题',
+    select: { from: 1, to: 1 },
+    entry: { kind: 'ribbon-dropdown', item: 'doc.command.set-paragraph-named-style', option: '标题1' },
+    command: 'doc.command.set-paragraph-named-style',
+    undoRedo: 'shortcut',
+    expected: { paragraph: { namedStyleType: 4, outlineLevel: 0 } },
+  },
+  {
+    id: 'list',
+    name: '有序列表',
+    target: '五级标题',
+    select: { from: 1, to: 1 },
+    entry: { kind: 'ribbon-split-button', item: 'doc.command.order-list' },
+    command: 'doc.command.order-list',
+    undoRedo: 'shortcut',
+    expected: { list: 'ORDER_LIST' },
+  },
+  {
+    id: 'indent',
+    name: '左缩进',
+    target: '副标题：M0',
+    select: { from: 1, to: 1 },
+    entry: { kind: 'paragraph-setting', field: '左边距(px)', value: '24' },
+    command: 'doc-paragraph-setting.command',
+    undoRedo: 'ribbon',
+    expected: { paragraph: { indentStart: { v: 24 } } },
+  },
+]
+
+/** 一项格式在正文里的问题；符合预期时 undefined */
+export function docFormatProblem(body: DocSelftestBody, edit: DocFormatEdit): string | undefined {
+  const start = uniqueOffset(body.dataStream, edit.target)
+  if (start === undefined)
+    return notFound(body.dataStream, edit.target)
+  const { expected } = edit
+  if ('text' in expected) {
+    for (let index = edit.select.from; index < edit.select.to; index += 1) {
+      const at = start + index
+      const style = body.textRuns?.find(run => run.st <= at && at < run.ed)?.ts ?? {}
+      if (!sameValue(style, expected.text))
+        return `“${edit.target}”的第 ${index + 1} 个字的样式是 ${JSON.stringify(style)}，应当含 ${JSON.stringify(expected.text)}`
+    }
+    return undefined
+  }
+  // 落笔的文字不跨段：它所在的段落是结尾在它之后的第一段
+  const paragraph = body.paragraphs?.find(candidate => candidate.startIndex >= start + edit.target.length)
+  if (paragraph === undefined)
+    return `找不到“${edit.target}”所在的段落`
+  if ('paragraph' in expected) {
+    const style = paragraph.paragraphStyle ?? {}
+    return sameValue(style, expected.paragraph) ? undefined : `“${edit.target}”所在段落的样式是 ${JSON.stringify(style)}，应当含 ${JSON.stringify(expected.paragraph)}`
+  }
+  const listType = paragraph.bullet?.listType
+  if (listType === undefined)
+    return `“${edit.target}”所在的段落不是列表项，应当是 ${expected.list}`
+  return listType === expected.list ? undefined : `“${edit.target}”所在的段落是 ${listType} 的列表项，应当是 ${expected.list}`
+}
+
+/** 五项格式在正文里的问题（每条前面是这一项的名字）；都符合预期时是空的 */
+export function docFormatProblems(body: DocSelftestBody): string[] {
+  return DOC_FORMAT_EDITS.flatMap((edit) => {
+    const problem = docFormatProblem(body, edit)
+    return problem === undefined ? [] : [`${edit.name}：${problem}`]
+  })
+}
+
+/** 把 text 插在 dataStream 里只出现一次的 before 之前，交回插入之后的 dataStream；before 没有或不止一处时抛错（计划写错了） */
+export function insertedBefore(dataStream: string, before: string, text: string): string {
+  const at = uniqueOffset(dataStream, before)
+  if (at === undefined)
+    throw new Error(`插入的位置找不到：${notFound(dataStream, before)}`)
+  return `${dataStream.slice(0, at)}${text}${dataStream.slice(at)}`
+}
+
+/** doc-enter-exit 在编辑时打的字：插在标题这一段的开头（spec §3.3） */
+export const DOC_ENTER_EXIT_TYPING = { before: '文档标题', text: '进入、退出编辑的自检' } as const
+
+/**
+ * doc-composition 的组字（spec §3.4）：插在一级标题这一段的开头，拼音逐步变长，最后选定 commit。每一步的停顿与组字结束之后的等待
+ * 在 doc-selftest.ts
+ */
+export const DOC_COMPOSITION = { before: '一级标题', steps: ['n', 'ni', 'ni h', 'ni ha', 'ni hao'], commit: '你好' } as const

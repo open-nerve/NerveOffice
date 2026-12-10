@@ -5,7 +5,8 @@ import type { IExecutionOptions, Univer } from '@univerjs/core'
 import type { CommandKind } from './command-record.ts'
 import type { CalculationTriggerCheck } from './formula-settle-tracker.ts'
 import { CommandType } from '@univerjs/core'
-import { FORMULA_PROTOCOL, IActiveDirtyManagerService, injectorOf } from '../internal-api/index.ts'
+import { injectorOf } from '../internal-api/common.ts'
+import { FORMULA_PROTOCOL, IActiveDirtyManagerService } from '../internal-api/index.ts'
 
 // SDK 的 Nullable 含 void，NonNullable 去不掉它；IDirtyConversionManagerParams 没有从包里导出，从服务的类型推出
 type DirtyConversion = Exclude<ReturnType<IActiveDirtyManagerService['get']>, null | undefined | void>

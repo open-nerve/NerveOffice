@@ -111,7 +111,7 @@ test.describe('完整请求时限与未知结果', { tag: '@test-build' }, () =>
       expect(await editLeaseEndReason(documentId)).toBe('released')
       await page.clock.fastForward(5_001)
       await advanceUntil(page, async () => {
-        const surface = page.locator('#sheet-editor')
+        const surface = page.locator('#document-editor')
         return await surface.getAttribute('data-editor-access') === 'read' && ['ready', 'steady'].includes(await surface.getAttribute('data-editor-state') ?? '')
       }, '5 秒释放等待结束后只读编辑器就绪')
       expect(cancelled).toBe(false)

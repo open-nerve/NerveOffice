@@ -112,8 +112,10 @@ export async function askTabToHandOver(options: TabHandoverOptions): Promise<Tab
       stopListening?.()
       const requestId = options.newId()
       stopListening = onReply(browser, requestId, answered)
-      browser.post({ type: 'handover-request', requestId, documentId: options.documentId, from: options.from, userId: options.userId })
+      // 观察钩子先报出、再发出：日志记下的墙上时间不晚于发出，那边收到之后才回应，跨标签页按墙上时间比先后由因果关系保证。
+      // 反过来时，托管 Mac #17 上发出之后停了约 2 毫秒才记下，那边的回应反而记得更早（M6-P2 实施记录“再一轮”）
       options.trace?.({ kind: 'handover-request', at: clock.now(), requestId })
+      browser.post({ type: 'handover-request', requestId, documentId: options.documentId, from: options.from, userId: options.userId })
       within(EDIT_TAB_HANDOVER_ACK_MS, silent)
     }
 

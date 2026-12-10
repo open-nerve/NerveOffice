@@ -38,7 +38,7 @@ export type HandoverTraceEvent
   /** "在此编辑"开始（anyway：那边没能交出之后的"仍在此编辑"）；锁在不在本浏览器里 */
     | { readonly kind: 'takeover-start', readonly at: number, readonly anyway: boolean }
     | { readonly kind: 'takeover-locate', readonly at: number, readonly here: boolean }
-  /** 请求方：发出交接请求；收到回应（ack、busy、done、failed）；锁空了（那边做完了的信号）；到了时限没有回应、没做完 */
+  /** 请求方：发出交接请求（在发出之前报出，墙上时间不晚于发出，见 self-takeover.ts）；收到回应（ack、busy、done、failed）；锁空了（那边做完了的信号）；到了时限没有回应、没做完 */
     | { readonly kind: 'handover-request', readonly at: number, readonly requestId: string }
     | { readonly kind: 'handover-reply', readonly at: number, readonly requestId: string, readonly reply: 'ack' | 'busy' | 'done' | 'failed', readonly detail: string | null }
     | { readonly kind: 'handover-lock-free', readonly at: number }

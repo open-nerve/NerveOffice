@@ -27,8 +27,8 @@ describe('本页的构建与数据格式（M3-P3 设计 §3.5）', () => {
     expect(Object.keys(clientFormatOf('doc'))).toEqual(Object.keys(clientFormatOf('sheet')))
   })
 
-  it('本构建能打开的类型（P1 只有表格）与它们的档案一一对应：草稿页与后台维护的可读判定用它们', () => {
-    expect(OPENABLE_DOCUMENT_TYPES).toEqual(['sheet'])
+  it('本构建能打开的类型（M6-P2 S4 起有表格与文字文档）与它们的档案一一对应：草稿页与后台维护的可读判定用它们', () => {
+    expect(OPENABLE_DOCUMENT_TYPES).toEqual(['sheet', 'doc'])
     expect(READABLE_CLIENT_FORMATS).toEqual(OPENABLE_DOCUMENT_TYPES.map(type => clientFormatOf(type)))
   })
 

@@ -1,11 +1,13 @@
 // macOS Playwright 的持久上下文未隔离 OPFS 根。只重定向到真实根下的独占子目录，
 // 不替换文件、句柄、事务或清理结果。页面和 Worker 必须使用相同目录。
-import type { BrowserContext, TestInfo } from '@playwright/test'
+import type { BrowserContext, Page, TestInfo } from '@playwright/test'
+import type { ServerProbe } from './navigation-diagnostics.ts'
 import { Buffer } from 'node:buffer'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import process from 'node:process'
+import { describeServer, firstLine, NAVIGATION_TIMEOUT_MS } from './navigation-diagnostics.ts'
 
 const workerPreludes = new WeakMap<BrowserContext, string>()
 
@@ -29,14 +31,38 @@ function installNamespace(namespace: string): void {
   }
 }
 
+export type ArchivePageContext = Pick<BrowserContext, 'newPage' | 'pages'>
+
+export interface ArchivePageOptions {
+  /** 测试替身用；默认是 probeStatus */
+  readonly probe?: ServerProbe
+}
+
+/**
+ * 归档之前打开同源一页（其余页面已关掉，OPFS 才能单独读取）。导航限时（NAVIGATION_TIMEOUT_MS：托管 Mac #11 的 WebKit 片里这次导航一直没有回应，
+ * 等满了用例的 240 秒）；超时或失败时附上服务端是否回应与上下文里的页面数再抛出，照样判失败、不重试（DEF-093：根因未知，下次出现时据此判断是
+ * 页面一侧还是服务端一侧）。探测与说法与崩溃用例打开探针页共用（navigation-diagnostics.ts，DEF-094）
+ */
+export async function openArchivePage(context: ArchivePageContext, origin: string, options: ArchivePageOptions = {}): Promise<Page> {
+  const url = `${origin}/api/health/ready`
+  const page = await context.newPage()
+  try {
+    await page.goto(url, { timeout: NAVIGATION_TIMEOUT_MS })
+    return page
+  }
+  catch (error) {
+    const server = await describeServer(url, options.probe)
+    throw new Error(`归档本例的 OPFS 目录之前打开 ${url} 没有完成（${firstLine(error)}）；${server}；上下文里有 ${context.pages().length} 个页面`, { cause: error })
+  }
+}
+
 /** 关闭浏览器前保存本例的原始文件，再只删除本例目录；失败时不删除未归档数据。 */
 async function archiveNamespace(context: BrowserContext, profile: string, namespace: string, origin: string): Promise<void> {
   await context.setOffline(false)
   await context.unrouteAll({ behavior: 'ignoreErrors' })
   for (const page of context.pages())
     await page.close()
-  const page = await context.newPage()
-  await page.goto(`${origin}/api/health/ready`)
+  const page = await openArchivePage(context, origin)
   const snapshot = await page.evaluate(async (namespace) => {
     const nativeRoot = Reflect.get(globalThis, Symbol.for('nerve-office/e2e/native-opfs-root')) as () => Promise<FileSystemDirectoryHandle>
     const root = await nativeRoot()

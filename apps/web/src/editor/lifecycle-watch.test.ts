@@ -71,6 +71,19 @@ describe('编辑器的生命周期', () => {
     }
   })
 
+  it('不给 installImagePolicy（文字文档不注册公式引擎）：限制一开始就算装上，到 Ready 不装任何东西，渲染与 steady 照常', async () => {
+    const facade = fakeFacade()
+    const watch = watchLifecycle({ univerAPI: facade.api })
+    const before = await Promise.race([watch.imagePolicyInstalled.then(() => 'resolved', () => 'rejected'), new Promise(resolve => setTimeout(resolve, 20, 'pending'))])
+    expect(before).toBe('resolved')
+
+    expect(() => facade.advance(LifecycleStages.Ready)).not.toThrow()
+    facade.advance(LifecycleStages.Rendered)
+    await expect(watch.rendered).resolves.toBeUndefined()
+    facade.advance(LifecycleStages.Steady)
+    expect(watch.current()).toBe('steady')
+  })
+
   it('放弃加载之后安装才失败：不再落定，不留下没人接住的失败', async () => {
     const facade = fakeFacade()
     let finish: (ok: boolean) => void = () => {}

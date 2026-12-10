@@ -7,7 +7,7 @@ import { expect, test } from '../../support/fixtures.ts'
 import { searchList } from '../../support/list-search.ts'
 import { shownName } from '../../support/people.ts'
 import { loginThroughApi } from '../../support/session.ts'
-import { saveStatus } from '../../support/sheet.ts'
+import { saveStatus, waitForEditorAccess } from '../../support/sheet.ts'
 
 /** 管理界面的团队空间页：按名称找到这一行。等搜索的过滤完成再返回，之后的操作不会赶上表格换成加载状态（support/list-search.ts） */
 async function spaceRow(page: Page, name: string) {
@@ -66,6 +66,9 @@ test.describe('US-M2-05 团队空间', () => {
     await expect(anotherDevice.getByRole('heading', { name })).toBeVisible()
     await expect(anotherDevice.getByText('我的角色：空间管理员')).toBeVisible()
     await anotherDevice.getByRole('button', { name: '新建表格', exact: true }).click()
+    // 新建之后编辑器页带 ?edit=new 打开，进入编辑之后才从地址里去掉它：先用编辑器的等法等到进入编辑，再核对地址（同 createSheetThroughUi；
+    // 只看地址时隐含的 5 秒要容下建好、打开与进入编辑，托管 Mac #12 的 WebKit 上不够）
+    await waitForEditorAccess(anotherDevice, 'edit')
     await expect(anotherDevice).toHaveURL(/\/documents\/[\da-f-]{36}$/)
     // 编辑器页的返回链接回到这个空间
     await expect(anotherDevice.getByRole('link', { name, exact: true })).toHaveAttribute('href', /\/spaces\/[\da-f-]{36}$/)

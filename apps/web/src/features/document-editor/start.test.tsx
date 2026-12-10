@@ -7,6 +7,7 @@ import type { EditorPageKit, InstalledTestHooks } from './start.tsx'
 import { act } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { deferred } from './editing-session.test-support.ts'
+import { EditorAssemblyLoadError } from './editor-assembly-error.ts'
 import { startEditorPage } from './start.tsx'
 
 const h = vi.hoisted(() => ({
@@ -254,6 +255,41 @@ describe('测试构建里的先后（S8 spec §3.3）', () => {
     }
   })
 
+  it('地址里的自检场景交给 kit 的自检加载器认领（M6-P2 S10 spec §2.1），认领的挂接在载入之前挂上', async () => {
+    vi.stubEnv('MODE', 'e2e')
+    window.history.replaceState(null, '', `${DOCUMENT_PAGE}?selftest=doc-format`)
+    const watch = vi.fn()
+    const selftest = vi.fn(async (_scenario: string) => watch)
+    const mounted = await act(async () => startEditorPage(elements(), kitOf({ selftest })))
+    try {
+      await mounted?.loaded
+      expect(selftest).toHaveBeenCalledExactlyOnceWith('doc-format')
+      expect(watch).toHaveBeenCalledOnce()
+      expect(watch.mock.invocationCallOrder[0]).toBeLessThan(h.load.mock.invocationCallOrder[0] ?? 0)
+    }
+    finally {
+      act(() => mounted?.dispose())
+    }
+  })
+
+  it('没有哪类文档认领这个场景：照常载入，经加载失败的上报说明是哪个场景（自检不运行）', async () => {
+    vi.stubEnv('MODE', 'e2e')
+    vi.stubGlobal('reportError', vi.fn())
+    window.history.replaceState(null, '', `${DOCUMENT_PAGE}?selftest=nobody-claims`)
+    const selftest = vi.fn(async (_scenario: string) => undefined)
+    const mounted = await act(async () => startEditorPage(elements(), kitOf({ selftest })))
+    try {
+      await mounted?.loaded
+      expect(selftest).toHaveBeenCalledExactlyOnceWith('nobody-claims')
+      expect(h.load).toHaveBeenCalledOnce()
+      expect(reportError).toHaveBeenCalledOnce()
+      expect(String(vi.mocked(reportError).mock.calls[0]?.[0])).toContain('没有哪类文档认得页面自检的场景“nobody-claims”')
+    }
+    finally {
+      act(() => mounted?.dispose())
+    }
+  })
+
   it('kit 的测试钩子没引入成：照常组装，没有那两样，不上报', async () => {
     vi.stubEnv('MODE', 'e2e')
     vi.stubGlobal('reportError', vi.fn())
@@ -321,6 +357,42 @@ describe('测试构建里的先后（S8 spec §3.3）', () => {
       expect(h.load).toHaveBeenCalledOnce()
     }
     finally {
+      act(() => mounted?.dispose())
+    }
+  })
+})
+
+// M6-P2 S4（spec §2.3）：装配没能引入（EditorAssemblyLoadError，页面包上的）与 kit 认的编辑器加载失败一样，交给“页面开始离开之后不报”的上报
+describe('装配没能引入时的上报（M6-P2 S4 spec §2.3）', () => {
+  it('EditorAssemblyLoadError 按加载失败上报：页面开始离开（可信的 beforeunload）之后不报；别的意外错误照常立即报', async () => {
+    vi.stubGlobal('reportError', vi.fn())
+    const leaving: EventListener[] = []
+    const add = window.addEventListener.bind(window)
+    const spy = vi.spyOn(window, 'addEventListener').mockImplementation((type: string, listener: EventListenerOrEventListenerObject | null, options?: boolean | AddEventListenerOptions) => {
+      if (listener === null)
+        return
+      if (type === 'beforeunload' && typeof listener === 'function')
+        leaving.push(listener)
+      add(type, listener, options)
+    })
+    const mounted = await act(async () => startEditorPage({ chrome: document.createElement('header'), surface: document.createElement('div') }, kitOf()))
+    try {
+      const options = h.create.mock.calls[0]?.[0] as { readonly reportError: (error: unknown) => void }
+      const early = new EditorAssemblyLoadError('doc', new TypeError('Importing a module script failed.'))
+      options.reportError(early)
+      expect(reportError).toHaveBeenCalledExactlyOnceWith(early)
+      // 开始离开：浏览器派发的 beforeunload 是可信的（jsdom 里派发的不可信，这里直接调用登记的监听者）
+      for (const listener of leaving)
+        listener({ isTrusted: true } as unknown as Event)
+      options.reportError(new EditorAssemblyLoadError('doc', new TypeError('Importing a module script failed.')))
+      expect(reportError).toHaveBeenCalledOnce()
+      const other = new Error('别的意外错误')
+      options.reportError(other)
+      expect(reportError).toHaveBeenCalledTimes(2)
+      expect(reportError).toHaveBeenLastCalledWith(other)
+    }
+    finally {
+      spy.mockRestore()
       act(() => mounted?.dispose())
     }
   })

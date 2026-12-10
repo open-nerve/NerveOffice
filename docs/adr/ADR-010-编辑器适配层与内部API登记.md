@@ -52,7 +52,7 @@ createSheetEditor({ container, snapshot, access, viewState? }): Promise<SheetEdi
 - **视图状态**（阅读与编辑一律重建，ADR-015 的修订）：`SheetEditor.viewState()` 取出当前工作表、主视口左上角可见的行列（含冻结的口径）与主选区；`createSheetEditor` 的可选 `viewState` 在就绪之后恢复。全部经公开的 Facade（`FWorkbook`、`FWorksheet`、`FRange` 的方法与 sheets-ui 补进的滚动方法），不用内部 API；恢复的都是操作（`SetWorksheetActiveOperation`、`SetSelectionsOperation`、滚动），只读时照常。取不出来、工作表不在了或选区超出范围就跳过那一项（回到默认视图），Facade 意外出错时上报、编辑器照常可用。编辑器的容器带 `data-editor-access`（`read`、`edit`）。
 - **内部 API 加 2 项**（只读守卫，ADR-015 决策第 9 条与第 5 条）：`HeaderResizeRenderController`（DEF-027：在它的拦截点上注册总是不允许的拦截器）、`FIND_ADVANCED_LINK_SELECTOR`（DEF-028：查找面板里"高级查找"那一块的 DOM 标记）。登记表、lint 的受限符号与自测同步。
 - **入口守卫按参数判断**（DEF-035 的旁支）：`isGuardedCommand(id, params)`——清单里的命令按 id 取消；`doc.command.inner-paste` 带图片（`doc.drawings` 有项，或正文有图片的锚点 `customBlocks`；看不懂的参数按带图片算）时取消：编辑栏在编辑时粘贴图片文件或带 `<img>` 的 HTML，会把图片写进单元格。整次粘贴取消（参数由 SDK 组装，改写它要依赖它的结构），M5 开放图片时重新评估。
-- **测试构建**：`testing/` 加真实 Safari 的页面自检（`selftest.ts`、`selftest-dom.ts`，由编辑器页的挂接在测试构建、地址带 `selftest` 时动态引入）与四份和 E2E、驱动脚本共用的文件（`read-only-entries.ts`、`content-compare.ts`、`selftest-report.ts`、`switch-timing.ts`，不引用任何模块——静态与动态的 `import()` 都不许，lint 的 `SELFTEST_SHARED_FILES`，复验 C3）；入口页 `selftest.html` 只在测试构建里（自给自足，ADR-008）。**生产构建里没有它们由门禁 `artifacts` 按模块来源核对**（审查 B2）：构建插件 `apps/web/build/module-sources.ts` 写出 `.vite/module-sources.json`（每个脚本由哪些模块组成，主构建与公式 Worker 都记；作为元数据不扫描、`.vite/` 不对外托管），来源在 `src/editor/testing/`、`src/entries/selftest/`、`src/entries/csp-probe/`、`features/sheet-editor/selftest-hook.ts`、`selftest.html`、`csp-probe.html` 的模块一律算测试专用——分块改名、被并进别的分块、被生产代码直接动态引入都认得出（`artifacts/test-only-source`）；产物里有清单没记下的脚本、没有清单都报错（`artifacts/unlisted-script`、`artifacts/missing-module-sources`）；分块名与禁用关键字（`__nerveEditorProbe`、自检结果的格式标识、`__nerveSwitchTiming`）作兜底。
+- **测试构建**：`testing/` 加真实 Safari 的页面自检（`selftest.ts`、`selftest-dom.ts`，由编辑器页的挂接在测试构建、地址带 `selftest` 时动态引入）与四份和 E2E、驱动脚本共用的文件（`read-only-entries.ts`、`content-compare.ts`、`selftest-report.ts`、`switch-timing.ts`，不引用任何模块——静态与动态的 `import()` 都不许，lint 的 `SELFTEST_SHARED_FILES`，复验 C3）；入口页 `selftest.html` 只在测试构建里（自给自足，ADR-008）。**生产构建里没有它们由门禁 `artifacts` 按模块来源核对**（审查 B2）：构建插件 `apps/web/build/module-sources.ts` 写出 `.vite/module-sources.json`（每个脚本由哪些模块组成，主构建与公式 Worker 都记；作为元数据不扫描、`.vite/` 不对外托管），来源在 `src/editor/testing/`、`src/entries/selftest/`、`src/entries/csp-probe/`、`features/sheet-editor/selftest-hook.ts`、`selftest.html`、`csp-probe.html` 的模块一律算测试专用——分块改名、被并进别的分块、被生产代码直接动态引入都认得出（`artifacts/test-only-source`）；产物里有清单没记下的脚本、没有清单都报错（`artifacts/unlisted-script`、`artifacts/missing-module-sources`）；分块名与禁用关键字（`__nerveEditorProbe`、自检结果的格式标识、`__nerveSwitchTiming`）作兜底。之后加入的来源与分块名以 `tools/src/gates/artifacts.ts` 的 `TEST_ONLY_SOURCES`、`TEST_ONLY_ARTIFACTS` 为准，M6-P2 S10 的见文末“M6-P2 S5、S6、S10 的补充”。
 
 ## M3-P3 的补充
 
@@ -323,14 +323,118 @@ M5-P7 在真实 Chromium 中复现：无文件的普通表格快捷键粘贴与�
 
 托管 Mac 第 5 轮的 Chrome 片里，只读界面用例在作者一侧“右键之后等两帧只看一次”的对照失败：菜单比两帧晚约 150 毫秒才渲染（P8 实施记录“第 5 轮产物的核对与原因”）。需求方 2026-11-11 决定改成不靠时间窗的判定：只读时“右键不弹出菜单”以 SDK 没有挂上右键菜单为准，能编辑时等菜单真的弹出。
 
-- **读法**：`internal-api/context-menu.ts` 的 `contextMenuHosts(univer)` 经注入器取 `IContextMenuHostService`（`@univerjs/ui`，经 `ui.ts` 导出），读私有字段 `_menuMap` 的键。
+- **读法**：`internal-api/context-menu.ts` 的 `contextMenuHosts(univer)` 经注入器取 `IContextMenuHostService`（`@univerjs/ui`），读私有字段 `_menuMap` 的键。当时经 `ui.ts` 导出；M6-P2 S10 起改经不连带表格的界面出口 `common-ui.ts`，`IContextMenuHostService` 不再由任何出口导出（见文末“M6-P2 S5、S6、S10 的补充”）。
 - **为什么能这样判定**：
   - `AnchoredContextMenu` 挂上时登记自己的 hostId，卸下时注销。
   - 单元格的菜单（`desktop-context-menu`）只在界面插件的 `contextMenu` 为真时由 Workbench 渲染；工作表标签的菜单（`sheetbar-tabs-context-menu-` 加 6 位随机后缀）同样看这个开关。
   - 只读档案给 `contextMenu: false`，两个都不挂。
-- **使用范围**：只给测试构建：E2E 探针的 `contextMenus()` 与页面自检；生产代码不用。字段不在或不是 `Map` 时抛错（SDK 升级改了登记方式），不当作“没有菜单”放行。
+- **使用范围**：只给测试构建：E2E 探针的 `contextMenus()` 与页面自检（M6-P2 S10 起文字文档的探针与页面自检同样用它，看正文的右键菜单）；生产代码不用。字段不在或不是 `Map` 时抛错（SDK 升级改了登记方式），不当作“没有菜单”放行。
 - **回归**：
   - `context-menu.test.ts` 用真实的 `ContextMenuHostService` 核对登记、注销与缺少字段时抛错。
   - `read-only.spec.ts` 的“界面没有编辑入口”：只读时两个都不在，能编辑时两个都在、右键确实弹出。
-  - `selftest.spec.ts` 的页面自检（`context-menu.mounted` / `unmounted`）。
+  - `selftest.spec.ts` 的页面自检（`context-menu.mounted` / `unmounted`）；文字文档的页面自检 `doc-editor/selftest.spec.ts`（同名的两项）。
 - **移除条件**：SDK 公开“挂着哪些右键菜单”的读法（或只读档案下右键菜单的公开状态）之后，改用公开接口。
+
+## M6-P2 S3 的补充：不连带表格的两个出口（2026-11-27）
+
+文字文档的编辑器（M6-P2）要用资源守卫、销毁之后不抛错的语言服务、内存里的 localStorage、授权服务与图片服务，这些原来都只经 `index.ts`、`ui.ts` 导出。两个出口分别再导出 `@univerjs/sheets`、`engine-formula` 与 `sheets-ui`，Univer 的包都没有声明 `sideEffects`，引用了出口这些包就去不掉（P3 时公式 Worker 因此超出预算的先例，见 `index.ts` 开头），文字文档的分块会带上表格的包。
+
+- **新增两个出口**：`internal-api/common.ts`（非界面）与 `common-ui.ts`（界面）。它们只再导出 `@univerjs/core`、`drawing`、`docs`、`docs-ui`、`engine-render`、`ui` 的符号，以及同目录里只引用这几个包的封装。S3 挪过来的：
+  - `common.ts`：`createResourceLoadGuard`、`disposalSafeLocaleOverride`、`memoryLocalStorageOverride`、`IAuthzIoService`；
+  - `common-ui.ts`：`imageServiceOverride`、`invalidateImageRendering`、`closeImagePreview`、`IImageIoService`、`IURLImageService`、`ImageSourceType`、`ImageUploadStatusType` 与类型 `IImageIoServiceParam`。
+  - 每个符号只在一个出口导出，表格那边的引用跟着改路径；`index.ts`、`ui.ts` 留给表格（含公式 Worker）。别的符号等用到时再挪，例如 `injectorOf` 当时只有测试在 internal-api 之外引用，留在 `index.ts`（S5 起文字文档的生产代码也用它，挪到 `common.ts`，见文末“M6-P2 S5、S6、S10 的补充”）。
+- **规则**：
+  - `nerve/editor-internal-api-exits` 认四个出口；
+  - 登记表与它的测试覆盖四个出口，一一对应、扫描 `@univerjs/*` 引用的规则不变；
+  - 新增一条：两个新出口直接再导出的与从它们走得到的文件，都不引用表格与公式的包（`sheets*`、`engine-formula`、`rpc`），`common.ts` 走得到的也不引用界面的包。反例（再导出 `image-commands.ts`）会被报出。
+- **资源守卫按单元类型**：`createResourceLoadGuard(business)` 只列、只捕获 `businesses` 含这一类的 hook（`hookNames`、`captureResources`）。表格传 `UNIVER_SHEET`，筛出的与原来逐个相同；`UniverInstanceType` 加进值引用的白名单。
+- **编辑器身份不经表格的权限点**：只读允许的“查看、复制”改取 `@univerjs/protocol` 的 `UnitAction.View`、`UnitAction.Copy`，`apps/web` 把 protocol 加为直接依赖（1.0.1 原本就在锁文件里，不新增包；core 与 docs 的产物本来就从它引用这个枚举，不多打包代码），白名单加 `UnitAction`。单元测试核对两个值与表格工作簿权限点的 `subType` 逐值相同。文字文档同样替换授权服务：core 的本地实现注册的 `SHEET_AuthzIoMockService_PLUGIN` 的 businesses 含文字文档，不替换就多出一项不在 doc@1 白名单里的资源（ADR-009）。
+- **共用的实例部件**：创建 Univer（`createEditorUniver`，语言包由调用方给出，override 照旧三项）、容器上的打开方式标记与就绪时限挪到 `editor-instance.ts`；`watchLifecycle` 的 IMAGE() 限制改为可选；文字文档另有只计数的 `change-tracking/change-counter.ts`（表格的 `change-tracker.ts` 在同一个订阅里推进公式收齐，不拆）。
+
+文字文档的分块里没有表格的包，S3 由“从 `doc-editor.ts` 沿静态相对引用走一遍”的单元测试核对，S4 再按构建产物核对。
+
+## M6-P2 S4 的补充：适配层按类型的公开入口（2026-11-27）
+
+编辑器页改为取到文档信息之后才引入那一类编辑器（[S4 spec](../v0.1/M6-文字文档/specs/P2-S4-按类型装配与懒加载.md) §3）。原来唯一的公开入口 `index.ts` 静态转出表格编辑器，带副作用的引入（Facade、样式）让它连上就去不掉，文字文档引用它就会带上表格的包。公开入口改为三个，按引用方开口子：
+
+| 入口 | 内容 | 谁可以引用 |
+|---|---|---|
+| `index.ts` | 表格编辑器，内容不变 | 表格编辑器、历史预览的组装入口、编辑器页的入口 |
+| `doc.ts` | `createDocEditor`，以及类型 `DocEditor`、`ImageInputState`、`EditorLifecycle`（S5 加 `DocViewState`）：只转出文字文档的功能实际用到的名字 | 文字文档的功能：值引用只在分块的根 `assembly.ts`，轻 kit 只引类型 |
+| `load-errors.ts` | `SheetEditorLoadError`、`DocEditorLoadError` 与两个原因的类型。只转出两个错误类型的模块，它们都不引用别的模块 | 两类的轻 kit（表格的 `start.tsx`，文字文档的 `start.ts` 与它的测试），组合处的测试 `editor-kit.test.ts` |
+
+- 编辑器页的入口在知道类型之前就要认出两类编辑器的加载失败，所以两个错误单独成一个入口，不连带编辑器。
+- 只引类型的 `import type` 不进产物，按边界照常检查。
+- 分块不带表格的包，有两道核对：
+  - 静态走法（`tools/src/lint/doc-editor-closure.test.ts`）：
+    - `doc.ts`、文字文档分块的根与 `load-errors.ts` 走得到的文件不引用表格与公式的包；
+    - 编辑器页的入口走得到的文件不引用任何 `@univerjs/` 的包。
+  - 构建产物：门禁 budgets 的文字文档编辑器页首屏里，不能有表格、表格界面、公式引擎与表格公式的插件名。
+- 测试构建的文字文档探针（`doc-probe`）与它和表格探针共用的命令日志（`command-log`）按分块名兜底，`__nerveDocProbe` 列入禁用关键字。
+
+## M6-P2 S6 之前的补充：文字文档的正文位置与恢复时等版面稳定（2026-12-02）
+
+**UR-044 的补丁**（需求方 2026-12-02 选“补丁修 SDK”）：
+
+- 现象：Chromium 上进入、退出编辑之后，编辑器已就绪，正文却空白约 1 秒。
+- 根因：docs-ui 1.0.1 的 `DocResizeRenderController` 随插件的 `onRendered` 登记，晚于 ui 插件挂上画布时那一次尺寸通知。挂画布之前算出的正文位置是 -10000（没有画布），一直留到容器下一次变尺寸；那一次要等 engine-render 不带超时的 `requestIdleCallback`。
+- 修正：固定 docs-ui 1.0.1 的 ES/CJS 在 `_initResize` 订阅之后立刻调一次 `_refreshLayoutAndSelection()`。它自带的判断不变（已销毁、排版还不能画时不算），内部编辑器照旧在构造时返回。补丁与摘要在 `patches/univer-native-focus.json`（同一个包的补丁另含 UR-039、UR-041），上游记录见 `docs/upstream/UR-044-doc-resize-misses-mount.md`。
+- 测试：真实 SDK 的单元测试 `internal-api/doc-resize-start.test.ts` 经插件登记渲染模块的那一步取到真实的类（替身的渲染服务只记下登记的内容），补丁前 1 条有效失败、补丁后 4 条通过。浏览器用例在打开、进入编辑、退出编辑时，交互屏障一撤掉就核对 SDK 的 `isViewportReady`（探针新增 `viewportReady`）。
+- 移除条件：上游修复同一先后之后，须通过上述单元测试与浏览器用例。
+
+**恢复视图状态时等版面稳定**（文字文档编辑器内部的调整，`doc-view-state.ts`）：
+
+- 补丁之后，渲染完成时主视口就已排好，视图状态的恢复随之提前。可这时页面还没接上编辑器、页头还是切换中的样子，容器比最终的高；接上之后页头变了，容器才缩到最终的尺寸。
+- 靠近文末的滚动目标因此被暂时的视口夹住（样本在阅读时整篇放得下，被夹到 0）。补丁之前恢复恰好排在那次空闲回调之后，没有暴露。
+- 做法：恢复之后滚动还没到目标时，每帧先让画布跟上容器，再滚到目标；到了就停。用户滚动或改了选区（位置、选区不是恢复留下的）说明用户接手了，也停；编辑器销毁或等满 180 帧时停，目标真的到不了（例如内容变短了）时停在最远处，不报告。
+- 新的内部 API 用法：`docMainViewport` 增加 `fitContainer`，调这份文档渲染单元引擎的 `resize()`（engine-render 的 `Engine.resize`：读容器的尺寸，没变时直接返回）。登记表 `docMainSelection`/`docMainViewport` 一条随之更新用途与出处。只在恢复之后、滚动还没到目标时调用，不改 SDK。
+
+## M6-P2 S5、S6、S10 的补充：文字文档新用的内部 API 与出口的挪动（2026-12-04）
+
+S11 整个 Phase 的审查（A M-1、C M-4）指出：S5、S6、S10 的内部 API 变动只记在登记表里，这里没跟上。登记表（`registry.ts`）与它的测试本身是完整的，下面是对照。
+
+- **新增的几项**（都经不连带表格的出口，见 S3 的补充）：
+  - `IDocClipboardService`（`@univerjs/docs-ui`，`common-ui.ts`，S5）：文字文档的粘贴只收纯文本（P2 的过渡期，P4 换成粘贴清洗）。`addClipboardHook` 挂上 `profile/doc-paste-policy.ts` 的钩子，随编辑器销毁时摘掉。
+  - `IMenuManagerService`（`@univerjs/ui`，`common-ui.ts`，S5）：只给测试构建。文字文档的 E2E 探针（`testing/menu-registry.ts`）逐个位置取已注册的菜单，核对隐藏清单的每个 id 在运行时存在、确实隐藏；生产代码不用。
+  - `deleteFromDocBody`（core 公开导出的 `updateAttributeByDelete` 的封装，`common.ts`，S6）：加载时的规范删去多余的分节符字符，与编辑器里删字同一个函数，不经命令、不进撤销栈。
+  - 视图状态用的 `docMainSelection`、`docMainViewport`（`common-ui.ts`，S5，`doc-view-state.ts`）：阅读与编辑之间重建编辑器时，读出正文里的主选区（标为当前的一个，没有时取第一个；页眉页脚里的不算）与主视口的滚动位置，等主视口排好之后经 Facade 设选区、滚回原处；S6 之前加的 `fitContainer` 见上一段补充。
+- **从表格的出口挪到不连带表格的出口**（每个符号仍只在一个出口导出，表格那边的引用跟着改路径）：
+  - 到 `common.ts`（S5）：`injectorOf`（文字文档的生产代码也用：只读守卫取 `IUndoRedoService`，粘贴钩子取 `IDocClipboardService`）、`IUndoRedoService`（文字文档的只读守卫清空撤销栈）、`FIND_ADVANCED_LINK_SELECTOR`（文字文档的查找面板是同一个组件，只读时同样藏起“替换 / 高级查找”）；
+  - 到 `common-ui.ts`：`IShortcutService`（S5，表格与文字文档的探针共用的快捷键清单）、`contextMenuHosts`（S10，文字文档的探针与页面自检看正文的右键菜单）。
+- **文字文档的页面自检**（S10，测试构建）：
+  - 四个场景（`doc-read-only`、`doc-format`、`doc-enter-exit`、`doc-composition`）。自检本身不引用内部 API，经文字文档的探针取状态（正文的右键菜单经 `contextMenuHosts`），不新增内部 API；
+  - 校准是 `tests/e2e/specs/doc-editor/selftest.spec.ts`，钉住每个场景通过时的检查项名单（S11 审查 C M-3）；
+  - 真实 Safari 经驱动脚本跑这四步，托管 Mac 的 safari job 先探测、能跑才跑。
+- **门禁 artifacts**：测试专用的来源加了会话层的 `features/document-editor/testing/`（挂接里与类型无关的部分，S10 第一批）与文字文档的挂接 `features/doc-editor/selftest-hook.ts`（第二批）；分块名兜底加了 `doc-selftest`、`doc-read-only-entries`。
+
+## M6-P2 S11 的补充：撤销诊断读撤销取哪个单元（2026-12-05）
+
+需求方 2026-12-05 定：托管 Mac #15 的 Chromium 上，条件格式“公式”一份在 A1 按撤销没有生效，只加失败时的诊断附件，断言与时限不变。为此新增一项内部 API，登记表（`registry.ts`）与它的测试已同步，这里补记（同 S11 审查 A M-1、C M-4 的要求）。
+
+- **`undoFocusOf`**（平台的封装，`common.ts`，`internal-api/undo-focus.ts`）：照 core 撤销服务选撤销栈的判断（`undoredo.service.ts` 的 `_getFocusedUnitId`）读出撤销与重做取哪个单元：表格聚焦时，单元格编辑器开着取它的、编辑栏开着取编辑栏的，否则（以及表格不算聚焦时）取聚焦的单元。连同给定单元的撤销栈与重做栈的条数一起交回。
+  - 用到的 SDK 符号：`IContextService`、`IUndoRedoService`、`IUniverInstanceService`，三个上下文键（`FOCUSING_SHEET`、`EDITOR_ACTIVATED`、`FOCUSING_FX_BAR_EDITOR`）与两个编辑器单元的 id（`DOCS_NORMAL_EDITOR_UNIT_ID_KEY`、`DOCS_FORMULA_BAR_EDITOR_UNIT_ID_KEY`）。
+- **使用范围**：只给测试构建，生产代码不引用。表格探针的 `undoFocus()` 用它；E2E 的 `historyStep`（`tests/e2e/support/sheet-capabilities.ts`）在撤销、重做的断言失败时把读数作为附件。只读，不改变编辑器的状态。
+- **读的时机**：SDK 的快捷键监听同步执行撤销，与 E2E 的键盘监听谁先执行取决于登记的先后。所以 E2E 的监听排到下一个任务再读，撤销栈的条数是做完之后的；同时记下 `defaultPrevented`：为假说明 SDK 没有接手（它派发了快捷键才会置上）；为真还不能说明接手了，切换期间的交互屏障同样会置上，以命令日志里有没有执行撤销、重做为准。这是 #15 之后三处改动的独立审查 A M-6 的订正（为真时的说法由 A 的复核订正）。
+- **回归**：`undo-focus.test.ts` 用真实 Univer 核对读出的单元与 SDK 的 `pitchTopUndoElement` 选的一致：
+  - 表格聚焦时的四种组合：没在编辑、单元格编辑器开着、编辑栏开着、编辑栏聚焦但编辑器没开着；
+  - 表格不算聚焦；
+  - 聚焦另一个文档单元；
+  - 没有聚焦的单元。
+
+  SDK 改了选法时，这组用例失败。
+
+## M6-P2 合并前评审的补充：右侧侧栏里面板的防抖（2026-12-10）
+
+Codex 合并前评审 CX2：文字文档改了“段落设置”的行距之后马上退出编辑或失去编辑权，捕获的是改之前的内容。核实之后，表格图片侧栏的变换面板有同样的缺口。需求方 2026-12-10 选“侧栏展开就等”（不改 SDK）。登记表（`registry.ts` 的 `PANEL_DEBOUNCES`）与它的测试已同步。
+
+- **SDK 的行为**（1.0.1）：
+  - docs-ui 的段落设置：行距与行距规则经 `bufferTime(16)` 攒起来，才执行 `DocParagraphSettingCommand`；卸载时退订，攒着的丢掉。缩进、段前段后立即执行。
+  - drawing-ui 的图片变换面板（`DrawingTransform`）：宽、高、横纵位置经 lodash 的 `debounce(…, 300)` 才通知写模型。表格的图片侧栏用它，自 M5 有图片起同样漏等（M3-P4 S4 的审计当时记下“图片进不来”，M5 开放图片时没有补上）。文字文档的图片侧栏也挂着这个面板，但 docs-drawing-ui 传 `hasTransform: false`，面板藏起来、输入不进去；文字文档里攒着再写的只有行距（528e7a8d 的复验 M1 订正）。
+  - ui 的侧栏关上时只把 `visible` 置假，里面的面板不卸载、DOM 还在；两个面板的根元素都没有标记。
+- **登记**：`PANEL_DEBOUNCES` 加 `sidebar` 一项。
+  - 选择器是展开着的侧栏：`[data-u-comp="sidebar"][aria-expanded="true"]`（ui 的 `Sidebar` 自己写的属性）。
+  - 时长取侧栏里两个面板中最长的 300 ms（这张表两类编辑器共用）。文字文档多等不到 0.3 秒；侧栏里别的面板（条件格式等）的输入同样多等至多 0.3 秒，数据验证的详情照旧按自己的 1 秒。
+  - 时长按面板写成常量再取最大，审计结论写在 `panel-debounces.ts` 的文件头，其中包括文字文档档案其余界面包里的延迟只管界面。
+- **文字文档的接线**：`DocEditor` 的 `settlePanels`、`uncommittedInput`、`onUncommittedInputChange` 不再是固定值，与表格一样接 `watchPanelDebounces`。没有单元格编辑器，所以只会是 `none` 或 `pending`。见 ADR-027 的同日补充。
+- **出口**：`PANEL_DEBOUNCES`、`PANEL_UNCOMMITTED_ATTRIBUTE`、`PANEL_UNCOMMITTED_EVENT` 由表格的出口 `index.ts` 挪到不连带表格的 `common.ts`（`panel-debounces.ts` 只引用同目录的 `dom-markers.ts`，每个符号仍只在一个出口导出），`panel-debounce-watch.ts` 改从那里引用。最初的接线经 `index.ts` 引用，把 `@univerjs/sheets`、`@univerjs/engine-formula` 带进了文字文档编辑器的静态引用，推送前的门禁由 `tools/src/lint/doc-editor-closure.test.ts` 拦下（见 P2 实施记录）。
+- **回归**：单元测试 `panel-debounce-watch.test.ts`（清单与收起、展开）、`doc-editor.test.ts`（接线）；E2E 两条，时间停住时改了之后立即退出编辑，服务器上是改过的：文字文档段落设置的行距、表格图片变换面板的宽度。SDK 改了时长或写法时，这两条先失败。

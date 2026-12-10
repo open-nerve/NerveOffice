@@ -1,7 +1,15 @@
 // 真实 Safari 的复核与本机的桌面（desktop.ts）里不碰进程的部分：读出用户多久没有操作、屏幕锁没锁、用户回来没有，盖屏怎样结束的，与盖屏脚本的要点
 // （写明用途与怎样中止、Esc 与鼠标按下就退出、取事件的掩码、到了自己的时限也退出）。
 import { describe, expect, it } from 'vitest'
-import { COVER_SCRIPT, COVER_TEXT, coverOutcomeOf, hidIdleSecondsIn, returnedBetween, screenLockedIn } from './desktop.ts'
+import { COVER_SCRIPT, COVER_TEXT, coverOutcomeOf, hidIdleSecondsIn, powerSettingsIn, returnedBetween, screenLockedIn } from './desktop.ts'
+
+describe('显示器休眠与睡眠的设置（powerSettingsIn，探测记下来供诊断）', () => {
+  it('pmset -g 的输出里取 displaysleep 与 sleep 两项的值；括号里是哪些程序挡着睡眠（本机正在运行的程序），不取；别的行、大小写不同的不取', () => {
+    const text = 'System-wide power settings:\n SleepDisabled\t\t1\nCurrently in use:\n standby              0\n Sleep On Power Button 1\n sleep                0 (sleep prevented by powerd, caffeinate)\n disksleep            10\n displaysleep         30\n'
+    expect(powerSettingsIn(text)).toEqual(['sleep 0', 'displaysleep 30'])
+    expect(powerSettingsIn('')).toEqual([])
+  })
+})
 
 describe('用户多久没有操作（hidIdleSecondsIn）', () => {
   it('ioreg 的输出里 HIDIdleTime（纳秒）换成秒；找不到时 undefined', () => {

@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { managedOutputPath, managedVmTemporaryRoot, requireManagedVm } from './managed-output.ts'
+import { managedOutputPath, managedRunManifest, managedVmTemporaryRoot, requireManagedVm } from './managed-output.ts'
 
 const directories: string[] = []
 function setup(): { scratch: string, output: string } {
@@ -43,6 +43,16 @@ describe('测试入口的实际资源归属', () => {
     rmSync(join(scratch, 'tests/e2e'), { recursive: true })
     symlinkSync(business, join(scratch, 'tests/e2e'))
     expect(() => managedOutputPath('results.json')).toThrow(/归属|链接/)
+  })
+  it('本轮台账（真实 Safari 的探测核对会话保护在运行，M6-P2 S10）：照输出位置一样核对归属与状态，交回解析出的内容；没经运行器、身份不符时拒绝', () => {
+    const { scratch } = setup()
+    const manifest = { version: 1, runId: '11111111-1111-4111-8111-111111111111', status: 'running', kind: 'native', desktopSession: { version: 1, status: 'monitoring' } }
+    writeFileSync(join(dirname(scratch), 'run.json'), JSON.stringify(manifest))
+    expect(managedRunManifest()).toEqual(manifest)
+    vi.stubEnv('NERVE_TEST_RUN_ID', '22222222-2222-4222-8222-222222222222')
+    expect(() => managedRunManifest()).toThrow(/归属/)
+    vi.stubEnv('NERVE_TEST_RUN_ID', undefined)
+    expect(() => managedRunManifest()).toThrow(/运行器/)
   })
   it('拒绝旧身份或篡改后的输出位置', () => {
     setup()

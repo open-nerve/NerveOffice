@@ -61,7 +61,7 @@ export interface Entry {
 }
 
 /** 画布左上角在页面上的位置 */
-async function canvasOrigin(page: Page): Promise<{ x: number, y: number }> {
+export async function canvasOrigin(page: Page): Promise<{ x: number, y: number }> {
   const box = await sheetCanvas(page).boundingBox()
   if (box === null)
     throw new Error('表格的画布不可见')
@@ -74,7 +74,7 @@ export async function showSheet(page: Page, name: string): Promise<void> {
   await expect(sheetTab(page, name)).toHaveAttribute('aria-selected', 'true')
 }
 
-interface Point {
+export interface Point {
   readonly x: number
   readonly y: number
 }
@@ -89,7 +89,7 @@ async function cursorAt(page: Page, point: Point, nudge: number): Promise<string
  * 等到页面上这一点有画出来的图片：鼠标移上去光标是 grab（drawing-ui 给画出来的每张图片挂的，与能不能编辑无关，
  * lib/es/index.js 的 _addHoverForImage）。刚切到有图片的表时图片可能还没画好，点到的是下面的单元格
  */
-async function expectImageAt(page: Page, point: Point): Promise<void> {
+export async function expectImageAt(page: Page, point: Point): Promise<void> {
   let nudge = 0
   await expect.poll(async () => {
     nudge = 1 - nudge
@@ -110,7 +110,7 @@ async function imageCenter(page: Page): Promise<Point> {
  * 点图片：能编辑时等探针报告选中了一张；只读时图片没有变换框（只读守卫把图片设为不可编辑），点了也不选中。
  * 只点一次：SDK 把间隔很短的两次按下当作双击，双击图片会打开图片库
  */
-async function clickImage(page: Page, mode: Mode, center: Point): Promise<void> {
+export async function clickImage(page: Page, mode: Mode, center: Point): Promise<void> {
   await page.mouse.click(center.x, center.y)
   if (mode === 'edit')
     await expect.poll(async () => activeImageCount(page), { message: '等图片被选中' }).toBe(1)

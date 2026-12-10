@@ -624,7 +624,7 @@ describe('编辑器页的页头（P4 设计 §3.7.3）', () => {
 
   it('载入中：说明正在打开，页头有回到我的空间的链接（整页跳转）', () => {
     renderChrome({ load: { kind: 'loading' }, mode: undefined, save: undefined })
-    expect(headerStatus()).toHaveTextContent('正在打开表格…')
+    expect(headerStatus()).toHaveTextContent('正在打开文档…')
     expect(screen.getByRole('link', { name: '我的空间' })).toHaveAttribute('href', '/')
     expect(screen.queryByRole('button', { name: '保存' })).not.toBeInTheDocument()
   })
@@ -862,9 +862,9 @@ describe('编辑器页的载入失败', () => {
   })
 
   it.each([
-    ['格式不认识', { kind: 'unsupported' } as const, '这份表格的格式比当前页面新，请刷新页面'],
+    ['格式不认识', { kind: 'unsupported' } as const, '这份文档的格式比当前页面新，请刷新页面'],
     ['编辑器加载失败', { kind: 'editor-failed', error: new Error('x') } as const, '编辑器加载失败，请刷新页面重试'],
-    ['请求失败', { kind: 'failed', error: new NetworkError('断网') } as const, '表格加载失败：网络连接失败，请检查网络后重试'],
+    ['请求失败', { kind: 'failed', error: new NetworkError('断网') } as const, '文档加载失败：网络连接失败，请检查网络后重试'],
   ])('%s', (_case, load, text) => {
     renderChrome({ load, mode: undefined, save: undefined })
     expect(screen.getByRole('alert')).toHaveTextContent(text)
@@ -998,20 +998,20 @@ describe('阅读（M3-P2 设计 §3.4：打开即阅读）', () => {
     expect(region).toBeEmptyDOMElement()
   })
 
-  it('本页刚退出编辑、没能确认放掉编辑权时读到"自己在别处编辑"：如实说是本页刚退出（审查 A13），不说成另一个标签页或设备；这一页可以直接"在此编辑"', () => {
+  it('本页刚放下编辑权（退出编辑，或者取得之后没能进入）、没能确认放掉时读到"自己在别处编辑"：如实说是本页的编辑权还没能确认放掉（审查 A13；需求方 2026-12-05 定之后不再只说"刚退出"），不说成另一个标签页或设备；这一页可以直接"在此编辑"', () => {
     const fake = renderChrome({ mode: { ...READING, holder: { holder: AMY, sameUser: true, sameSession: false, lastActiveMinutes: 0 }, selfHolder: 'elsewhere', releaseUnconfirmed: true }, save: undefined })
-    expect(infoRegion().textContent).toBe('本页刚退出编辑，编辑权还没能确认放掉：最多 90 秒后自动结束，这期间别人还不能编辑；这一页可以直接点"在此编辑"')
+    expect(infoRegion().textContent).toBe('本页的编辑权还没能确认放掉：最多 90 秒后自动结束，这期间别人还不能编辑；这一页可以直接点"在此编辑"')
     expect(screen.getByRole('button', { name: '在此编辑' })).toBeInTheDocument()
     fake.set({ mode: { ...READING, holder: { holder: AMY, sameUser: true, sameSession: false, lastActiveMinutes: 0 }, selfHolder: 'elsewhere', releaseUnconfirmed: false } })
     expect(infoRegion()).toHaveTextContent('你在另一台设备或浏览器上正在编辑这份文档（也可能是刚关闭、刷新过的页面）')
   })
 
-  it('与服务端不兼容的阅读（没有"编辑"）读到"自己在别处编辑"：照样说是本页刚退出或在别处，不提"在此编辑"（M3-P3 审查 B8：停住续租之后的那次释放没送到）', () => {
+  it('与服务端不兼容的阅读（没有"编辑"）读到"自己在别处编辑"：照样说是本页的编辑权还没能确认放掉或在别处，不提"在此编辑"（M3-P3 审查 B8：停住续租之后的那次释放没送到）', () => {
     const self = { holder: AMY, sameUser: true, sameSession: false, lastActiveMinutes: 0 }
     const fake = renderChrome({ mode: { ...READING, blocked: 'client-outdated', holder: self, selfHolder: 'elsewhere', releaseUnconfirmed: true }, save: undefined })
     expect(screen.queryByRole('button', { name: '编辑' })).toBeNull()
     expect(screen.queryByRole('button', { name: '在此编辑' })).toBeNull()
-    expect(infoRegion().textContent).toBe('本页刚退出编辑，编辑权还没能确认放掉：最多 90 秒后自动结束，这期间别人还不能编辑')
+    expect(infoRegion().textContent).toBe('本页的编辑权还没能确认放掉：最多 90 秒后自动结束，这期间别人还不能编辑')
     fake.set({ mode: { ...READING, blocked: 'client-outdated', holder: self, selfHolder: 'elsewhere', releaseUnconfirmed: false } })
     expect(infoRegion().textContent).toBe('你在另一台设备或浏览器上正在编辑这份文档（也可能是刚关闭、刷新过的页面），这里只能阅读')
     fake.set({ mode: { ...READING, blocked: 'client-outdated', holder: self, selfHolder: 'this-browser', releaseUnconfirmed: false } })

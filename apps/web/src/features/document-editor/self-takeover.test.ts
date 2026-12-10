@@ -433,4 +433,35 @@ describe('测试构建的观察钩子（M3-P5 设计 §3.13）：请求方一侧
     tabs.abort.abort()
     await tabs.asked
   })
+
+  it('发出请求那一条报在发出之前（busy 之后换请求再问的那一次也是）：日志记下的墙上时间不晚于发出，那边收到之后才回应，跨标签页按墙上时间比先后由因果关系保证（托管 Mac #17 上先发出、再报出，中间停了约 2 毫秒，那边的回应记得更早，M6-P2 实施记录“再一轮”）', async () => {
+    const time = fakeLeaseClock()
+    const replies = new Set<(message: HandoverMessage) => void>()
+    const posted: HandoverMessage[] = []
+    const browser: Pick<SameBrowser, 'post' | 'subscribe' | 'untilFree'> = {
+      untilFree: async () => false,
+      post: message => posted.push(message),
+      subscribe: (listener) => {
+        replies.add(listener)
+        return () => replies.delete(listener)
+      },
+    }
+    /** 每报出一条 handover-request 时已经发出了几个请求 */
+    const postedWhenReported: number[] = []
+    const trace = (event: HandoverTraceEvent): void => {
+      if (event.kind === 'handover-request')
+        postedWhenReported.push(posted.length)
+    }
+    let id = 0
+    const abort = new AbortController()
+    const asked = askTabToHandOver({ browser, clock: time.clock, documentId: DOCUMENT_ID, from: TAB_B, userId: USER_ID, newId: () => `0199a2c4-1f2e-4a3b-8c4d-${String(++id).padStart(12, '0')}`, signal: abort.signal, trace })
+    await settle()
+    expect([postedWhenReported, posted.map(message => message.requestId)]).toEqual([[0], [REQUEST_1]])
+    replies.forEach(listener => listener({ type: 'handover-busy', requestId: REQUEST_1, from: TAB_A }))
+    await settle()
+    await time.advance(TAB_HANDOVER_BUSY_RETRY_MS)
+    expect([postedWhenReported, posted.map(message => message.requestId)]).toEqual([[0, 1], [REQUEST_1, REQUEST_2]])
+    abort.abort()
+    await asked
+  })
 })

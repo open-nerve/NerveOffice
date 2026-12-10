@@ -42,6 +42,51 @@ describe('US-M1-11 lint 规则的自测：谁能引用编辑器（P4 设计 §3.
     expect(await rulesFor(importEditor('../../editor/index.ts'), WEB_FEATURE_FILE)).toContain('boundaries/dependencies')
     expect(await rulesFor(importEditor('../editor/index.ts'), WEB_FILE)).toContain('boundaries/dependencies')
   })
+
+  it('适配层按类型的公开入口（M6-P2 S4 spec §3）：只转出两个加载失败的 load-errors.ts 只给表格的轻 kit（sheet-editor 的 start.tsx）开口子', async () => {
+    const code = 'import { SheetEditorLoadError } from \'../../editor/load-errors.ts\'\nexport const f = SheetEditorLoadError\n'
+    expect(await rulesFor(code, 'apps/web/src/features/sheet-editor/start.tsx')).not.toContain('boundaries/dependencies')
+    // 表格功能的别的文件照旧只经 index.ts；别的功能、历史预览不能引用
+    expect(await rulesFor(code, 'apps/web/src/features/sheet-editor/sheet-editor-page.ts')).toContain('boundaries/dependencies')
+    expect(await rulesFor(code, 'apps/web/src/features/history-preview/start.tsx')).toContain('boundaries/dependencies')
+    expect(await rulesFor(code, WEB_FEATURE_FILE)).toContain('boundaries/dependencies')
+    // 口子只开这一个文件：适配层的其他内部文件照旧不行
+    expect(await rulesFor(code.replace('/load-errors.ts', '/sheet-editor-error.ts'), 'apps/web/src/features/sheet-editor/start.tsx')).toContain('boundaries/dependencies')
+  })
+
+  it('同上，文字文档的轻 kit（doc-editor 的 start.ts）与它的测试、组合处的测试（editor-kit.test.ts）能引用 load-errors.ts；别的文件不行', async () => {
+    const code = 'import { DocEditorLoadError } from \'../../editor/load-errors.ts\'\nexport const f = DocEditorLoadError\n'
+    for (const file of ['apps/web/src/features/doc-editor/start.ts', 'apps/web/src/features/doc-editor/start.test.ts', 'apps/web/src/entries/editor/editor-kit.test.ts'])
+      expect(await rulesFor(code, file), file).not.toContain('boundaries/dependencies')
+    for (const file of ['apps/web/src/features/doc-editor/doc-editor-page.ts', 'apps/web/src/entries/editor/editor-kit.ts', 'apps/web/src/entries/editor/mount.tsx'])
+      expect(await rulesFor(code, file), file).toContain('boundaries/dependencies')
+    expect(await rulesFor(code.replace('/load-errors.ts', '/doc-editor-error.ts'), 'apps/web/src/features/doc-editor/start.ts')).toContain('boundaries/dependencies')
+  })
+
+  it('文字文档的公开入口（doc.ts）只给文字文档的功能；文字文档的功能不能引用表格的 index.ts 与适配层的内部文件', async () => {
+    const importDoc = (path: string): string => `import { createDocEditor } from '${path}'\nexport const f = createDocEditor\n`
+    for (const file of ['apps/web/src/features/doc-editor/assembly.ts', 'apps/web/src/features/doc-editor/doc-editor-page.ts'])
+      expect(await rulesFor(importDoc('../../editor/doc.ts'), file), file).not.toContain('boundaries/dependencies')
+    // 表格编辑器、历史预览、别的功能、平台的应用层与编辑器页的入口都不能引用它（编辑器页的入口经文字文档的轻 kit 按需引入）
+    for (const file of ['apps/web/src/features/sheet-editor/sheet-editor-page.ts', 'apps/web/src/features/history-preview/start.tsx', WEB_FEATURE_FILE])
+      expect(await rulesFor(importDoc('../../editor/doc.ts'), file), file).toContain('boundaries/dependencies')
+    expect(await rulesFor(importDoc('../editor/doc.ts'), WEB_FILE)).toContain('boundaries/dependencies')
+    expect((await lintAtProbe(importDoc('../../editor/doc.ts'), PROBE_FILES.editorEntry)).rules).toContain('boundaries/dependencies')
+    // 文字文档的功能经别的路径都不行：表格的 index.ts、适配层的内部文件
+    expect(await rulesFor('import { createSheetEditor } from \'../../editor/index.ts\'\nexport const f = createSheetEditor\n', 'apps/web/src/features/doc-editor/assembly.ts')).toContain('boundaries/dependencies')
+    expect(await rulesFor(importDoc('../../editor/doc-editor.ts'), 'apps/web/src/features/doc-editor/assembly.ts')).toContain('boundaries/dependencies')
+  })
+
+  it('文字文档的轻 kit（doc-editor 的 start.ts）只引 doc.ts 的类型：值引用报错，只引类型照常（S11 审查 B M-3）', async () => {
+    const valueImport = 'import { createDocEditor } from \'../../editor/doc.ts\'\nexport const f = createDocEditor\n'
+    const typeImport = 'import type { ImageInputState } from \'../../editor/doc.ts\'\nexport type State = ImageInputState\n'
+    const report = await lint(valueImport, 'apps/web/src/features/doc-editor/start.ts')
+    expect(report.rules).toContain('boundaries/dependencies')
+    expect(report.messages.join('\n')).toContain('只引 editor/doc.ts 的类型')
+    expect(await rulesFor(typeImport, 'apps/web/src/features/doc-editor/start.ts')).not.toContain('boundaries/dependencies')
+    // 只收紧这一个文件：分块里的文件照常能值引用
+    expect(await rulesFor(valueImport, 'apps/web/src/features/doc-editor/assembly.ts')).not.toContain('boundaries/dependencies')
+  })
 }, LINT_TIMEOUT)
 
 describe('US-M1-11 lint 规则的自测：SDK 的 DOM 标记（data-u-comp）只在 internal-api 里写（P3 审查 A8）', () => {
@@ -240,8 +285,8 @@ describe('US-M1-11 lint 规则的自测：页面自检与 E2E 共用的文件不
   })
 }, LINT_TIMEOUT)
 
-describe('US-M1-11 lint 规则的自测：内部 API 只经两个出口引用：internal-api/index.ts 与 ui.ts（M2-P6 复验 N4）', () => {
-  const EXITS_MESSAGE = '内部 API 只经两个出口引用：internal-api/index.ts 与 ui.ts'
+describe('US-M1-11 lint 规则的自测：内部 API 只经四个出口引用：internal-api/index.ts、ui.ts 与不连带表格包的 common.ts、common-ui.ts（M2-P6 复验 N4，M6-P2 S3）', () => {
+  const EXITS_MESSAGE = '内部 API 只经四个出口引用：internal-api/index.ts、ui.ts、common.ts 与 common-ui.ts'
   const RULE = 'import-x/no-restricted-paths'
 
   it('internal-api 之外引用里面别的文件报错：静态导入、import type、再导出与动态 import() 都算，路径换个写法也一样，测试代码也不例外', async () => {
@@ -263,10 +308,12 @@ describe('US-M1-11 lint 规则的自测：内部 API 只经两个出口引用：
     }
   })
 
-  it('两个出口照常引用；internal-api 里的文件之间照常引用', async () => {
+  it('四个出口照常引用；internal-api 里的文件之间照常引用', async () => {
     const exits = [
       'import { FORMULA_PROTOCOL } from \'../internal-api/index.ts\'\n\nexport const p = FORMULA_PROTOCOL\n',
       'import { IEditorService } from \'../internal-api/ui.ts\'\n\nexport const s = IEditorService\n',
+      'import { createResourceLoadGuard } from \'../internal-api/common.ts\'\n\nexport const g = createResourceLoadGuard\n',
+      'import { imageServiceOverride } from \'../internal-api/common-ui.ts\'\n\nexport const o = imageServiceOverride\n',
     ]
     for (const code of exits)
       expect(await rulesFor(code, GUARD_FILE), code).not.toContain(RULE)

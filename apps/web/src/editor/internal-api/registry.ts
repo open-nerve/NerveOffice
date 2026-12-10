@@ -1,6 +1,6 @@
 // 内部 API 登记表（P4 设计 §3.6.9，ADR-010，规范 §2.5"内部 API 集中封装并登记，每一项都有回归用例"）。
-// internal-api 的两个出口（index.ts 与界面的 ui.ts）导出的每一项在这里登记一次：来自哪里、做什么用、M0 的证据、升级 SDK 时先跑的回归用例。
-// internal-api 之外只能经这两个出口引用（lint 的 nerve/editor-internal-api-exits，M2-P6 复验 N4）。
+// internal-api 的四个出口（表格的 index.ts 与界面的 ui.ts，不连带表格的 common.ts 与 common-ui.ts，M6-P2 S3）导出的每一项在这里登记一次：来自哪里、做什么用、M0 的证据、升级 SDK 时先跑的回归用例。
+// internal-api 之外只能经这四个出口引用（lint 的 nerve/editor-internal-api-exits，M2-P6 复验 N4）。
 // 单元测试（registry.test.ts）核对导出与登记一一对应，并扫描 internal-api 下的全部文件（测试与测试辅助除外；扫描的清单与目录里的文件
 // 一一对应，由 tools/src/lint/internal-api-sources.test.ts 递归列出目录核对）对 @univerjs/* 的引用：出口直接再导出的就是登记的那一项，
 // 封装的一项（例如 FORMULA_PROTOCOL）用到的 SDK 符号列在它的 sdk 里，没列出的报出来。文件之间只认 ./<文件名> 的静态导入导出：
@@ -13,7 +13,7 @@
 // E2E capabilities-rules.spec.ts 的原下拉故事与 list-focus-observation.test.ts 校准。两包 ES/CJS/types、原始/安装/patch 摘要
 // 见 patches/univer-data-validation-ui.json、patches/univer-sheet-name-selection.json；移除条件见 ADR-010。
 export interface InternalApiEntry {
-  /** internal-api/index.ts 或 ui.ts 导出的名字 */
+  /** internal-api 的四个出口之一（index.ts、ui.ts、common.ts、common-ui.ts）导出的名字 */
   readonly name: string
   /** 来自哪个包、是什么（SDK 的符号，或平台对 SDK 内部约定的封装） */
   readonly origin: string
@@ -43,12 +43,14 @@ const READ_ONLY_SHORTCUTS_E2E = [
   '扫完之后再按一次一定派发的组合作哨兵）、内容不变、没有保存请求与页面错误、',
   '编辑栏显示的与当前单元格一致、没有弹出编辑类的面板（本机三个浏览器）；取不到快捷键的清单或读不出编辑栏时失败（开头另有读编辑栏的自检）',
 ].join('')
+/** 文字文档只读时的快捷键（M6-P2 S5）：探针经 probe-shortcuts.ts 列出快捷键 */
+const DOC_READ_ONLY_SHORTCUTS_E2E = 'E2E tests/e2e/specs/doc-editor/read-only.spec.ts（US-M6-12）：查看者打开文字文档，逐个按遍 SDK 注册的全部快捷键（按页面的平台取修饰键），内容不变、没有改文档的 mutation 执行、没有保存请求，守卫取消的都被取消，没有弹出编辑类的面板（本机三个浏览器）'
 /** 冻结线拖不动（P3 审查 B2）：单元测试与 E2E */
 const FREEZE_LOCK_REGRESSION = '单元测试 read-only/freeze-handles.test.ts、read-only-guard.test.ts；E2E tests/e2e/specs/editor/read-only.spec.ts"拖动冻结线"（只读时光标不是可拖动的 grab、没有 set-frozen、冻结不变；能编辑时的对照冻结确实改变）'
 /** 第 1 行、A 列的分隔线拖不动（DEF-027，M3-P2 S3）：单元测试与 E2E */
 const HEADER_RESIZE_LOCK_REGRESSION = '单元测试 read-only/header-resize.test.ts（复现 SDK 的写法：索引 0 放行；装上之后一律不放行）、read-only-guard.test.ts；E2E tests/e2e/specs/editor/read-only.spec.ts"拖动第 1 行与 A 列的分隔线"（没有冻结的表：只读时光标不是 row-resize、col-resize，没有 delta-row-height、delta-column-width 的尝试；能编辑时的对照确实改变行高、列宽）与"拖动冻结区域的行高"'
 /** 查找面板里没有"替换 / 高级查找"（DEF-028，M3-P2 S3）：单元测试与 E2E */
-const ADVANCED_FIND_REGRESSION = '单元测试 read-only/advanced-find.test.ts、read-only-guard.test.ts；E2E tests/e2e/specs/editor/read-only.spec.ts"查找面板没有高级查找"（只读时查找面板里看不到这个链接、查找照常；能编辑时的对照看得到）'
+const ADVANCED_FIND_REGRESSION = '单元测试 read-only/advanced-find.test.ts、read-only-guard.test.ts、doc-read-only.test.ts（文字文档，M6-P2 S5）；E2E tests/e2e/specs/editor/read-only.spec.ts"查找面板没有高级查找"（只读时查找面板里看不到这个链接、查找照常；能编辑时的对照看得到）'
 /** M0 的只读（阅读模式）验证：本地权限点加 mutation 防火墙 */
 const M0_READ_MODE_EVIDENCE = 'M0-P3 报告 §5（V09：本地权限点加 mutation 防火墙，表格 28 个入口在三个浏览器、含公式 Worker 模式全部拦住；只靠权限点漏掉 9 个）、§7（内部 API 登记）；M0 的 harness/read-mode.ts'
 /** 链接的改写（M3-P3 设计 §3.6，DEF-021）：单元测试与三个浏览器的 E2E。SDK 升级后改成复制参数时改写静默失效，这组 E2E 先失败 */
@@ -180,7 +182,7 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
     origin: '@univerjs/core 的 Univer.__getInjector()（平台的封装）',
     // injector.ts：参数与返回值的类型
     sdk: { '@univerjs/core': ['Injector', 'Univer'] },
-    purpose: '取 Facade 没有暴露的服务：IFunctionService、IActiveDirtyManagerService，Worker 里的 LifecycleService，只读守卫的 IPermissionService、IUndoRedoService、IDrawingManagerService、IRenderManagerService（冻结线与行列调整的控制器）、IEditorService、IContextService，以及 E2E 的探针（只在测试构建里）的 IShortcutService、IEditorService 与 contextMenuHosts 读的 IContextMenuHostService',
+    purpose: '取 Facade 没有暴露的服务：IFunctionService、IActiveDirtyManagerService，Worker 里的 LifecycleService，只读守卫的 IPermissionService、IUndoRedoService、IDrawingManagerService、IRenderManagerService（冻结线与行列调整的控制器）、IEditorService、IContextService，文字文档的只读守卫的 IUndoRedoService 与粘贴钩子的 IDocClipboardService（M6-P2 S5，生产代码），以及 E2E 的探针（只在测试构建里）的 IShortcutService、IEditorService、contextMenuHosts 读的 IContextMenuHostService 与文字文档的菜单核对（testing/menu-registry.ts）的 IMenuManagerService。M6-P2 S5 起经不连带表格的出口（common.ts）导出',
     evidence: 'M0-P3 报告 §7"取服务"；M0 的 create-editor.ts 经它取各项内部服务；P4 探针 (a)–(f) 全程使用',
     regression: 'E2E（S4）编辑器能打开并就绪：任何一处取服务失败都会按加载失败处理；单元测试 install-image-policy.test.ts、calculation-trigger.test.ts 核对取的是哪项服务',
   },
@@ -255,16 +257,16 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
   },
   {
     name: 'createResourceLoadGuard',
-    origin: '@univerjs/core 的资源管理服务（IResourceManagerService 与它的实现 ResourceManagerService）、资源 hook 的形状（IResourceHook）、ILogService、UniverInstanceType.UNIVER_SHEET；平台对资源加载与序列化的观察的封装（Facade 之外，Facade 没有资源相关的 API）',
+    origin: '@univerjs/core 的资源管理服务（IResourceManagerService 与它的实现 ResourceManagerService）、资源 hook 的形状（IResourceHook）、ILogService、UniverInstanceType（按单元类型筛选 hook：表格 UNIVER_SHEET，文字文档 UNIVER_DOC，M6-P2 S3）；平台对资源加载与序列化的观察的封装（Facade 之外，Facade 没有资源相关的 API）',
     // resource-load-guard.ts：子类、工厂的覆盖与 hook 的类型
     sdk: { '@univerjs/core': ['DependencyOverride', 'IDisposable', 'ILogService', 'IResourceHook', 'IResourceManagerService', 'ResourceManagerService', 'UniverInstanceType'] },
     purpose: [
       '打开自检（M3-P4 设计 §3.11，US-M3-15）：new Univer({ override }) 以 useFactory（deps: ILogService）换上 ResourceManagerService 的子类，只覆盖 registerPluginResource，',
       '把每个 hook 的 parseJson、onLoad 包一层只观察的委托，记下 parse-threw（非空的输入解析时抛错）、parse-swallowed（非空的输入解析成深层为空的值）、load-threw（onLoad 抛错），',
-      '只记资源名、种类与异常的构造器名；另给出表格 hook 的名字（档案完整性）与逐个 hook 的 toJson（资源比较与 serialize-threw）。依赖的约定：',
+      '只记资源名、种类与异常的构造器名；另给出这一类单元（创建守卫时给定的类型）的 hook 名（档案完整性）与逐个 hook 的 toJson（资源比较与 serialize-threw）。依赖的约定：',
       '(1) 资源管理服务在注入器创建时就被资源加载服务取走，只能在构造 Univer 时覆盖；(2) 两条加载路径——单元加入时的 loadResources 与之后注册的 hook 经 register$ 的 loadHookResource——',
       '调的都是登记进来的 hook（getAllResourceHooks 与 register$ 交出的都是交给 registerPluginResource 的那一个）；(3) loadResources 跳过空串，晚注册的路径照样把空串交给 parseJson；',
-      '(4) SDK 自己吞掉 parseJson、onLoad 的异常，只记日志；(5) 保存输出的正是 business 含 UNIVER_SHEET 的各 hook 的 toJson(unitId)；',
+      '(4) SDK 自己吞掉 parseJson、onLoad 的异常，只记日志；(5) 保存输出的正是 business 含这一类单元（创建守卫时给定的类型：表格 UNIVER_SHEET，文字文档 UNIVER_DOC，M6-P2 S3）的各 hook 的 toJson(unitId)；',
       '(6) 表格的十个 hook 都在 createWorkbook() 同步返回之前注册并加载完（6 个在 Starting 走 loadResources，4 个在 Ready 走晚注册），之后不再注册；',
       '(7) 各 hook 的 parseJson 返回 JSON 值（JSON.parse 的结果或 {}，无环的普通对象与数组），"吞成空值"用深层为空判断才成立',
     ].join(''),
@@ -296,6 +298,15 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
     purpose: '在 UniverUIPlugin 配置中覆盖本机存储，读写克隆且每个注入器独立，销毁清空并拒绝迟到回调留下数据；偏好不跨重建/页面保存',
     evidence: '1.0.1 ui/lib/es/index.js:26796–27015（全局浏览器驱动）、:28660–28678（UI 插件注册并应用 override）；core/lib/es/index.js:26444（只替换已声明依赖）、:28631（销毁注入器）；M4-P4 S5 规格 §2.1',
     regression: 'internal-api/memory-local-storage.test.ts 经真实档案注册 UI 插件后核对全接口、实例隔离与销毁；E2E local-drafts/cleanup-storage.spec.ts 真实 SDK 偏好与清理清单',
+  },
+  {
+    name: 'undoFocusOf',
+    origin: '平台的封装：照 @univerjs/core 的撤销服务选撤销栈的判断（undoredo.service.ts 的 _getFocusedUnitId）读出撤销与重做取哪个单元，连同给定单元的撤销栈条数',
+    // undo-focus.ts：三个上下文键、两个编辑器单元的 id、上下文与聚焦单元与撤销栈的服务、参数的类型
+    sdk: { '@univerjs/core': ['DOCS_FORMULA_BAR_EDITOR_UNIT_ID_KEY', 'DOCS_NORMAL_EDITOR_UNIT_ID_KEY', 'EDITOR_ACTIVATED', 'FOCUSING_FX_BAR_EDITOR', 'FOCUSING_SHEET', 'IContextService', 'IUndoRedoService', 'IUniverInstanceService', 'Univer'] },
+    purpose: 'E2E 的探针（只在测试构建里，editor/testing/e2e-probe.ts 的 undoFocus）：撤销没生效时的诊断附件（M6-P2 S11，需求方 2026-12-05 定：托管 Mac #15 的 Chromium 上条件格式“公式”一份在 A1 按撤销没有生效），SDK 处理 Cmd+Z 之后（下一个任务里）记下聚焦的单元、三个上下文键、撤销取哪个单元与表格的撤销栈条数（做完之后的）。只读，不改变编辑器的状态；生产代码不引用',
+    evidence: 'core 的 services/undoredo/undoredo.service.ts:419-438（_getFocusedUnitId）、IUndoRedoService.getUndoRedoStatus；1.0.1 的 lib/es/index.js:25664-25670（getUndoRedoStatus）、25807-25823（_getFocusedUnitId）、25156-25195（focusUnit 随之设 FOCUSING_SHEET）',
+    regression: '单元测试 internal-api/undo-focus.test.ts（读出的单元与 SDK 的 pitchTopUndoElement 选的一致：表格聚焦时没在编辑、单元格编辑器开着、编辑栏开着、编辑栏聚焦但编辑器没开着，表格不算聚焦、聚焦另一个文档单元、没有聚焦的单元）；E2E 用例失败时的附件（tests/e2e/support/sheet-capabilities.ts 的 historyStep）',
   },
   {
     name: 'disposalSafeLocaleOverride',
@@ -337,9 +348,9 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
   {
     name: 'IUndoRedoService',
     origin: '@univerjs/core 的撤销栈服务（Facade 之外）',
-    purpose: '只读守卫：就绪时 clearUndoRedo(unitId) 清空这份文档的撤销栈（保底：阅读与编辑之间的切换一律重建编辑器，M3-P2 设计 §3.1，以只读创建时撤销栈本来就空；这一步不依赖创建的过程里没有进撤销栈的操作）；撤销与重做本身经 Facade 的 BeforeUndo、BeforeRedo 取消',
+    purpose: '只读守卫（表格与文字文档，文字文档在 M6-P2 S5）：就绪时 clearUndoRedo(unitId) 清空这份文档的撤销栈（保底：阅读与编辑之间的切换一律重建编辑器，M3-P2 设计 §3.1，以只读创建时撤销栈本来就空；这一步不依赖创建的过程里没有进撤销栈的操作）；撤销与重做本身经 Facade 的 BeforeUndo、BeforeRedo 取消。M6-P2 S5 起经不连带表格的出口（common.ts）导出',
     evidence: `${M0_READ_MODE_EVIDENCE}（read-mode.ts:76-84、141-144：四种方案都拦住撤销重做、清空撤销栈，不清空时按快捷键撤销、重做内容也不变）；core 的 services/undoredo/undoredo.service.ts:44-104（clearUndoRedo 按单元清空）、univer.ts:290`,
-    regression: `${READ_ONLY_GUARD_REGRESSION}（撤销与重做无效）`,
+    regression: `${READ_ONLY_GUARD_REGRESSION}（撤销与重做无效）；单元测试 read-only/doc-read-only.test.ts（文字文档：真实的撤销栈在就绪时清空）`,
   },
   {
     name: 'getAllWorksheetPermissionPoint',
@@ -404,19 +415,20 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
   },
   {
     name: 'PANEL_DEBOUNCES',
-    origin: '按防抖写模型的两个面板的 DOM 标记与防抖时长（SDK 里的字面量）：sheets-note-ui 的批注浮层（文本框 data-u-comp="note-textarea"，ui 的 useDebounceFn 默认 300 ms）、sheets-data-validation-ui 的详情面板（根元素 data-u-comp="data-validation-detail"，lodash debounce 1000 ms）；平台对这两项约定的封装',
-    purpose: '面板的防抖（M3-P4 设计 §3.4，panel-debounce-watch.ts）：这两个面板开着时有用户输入，就记下"SDK 的防抖到点"的时刻；退出编辑、交出与按保存的捕获之前（立即上传在按下时的准备：snapshot-capture.ts 的 settleInputs）、失去编辑权的捕获之前等到这一刻，最后的改动先写进模型再捕获、再销毁编辑器。到点之前算"还没写进模型的输入"（Codex 评审 CX4，uncommitted-input.ts）：保存的状态机据此算未保存，页头不说已保存到云端、离开提示拦下',
+    origin: '按防抖写模型的面板的 DOM 标记与防抖时长（SDK 里的字面量）：sheets-note-ui 的批注浮层（文本框 data-u-comp="note-textarea"，ui 的 useDebounceFn 默认 300 ms）、sheets-data-validation-ui 的详情面板（根元素 data-u-comp="data-validation-detail"，lodash debounce 1000 ms）、ui 的右侧侧栏展开时（根元素 data-u-comp="sidebar" 且 aria-expanded="true"，ui 1.0.1 的 lib/es/index.js:6378；里面 docs-ui 的段落设置攒 16 ms、drawing-ui 的图片变换面板 300 ms，取最长的 300 ms，M6-P2 的 Codex 合并前评审 CX2）；平台对这些约定的封装',
+    purpose: '面板的防抖（M3-P4 设计 §3.4，panel-debounce-watch.ts；表格与文字文档的编辑器都用，文字文档自 M6-P2 的 Codex 合并前评审 CX2 起；那时起经不连带表格的出口（common.ts）导出）：这些面板开着时有用户输入，就记下"SDK 的防抖到点"的时刻；退出编辑、交出与按保存的捕获之前（立即上传在按下时的准备：snapshot-capture.ts 的 settleInputs）、失去编辑权的捕获之前等到这一刻，最后的改动先写进模型再捕获、再销毁编辑器。到点之前算"还没写进模型的输入"（Codex 评审 CX4，uncommitted-input.ts）：保存的状态机据此算未保存，页头不说已保存到云端、离开提示拦下',
     evidence: [
       'ui 的 views/hooks/use-debounce.ts:19-30（组件卸载时不清计时器）与 sheets-note-ui 的 views/Note.tsx:110-143（1.0.1 的 ui lib/es/index.js:6584-6592、sheets-note-ui lib/es/index.js:648、:691）；',
       'sheets-data-validation-ui 的 DataValidationDetail 原包三种更新共用尾调用且卸载不 flush；M5-P3-S4 补丁按输入顺序积累字段增量，仅合并连续同类编辑；历史同步范围正文，范围命令的公式平移不会被旧字段覆盖。关闭/卸载同步提交，规则删除/本工作簿历史操作取消，原工作簿退役不写同 id 新对象；失败保留待办。M5-P7（M5R-I-05）：入队时剔除被同字段后续值覆盖的更早设置；提交不了的设置并入下一项设置后出队，其他种类照常提交；仍提交不了的留在待办里、字段显示错误，并按 PANEL_UNCOMMITTED_EVENT 告知平台（提交成功、失败与取消时同步派发）；详情卸载时的最后一次提交：被拒的设置照常先并入后面的设置，仍提交不了就整组丢掉条件字段（类型、运算符、两个条件值）、只带独立的“忽略空值”再试一次，还不行就丢掉整项，其余按原顺序提交（S14 审查 E1、E5 与复验）。见 patches/univer-data-validation-ui.json、ADR-010。',
       'sheets-formula-ui 的范围高亮同时登记 UR-036：按执行时的当前文本重新解析，禁止旧语法树回写新输入；UR-037 在编辑器焦点切换前保留逻辑光标，防止 blur 发出旧渲染选区覆盖新输入位置。数据验证解析结果先按原工作表核对 isValidRange。两补丁不增加公开 API，平台捕获仍等原窗口；批注关闭不提交的原行为继续由此等待保护。',
+      '右侧侧栏（M6-P2 的 Codex 合并前评审 CX2）：docs-ui 的 useFirstParagraphLineSpacing 把行距与行距规则经 bufferTime(16) 攒起来才执行 DocParagraphSettingCommand、卸载时退订（1.0.1 的 lib/es/index.js:23021-23032）；drawing-ui 的 DrawingTransform 的宽、高、横纵位置经 lodash debounce（INPUT_DEBOUNCE_TIME = 300，:3663、:3759-3832）才 featurePluginUpdateNotification，表格的图片侧栏（sheets-drawing-ui 的 sidebar.operation.sheet-image）用它；文字文档的图片侧栏（docs-drawing-ui 的 sidebar.operation.doc-image）给 DrawingCommonPanel 传 hasTransform: false（docs-drawing-ui :5186），这个面板挂着但藏起来（drawing-ui :3851），文字文档里攒着再写的只有行距，300 ms 来自表格。ui 的 SidebarService.close 只把 visible 置假（:27221-27231），Sidebar 照样渲染 children（:6253-6266、:6426-6429），面板不卸载、DOM 还在，面板的根元素又没有标记，所以按侧栏的 aria-expanded（:6378-6381）认出开着、取最长的时长；文字文档档案其余界面包里的延迟（悬停、滚动、重画、查找的匹配、段落设置侧栏换 key 重建）只管界面，见 panel-debounces.ts 的文件头。',
     ].join(''),
-    regression: '单元测试 data-validation-panel.test.tsx（实际 SDK 详情、队列、规则与命令）、panel-debounce-watch.test.ts、uncommitted-input.test.ts、save-coordinator.test.ts、snapshot-capture.test.ts；E2E data-validation-panel.spec.ts 的连续输入、范围、类型、关闭、删除历史、范围撤销再确认、custom 平移与重开后公式正文，以及 autosave.spec.ts 既有的面板退出和自动保存边界。SDK 升级须同时复验原窗口与补丁移除条件',
+    regression: '单元测试 data-validation-panel.test.tsx（实际 SDK 详情、队列、规则与命令）、panel-debounce-watch.test.ts、uncommitted-input.test.ts、save-coordinator.test.ts、snapshot-capture.test.ts、doc-editor.test.ts（文字文档的接线）；E2E data-validation-panel.spec.ts 的连续输入、范围、类型、关闭、删除历史、范围撤销再确认、custom 平移与重开后公式正文，autosave.spec.ts 既有的面板退出和自动保存边界，以及侧栏的两条（时间停住时改了之后立即退出编辑，服务器上是改过的）：文字文档段落设置的行距、表格图片变换面板的宽度。SDK 升级须同时复验原窗口与补丁移除条件',
   },
   ...['PANEL_UNCOMMITTED_ATTRIBUTE', 'PANEL_UNCOMMITTED_EVENT'].map(name => ({
     name,
     origin: '平台自己的 sheets-data-validation-ui 补丁（UR-033 的 M5-P7 增量，M5R-I-05）与平台之间的约定：详情根元素上的属性 data-nerve-uncommitted，与在详情所在 document 上派发的事件 nerve-panel-uncommitted（detail.uncommitted 为布尔值）',
-    purpose: '数据验证详情有设置被命令拒绝（不合法的条件）、还留在待办里时，补丁挂上属性并派发 uncommitted:true；提交成功、撤销重做取消或卸载时撤下并派发 false。panel-debounce-watch.ts 据此把它算作“还没写进模型的输入”：页头不说已保存、离开提示拦下；settled 不等它（要用户改正）',
+    purpose: '数据验证详情有设置被命令拒绝（不合法的条件）、还留在待办里时，补丁挂上属性并派发 uncommitted:true；提交成功、撤销重做取消或卸载时撤下并派发 false。panel-debounce-watch.ts 据此把它算作“还没写进模型的输入”：页头不说已保存、离开提示拦下；settled 不等它（要用户改正）。M6-P2 的 Codex 合并前评审 CX2 起经不连带表格的出口（common.ts）导出',
     evidence: '补丁 patches/@univerjs__sheets-data-validation-ui@1.0.1.patch 的 DataValidationDetailInner：onFailed 置 uncommitted 并 setShowError(true)，onFlushed 清除；reportedUncommitted 只在变化时派发，卸载时补派 false。名称是平台自定，不来自上游 SDK',
     regression: '单元测试 data-validation-panel.test.tsx（实际发布包详情：被拒后属性与事件、改正后撤下、卸载时撤下）、panel-debounce-watch.test.ts（事件约定、与防抖合成、settled 不等、畸形事件不算）',
   })),
@@ -435,7 +447,7 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
   {
     name: 'FIND_ADVANCED_LINK_SELECTOR',
     origin: 'find-replace 查找面板的 DOM 标记：根元素 data-u-comp="find-replace-dialog"（views/dialog/FindReplaceDialog.tsx:354）与它下面放着"替换 / 高级查找"链接的那一块（:110-122 的 div > a；1.0.1 的 lib/es/index.js:1632-1639）；平台对这个约定的封装',
-    purpose: '只读守卫（read-only/advanced-find.ts，DEF-028）：只读时在 head 里加一条样式藏起这个链接（它执行的打开替换被只读守卫取消，点了没有反应），销毁时去掉',
+    purpose: '只读守卫（read-only/advanced-find.ts，DEF-028）：只读时在 head 里加一条样式藏起这个链接（它执行的打开替换被只读守卫取消，点了没有反应），销毁时去掉。文字文档的查找面板是同一个组件，文字文档的只读守卫同样藏起它（M6-P2 S5，经不连带表格的出口 common.ts 导出）',
     evidence: 'M2-P3 S3 的 E2E 发现只读时链接仍显示、点了没有反应（DEF-028）；面板的组件没有藏起它的开关，面板经弹出层渲染在 body 下（ui 的 Workbench.tsx 的 portalContainer），不在编辑器的容器里；M3-P2 S3 修复时实测：只读时三个浏览器上都看不到链接，查找照常',
     regression: ADVANCED_FIND_REGRESSION,
   },
@@ -507,20 +519,20 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
   {
     name: 'IShortcutService',
     origin: '@univerjs/ui 的快捷键服务（Facade 之外；Facade 的 FShortcut 只能派发按键与停用快捷键，列不出已注册的快捷键）',
-    purpose: 'E2E 的探针（只在测试构建里，testing/e2e-probe.ts 的 shortcuts）：getAllShortcuts 列出 SDK 当前注册的全部快捷键，只读的快捷键回归逐个按遍，SDK 升级带来的新入口由它发现（M2-P6 复核 F1、F2 之后）；生产代码不用它',
+    purpose: 'E2E 的探针（只在测试构建里，testing/probe-shortcuts.ts，表格与文字文档的探针共用）：getAllShortcuts 列出 SDK 当前注册的全部快捷键，只读的快捷键回归逐个按遍，SDK 升级带来的新入口由它发现（M2-P6 复核 F1、F2 之后；文字文档 M6-P2 S5）；生产代码不用它。M6-P2 S5 起经不连带表格的界面出口（common-ui.ts）导出',
     evidence: [
       'M2-P6 复核 S4：审查者对全部已注册的快捷键（1.0.1 在苹果的平台上 143 项，按页面的平台归并成 78 种组合）在只读页上逐个按，发现"搜索功能"面板（F1）与快速求和（F2）。',
       'ui 的 services/shortcut/shortcut.service.ts（1.0.1 的 lib/es/index.js:1027-1030 getAllShortcuts 给出每一项；:1109 起 _getBindingFromItem 按平台取 mac、win、linux 或 binding；',
       'PlatformService 按 navigator.appVersion 判断平台，:953-959）',
     ].join(''),
-    regression: READ_ONLY_SHORTCUTS_E2E,
+    regression: `${READ_ONLY_SHORTCUTS_E2E}；${DOC_READ_ONLY_SHORTCUTS_E2E}`,
   },
   {
     name: 'contextMenuHosts',
     origin: '@univerjs/ui 的 ContextMenuHostService 里登记的右键菜单（私有字段 _menuMap 的键，平台的封装）',
     // context-menu.ts：参数的类型与取服务的标识
     sdk: { '@univerjs/core': ['Univer'], '@univerjs/ui': ['IContextMenuHostService'] },
-    purpose: 'E2E 的探针与页面自检（只在测试构建里）判断 SDK 挂没挂上单元格与工作表标签的右键菜单：只读时两个都不挂，右键不会弹出菜单，这是结构上的判定，不靠"等两帧只看一次"的时间窗；能编辑时都挂上，作为它的对照（M5-P8 托管 Mac 第 5 轮之后，需求方 2026-11-11 决定）；生产代码不用它',
+    purpose: 'E2E 的探针与页面自检（只在测试构建里）判断 SDK 挂没挂上单元格与工作表标签的右键菜单：只读时两个都不挂，右键不会弹出菜单，这是结构上的判定，不靠"等两帧只看一次"的时间窗；能编辑时都挂上，作为它的对照（M5-P8 托管 Mac 第 5 轮之后，需求方 2026-11-11 决定）；文字文档的探针同样给出（正文的右键菜单 desktop-context-menu，页面自检用，M6-P2 S10），所以 M6-P2 S10 起经不连带表格的界面出口（common-ui.ts）导出；生产代码不用它',
     evidence: [
       'ui 1.0.1 的 lib/es/index.js：ContextMenuHostService 的 _menuMap 是 Map，registerMenu 写入、注销时删除（:4691、:4698-4701）；AnchoredContextMenu 挂上之后在 effect 里按 hostId 登记、卸下时注销（:6082-6090）；',
       '单元格菜单的 hostId 是 desktop-context-menu（:6183），Workbench 的 contextMenu 缺省为真、为真时才渲染 DesktopContextMenu（:6732、:6851）；',
@@ -528,7 +540,7 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
       '只读档案 contextMenu: false（profile/sheet-profile.ts）。',
       '托管 Mac 第 5 轮：能编辑时右键菜单在等两帧之后约 150 毫秒才渲染，原来"等两帧只看一次"的对照失败（P8 实施记录“第 5 轮产物的核对与原因”）',
     ].join(''),
-    regression: '单元测试 internal-api/context-menu.test.ts（真实的 ContextMenuHostService：没有登记时为空、登记之后列出、注销之后不再列出；服务没有这个字段时抛错）；E2E tests/e2e/specs/editor/read-only.spec.ts"界面没有编辑入口"（只读时两个都不在、能编辑时两个都在且右键确实弹出菜单）与 selftest.spec.ts 的页面自检（context-menu.mounted / unmounted）',
+    regression: '单元测试 internal-api/context-menu.test.ts（真实的 ContextMenuHostService：没有登记时为空、登记之后列出、注销之后不再列出；服务没有这个字段时抛错）与 testing/doc-probe.test.ts；E2E tests/e2e/specs/editor/read-only.spec.ts"界面没有编辑入口"（只读时两个都不在、能编辑时两个都在且右键确实弹出菜单）与 selftest.spec.ts 的页面自检（context-menu.mounted / unmounted），文字文档的页面自检 doc-editor/selftest.spec.ts（同名的两项）',
   },
   {
     name: 'LifecycleService',
@@ -587,4 +599,48 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
     evidence: 'M0-P3 报告 §3.4 第 2 条、§7；engine-formula 的 formula-calculation-trigger.service.ts:85-130、265-274；P4 探针 (f)："计算进行中再改一次"时第一轮完成后仍判为排队，第二轮写回后才收齐，值与重算一致',
     regression: FORMULA_SETTLE_REGRESSION,
   },
+  {
+    name: 'IDocClipboardService',
+    origin: '@univerjs/docs-ui 的文字文档剪贴板服务（Facade 之外；经不连带表格的界面出口 common-ui.ts）',
+    purpose: '文字文档的粘贴只收纯文本（M6-P2 S5 spec §6，P2 的过渡期，P4 换成粘贴清洗）：addClipboardHook 挂上 profile/doc-paste-policy.ts 的钩子——onBeforePaste 把要粘贴的正文换成只有文字与分段的一份，上下文里的 drawings 一并去掉；onBeforePasteImage 交回 null，不收图片文件。随编辑器销毁时摘掉',
+    evidence: [
+      'M0-P5 的粘贴清洗经同一个钩子（spikes/m0/src/harness/doc-policy.ts:270-316）。',
+      '1.0.1 docs-ui 的 lib/es/index.js：_paste 依次调用各钩子的 onBeforePaste(body, { documentData, targetUnitId })，以返回的正文与 documentData 的其余部分执行 doc.command.inner-paste（:8758-8814）；',
+      '粘贴选项切换方式（changePasteMode）同样经 _pasteWithOptions → _paste；_createImagePasteHtml 对 onBeforePasteImage 交回 null 的文件不建图片（:9036-9040），',
+      '_uploadBase64ImagesInHtml 对它交回 null 的图片原样留下（:8975-8987，随后由 onBeforePaste 去掉）；类型见 lib/types/services/clipboard/clipboard.service.d.ts 的 IDocClipboardHook',
+    ].join(''),
+    regression: '单元测试 profile/doc-paste-policy.test.ts（纯文本的正文、上下文的图片、图片文件、摘掉钩子）、doc-editor.test.ts（创建文档之后装、销毁与加载失败时摘掉）；E2E tests/e2e/specs/doc-editor/guards.spec.ts 的粘贴（M6-P2 S5 第 3 批）',
+  },
+  {
+    name: 'IMenuManagerService',
+    origin: '@univerjs/ui 的菜单服务（Facade 之外；Facade 的 FMenu 只能新增菜单，列不出已注册的菜单项；经不连带表格的界面出口 common-ui.ts）',
+    purpose: '文字文档的 E2E 探针（只在测试构建里，testing/menu-registry.ts）：逐个位置取已注册的菜单，展开子菜单，交回每一项的 id、路径与是否隐藏。隐藏清单的 id 改名之后隐藏会悄悄失效，jsdom 里起不来界面插件，由 E2E 经它核对每个 id 在运行时存在、确实隐藏（M6-P2 S5 spec §9，P2 设计 §3.6）；生产代码不用它',
+    evidence: [
+      'ui 1.0.1 的 lib/es/index.js：MenuManagerService.getMenuByPositionKey 按位置名找到菜单的子树、_buildMenuSchema 逐项经注入器执行菜单项的工厂，',
+      '按菜单项的 id 取界面插件配置的 menu（找不到时按位置的键），有配置时 mergeMenuConfigs 把 hidden 合进 hidden$（:1507-1560、:507-533：已有 hidden$ 时经 switchMap 换成配置的值）；',
+      'M0-P5 的菜单审计同样读 hidden$ 订阅时同步给出的值（spikes/m0/src/harness/menu-audit.ts）',
+    ].join(''),
+    regression: '单元测试 testing/menu-registry.test.ts（展开子菜单、读出隐藏、不同步给出时为 null）；E2E tests/e2e/specs/doc-editor/guards.spec.ts 的运行时核对（隐藏清单的每一项都找得到、都已隐藏，编辑与阅读两种打开方式）',
+  },
+  {
+    name: 'deleteFromDocBody',
+    origin: '@univerjs/core 公开导出的 updateAttributeByDelete（Facade 之外，经不连带表格的出口 common.ts）',
+    sdk: { '@univerjs/core': ['IDocumentBody', 'updateAttributeByDelete'] },
+    purpose: '文字文档加载时的规范（M6-P2 S6 spec §3，ED/doc-normalize.ts）：删去多余的分节符字符。SDK 删字用的同一个函数，dataStream 与全部带下标的列表一并改写、落在删去范围里的条目一并去掉，下标的语义与编辑器里删字一致；就地改写调用方拷贝的正文，不经命令、不进撤销栈',
+    evidence: '1.0.1 core 的 lib/es/index.js：updateAttributeByDelete 改写 renderedPageBreaks、textRuns、paragraphs、sectionBreaks、customBlocks、docxRawCustomBlocks、docxRawBlocks、docxExportExcludedRanges、tables、columnGroups、blockRanges、customRanges、customDecorations 与 dataStream（:16119-16159）；TextX.apply 的删除一步调用它（textXApply → deleteApply，:16400-16438）；M6-P2 S6 spec §2 的探查：M0 样本插入多余分节符再规范，逐字节回到原样',
+    regression: '单元测试 internal-api/doc-body.test.ts（字符与条目去掉、之后各类下标前移）、doc-normalize.test.ts（插入多余分节符再规范逐字节回到原样，真实 SDK 建好之后立即捕获与规范的结果相同）；E2E tests/e2e/specs/doc-editor/normalize.spec.ts（S6 第 3 批）',
+  },
+  ...['docMainSelection', 'docMainViewport'].map(name => ({
+    name,
+    origin: '平台对文字文档的选区服务（@univerjs/docs 的 DocSelectionManagerService）与主视口（@univerjs/docs-ui 的 VIEWPORT_KEY.VIEW_MAIN，渲染服务 IRenderManagerService 里这份文档的场景）的窄封装（Facade 之外：docs-ui 的 FDocument 只有设选区；经不连带表格的界面出口 common-ui.ts）',
+    // doc-view.ts：取服务与视口；injector.ts：参数与返回值的类型
+    sdk: { '@univerjs/core': ['Injector', 'Univer'], '@univerjs/docs': ['DocSelectionManagerService'], '@univerjs/docs-ui': ['DocBackScrollRenderController', 'VIEWPORT_KEY'], '@univerjs/engine-render': ['IRenderManagerService'] },
+    purpose: '文字文档的视图状态（M6-P2 S5 spec §10，doc-view-state.ts）：阅读与编辑之间重建编辑器时，重建之前读出正文里的主选区（标为当前的一个，没有时取第一个；页眉页脚里的不算）与主视口的滚动位置（内容坐标），等主视口排好（isViewportReady）之后经 Facade 设选区、经主视口的 scrollToViewportPos 滚回原处（越界时视口自己夹住）；被暂时的视口夹住时（页面接上编辑器之后改页头、容器变了尺寸），经渲染单元引擎的 resize 让画布现在就跟上容器、再滚到目标（不等引擎自己的空闲回调）。只交出这两样的读写，不把服务交出去；服务、渲染单元或视口不在时交回 undefined',
+    evidence: [
+      '1.0.1 docs 的 lib/es/index.js：DocSelectionManagerService.getTextRanges(params) 按 unitId 与 subUnitId 取这份文档的选区（:82-145，选区项带 isActive 与 segmentId）；',
+      'docs-ui 的 lib/es/index.js：VIEWPORT_KEY.VIEW_MAIN 是 viewMain（:36-37），DocBackScrollRenderController 读同一个视口的 viewportScrollX/Y、视口被别处滚动时取消下一帧的滚到选区，isViewportReady 判断视口排好了没有（:11624 起；Facade 设选区用同一个判断）；',
+      'docs-ui 的 lib/es/facade.js：FDocument.setSelection 设选区并把它滚进视口（:36-79）；engine-render 的 Viewport.scrollToViewportPos 按内容坐标滚动（lib/es/index.js:39307）；Engine.resize 读容器的尺寸、没变时直接返回，变了就调整画布并发出尺寸通知（:34942 起），引擎自己经 ResizeObserver 与不带超时的 requestIdleCallback 调用它（Engine.mount，:34907 起）',
+    ].join(''),
+    regression: '单元测试 internal-api/doc-view.test.ts（按文档取主选区、页眉页脚里的不算，主视口的读写，画布跟上容器，服务与视口不在时为 undefined）、doc-view-state.test.ts（含等版面稳定）、doc-editor.test.ts（重建时恢复、取出）；E2E tests/e2e/specs/doc-editor/read-only.spec.ts"进入再退出编辑"（交互屏障一撤掉正文就已排好，滚动位置与选区恢复，本机三个浏览器）',
+  })),
 ]

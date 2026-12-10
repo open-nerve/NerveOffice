@@ -69,6 +69,16 @@ describe('US-M2-12 按标题搜索', () => {
     expect(screen.getByText('按标题匹配，最近更新在前。')).toBeInTheDocument()
   })
 
+  it('图标与类型（M6-P2 S7）：文字文档的图标是 file-text，标题下面一行以"文字文档 · "开头、再接所在的位置与更新时间；表格照样按类型', async () => {
+    loggedIn({ [searchKey('周报')]: () => json(200, { items: [result({ type: 'doc' }), result({ id: '0199a2c4-0000-7000-8000-0000000000d2', title: '旧周报', folderPath: [] })], nextCursor: null }) })
+    renderApp('/search?q=周报')
+    const [doc, sheet] = within(await screen.findByRole('list', { name: '搜索结果' })).getAllByRole('listitem') as [HTMLElement, HTMLElement]
+    expect(within(doc).getByRole('link').querySelector('svg')).toHaveClass('lucide-file-text')
+    expect(doc).toHaveTextContent(/^周报文字文档 · 市场部 \/ 方案 \/ 二季度 · 更新于 2026年9月29日/)
+    expect(within(sheet).getByRole('link').querySelector('svg')).toHaveClass('lucide-file-spreadsheet')
+    expect(sheet).toHaveTextContent(/^旧周报表格 · 市场部 · 更新于 2026年9月29日/)
+  })
+
   it('所在的空间（M2-P5）：自己的个人空间写"我的空间"；别人的个人空间（凭单独授权命中）按所有者的人名呈现（人名组件），不带文件夹路径；不用个人空间存的名称', async () => {
     const ben = { id: '0199a2c4-0000-7000-8000-00000000000b', username: 'ben', displayName: '本' }
     loggedIn({

@@ -1,0 +1,170 @@
+// 文字文档页面自检在正文上的操作（M6-P2 S10 spec §3，只在测试构建里，随 ./doc-selftest.ts 动态引入）：合成的输入、组字与粘贴，
+// SDK 的消息，功能区的项。通用的指针、按键与按角色找元素在 ./selftest-dom.ts（表格的自检也用）。
+// - 合成的输入照 M0 的做法（spikes/m0/e2e/p5-helpers.ts）：事件都派发在 SDK 的隐藏输入框上（docs-ui 的 __editor_<unitId>，SDK 在它上面
+//   监听 input、组合事件与粘贴）。合成事件不是可信的输入，浏览器不替它插入文字：打字时先把文字写进输入框，SDK 在 input 里读它、清空它；
+// - 组字：浏览器派发原生事件时每个监听器执行完都会清空微任务队列，脚本里的 dispatchEvent 是同步的、不会。SDK 在异步流程里记下这一次组字的
+//   文字（docs-ui 的 DocIMEInputController._updateContent 等 ime-input 的命令执行完才记），所以每个事件之后清空一次微任务（近似）；同一次提交的
+//   几个事件之间不让出宏任务（原生在同一个任务里派发，M0 P5 审查 G5）。提交的顺序 Chromium 系与 WebKit 不同（各浏览器实测，M0 的 P5）；
+// - 粘贴同 E2E 的 support/doc-read-only.ts（pasteIntoDoc）：派发 ClipboardEvent，剪贴板里是纯文字；
+// - SDK 的消息（ui 的消息与通知都是 sonner 的 toast，每条一个元素，与 E2E 的 support/shortcut-sweep.ts 的 TOAST 相同）：按弹出的先后记下文字；
+// - 功能区的项按 data-u-command（ui 的工具栏项带它，值是菜单项的 id；表格的自检已经这样用），只在看得见的工具栏里找（功能区放不下时
+//   收进“更多”的项看不见），不用 SDK 的 DOM 标记 data-u-comp（它只在 internal-api 登记，lint 拦下）。
+import type { KeyCombo } from './selftest-dom.ts'
+import { byRole, isVisible } from './selftest-dom.ts'
+
+/** 文字文档的主画布（docs-ui 的 DOC_MAIN_CANVAS_ID，没有单元的后缀；与 E2E 的 support/doc-probe.ts 相同） */
+export const DOC_CANVAS_SELECTOR = 'canvas#univer-doc-main-canvas'
+
+export function docCanvas(surface: HTMLElement): HTMLCanvasElement | null {
+  return surface.querySelector<HTMLCanvasElement>(DOC_CANVAS_SELECTOR)
+}
+
+/** SDK 的隐藏输入框（id 是 __editor_ 加文档的 unitId），在编辑器的容器里；没有时 null */
+export function docInputOf(surface: HTMLElement, unitId: string): HTMLElement | null {
+  const input = document.getElementById(`__editor_${unitId}`)
+  return input !== null && surface.contains(input) ? input : null
+}
+
+/** 用到的组合键（主修饰键按 Univer 对平台的判断取，./selftest-dom.ts 的 pressKeys）。重做按两种平台都有的 Ctrl/Cmd+Y：Cmd+Shift+Z 只注册在苹果的平台 */
+export const DOC_KEYS = {
+  backspace: { key: 'Backspace', code: 'Backspace', keyCode: 8 },
+  arrowRight: { key: 'ArrowRight', code: 'ArrowRight', keyCode: 39 },
+  bold: { key: 'b', code: 'KeyB', keyCode: 66, primary: true },
+  undo: { key: 'z', code: 'KeyZ', keyCode: 90, primary: true },
+  redo: { key: 'y', code: 'KeyY', keyCode: 89, primary: true },
+} as const satisfies Readonly<Record<string, KeyCombo>>
+
+// ---- 打字 ----
+
+/**
+ * 打字（同 M0 的 plainInsert）：派发 beforeinput；没有被取消就把文字写进输入框，再派发 input（insertText）。交回有没有派发 input
+ * （beforeinput 被取消时浏览器不插入，也没有 input 事件）
+ */
+export function typeText(input: HTMLElement, text: string): boolean {
+  const before = new InputEvent('beforeinput', { data: text, inputType: 'insertText', bubbles: true, cancelable: true, composed: true })
+  input.dispatchEvent(before)
+  if (before.defaultPrevented)
+    return false
+  input.textContent = text
+  input.dispatchEvent(new InputEvent('input', { data: text, inputType: 'insertText', bubbles: true, composed: true }))
+  return true
+}
+
+// ---- 组字 ----
+
+/** 组合结束时浏览器派发的顺序 */
+export type CompositionOrder = 'chrome' | 'webkit'
+
+/** Chromium 系（Chrome、Edge）是 chrome，Safari 与 Playwright 的 WebKit 是 webkit；认不出的按 chrome */
+export function compositionOrderOf(userAgent: string): CompositionOrder {
+  if (/Chrome\/|Chromium\/|Edg\//.test(userAgent))
+    return 'chrome'
+  return /AppleWebKit\//.test(userAgent) ? 'webkit' : 'chrome'
+}
+
+/** 要派发的一个事件 */
+export type InputStep
+  = | { readonly event: 'compositionstart' | 'compositionupdate' | 'compositionend', readonly data: string }
+    | { readonly event: 'input', readonly inputType: 'insertCompositionText' | 'deleteCompositionText' | 'insertFromComposition', readonly data: string | null }
+
+/** 组字开始 */
+export function compositionStartEvents(): InputStep[] {
+  return [{ event: 'compositionstart', data: '' }]
+}
+
+/** 组字中的一步：输入法里的文字变成 text */
+export function compositionStepEvents(text: string): InputStep[] {
+  return [{ event: 'compositionupdate', data: text }, { event: 'input', inputType: 'insertCompositionText', data: text }]
+}
+
+/** 选定 commit、组合结束 */
+export function compositionCommitEvents(order: CompositionOrder, commit: string): InputStep[] {
+  if (order === 'chrome')
+    return [{ event: 'compositionupdate', data: commit }, { event: 'input', inputType: 'insertCompositionText', data: commit }, { event: 'compositionend', data: commit }]
+  return [{ event: 'input', inputType: 'deleteCompositionText', data: null }, { event: 'input', inputType: 'insertFromComposition', data: commit }, { event: 'compositionend', data: commit }]
+}
+
+function eventOf(step: InputStep): Event {
+  if (step.event === 'input')
+    return new InputEvent('input', { data: step.data, inputType: step.inputType, isComposing: true, bubbles: true, composed: true })
+  return new CompositionEvent(step.event, { data: step.data, bubbles: true, composed: true })
+}
+
+/** 每个事件之后让出的微任务轮数：SDK 记下组字的那一段是几层 async（命令服务的执行与命令本身），留出几倍的余量（同 M0） */
+const MICROTASK_TURNS = 20
+
+async function drainMicrotasks(): Promise<void> {
+  for (let turn = 0; turn < MICROTASK_TURNS; turn += 1)
+    await Promise.resolve()
+}
+
+/** 依次派发，每个事件之后清空微任务、之间不让出宏任务（见文件开头）。交回最后一个事件派发完的时刻（清空微任务之前，performance.now()） */
+export async function dispatchInputSteps(target: EventTarget, steps: readonly InputStep[]): Promise<number> {
+  let last = performance.now()
+  for (const step of steps) {
+    target.dispatchEvent(eventOf(step))
+    last = performance.now()
+    await drainMicrotasks()
+  }
+  return last
+}
+
+// ---- 粘贴 ----
+
+/**
+ * 粘贴纯文字（合成的 ClipboardEvent）。交回页面有没有处理它：docs-ui 的剪贴板一收到粘贴就取消浏览器的默认粘贴（不论能不能改），
+ * 所以这是“粘贴到了 SDK”的正面信号；能不能改由命令日志判断
+ */
+export function pasteText(target: EventTarget, text: string): boolean {
+  const data = new DataTransfer()
+  data.setData('text/plain', text)
+  const event = new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true, composed: true })
+  target.dispatchEvent(event)
+  return event.defaultPrevented
+}
+
+// ---- SDK 的消息 ----
+
+/** SDK 的消息：sonner 的 toast，每条一个元素 */
+const TOAST_SELECTOR = '[data-sonner-toast]'
+
+export interface ToastWatch {
+  /** 开始看之后弹出的每条消息的文字，按先后（同一条不会再加一次元素） */
+  readonly texts: () => readonly string[]
+  readonly dispose: () => void
+}
+
+/** 从现在起记下每条弹出的消息（与 E2E 的 guards.spec.ts 的 recordMessages 同样的看法） */
+export function watchToasts(root: Node = document.body): ToastWatch {
+  const texts: string[] = []
+  const observer = new MutationObserver((records) => {
+    for (const record of records) {
+      for (const node of record.addedNodes) {
+        if (!(node instanceof Element))
+          continue
+        for (const toast of node.matches(TOAST_SELECTOR) ? [node] : node.querySelectorAll(TOAST_SELECTOR))
+          texts.push((toast.textContent ?? '').replace(/\s+/g, ' ').trim())
+      }
+    }
+  })
+  observer.observe(root, { childList: true, subtree: true })
+  return { texts: () => texts, dispose: () => observer.disconnect() }
+}
+
+// ---- 功能区 ----
+
+/** 功能区上命令 id 是 id 的一项：看得见的工具栏里、看得见的；没有时 undefined */
+export function ribbonItem(id: string): HTMLElement | undefined {
+  for (const toolbar of byRole('toolbar').filter(isVisible)) {
+    const item = [...toolbar.querySelectorAll<HTMLElement>(`[data-u-command="${id}"]`)].find(isVisible)
+    if (item !== undefined)
+      return item
+  }
+  return undefined
+}
+
+/** 分体按钮（列表：左半边执行，右半边打开样式的下拉）的主按钮：它的第一个子元素 */
+export function ribbonSplitMain(item: HTMLElement): HTMLElement | undefined {
+  const main = item.firstElementChild
+  return main instanceof HTMLElement ? main : undefined
+}

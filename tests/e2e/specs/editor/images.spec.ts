@@ -3,7 +3,7 @@ import { browserReturns, countBrowserReturns } from '../../support/browser-onlin
 import { createUser } from '../../support/database.ts'
 import { probeSnapshot, setCellValue } from '../../support/editor-probe.ts'
 import { expect, test } from '../../support/fixtures.ts'
-import { drawingsIn, expectImagePixels, imageFailureSentinel, imagePixels, prepareImageDocument as prepare } from '../../support/image-editor.ts'
+import { drawingsIn, expectImagePixels, imageFailureSentinel, imagePixels, liftFaultAndRetryImages, prepareImageDocument as prepare } from '../../support/image-editor.ts'
 import { imageSample } from '../../support/image-sample.ts'
 import { loginThroughApi } from '../../support/session.ts'
 import { createSheetThroughApi, EDITOR_TEST_TIMEOUT, exitEditing, openAndEnterEditing, reloadAndEnterEditing, saveAndWait, savedContent, selectCell, sheetCanvas, sheetTab } from '../../support/sheet.ts'
@@ -18,8 +18,7 @@ test.describe('平台图片实例的实际 SDK 路径', { tag: '@test-build' }, 
     await page.route(path, async route => route.fulfill({ status: 200, headers: { 'Content-Type': 'image/png', 'X-Asset-Status': '503' }, body: 'unavailable' }))
     await openAndEnterEditing(page, documentId, 'steady')
     await expect(page.getByText('部分图片暂时无法显示', { exact: true })).toBeVisible()
-    await page.unroute(path)
-    await page.getByRole('button', { name: '重新加载图片', exact: true }).click()
+    await liftFaultAndRetryImages(page, async () => page.unroute(path))
     await expectImagePixels(page, 'D8')
     const restored = await imagePixels(page, 'D8')
     // 正常保存并释放编辑权，再重开核对图片；不依赖 unload 送达或租约过期。
@@ -209,10 +208,8 @@ test.describe('平台图片实例的实际 SDK 路径', { tag: '@test-build' }, 
       // 按至今回到在线的总次数，不按这段期间的次数：回到在线在记下 before 之前、它带来的读取在之后，也是规格允许的那一次
       expect(after - before, `至今浏览器回到在线 ${returns} 次`).toBeLessThanOrEqual(returns)
       expect(after, `至今浏览器回到在线 ${returns} 次`).toBeLessThanOrEqual(firstReads + returns)
-      await page.unroute(path)
-      const response = page.waitForResponse(response => new URL(response.url()).pathname === asset.url)
-      await page.getByRole('button', { name: '重新加载图片', exact: true }).click()
-      await expectAssetHeaders(await response, 200, asset.mimeType)
+      const response = await liftFaultAndRetryImages(page, async () => page.unroute(path), response => new URL(response.url()).pathname === asset.url)
+      await expectAssetHeaders(response, 200, asset.mimeType)
       for (const a1 of ['C3', 'F3', 'A8', 'D8'])
         await expectImagePixels(page, a1)
       await expect(page.getByText('部分图片暂时无法显示', { exact: true })).toBeHidden()
@@ -255,6 +252,41 @@ test.describe('平台图片实例的实际 SDK 路径', { tag: '@test-build' }, 
     await imageFailureSentinel(page, documentId, '断网恢复之后编辑绘制与捕获')
     expect(reads, '这一代之后编辑、绘制与保存不再请求这张图').toBe(before + 1)
     expect(await browserReturns(page)).toBe(1)
+  })
+
+  test('US-M5-07 明确重试开始时浏览器离线、之后恢复：恢复时的自动重读仍然失败，明确重试照常恢复图片（DEF-092）', async ({ page, context }) => {
+    // 托管 Mac #11 的 Chromium 片：浏览器在撤掉故障之前离线、之后恢复。恢复时页面照 P2-S2 规格新建一代、自动重读一次；故障已经撤掉的话，
+    // 这次重读成功，失败提示与“重新加载图片”随之消失，点击等不到按钮。这里在离线期间开始明确重试，再恢复在线
+    const { asset, documentId } = await prepare(page)
+    await countBrowserReturns(page)
+    let reads = 0
+    const path = `**${asset.url}`
+    await page.route(path, async (route) => {
+      reads += 1
+      await route.fulfill({ status: 200, contentType: 'image/png', headers: { 'x-asset-status': '503', 'cache-control': 'no-store' }, body: 'deliberately invalid image bytes' })
+    })
+    await openAndEnterEditing(page, documentId, 'steady')
+    const notice = page.getByText('部分图片暂时无法显示', { exact: true })
+    await expect(notice).toBeVisible()
+    for (const a1 of ['C3', 'F3', 'A8', 'D8'])
+      await expectImagePixels(page, a1, false)
+    const before = reads
+    expect(before).toBeGreaterThan(0)
+    const connectionNotice = page.getByText('此操作需要联网，连接恢复后可继续。', { exact: true })
+    await context.setOffline(true)
+    await expect(connectionNotice).toBeVisible()
+    await expect(page.getByRole('button', { name: '重新加载图片', exact: true }), '离线期间不能重新加载图片').toBeDisabled()
+    const retrying = liftFaultAndRetryImages(page, async () => page.unroute(path), response => new URL(response.url()).pathname === asset.url)
+    await context.setOffline(false)
+    const response = await retrying
+    // 撤掉故障之后的读取不再经过拦截、不计数：多出的这一次是回到在线时的自动重读，它在撤掉故障之前、照旧失败
+    expect(reads, '回到在线时自动重读一次、仍然失败，之后才撤掉故障').toBe(before + 1)
+    expect(await browserReturns(page)).toBe(1)
+    await expectAssetHeaders(response, 200, asset.mimeType)
+    await expect(connectionNotice).toBeHidden()
+    for (const a1 of ['C3', 'F3', 'A8', 'D8'])
+      await expectImagePixels(page, a1)
+    await expect(notice).toBeHidden()
   })
 
   test('US-M5-07 单元格图片第一次读取失败、清空这一格之后恢复联网，撤销时重新显示图片（M5-P9 CX3）', async ({ page, context }) => {

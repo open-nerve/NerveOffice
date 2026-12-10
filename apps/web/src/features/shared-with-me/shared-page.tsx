@@ -134,6 +134,7 @@ function SharedList({ titleRef }: { readonly titleRef: RefObject<HTMLHeadingElem
                   documentId={document.id}
                   hasDraft={drafts.has(document.id)}
                   title={document.title}
+                  type={document.type}
                   details={<SharedDetails document={document} viewerId={session.data?.user.id} />}
                   spaceId={document.space.id}
                   targetSpaces={targetSpaces}

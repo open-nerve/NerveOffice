@@ -6,7 +6,8 @@ import { CommandType, createInterceptorKey, InterceptorManager } from '@univerjs
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { classifyCommand, EXCLUDED_EXECUTION_OPTIONS } from '../change-tracking/change-classifier.ts'
 import { toCommandRecord } from '../change-tracking/command-event.ts'
-import { DOCS_FORMULA_BAR_EDITOR_UNIT_ID_KEY, FIND_ADVANCED_LINK_SELECTOR, FOCUSING_FX_BAR_EDITOR, FORMULA_BAR_INPUT_SELECTOR, getAllWorksheetPermissionPoint, getAllWorksheetPermissionPointByPointPanel, IContextService, IDrawingManagerService, IPermissionService, IUndoRedoService, NOTE_TEXTAREA_SELECTOR, WorksheetCopyPermission, WorksheetViewPermission } from '../internal-api/index.ts'
+import { FIND_ADVANCED_LINK_SELECTOR, IUndoRedoService } from '../internal-api/common.ts'
+import { DOCS_FORMULA_BAR_EDITOR_UNIT_ID_KEY, FOCUSING_FX_BAR_EDITOR, FORMULA_BAR_INPUT_SELECTOR, getAllWorksheetPermissionPoint, getAllWorksheetPermissionPointByPointPanel, IContextService, IDrawingManagerService, IPermissionService, NOTE_TEXTAREA_SELECTOR, WorksheetCopyPermission, WorksheetViewPermission } from '../internal-api/index.ts'
 import { HeaderFreezeRenderController, HeaderResizeRenderController, IEditorService, IRenderManagerService } from '../internal-api/ui.ts'
 import { closedWorksheetPoints, installReadOnlyGuard as install, READ_ONLY_GUARDED_COMMANDS } from './read-only-guard.ts'
 

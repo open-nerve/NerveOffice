@@ -40,6 +40,32 @@ for (const name of browsers) {
     throw new Error(`E2E_BROWSERS 里有不认识的浏览器：${name}（可选 ${Object.keys(BROWSERS).join('、')}）`)
 }
 
+/**
+ * 只跑其中一段（托管 Mac 的 WebKit 拆两片，需求方 2026-12-05）。一次运行里浏览器项目在前，崩溃与重启项目依赖它们、排在后面，拆开之后：
+ * - E2E_PART=browsers:<k>/<n>：只有浏览器项目，取 Playwright 分片的第 k 片（共 n 片，n ≥ 2）。崩溃与重启项目不在这一段：被依赖的项目
+ *   不参与分片（Playwright 1.63 的 loadUtils 先摘下依赖项目再分片、之后整个放回），留着它们，每片都会把浏览器项目整个跑一遍；
+ * - E2E_PART=after-browsers：只有崩溃与重启项目，不再依赖浏览器项目（工作流把这一段排在各片都通过之后，mac.yml 的 needs）。
+ * 不设时一次跑全部（开发机与 CI 的原六项）。别的写法一律报错，不悄悄跑全部或少跑。用例、断言与时限都不变
+ */
+type E2EPart = { readonly kind: 'browsers', readonly shard: { readonly current: number, readonly total: number } } | { readonly kind: 'after-browsers' }
+
+function e2ePart(value: string | undefined): E2EPart | undefined {
+  if (value === undefined)
+    return undefined
+  if (value === 'after-browsers')
+    return { kind: 'after-browsers' }
+  const match = /^browsers:([1-9]\d*)\/([1-9]\d*)$/.exec(value)
+  const current = Number(match?.[1])
+  const total = Number(match?.[2])
+  if (match === null || total < 2 || current > total)
+    throw new Error(`E2E_PART 不认得：${JSON.stringify(value)}（可选 browsers:<k>/<n>，1 ≤ k ≤ n、n ≥ 2；after-browsers；不设时跑全部）`)
+  return { kind: 'browsers', shard: { current, total } }
+}
+
+const part = e2ePart(process.env.E2E_PART)
+/** 崩溃与重启项目要等的浏览器项目：只跑排在浏览器项目之后的一段时不等（它们在别的 job 里、已经通过） */
+const awaitedBrowsers = part?.kind === 'after-browsers' ? [] : browsers
+
 /** 强制结束后端的用例（US-M1-10）：单独一个项目，等全部浏览器项目跑完再执行，不打断别的用例 */
 const RESTART_SPECS = /[\\/]deploy[\\/](?:restart|image-deployment)\.spec\.ts$/
 
@@ -50,13 +76,22 @@ const RESTART_SPECS = /[\\/]deploy[\\/](?:restart|image-deployment)\.spec\.ts$/
  */
 const CRASH_SPECS = /[\\/]crash[\\/][^\\/]+\.spec\.ts$/
 const PRODUCTION_CRASH_SPECS = /[\\/]crash[\\/]production-recovery\.spec\.ts$/
-const crashProjects = browsers.map(name => ({ name: `crash-${name}`, use: BROWSERS[name], testMatch: externalBaseUrl === undefined ? CRASH_SPECS : PRODUCTION_CRASH_SPECS, dependencies: browsers, workers: 1, timeout: 300_000 }))
+const crashProjects = browsers.map(name => ({ name: `crash-${name}`, use: BROWSERS[name], testMatch: externalBaseUrl === undefined ? CRASH_SPECS : PRODUCTION_CRASH_SPECS, dependencies: awaitedBrowsers, workers: 1, timeout: 300_000 }))
 
 // 重启用例本身用 chromium，与浏览器无关：CI 按浏览器分片之后，只在带 chromium 的那一片里跑一次，不必每片重来。
 // 它强制结束后端，崩溃用例要用后端：等崩溃项目也跑完再执行，两者不同时跑
 const restartProjects = browsers.includes('chromium')
-  ? [{ name: 'restart', use: { browserName: 'chromium' as const }, testMatch: RESTART_SPECS, dependencies: [...browsers, ...crashProjects.map(project => project.name)], workers: 1, timeout: 120_000 }]
+  ? [{ name: 'restart', use: { browserName: 'chromium' as const }, testMatch: RESTART_SPECS, dependencies: [...awaitedBrowsers, ...crashProjects.map(project => project.name)], workers: 1, timeout: 120_000 }]
   : []
+
+const browserProjects = browsers.map(name => ({
+  name,
+  use: BROWSERS[name],
+  testIgnore: [RESTART_SPECS, CRASH_SPECS],
+  // macOS 的独立持久资料目录仍共享原生 OPFS 根。跨进程删目录与 IDB 配额遍历相撞会让 NetworkProcess
+  // 原生崩溃；命名空间只隔离数据，不能隔离遍历。独立用例排队，用例内的多页/多设备并发仍照常执行。
+  ...(process.platform === 'darwin' && name === 'webkit' ? { workers: 1 } : {}),
+}))
 
 export default defineConfig({
   testDir: './specs',
@@ -88,20 +123,19 @@ export default defineConfig({
     screenshot: 'only-on-failure',
   },
   projects: [
-    ...browsers.map(name => ({
-      name,
-      use: BROWSERS[name],
-      testIgnore: [RESTART_SPECS, CRASH_SPECS],
-      // macOS 的独立持久资料目录仍共享原生 OPFS 根。跨进程删目录与 IDB 配额遍历相撞会让 NetworkProcess
-      // 原生崩溃；命名空间只隔离数据，不能隔离遍历。独立用例排队，用例内的多页/多设备并发仍照常执行。
-      ...(process.platform === 'darwin' && name === 'webkit' ? { workers: 1 } : {}),
-    })),
-    ...crashProjects,
-    // 只跑重启用例：--project restart --no-deps。命令行的 --grep 不作用于依赖的浏览器项目：它们照样全部执行。
-    // 此项目固定一个工作进程：重复运行或多个部署文件也不互相打断后端；图片配额锁的压力检查同样独占实例。
-    // 用例的时限放宽到 2 分钟：强制结束后等后端重新可用最多 1 分钟（support/api-process.ts），慢的机器上还要重新打开编辑器
-    ...restartProjects,
+    ...(part?.kind === 'after-browsers' ? [] : browserProjects),
+    ...(part?.kind === 'browsers'
+      ? []
+      : [
+          ...crashProjects,
+          // 只跑重启用例：--project restart --no-deps。命令行的 --grep 不作用于依赖的浏览器项目：它们照样全部执行。
+          // 此项目固定一个工作进程：重复运行或多个部署文件也不互相打断后端；图片配额锁的压力检查同样独占实例。
+          // 用例的时限放宽到 2 分钟：强制结束后等后端重新可用最多 1 分钟（support/api-process.ts），慢的机器上还要重新打开编辑器
+          ...restartProjects,
+        ]),
   ],
+  // 只跑浏览器项目的一片时按 Playwright 的分片取（见上方 E2E_PART）
+  ...(part?.kind === 'browsers' ? { shard: part.shard } : {}),
   // 服务脚本：建测试库、迁移、初始化管理员、启动后端托管测试构建；退出时删库（先执行 pnpm build 与 web 的 build:e2e）。
   // 后端的日志写进 test-results/e2e-server.log，不刷在测试输出里（support/serve.ts）
   webServer: externalBaseUrl === undefined

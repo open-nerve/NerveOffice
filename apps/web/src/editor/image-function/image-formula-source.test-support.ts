@@ -1,6 +1,7 @@
 import { Univer, UniverInstanceType } from '@univerjs/core'
 import { AstTreeBuilder, generateAstNode, generateExecuteAstNodeData, IDefinedNamesService, IFormulaCurrentConfigService, Interpreter, Lexer, LexerNode, LexerTreeBuilder, UniverFormulaEnginePlugin } from '@univerjs/engine-formula'
-import { BaseFunction, BaseValueObject, IFunctionService, injectorOf } from '../internal-api/index.ts'
+import { injectorOf } from '../internal-api/common.ts'
+import { BaseFunction, BaseValueObject, IFunctionService } from '../internal-api/index.ts'
 import { installRestrictedImageFunction } from './install-image-policy.ts'
 
 type BaseAstNode = Parameters<BaseFunction['calculateAst']>[0][number]

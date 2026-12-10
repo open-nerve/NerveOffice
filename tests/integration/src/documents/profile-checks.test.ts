@@ -3,7 +3,7 @@
 // - 保存：上报的档案与文档的档案不同时 409 CLIENT_OUTDATED（format），排在访问判断与 DOCUMENT_TOO_NEW 之后，看不到的照样 404；
 //   不缩水按文档的档案；
 // - 另存为副本：上报的档案对照这类文档在服务端的档案（不比文档行里存的），回滚之后照样能存副本（审查 A7）；信封记服务端的档案。
-// 文字文档在 P1 还不能经接口新建，直接写库摆下（support/documents.ts 的 type: 'doc'）
+// 文字文档直接写库摆下（support/documents.ts 的 type: 'doc'）：快照由测试给出，能摆下不合规的
 import type { ClientFormat } from '@nerve-office/contracts'
 import type { TestAccount } from '../support/accounts.ts'
 import type { TestApp } from '../support/api-app.ts'
@@ -118,6 +118,47 @@ describe('US-M6-13 保存：上报的档案与文档的档案（DEF-055）', () 
     expect(await errorOf(await save(document, docBytes(document.unitId, { resources: [] }), DOC_CLIENT, 2)))
       .toEqual({ status: 422, code: 'SNAPSHOT_INVALID', details: { rule: 'resource-missing' } })
     expect((await rowOf(document.id)).revision).toBe(2)
+  })
+
+  it('加载时规范对应的三条规则（M6-P2 S6）：库里有一份不合规的；旧的分页版式、带页眉页脚、表格之外多余的分节符各 422（指出规则）；规范之后的样子保存成功', async () => {
+    const unitId = 'doc-normalize-unit'
+    const headers = { h1: { headerId: 'h1', body: { dataStream: '页眉\r\n', paragraphs: [{ startIndex: 2, paragraphId: 'p_h1' }] } } }
+    // 第一段之后多一个分节符（下标 4），之后的段落随之后移
+    const extraBreak = { dataStream: '第一段\r\n第二段\r\n', paragraphs: [{ startIndex: 3 }, { startIndex: 8 }], sectionBreaks: [{ startIndex: 4, sectionId: 's1' }] }
+    const broken = docSnapshotFor(unitId, { documentStyle: { documentFlavor: 1, defaultHeaderId: 'h1', defaultFooterId: '' }, headers }, extraBreak)
+    const document = await seedDocument(database, { spaceId: amy.personalSpaceId, createdBy: amy.id, title: '不合规的', type: 'doc', unitId, docSnapshot: broken })
+
+    expect(await errorOf(await save(document, docBytes(unitId, { documentStyle: { documentFlavor: 1, defaultHeaderId: '', defaultFooterId: '' } }), DOC_CLIENT)))
+      .toEqual({ status: 422, code: 'SNAPSHOT_INVALID', details: { rule: 'doc-flavor' } })
+    expect(await errorOf(await save(document, docBytes(unitId, { headers }), DOC_CLIENT)))
+      .toEqual({ status: 422, code: 'SNAPSHOT_INVALID', details: { rule: 'doc-header-footer' } })
+    expect(await errorOf(await save(document, docBytes(unitId, {}, extraBreak), DOC_CLIENT)))
+      .toEqual({ status: 422, code: 'SNAPSHOT_INVALID', details: { rule: 'doc-section-break' } })
+    expect((await rowOf(document.id)).revision).toBe(1)
+
+    // 客户端加载时的规范（apps/web 的 doc-normalize.ts）：版式改为 MODERN，清空页眉页脚、id 置空，删去那个分节符——得到的就是两段的最小文档
+    // （规范的单元测试核对过这一步）。它通过三条规则，保存成第 2 版
+    const saved = await save(document, docBytes(unitId), DOC_CLIENT)
+    expect(saved.status, await saved.clone().text()).toBe(200)
+    expect(parseExact(saveContentResponseSchema, await saved.json())).toMatchObject({ revision: 2, unchanged: false })
+    expect((await rowOf(document.id)).revision).toBe(2)
+  })
+
+  it('分节符按控制符的完整结构判定（M6-P2 S9，DEF-089）：盖住两表之间正文的伪造区间、自造的一对控制符、没有条目的分节符各 422', async () => {
+    const document = await amyDocument('doc')
+    // SDK 写法的一格表格：表格开始、行开始、单元格开始，单元格里的段落与分节符，单元格结束、行结束、表格结束
+    const table = '\x1A\x1B\x1C\r\n\x1D\x0E\x0F'
+    const between = `${table}\r中间\r\n${table}\r\n`
+    const bodies = [
+      { dataStream: between, paragraphs: [], tables: [{ startIndex: 0, endIndex: between.lastIndexOf('\x0F') + 1, tableId: 't1' }], sectionBreaks: [{ startIndex: between.indexOf('\n', between.indexOf('中间')) }] },
+      { dataStream: '第一段\r\x1A\n\x0F\r\n', paragraphs: [{ startIndex: 3 }, { startIndex: 7 }], tables: [{ startIndex: 4, endIndex: 7, tableId: 't1' }], sectionBreaks: [{ startIndex: 5 }] },
+      { dataStream: '第一段\r\n第二段\r\n', paragraphs: [{ startIndex: 3 }, { startIndex: 8 }] },
+    ]
+    for (const body of bodies) {
+      expect(await errorOf(await save(document, docBytes(document.unitId, {}, body), DOC_CLIENT)))
+        .toEqual({ status: 422, code: 'SNAPSHOT_INVALID', details: { rule: 'doc-section-break' } })
+    }
+    expect((await rowOf(document.id)).revision).toBe(1)
   })
 })
 

@@ -406,6 +406,14 @@ describe('US-M1-11 A01 产物扫描：外部地址与关键字', () => {
     expect(result.violations.map(v => [v.rule, v.subject])).toEqual([['artifacts/keyword', '__nerveEditorProbe']])
   })
 
+  it.each([
+    ['测试构建里的写法', 'const p={snapshot:()=>JSON.stringify(d.save()),commands:()=>l.entries()};window.__nerveDocProbe=p'],
+    ['方括号访问', 'window["__nerveDocProbe"]=p'],
+  ])('违规：文字文档编辑器的 E2E 探针的名字出现在生产产物里（M6-P2 S3、S4）：%s', (_case, code) => {
+    const result = scan(code)
+    expect(result.violations.map(v => [v.rule, v.subject])).toEqual([['artifacts/keyword', '__nerveDocProbe']])
+  })
+
   it('汇总出现过的主机与允许清单里这次没出现的地址，便于审查允许清单', () => {
     const result = scan('a="http://www.w3.org/1999/xhtml";b="http://www.w3.org/2000/svg"')
     expect(result.hosts).toEqual(new Map([['www.w3.org', 2]]))
@@ -609,6 +617,14 @@ describe('US-M1-09 生产构建里没有测试构建的模块：按来源认（M
     expect(checkTestOnlyArtifacts(['assets/formula-mode-Dx1.js', 'assets/formula-D2.js', 'assets/my-formula-mode-x.js']).map(v => v.subject)).toEqual(['assets/formula-mode-Dx1.js'])
   })
 
+  it('页面自检的挂接里与类型无关的部分（M6-P2 S10 spec §2.2）：来源在 features/document-editor/testing/ 下，按来源认；会话层的生产模块与名字相近的都不算', () => {
+    expect(isTestOnlySource('src/features/document-editor/testing/selftest-page.ts')).toBe(true)
+    for (const module of ['src/features/document-editor/start.tsx', 'src/features/document-editor/editor-page.ts', 'src/features/document-editor/testing-like.ts'])
+      expect(isTestOnlySource(module), module).toBe(false)
+    expect(checkTestOnlySources({ 'assets/editor-a.js': { name: 'editor', modules: ['src/features/document-editor/start.tsx', 'src/features/document-editor/testing/selftest-page.ts'] } }, ['assets/editor-a.js']).map(v => v.rule))
+      .toEqual(['artifacts/test-only-source'])
+  })
+
   it('恢复身份诊断的源码合入生产块或独立成块均拒绝', () => {
     expect(checkTestOnlySources({ 'assets/editor-a.js': { name: 'editor', modules: ['src/features/document-editor/recovery/testing/reload-diagnostics.ts'] } }, ['assets/editor-a.js']).map(v => v.rule)).toEqual(['artifacts/test-only-source'])
     expect(checkTestOnlyArtifacts(['assets/reload-diagnostics-a.js']).map(v => v.rule)).toEqual(['artifacts/test-only'])
@@ -654,6 +670,26 @@ describe('US-M1-09 生产构建里没有测试构建的模块：按来源认（M
     expect(checkTestOnlySources({ 'assets/storage-probe-worker-ChQO.js': { name: 'storage-probe-worker', modules: ['src/editor/testing/storage-probe-worker.ts', 'src/editor/testing/probe-bytes.ts'] } }, ['assets/storage-probe-worker-ChQO.js']).map(v => v.rule))
       .toEqual(['artifacts/test-only-source'])
     expect(checkTestOnlyArtifacts(['assets/storage-probe-worker-ChQO0U-n.js', 'assets/storage-probe-workers.js', 'assets/my-storage-probe-worker-x.js', 'assets/outbox.worker-Bx1.js']).map(v => v.subject)).toEqual(['assets/storage-probe-worker-ChQO0U-n.js'])
+  })
+
+  it('文字文档编辑器的探针（M6-P2 S3，doc-probe）与它和表格的探针共用的命令日志（command-log）：来源在 editor/testing/ 下，按来源认；单独成块时按名字兜底，名字相近的不算', () => {
+    for (const module of ['src/editor/testing/doc-probe.ts', 'src/editor/testing/command-log.ts'])
+      expect(isTestOnlySource(module), module).toBe(true)
+    expect(checkTestOnlySources({ 'assets/assembly-a.js': { name: 'assembly', modules: ['src/editor/doc-editor.ts', 'src/editor/testing/doc-probe.ts'] } }, ['assets/assembly-a.js']).map(v => v.rule))
+      .toEqual(['artifacts/test-only-source'])
+    expect(checkTestOnlyArtifacts(['assets/doc-probe-Bx1.js', 'assets/command-log-Cx2.js', 'assets/doc-probes.js', 'assets/my-doc-probe-x.js', 'assets/command-logs.js', 'assets/doc-Bx1.js', 'assets/command-Cx2.js']).map(v => v.subject))
+      .toEqual(['assets/doc-probe-Bx1.js', 'assets/command-log-Cx2.js'])
+  })
+
+  it('文字文档的页面自检（M6-P2 S10）：挂接（doc-editor 的 selftest-hook.ts）与自检模块、输入的工具、落笔与预期、只读入口清单都按来源认；单独成块时按名字兜底，名字相近的与文字文档的生产模块不算', () => {
+    for (const module of ['src/features/doc-editor/selftest-hook.ts', 'src/editor/testing/doc-selftest.ts', 'src/editor/testing/doc-selftest-input.ts', 'src/editor/testing/doc-selftest-edits.ts', 'src/editor/testing/doc-read-only-entries.ts'])
+      expect(isTestOnlySource(module), module).toBe(true)
+    for (const module of ['src/features/doc-editor/start.ts', 'src/features/doc-editor/selftest-hook-like.ts', 'src/features/doc-editor/doc-editor-page.ts', 'src/editor/doc-editor.ts'])
+      expect(isTestOnlySource(module), module).toBe(false)
+    expect(checkTestOnlySources({ 'assets/editor-a.js': { name: 'editor', modules: ['src/features/doc-editor/start.ts', 'src/features/doc-editor/selftest-hook.ts'] } }, ['assets/editor-a.js']).map(v => v.rule))
+      .toEqual(['artifacts/test-only-source'])
+    expect(checkTestOnlyArtifacts(['assets/doc-selftest-Bx1.js', 'assets/doc-selftest-input-Cx2.js', 'assets/doc-read-only-entries-Dx3.js', 'assets/selftest-hook-Ex4.js', 'assets/doc-selftests.js', 'assets/my-doc-selftest-x.js', 'assets/doc-read-only-entriesx.js', 'assets/doc-Bx1.js']).map(v => v.subject))
+      .toEqual(['assets/doc-selftest-Bx1.js', 'assets/doc-selftest-input-Cx2.js', 'assets/doc-read-only-entries-Dx3.js', 'assets/selftest-hook-Ex4.js'])
   })
 
   it('档案故障开关（M3-P4 设计 §3.14）：来源在 editor/testing/ 下，按来源认；单独成块时按名字兜底，名字相近的不算', () => {

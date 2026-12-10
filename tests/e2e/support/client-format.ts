@@ -16,7 +16,13 @@ export const CURRENT_CLIENT = {
   formatVersion: PLATFORM_FORMAT_VERSION,
 } as const satisfies ClientFormat
 
-/** 同样的四项写成查询参数（保存、另存为副本） */
-export function clientFormatQuery(): Record<string, string> {
-  return Object.fromEntries(Object.entries(CURRENT_CLIENT).map(([key, value]) => [key, String(value)]))
+/** 文字文档的页面上报的四项（M6-P2 S9）：档案是 doc@1，其余与表格的相同。服务端先按上报的档案检查快照，再核对它与文档的档案相同 */
+export const CURRENT_DOC_CLIENT = {
+  ...CURRENT_CLIENT,
+  profile: DOCUMENT_PROFILE_OF.doc,
+} as const satisfies ClientFormat
+
+/** 同样的四项写成查询参数（保存、另存为副本）；默认是表格的页面 */
+export function clientFormatQuery(client: ClientFormat = CURRENT_CLIENT): Record<string, string> {
+  return Object.fromEntries(Object.entries(client).map(([key, value]) => [key, String(value)]))
 }

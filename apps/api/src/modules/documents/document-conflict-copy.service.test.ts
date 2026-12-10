@@ -471,7 +471,7 @@ describe('DocumentConflictCopyService.copy：上报的档案（DEF-055，M6-P1 S
     return { compressed: zlib.gzipSync(decompressed), decompressed }
   }
 
-  /** 艾米个人空间里的一份文字文档（P1 还不能新建，直接摆进假仓储） */
+  /** 艾米个人空间里的一份文字文档（直接摆进假仓储，内容由测试给出） */
   function docSource(store: FakeStore, overrides: Parameters<FakeStore['addDocument']>[0] = {}) {
     const document = store.addDocument({ spaceId: ALICE_SPACE, type: 'doc', profile: 'doc@1', ...overrides })
     store.contents.set(document.id, { snapshot: zlib.gzipSync('{}'), rawBytes: 2, contentHash: null, resourceNames: null })

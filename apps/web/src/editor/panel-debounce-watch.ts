@@ -1,6 +1,7 @@
 // 面板的防抖（M3-P4 设计 §3.4"面板的防抖"、§7 的风险表；Codex 评审 CX4，M3-P6 设计 §3.13）：批注浮层与数据验证的详情面板把改动按
-// SDK 的防抖写进模型（300 ms、1 秒，internal-api 的 PANEL_DEBOUNCES）。M5-P3-S4 已修复数据验证的关闭提交；面板开着时仍须等
-// 原防抖，批注继续沿原有等待，没有对外统一的"立即提交"。到点之前用户的
+// SDK 的防抖写进模型（300 ms、1 秒，internal-api 的 PANEL_DEBOUNCES）；SDK 右侧侧栏里文字文档段落设置的行距（攒 16 ms）与表格图片的
+// 变换面板（300 ms）也是，侧栏展开时按 300 ms 等（M6-P2 的 Codex 合并前评审 CX2）。表格与文字文档的编辑器都用这里。M5-P3-S4 已修复数据验证的
+// 关闭提交；面板开着时仍须等原防抖，批注继续沿原有等待，没有对外统一的"立即提交"。到点之前用户的
 // 这段输入还没写进模型：
 // - 它是"还没写进模型的输入"的一部分（uncommitted-input.ts 与单元格编辑器里的合成一个状态）：保存的状态机据此算未保存，页头不说
 //   "已保存到云端"、离开提示拦下（CX4：原来这段时间离开就丢）；
@@ -18,7 +19,7 @@
 // 在等的 settled 中最早的那一刻：早到了（时钟与计时器有出入）或者到点被推后了，就接着等剩下的——不提前说"写进了模型"。
 // 做不到的（盲区）：SDK 改了防抖的时长或写法（E2E 回归先失败）；不经这些 DOM 事件的改动（目前没有）
 
-import { PANEL_DEBOUNCES, PANEL_UNCOMMITTED_EVENT } from './internal-api/index.ts'
+import { PANEL_DEBOUNCES, PANEL_UNCOMMITTED_EVENT } from './internal-api/common.ts'
 
 /** 到点之后再多等的一点（毫秒）：让 SDK 的计时器先执行（见文件头），不是对 SDK 时长的估计 */
 export const PANEL_SETTLE_MARGIN_MS = 20

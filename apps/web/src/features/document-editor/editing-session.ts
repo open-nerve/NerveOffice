@@ -125,7 +125,11 @@ export interface EditingSession {
   readonly stopSaving: () => void
   /** 只忘记已经失效/交出的租约，本机锁可留到被本人接管的位置判明。 */
   readonly detachLease: () => void
-  readonly releaseLease: () => void
+  /**
+   * 尽力释放手里的那一代，随即忘记它、放下本机锁（同步做完）。交回释放的结果（EditLease.release：服务端确认了为 true，结果未知为 false；
+   * 手里没有那一代时为 true），从不失败；等不等由调用方定（没能进入编辑、回到阅读之前等，需求方 2026-12-05 定；卸载时不等）
+   */
+  readonly releaseLease: () => Promise<boolean>
   readonly releaseLock: () => void
   readonly dispose: () => void
 }
@@ -212,10 +216,11 @@ export function createEditingSession(options: EditingSessionOptions): EditingSes
     held?.release()
   }
 
-  function releaseLease(): void {
-    void lease?.release()
+  async function releaseLease(): Promise<boolean> {
+    const releasing = lease?.release() ?? true
     lease = undefined
     releaseLock()
+    return releasing
   }
 
   function stopCapturing(): void {
@@ -794,7 +799,7 @@ export function createEditingSession(options: EditingSessionOptions): EditingSes
         return
       disposed = true
       stopWatchingConnection?.()
-      releaseLease()
+      void releaseLease()
       stopSaving()
     },
   }

@@ -10,14 +10,13 @@
 // - 页头的插槽（chrome，M6-P1 S8c，S8 spec §3.2）：建好页面扩展之后按扩展对象建一次（sheet-chrome.tsx 的 sheetChromeOf，S10），插槽在用到的那一刻
 //   读这个对象上的成员；页头的骨架经 page.extension()?.chrome 取（选中之后才有）。
 // 编辑模式的工厂是表格的门面（createSheetEditMode）：与页面扩展共用这里的闭包，扩展经它拿到有类型的 SheetEditMode，页面只看到通用的 EditMode。
-// 编辑器的工厂由组装处给出（适配层的 createSheetEditor），页面以 bindEditor 包上自己的绑定；它的入参与会话层的绑定同形由这里的类型检查核对。
+// 编辑器的工厂由表格分块的根（assembly.ts，M6-P2 S4）给出（适配层的 createSheetEditor），页面以 bindEditor 包上自己的绑定；它的入参与会话层的绑定同形由这里的类型检查核对。
 import type { ImageInputState } from '../../editor/index.ts'
 import type { CsvTable } from '../../shared/csv/index.ts'
-import type { EditorChromeSlots, EditorPage, EditorPageAssembly, EditorPageBindings, EditorPageExtension, EditorPageMount, EditorPageView } from '../document-editor/index.ts'
+import type { AssembleEditorPage, EditorChromeSlots, EditorPage, EditorPageAssembly, EditorPageBindings, EditorPageExtension, EditorPageMount, EditorPageView } from '../document-editor/index.ts'
 import type { CsvController, CsvTarget } from './csv-controller.ts'
 import type { SheetEditMode, SheetEditModeExtra } from './sheet-edit-mode.ts'
 import type { CreateModeEditor } from './sheet-editor-slot.ts'
-import { clientFormatOf } from '../../shared/api/client-format.ts'
 import { createCsvController } from './csv-controller.ts'
 import { downloadCsv } from './csv-download.ts'
 import { sheetChromeOf } from './sheet-chrome.tsx'
@@ -54,72 +53,72 @@ export type CreateSheetPageEditor = (options: Parameters<CreateModeEditor>[0] & 
 
 export type SheetEditorAssembly = EditorPageAssembly<SheetEditorPageMembers, SheetEditModeExtra, ImageInputState>
 
-/** 表格的装配：档案是表格的；createEditor 是表格编辑器的工厂（组装处给出适配层的 createSheetEditor，测试给假的） */
-export function sheetEditorAssembly(createEditor: CreateSheetPageEditor): SheetEditorAssembly {
-  return {
-    format: clientFormatOf('sheet'),
-    assemble: (host) => {
-      /** 表格的编辑模式：页面建编辑模式时建（选中装配之后、载入完成之前），之前为 undefined */
-      let mode: SheetEditMode | undefined
+/**
+ * 表格的组装（M6-P2 S4 spec §4：原来装配的 assemble）：createEditor 是表格编辑器的工厂（表格分块的根 assembly.ts 给出适配层的
+ * createSheetEditor，测试给假的）。装配表里的那一项（档案与按需引入）由轻的 kit（start.tsx）给出
+ */
+export function sheetPageAssembler(createEditor: CreateSheetPageEditor): AssembleEditorPage<SheetEditorPageMembers, SheetEditModeExtra, ImageInputState> {
+  return (host) => {
+    /** 表格的编辑模式：页面建编辑模式时建（选中装配之后、载入完成之前），之前为 undefined */
+    let mode: SheetEditMode | undefined
 
-      /** CSV 的目标（原来页面的 csvTarget，先后见文件头）：newDocument 是新建表格之后的导入 */
-      function csvTarget(newDocument = false): CsvTarget | undefined {
-        const target = mode?.csvTarget(newDocument)
-        if (target === undefined)
-          return undefined
-        const gate = host.actionGate()
-        if (gate === undefined)
-          return undefined
-        const current = (): boolean => gate() && target.current()
-        if (!current())
-          return undefined
-        return {
-          editor: target.editor,
-          current,
-          writable: () => current() && target.writable() && host.writeReady(),
-          formulasPending: target.formulasPending,
-        }
-      }
-
-      const csv = createCsvController({
-        current: csvTarget,
-        prepareImport: host.confirmBeforeWrite,
-        title: host.title,
-        download: downloadCsv,
-      })
-
-      /** 页面扩展：挂点与交给使用方的成员。页头的插槽按这个对象建（S10）：插槽读的正是页面扩展交出的那一份，不另建副本 */
-      const extension: EditorPageExtension & Omit<SheetEditorPageMembers, 'chrome'> = {
-        environmentChanged: () => csv.environmentChanged(),
-        blocksActions: () => mode?.view().formulaRecovery?.blocksActions === true,
-        blocksInput: () => mode?.view().formulaRecovery?.blocksInput === true,
-        hide: () => csv.dispose(),
-        dispose: () => csv.dispose(),
-        csv,
-        async importCreatedCsv(table, intent) {
-          const matches = (): boolean => {
-            const signedIn = host.pageSession()
-            return intent.current() && host.documentId === intent.documentId
-              && signedIn?.user.id === intent.userId && signedIn.csrfToken === intent.csrfToken
-          }
-          if (!matches())
-            return false
-          const target = csvTarget(true)
-          if (!target)
-            return false
-          return csv.importPrepared(table, { ...target, current: () => matches() && target.current(), writable: () => matches() && target.writable() })
-        },
-        sheetName: sheetId => host.sessionActive() ? mode?.sheetName(sheetId) : undefined,
-        retryFormulaRecovery: () => mode?.retryFormulaRecovery(),
-      }
-
+    /** CSV 的目标（原来页面的 csvTarget，先后见文件头）：newDocument 是新建表格之后的导入 */
+    function csvTarget(newDocument = false): CsvTarget | undefined {
+      const target = mode?.csvTarget(newDocument)
+      if (target === undefined)
+        return undefined
+      const gate = host.actionGate()
+      if (gate === undefined)
+        return undefined
+      const current = (): boolean => gate() && target.current()
+      if (!current())
+        return undefined
       return {
-        extension: Object.assign(extension, { chrome: sheetChromeOf(extension) }),
-        createMode: ({ bindEditor, ...options }) => {
-          mode = createSheetEditMode({ ...options, createEditor: bindEditor(createEditor) })
-          return mode
-        },
+        editor: target.editor,
+        current,
+        writable: () => current() && target.writable() && host.writeReady(),
+        formulasPending: target.formulasPending,
       }
-    },
+    }
+
+    const csv = createCsvController({
+      current: csvTarget,
+      prepareImport: host.confirmBeforeWrite,
+      title: host.title,
+      download: downloadCsv,
+    })
+
+    /** 页面扩展：挂点与交给使用方的成员。页头的插槽按这个对象建（S10）：插槽读的正是页面扩展交出的那一份，不另建副本 */
+    const extension: EditorPageExtension & Omit<SheetEditorPageMembers, 'chrome'> = {
+      environmentChanged: () => csv.environmentChanged(),
+      blocksActions: () => mode?.view().formulaRecovery?.blocksActions === true,
+      blocksInput: () => mode?.view().formulaRecovery?.blocksInput === true,
+      hide: () => csv.dispose(),
+      dispose: () => csv.dispose(),
+      csv,
+      async importCreatedCsv(table, intent) {
+        const matches = (): boolean => {
+          const signedIn = host.pageSession()
+          return intent.current() && host.documentId === intent.documentId
+            && signedIn?.user.id === intent.userId && signedIn.csrfToken === intent.csrfToken
+        }
+        if (!matches())
+          return false
+        const target = csvTarget(true)
+        if (!target)
+          return false
+        return csv.importPrepared(table, { ...target, current: () => matches() && target.current(), writable: () => matches() && target.writable() })
+      },
+      sheetName: sheetId => host.sessionActive() ? mode?.sheetName(sheetId) : undefined,
+      retryFormulaRecovery: () => mode?.retryFormulaRecovery(),
+    }
+
+    return {
+      extension: Object.assign(extension, { chrome: sheetChromeOf(extension) }),
+      createMode: ({ bindEditor, ...options }) => {
+        mode = createSheetEditMode({ ...options, createEditor: bindEditor(createEditor) })
+        return mode
+      },
+    }
   }
 }

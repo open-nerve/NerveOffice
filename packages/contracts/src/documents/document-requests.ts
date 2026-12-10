@@ -9,7 +9,7 @@ import { CREATABLE_DOCUMENT_TYPES, documentTitleSchema } from './documents.ts'
  * 服务端只建一份（P4 设计 §3.4）。spaceId 是建在哪个空间（M2-P2），没有时建在本人的个人空间（M1 兼容）。
  * folderId 是建在那个空间里的哪个文件夹，省略表示空间的根目录（M2-P4）：
  * 在文件夹里新建因此是一步，不必"先建到根目录、再移进来"——两步之间失败会把文档留在别处。
- * type 只收可以新建的类型（M6-P1 设计 §3.2：文字文档在 M6-P2 有了新建模板才放开）。
+ * type 只收可以新建的类型（M6-P1 设计 §3.2；文字文档在 M6-P2 S7 有了新建模板之后放开）。
  */
 export const createDocumentRequestSchema = z.strictObject({
   type: z.enum(CREATABLE_DOCUMENT_TYPES),

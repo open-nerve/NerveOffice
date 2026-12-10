@@ -2,7 +2,7 @@ import type { PassedSnapshot, SnapshotInspection } from './snapshot-inspection.t
 import { Buffer } from 'node:buffer'
 import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
-import { canonicalContentText, contentHashInput, HYPERLINK_RANGE_TYPE, profileResourceNames, sheetSnapshotFor, SNAPSHOT_MAX_DEPTH } from '@nerve-office/contracts'
+import { canonicalContentText, contentHashInput, docTemplateSnapshotFor, HYPERLINK_RANGE_TYPE, profileResourceNames, sheetSnapshotFor, SNAPSHOT_MAX_DEPTH } from '@nerve-office/contracts'
 import { describe, expect, it } from 'vitest'
 import { docSnapshot, savedDocResources } from './doc-snapshot.test-support.ts'
 import { SNAPSHOT_MAX_ENTRIES } from './snapshot-checks.ts'
@@ -72,6 +72,16 @@ describe('快照的检查（inspectSnapshot）', () => {
     expect(result.contentHash).toHaveLength(32)
     expect(result.presentResources).toEqual(profileResourceNames('sheet@1'))
     expect(result.nonEmptyResources).toEqual([])
+    expect(result.rawBytes).toBe(Buffer.byteLength(text))
+  })
+
+  it('文字文档的模板按 doc@1 通过（M6-P2 S7）：unitId、规范化内容的 SHA-256、没有非空的资源与图片、原文的字节数', () => {
+    const text = docTemplateSnapshotFor(UNIT_ID)
+    const result = passed(inspectSnapshot(bytes(text), 'doc@1'))
+    expect(result.unitId).toBe(UNIT_ID)
+    expect(Buffer.from(result.contentHash).toString('hex')).toBe(createHash('sha256').update(contentHashInput(canonicalContentText(text, 'doc@1'))).digest('hex'))
+    expect(result.nonEmptyResources).toEqual([])
+    expect(result.assetIds).toEqual([])
     expect(result.rawBytes).toBe(Buffer.byteLength(text))
   })
 

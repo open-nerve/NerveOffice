@@ -1,7 +1,7 @@
 import { Buffer } from 'node:buffer'
 import { createHash } from 'node:crypto'
 import zlib from 'node:zlib'
-import { canonicalContentText, contentHashInput, sheetSnapshotFor, UNIVER_SDK_VERSION } from '@nerve-office/contracts'
+import { canonicalContentText, contentHashInput, docTemplateSnapshotFor, sheetSnapshotFor, UNIVER_SDK_VERSION } from '@nerve-office/contracts'
 import { describe, expect, it } from 'vitest'
 import { AppError } from '../../shared/errors/app-error.ts'
 import { DocumentCreationService } from './document-creation.service.ts'
@@ -45,6 +45,30 @@ describe('DocumentCreationService.create', () => {
     expect(store.revisions).toEqual([expect.objectContaining({ documentId: detail.id, revision: 1, kind: 'created', requestId: REQUEST_ID, source: null, savedBy: ALICE, contentHash, clientBuild: null })])
     expect(store.revisions[0]?.payloadDigest).toEqual(createdPayloadDigest('sheet', '周报'))
     expect(store.audits).toEqual([{ action: 'documents.created', actor: { type: 'user', id: ALICE }, target: { type: 'document', id: detail.id }, origin: HTTP_ORIGIN, details: { revision: 1, folderId: null } }])
+  })
+
+  it('新建文字文档（M6-P2 S7）：模板是文字文档的，档案 doc@1，默认标题“未命名文字文档”，内容哈希按 doc@1 算，摘要带类型', async () => {
+    const { store, service } = setup()
+    const detail = await service.create(member(ALICE), { type: 'doc', requestId: REQUEST_ID }, HTTP_ORIGIN)
+
+    expect(detail).toMatchObject({ title: '未命名文字文档', type: 'doc', spaceId: ALICE_SPACE, revision: 1, profile: 'doc@1', formatVersion: 1, permissions: { canEdit: true } })
+    expect(store.repositories.documents.insert).toHaveBeenCalledWith(expect.objectContaining({ type: 'doc', profile: 'doc@1', formatVersion: 1, sdkVersion: UNIVER_SDK_VERSION }), expect.anything())
+    const row = store.documents.get(detail.id)
+    const stored = store.contents.get(detail.id)
+    const raw = zlib.gunzipSync(stored?.snapshot ?? Buffer.alloc(0)).toString('utf8')
+    expect(raw).toBe(docTemplateSnapshotFor(row?.unitId ?? ''))
+    const contentHash = createHash('sha256').update(contentHashInput(canonicalContentText(raw, 'doc@1'))).digest()
+    expect(stored).toMatchObject({ rawBytes: Buffer.byteLength(raw), contentHash, resourceNames: [] })
+    expect(store.revisions).toEqual([expect.objectContaining({ documentId: detail.id, revision: 1, kind: 'created', requestId: REQUEST_ID, contentHash })])
+    expect(store.revisions[0]?.payloadDigest).toEqual(createdPayloadDigest('doc', '未命名文字文档'))
+  })
+
+  it('同一个 requestId 换了类型（先新建表格、再以它新建文字文档）是另一个请求：REQUEST_ID_CONFLICT，不建第二份', async () => {
+    const { store, service } = setup()
+    await service.create(member(ALICE), { type: 'sheet', title: '周报', requestId: REQUEST_ID }, HTTP_ORIGIN)
+    const error = await rejection(service.create(member(ALICE), { type: 'doc', title: '周报', requestId: REQUEST_ID }, HTTP_ORIGIN))
+    expect(error.code).toBe('REQUEST_ID_CONFLICT')
+    expect(store.documents.size).toBe(1)
   })
 
   it('没有标题用默认标题；每份文档的 unitId 各不相同', async () => {

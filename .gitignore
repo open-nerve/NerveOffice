@@ -35,6 +35,8 @@ playwright-report/
 blob-report/
 # 真实 Safari 的页面自检的结果（tests/e2e/safari/selftest.ts）：不放在 test-results/ 里，免得被下一次 Playwright 运行清空
 safari-results/
+# 托管 Mac 的 WebKit 片记录的系统进程（tools/test-resources/ci_mac_processes.py，随产物上传）
+process-samples/
 
 # lint 规则自测临时创建的探针文件（tools/src/lint/lint-harness.test-support.ts）
 lint-probe-*

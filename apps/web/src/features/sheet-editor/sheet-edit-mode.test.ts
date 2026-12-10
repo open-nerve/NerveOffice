@@ -1181,6 +1181,25 @@ describe('本机恢复通过真实编辑准备入口', () => {
     expect(h.api.save).not.toHaveBeenCalled()
   })
 
+  it('清理后重取最新云端失败：释放有了回答才回到阅读、说明没能进入编辑（需求方 2026-12-05 定，同"没能进入、回到阅读之前先等释放有结果"）', async () => {
+    const answer = deferred<undefined>()
+    const h = await recoverySetup({ editLease: { release: async () => answer.promise }, api: { content: async () => Promise.reject(new NetworkError('断网')) } })
+    h.observe.mockResolvedValueOnce({ kind: 'observed', observation: { key: h.key, id: 'old-flight' }, record: { kind: 'draft', meta: { ...h.meta, inFlight: { requestId: 'old-request', clientInstanceId: 'old-page', localSeq: 37, sentAt: Date.now() } }, gzip: h.gzip }, writer: undefined }).mockResolvedValue({ kind: 'observed', observation: { key: h.key, id: 'after-cleanup' }, record: { kind: 'absent' }, writer: undefined })
+    expect(await h.mode.open({ ...LOADED, canEdit: true }, { enterEdit: false })).toMatchObject({ kind: 'opened', entered: false })
+    const checks = h.api.editStatus.mock.calls.length
+    const entering = h.mode.enter()
+    await vi.waitFor(() => expect(h.editLease.release).toHaveBeenCalledOnce())
+    await settle()
+    expect(h.api.content).toHaveBeenCalledOnce()
+    expect(modeOf(h.mode).kind).toBe('entering')
+    expect(h.api.editStatus).toHaveBeenCalledTimes(checks)
+    answer.resolve(undefined)
+    await entering
+    await settle()
+    expect(readingOf(h.mode)).toMatchObject({ notice: { kind: 'enter-failed' }, releaseUnconfirmed: false })
+    expect(h.api.editStatus).toHaveBeenCalledTimes(checks + 1)
+  })
+
   it('明确恢复经过打开与恢复准备，原件快进后无需额外输入可保存', async () => {
     const h = await recoverySetup()
     expect(await h.mode.open({ ...LOADED, canEdit: true }, { enterEdit: false })).toMatchObject({ kind: 'opened', entered: false })
@@ -2095,6 +2114,198 @@ describe('进入编辑（M3-P2 设计 §3.4）', () => {
     expect(context.factory.created.map(fake => fake.access)).toEqual(['read', 'edit', 'read'])
     expect(lostOf(context.mode)).toMatchObject({ loss: { kind: 'lease', reason: 'revoked' }, unsaved: false })
   })
+
+  // 托管 Mac #15 的 partial-mirror（需求方 2026-12-05 定）：没能进入时释放不等结果就回到阅读，随即的检查先于释放到达服务端，读到"自己在别处编辑"，
+  // 页面给"在此编辑"而不是"编辑"。几条回到阅读的路都先等释放有结果，时限同退出编辑（EXIT_RELEASE_WAIT_MS）；没能确认时同退出编辑记下 releaseUnconfirmed
+  describe('没能进入、回到阅读之前先等释放有结果', () => {
+    it('以可编辑重建失败：释放有了回答才回到阅读——随即的检查读不到本页还没放掉的那一代', async () => {
+      const answer = deferred<undefined>()
+      const context = setup({ editLease: { release: async () => answer.promise } })
+      await opened(context)
+      const checks = context.api.editStatus.mock.calls.length
+      context.factory.failNext()
+      const entering = context.mode.enter()
+      await settle()
+      expect(context.editLease.release).toHaveBeenCalledOnce()
+      expect(modeOf(context.mode).kind).toBe('entering')
+      expect(context.api.editStatus).toHaveBeenCalledTimes(checks)
+      answer.resolve(undefined)
+      await entering
+      await settle()
+      expect(readingOf(context.mode)).toMatchObject({ canEdit: true, notice: { kind: 'editor-failed' }, releaseUnconfirmed: false })
+      expect(context.api.editStatus).toHaveBeenCalledTimes(checks + 1)
+    })
+
+    it('以可编辑重建失败、释放迟迟没有回答：至多等 EXIT_RELEASE_WAIT_MS 就回到阅读，记下本页那一代没能确认放掉；一个有效期之后清掉（同退出编辑）', async () => {
+      const context = setup({ editLease: { release: async () => new Promise<void>(() => {}) } })
+      await opened(context)
+      // 服务端还记着本页那一代（释放没送到）
+      context.api.editStatus.mockResolvedValue(status(3, SELF_EDITING))
+      context.factory.failNext()
+      const entering = context.mode.enter()
+      await settle()
+      expect(context.editLease.release).toHaveBeenCalledOnce()
+      await context.time.advance(EXIT_RELEASE_WAIT_MS - 1)
+      expect(modeOf(context.mode).kind).toBe('entering')
+      await context.time.advance(1)
+      await entering
+      await settle()
+      expect(readingOf(context.mode)).toMatchObject({ canEdit: true, notice: { kind: 'editor-failed' }, releaseUnconfirmed: true, holder: { sameUser: true } })
+      await context.time.advance(EDIT_LEASE_TTL_SECONDS * 1000)
+      expect(readingOf(context.mode)).toMatchObject({ releaseUnconfirmed: false, holder: { sameUser: true } })
+    })
+
+    it('取服务端的内容失败：释放有了回答才回到阅读、说明没能进入编辑', async () => {
+      const answer = deferred<undefined>()
+      const context = setup({ editLease: { acquire: async () => ({ ...ACQUIRED, revision: 5 }), release: async () => answer.promise }, api: { contentIfChanged: async () => Promise.reject(new NetworkError('断网')) } })
+      await opened(context)
+      const checks = context.api.editStatus.mock.calls.length
+      const entering = context.mode.enter()
+      await settle()
+      expect(context.editLease.release).toHaveBeenCalledOnce()
+      expect(modeOf(context.mode).kind).toBe('entering')
+      expect(context.api.editStatus).toHaveBeenCalledTimes(checks)
+      answer.resolve(undefined)
+      await entering
+      await settle()
+      expect(readingOf(context.mode)).toMatchObject({ notice: { kind: 'enter-failed' }, releaseUnconfirmed: false })
+      expect(context.api.editStatus).toHaveBeenCalledTimes(checks + 1)
+    })
+
+    it('取服务端的内容失败、释放的结果未知（网络错误）：回到阅读，记下本页那一代没能确认放掉', async () => {
+      const context = setup({ editLease: { acquire: async () => ({ ...ACQUIRED, revision: 5 }), release: async () => Promise.reject(new NetworkError('断网')) }, api: { contentIfChanged: async () => Promise.reject(new NetworkError('断网')) } })
+      await opened(context)
+      context.api.editStatus.mockResolvedValue(status(3, SELF_EDITING))
+      await context.mode.enter()
+      await settle()
+      expect(readingOf(context.mode)).toMatchObject({ notice: { kind: 'enter-failed' }, releaseUnconfirmed: true, holder: { sameUser: true } })
+    })
+
+    it('被占着、核对不了：尽力释放，释放有了回答才回到阅读', async () => {
+      const answer = deferred<undefined>()
+      const failure = new NetworkError('断网')
+      const context = setup({ editLease: { renew: async () => Promise.reject(failure), release: async () => answer.promise } })
+      await sameBrowserFor(DOCUMENT_ID, context.browser.tab('other')).tryHold()
+      await opened(context)
+      const checks = context.api.editStatus.mock.calls.length
+      const entering = context.mode.enter()
+      await settle()
+      expect(context.editLease.release).toHaveBeenCalledOnce()
+      expect(modeOf(context.mode).kind).toBe('entering')
+      expect(context.api.editStatus).toHaveBeenCalledTimes(checks)
+      answer.resolve(undefined)
+      await entering
+      await settle()
+      expect(readingOf(context.mode)).toMatchObject({ notice: { kind: 'enter-failed', error: failure }, releaseUnconfirmed: false })
+      expect(context.browser.holderOf(LOCK)).toBe('other')
+    })
+
+    it('?edit=new 取服务端的内容失败：释放有了回答才以只读打开', async () => {
+      const answer = deferred<undefined>()
+      const context = setup({ editLease: { acquire: async () => ({ ...ACQUIRED, revision: 5 }), release: async () => answer.promise }, api: { contentIfChanged: async () => Promise.reject(new NetworkError('断网')) } })
+      const opening = context.mode.open({ ...LOADED, canEdit: true }, { enterEdit: true })
+      await settle()
+      expect(context.editLease.release).toHaveBeenCalledOnce()
+      expect(context.factory.created).toEqual([])
+      expect(context.api.editStatus).not.toHaveBeenCalled()
+      answer.resolve(undefined)
+      expect(await opening).toEqual({ kind: 'opened', entered: false, damaged: false })
+      await settle()
+      expect(readingOf(context.mode)).toMatchObject({ notice: { kind: 'enter-failed' }, releaseUnconfirmed: false })
+      expect(context.api.editStatus).toHaveBeenCalledOnce()
+    })
+
+    it('以可编辑重建失败、等释放期间卸载：释放有了回答之后不回到阅读、不读编辑状态', async () => {
+      const answer = deferred<undefined>()
+      const context = setup({ editLease: { release: async () => answer.promise } })
+      await opened(context)
+      context.factory.failNext()
+      const entering = context.mode.enter()
+      await settle()
+      expect(context.editLease.release).toHaveBeenCalledOnce()
+      // 只读的那一个已经建好，正在等释放
+      expect(context.factory.last().access).toBe('read')
+      expect(modeOf(context.mode).kind).toBe('entering')
+      context.mode.dispose()
+      const checks = context.api.editStatus.mock.calls.length
+      const before = modeOf(context.mode)
+      answer.resolve(undefined)
+      await entering
+      await settle()
+      expect(modeOf(context.mode)).toEqual(before)
+      expect(context.api.editStatus).toHaveBeenCalledTimes(checks)
+      await context.time.advance(EDIT_LEASE_TTL_SECONDS * 1000)
+      expect(context.api.editStatus).toHaveBeenCalledTimes(checks)
+    })
+
+    it('以可编辑重建失败、等释放期间换了人、释放没能确认：照常回到阅读、记下没能确认放掉（会话的问题由页面说明）；会话不是本人时不读编辑状态，到期也不读', async () => {
+      const answer = deferred<undefined>()
+      const context = setup({ editLease: { release: async () => answer.promise } })
+      await opened(context)
+      context.factory.failNext()
+      const entering = context.mode.enter()
+      await settle()
+      expect(modeOf(context.mode).kind).toBe('entering')
+      // 会话变了不作废这件事（只有卸载、开始别的事才作废，同进入编辑的其他步骤）；以旧会话发出的释放被拒
+      context.mode.setSession('other-user')
+      const checks = context.api.editStatus.mock.calls.length
+      answer.reject(new NetworkError('断网'))
+      await entering
+      await settle()
+      expect(readingOf(context.mode)).toMatchObject({ notice: { kind: 'editor-failed' }, releaseUnconfirmed: true })
+      expect(context.api.editStatus).toHaveBeenCalledTimes(checks)
+      await context.time.advance(EDIT_LEASE_TTL_SECONDS * 1000)
+      expect(context.api.editStatus).toHaveBeenCalledTimes(checks)
+    })
+
+    it('?edit=new 取服务端的内容失败、等释放期间卸载：释放有了回答之后不以只读打开、不读编辑状态', async () => {
+      const answer = deferred<undefined>()
+      const context = setup({ editLease: { acquire: async () => ({ ...ACQUIRED, revision: 5 }), release: async () => answer.promise }, api: { contentIfChanged: async () => Promise.reject(new NetworkError('断网')) } })
+      const opening = context.mode.open({ ...LOADED, canEdit: true }, { enterEdit: true })
+      await settle()
+      expect(context.editLease.release).toHaveBeenCalledOnce()
+      context.mode.dispose()
+      answer.resolve(undefined)
+      expect(await opening).toEqual({ kind: 'opened', entered: false, damaged: false })
+      await settle()
+      expect(context.factory.created).toEqual([])
+      expect(context.api.editStatus).not.toHaveBeenCalled()
+    })
+
+    it('强制接管取得之后取服务端的内容失败、释放的结果未知：回到阅读说明没能强制接管，记下本页那一代没能确认放掉', async () => {
+      const failure = new NetworkError('断网')
+      const context = await adminReading({ editLease: { acquire: async () => ({ ...ACQUIRED, revision: 5 }), release: async () => Promise.reject(new NetworkError('断网')) }, api: { contentIfChanged: async () => Promise.reject(failure) } })
+      // 服务端还记着本页那一代（释放没送到）
+      context.api.editStatus.mockResolvedValue(adminStatus(3, SELF_EDITING))
+      await context.mode.forceTakeOver()
+      await settle()
+      expect(context.editLease.release).toHaveBeenCalledOnce()
+      expect(readingOf(context.mode)).toMatchObject({ notice: { kind: 'force-failed', error: failure }, releaseUnconfirmed: true, holder: { sameUser: true } })
+    })
+
+    it('之前退出时没能确认放掉、再进入又没能进入而这次释放确认了：记号清掉，之前的到期计时作废', async () => {
+      let releases = 0
+      const context = setup({ editLease: { release: async () => {
+        releases += 1
+        if (releases === 1)
+          throw new NetworkError('断网')
+      } } })
+      await editing(context)
+      context.api.editStatus.mockResolvedValue(status(3, SELF_EDITING))
+      await context.mode.exit()
+      await settle()
+      expect(readingOf(context.mode).releaseUnconfirmed).toBe(true)
+      context.factory.failNext()
+      await context.mode.enter()
+      await settle()
+      expect(context.editLease.release).toHaveBeenCalledTimes(2)
+      expect(readingOf(context.mode)).toMatchObject({ notice: { kind: 'editor-failed' }, releaseUnconfirmed: false })
+      const before = context.api.editStatus.mock.calls.length
+      // 前一次退出之后的一个有效期：计时已经作废，不再额外读一次（只有 30 秒一次的检查）
+      await context.time.advance(EDIT_LEASE_TTL_SECONDS * 1000)
+      expect(context.api.editStatus).toHaveBeenCalledTimes(before + Math.floor(EDIT_LEASE_TTL_SECONDS * 1000 / READING_CHECK_INTERVAL_MS))
+    })
+  })
 })
 
 describe('退出编辑（M3-P2 设计 §3.4）', () => {
@@ -2209,7 +2420,7 @@ describe('退出编辑（M3-P2 设计 §3.4）', () => {
     expect(context.time.pending()).toBe(1)
   })
 
-  it('没能确认放掉之后：读到的持有者是自己时留着这个记号（页面按"本页刚退出"说明）；读到没有人在编辑了随之清掉（审查 A13）', async () => {
+  it('没能确认放掉之后：读到的持有者是自己时留着这个记号（页面按"本页的编辑权还没能确认放掉"说明）；读到没有人在编辑了随之清掉（审查 A13）', async () => {
     const context = setup({ editLease: { release: async () => Promise.reject(new NetworkError('断网')) } })
     await editing(context)
     context.api.editStatus.mockResolvedValue(status(3, SELF_EDITING))

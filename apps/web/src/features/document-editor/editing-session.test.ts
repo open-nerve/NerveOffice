@@ -381,7 +381,8 @@ describe('编辑会话的资源所有权', () => {
     session.acceptLease(acquired.lease, acquired.revision)
     expect(await session.claim(acquired.lease)).toEqual({ kind: 'held' })
     expect(session.holdsLock()).toBe(true)
-    session.releaseLease()
+    // 忘记那一代、放下本机锁是同步做完的；释放的结果（交回的 Promise）只有没能进入编辑、回到阅读之前才等（M6-P2 S11）
+    void session.releaseLease()
     expect(session.lease).toBeUndefined()
     expect(session.holdsLock()).toBe(false)
   })
@@ -468,7 +469,7 @@ describe('编辑会话的资源所有权', () => {
     const occupied = await other.steal()
     await settle()
     expect(previous.confirm).toHaveBeenCalledTimes(1)
-    session.releaseLease()
+    void session.releaseLease()
     session.stopSaving()
     occupied.release()
     await settle()

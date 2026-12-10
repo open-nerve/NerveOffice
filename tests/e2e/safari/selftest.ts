@@ -2,7 +2,8 @@
 // 检查由编辑器页里编译进测试构建的自检自己做（apps/web/src/editor/testing/selftest.ts，与 E2E 共用入口清单），这里只负责：
 // 1. 起 E2E 的后端：与 Playwright 同一个服务脚本（support/serve.ts：本次运行专用的库、迁移、托管测试构建），端口按次挑选，
 //    库名带本进程的进程号（服务脚本停下时删库；本进程被强制结束时，下一次 E2E 或自检启动时按进程号清理）；
-// 2. 写库造场景（support/selftest-plan.ts：查看者、作者，每一步一份文档——只读样本、去掉公式缓存值的样本、模板、公式样本与 5 万行的大表）；
+// 2. 写库造场景（support/selftest-plan.ts：查看者、作者，每一步一份文档——只读样本、去掉公式缓存值的样本、模板、公式样本与 5 万行的大表；
+//    文字文档的四步用文字文档的样本，M6-P2 S10）；
 // 3. 起收集端（本机的另一个端口）：每一步做完，页面整页跳到收集端，结果在查询参数里（页面的 CSP 只许同源连接、E2E 的后端是生产的后端，
 //    没有收结果的接口；顶层跳转不受 CSP 限制）。收集端收下这一步的结果，把页面带到下一步的入口页，最后停在结束页；
 // 4. open -g -a Safari 在后台打开第一步的入口页（M0 的做法），--front 时 open -a Safari 把 Safari 带到前台：不改 Safari 的设置，
@@ -44,7 +45,9 @@
 // （命令先构建后端与测试构建；--steps 只跑这几步，例如 takeover-holder,takeover-taker,refresh-save——B 要与 A 一起选；request-waiter,paused-holder 是
 // 请求编辑的两条路；perf-worker,perf-main,perf-worker-warm,capture-1m,capture-5m,storage,key-transfer,worker-stall,outbox-stall,outbox-pipeline
 // 是 M4-P1 的复核（后两步调用生产的发件箱，含 OPFS 的镜像；隐私浏览的窗口这里开不了，那里有没有 OPFS 要手工看）；
-// --idle 是开始之前用户要空闲多久，--idle-wait 是最多等多久；--runs 是复核的运行次数）。不进 CI（CI 上没有 Safari）。
+// doc-read-only,doc-format,doc-enter-exit,doc-composition 是文字文档的四步（M6-P2 S10；doc-enter-exit 要与 doc-format 一起选），只在带 --steps 时可选，
+// 不带时仍是表格的 29 步；--idle 是开始之前用户要空闲多久，--idle-wait 是最多等多久；--runs 是复核的运行次数）。
+// 不进原六项 CI；托管 Mac（.github/workflows/mac.yml 的 safari job）先用 safari:probe（./probe.ts）探测，能跑时跑文字文档的四步。
 // 与 Playwright 的 E2E 共用 test-results/ 下的服务日志（e2e-server.log）与控制文件：不要与 pnpm test:e2e 在同一个检出里同时跑。
 // 自检的页面要看得见：Safari 不给隐藏的标签页（窗口被挡住、不在前面的标签页、屏幕锁定）动画帧，几秒之后连计时器也停了
 // （2026-10-04 本机 Safari 27.0 实测：Safari 的窗口不在前面时，open -g 打开的标签页一开始就是 hidden，动画帧 0 帧，计时器约 6 秒之后
@@ -70,11 +73,12 @@ import { databaseUrl, e2eDatabaseName, pickFreePort } from '../support/environme
 import { managedOutputPath } from '../support/managed-output.ts'
 import { probeVerdicts, verdictLines } from '../support/probe-verdicts.ts'
 import { REFRESH_SLOW_SAVE_SECONDS, refreshJudgement, serverRequestsOf, slowDownSave, takeoverJudgement, watchDocument } from '../support/selftest-handover.ts'
-import { S3_WAITER_STEPS, SELFTEST_STEPS, selftestScene, serverProblemsOf } from '../support/selftest-plan.ts'
+import { selftestScene, serverProblemsOf } from '../support/selftest-plan.ts'
 import { runPausedHolder, runWaiter } from '../support/selftest-request.ts'
 import { runWaiterVariant, waiterVariantReceipt } from '../support/selftest-waiter-variants.ts'
-import { hidIdleSeconds, processAlive, screenLocked, startCover, waitForIdle, watchActivity } from './desktop.ts'
-import { chainOf, CLOSE_PATH, DONE_PATH, exitCodeOf, HIDE_PATH, nextAfter, outcomeOf, parseReportRequest, probeReportsOf, resultFileName, selectSteps, serverJudgedOutcome, SHADE_COMMAND_PATH, SHADE_PAGE, SHADE_PATH, timingLines, VOIDED_EXIT_CODE } from './run-plan.ts'
+import { DEFAULT_IDLE_SECONDS, DEFAULT_IDLE_WAIT_SECONDS, hidIdleSeconds, macosVersion, processAlive, safariVersion, screenLocked, startCover, waitForIdle, watchActivity } from './desktop.ts'
+import { resultFileName } from './result-file.ts'
+import { chainOf, CLOSE_PATH, DONE_PATH, exitCodeOf, HIDE_PATH, nextAfter, outcomeOf, parseReportRequest, probeReportsOf, runStepsFor, serverJudgedOutcome, SHADE_COMMAND_PATH, SHADE_PAGE, SHADE_PATH, timingLines, VOIDED_EXIT_CODE } from './run-plan.ts'
 
 const SERVE_SCRIPT = fileURLToPath(new URL('../support/serve.ts', import.meta.url))
 const SELFTEST_PAGE = fileURLToPath(new URL('../../../apps/web/dist-e2e/selftest.html', import.meta.url))
@@ -82,12 +86,6 @@ const RESULTS_DIR = `${managedOutputPath('native-safari')}/`
 
 /** 准备阶段失败 */
 const SETUP_FAILED = 3
-
-/** 开始之前用户要空闲多久（秒，--idle）：P5 的复核里用户切回来挡住 Safari 的窗口，这次之后改为空闲满 1.5–4 分钟再跑 */
-const DEFAULT_IDLE_SECONDS = 120
-
-/** 等用户空闲最多等多久（秒，--idle-wait）：等不到就不跑 */
-const DEFAULT_IDLE_WAIT_SECONDS = 1800
 
 /** M4-P1 的复核的运行次数（--runs）：Worker 停顿的 1–1.5 秒那一档每个条件 40 次（设计 §3.6 第 9 项），别的场景按各自的上限截 */
 const DEFAULT_PROBE_RUNS = 40
@@ -100,15 +98,6 @@ const MAX_REQUEST_HEADER_BYTES = 4 * 1024 * 1024
 
 function say(message: string): void {
   process.stdout.write(`真实 Safari 的自检：${message}\n`)
-}
-
-/** 本机 Safari 的版本（Safari.app 的 CFBundleShortVersionString） */
-function safariVersion(): string {
-  return execFileSync('defaults', ['read', '/Applications/Safari.app/Contents/Info', 'CFBundleShortVersionString'], { encoding: 'utf8' }).trim()
-}
-
-function macosVersion(): string {
-  return execFileSync('sw_vers', ['-productVersion'], { encoding: 'utf8' }).trim()
 }
 
 class SetupError extends Error {
@@ -585,7 +574,7 @@ async function main(): Promise<number> {
   const runs = runsOfValue(values.runs)
   if (runs === null || runs === undefined)
     throw new SetupError(`--runs 要是 1 到 ${RUNS_MAX} 的整数：${values.runs}`)
-  const selection = selectSteps(values.steps === undefined ? SELFTEST_STEPS : [...SELFTEST_STEPS, ...S3_WAITER_STEPS], values.steps)
+  const selection = runStepsFor(values.steps)
   if ('error' in selection)
     throw new SetupError(selection.error)
   if (!existsSync(SELFTEST_PAGE))

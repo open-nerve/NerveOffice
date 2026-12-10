@@ -5,7 +5,8 @@
 // 平台的图片地址的判定在 contracts（documents/asset-address.ts），服务端快照检查的图片规则共用它（M3-P3 设计 §3.2）
 import type { Univer } from '@univerjs/core'
 import { isPlatformAssetAddress } from '@nerve-office/contracts'
-import { IFunctionService, injectorOf } from '../internal-api/index.ts'
+import { injectorOf } from '../internal-api/common.ts'
+import { IFunctionService } from '../internal-api/index.ts'
 import { RestrictedImageFunction } from './restricted-image-function.ts'
 
 const IMAGE = 'IMAGE'

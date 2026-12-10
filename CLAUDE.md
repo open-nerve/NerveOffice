@@ -18,6 +18,55 @@
   - main 定时 CI #112 的 WebKit 片有一条 flaky（`crash/write-atomicity.spec.ts:212`）。照 #106 的先例：
     - P1 照常收尾；合并之后的 main CI 再撞上就停，不重跑；
     - 同时只读分析 #112 的报告，是测试的问题就写出只改测试的方案，登记进 P2 第一步，等需求方审。
+- **2026-11-27 决定**（M6-P2 S1 停点）：DEF-091 只改判定写法的候选在“整套集成测试并行跑、再加负载”下都会越界，噪声来自登录耗时测试与其他测试文件并行争 CPU。需求方选“单独成组”：仿照容量测试，把它排在容量组之后单独执行（`vitest.config.ts` 的 `integration-timing`），判定、阈值与断言都不改；补调度测试、本机整套实测与独立审查之后合入。
+- **2026-11-28 决定**（M6-P2 S4 停点，都按推荐）：
+  - 表格编辑器页的首屏比改前多 6.2 KiB（2161.9 → 2168.1 KiB），超过 P2 设计写的 1 KiB：来源是两类共用的 Univer 块与表格块之间的引用列表（S4 spec §15 第 10 条）。接受，以打开耗时的实测为准；中位数慢 10% 以上或超出两组波动范围，仍停下请示。
+  - 批准本机补跑被自动权限判定拦下的两项，串行：Chromium 定向 E2E（S4 改动涉及的 10 个 spec、52 条，经 `run.py` 按 e2e 登记）；打开耗时测量 `measure:probe -g 冷热`（Chromium；改前在 `2a497e6a` 的临时 worktree 量，改后在当前提交量，经 `run.py` 按 measure 登记）。
+- **2026-11-30 决定**（S4 完成之后，按推荐）：
+  - S4 的本机验证已跑完：E2E 52 条全过；打开耗时改后不慢（冷、热的首屏到渲染完成 −2.0%、−5.7%），6.2 KiB 照 11-28 的决定接受。
+  - main 定时 CI #112 的 WebKit flaky 经只读调查（[调查](docs/v0.1/M6-文字文档/reviews/P2-定时CI112-WebKit导航卡住调查.md)）不是产品缺陷，签名与 DEF-073 吻合。需求方选方案 A（DEF-094，只改测试）：崩溃用例打开探针页的导航限时 30 秒，超时照样判失败、不重试，报错写明服务端是否回应、浏览器里文档请求的经过、主框架地址与页面数；断言、用例时限、重试设置与产品代码不变；方案 B（协议记录）不做。
+  - 同意本机串行验证，经 `run.py` 按 e2e 登记：不提交的临时脚手架造出确定的卡住，Chromium 与 WebKit 各一次；四个崩溃用例文件在 crash-chromium、crash-chrome、crash-webkit 上各跑一次。在 S6 推送分支 CI 之前做完。
+- **2026-12-02 决定**（M6-P2 S5 第 4 批停点，按推荐）：文字文档的视图状态在 WebKit 上少恢复 24 像素。点“编辑”时页头那行阅读说明先消失，旧画布变高把滚动夹小，会话层之后才取出（[实施记录](docs/v0.1/M6-文字文档/reviews/P2-实施记录.md)第 4 批）。需求方选方案 A：共用会话层在开始切换的那一刻（挂交互屏障、改页头之前）取出视图状态，重建时用这一份，没走到重建就作废；表格随之一样（单元格还开着时的例外见 12-04 的 B M-1 决定）。
+- **2026-12-02 决定**（M6-P2 S6 之前的停点，按推荐）：Chromium 上进入、退出编辑之后正文空白约 1 秒。根因是 SDK 1.0.1 的 docs-ui 在渲染完成时才登记重算正文位置的控制器，错过了挂画布那次尺寸通知（UR-044）。需求方选“补丁修 SDK”：在已有的 docs-ui 补丁里让该控制器开始订阅时补算一次，按项目的补丁流程登记（ES/CJS、说明文件摘要、ADR-010、上游记录）。
+- **2026-12-03 决定**（M6-P2 S6 分支 CI #115 停点，都按推荐）：
+  - 依赖审计拦下 react-router 8.4.0 的两条高危通告（8.5.1 修复）：升级到 8.5.3。修复版使平台页首屏超出 180 KiB（8.5.3 实测 181.12 KiB），预算放到 182 KiB。
+  - M4 的 `cleanup-late.spec.ts` 两条：P2 改为按需引入编辑器之后，探针页不再求值 SDK、不再占着 `UniverLocalStorage`，用例的前提不成立。只改测试的前置：探针页照 SDK 的写法打开并占住这个库；断言、时限与后续步骤不变。文字文档只读用例的重做改按跨平台的 Ctrl/Cmd+Y（本 Phase 用例的错误）。
+  - 同意本机串行验证，经 `run.py` 按 e2e 登记、不重试：`doc-editor/read-only.spec.ts` 与 `local-drafts/cleanup-late.spec.ts` 在 Chromium、Chrome、WebKit 上各跑一次。之后推送本分支、手动触发原六项 CI，托管 Mac 随推送触发。
+- **2026-12-04 决定**（托管 Mac #13 `c39c1d46` 三片失败之后，都按推荐；分析见 P2 实施记录）：
+  - WebKit 崩溃项目里 `production-recovery.spec.ts` 4 条都停在第一次打开编辑器（P1 时通过，不能排除 P2 在 macOS WebKit 上的回归）：需求方下载三片的测试报告，主审只读分析 trace；同时本机串行复现，经 `run.py` 按 e2e 登记、不重试——先只跑这 4 条（crash-webkit），不复现再跑一次整个 crash-webkit 项目，复现了再在 P1 的代码上对照跑一次同样的 4 条。
+  - 只改测试的两处，断言不变：`catalog-mirror.spec.ts:15` 收尾改为等在途的路由处理函数结束；`team-spaces.spec.ts:69` 点“新建表格”之后先等进入编辑（编辑器的 30 秒等法，放宽隐含的 5 秒）再核对地址。能复现的先复现改前的失败，改后在 Chromium、Chrome、WebKit 各串行跑一次。
+  - DEF-091 按自身的证据关闭（计时组在 Linux #116 与 Mac #13 的 no-e2e 都通过）；DEF-094 等下一轮分支 CI（Mac 三片的崩溃项目都跑到）全部通过再关。
+- **2026-12-04 决定**（托管 Mac #14 `81c16aea` 的真实 Safari 一片失败之后，按推荐）：
+  - 探测在托管 Mac 上的结论是能跑（Safari 27.2、macOS 26.7.2）。失败出在 `run.py` 收尾的打开文件核对：它不认 macOS 的 fileport，即 lsof 里写成 `fp.` 的描述符。
+  - 需求方选“macOS 上认 fp.”：
+    - 只在 macOS 上把它认作合法描述符，类型与文件名照常核对；
+    - 文件名照常参与本轮目录的判断，指着本轮目录里的文件照样保留；
+    - 其他不认得的写法与 Linux 不变。这是 M5-P6 S5“不依据候选格式放宽接受规则”的例外，只此一项。
+  - 做法：先写失败用例，本机跑测试资源工具的 Python 回归，再推送；托管 Mac #15 排在 #14 之后。原六项 CI 不为这一处单独再跑。
+- **2026-12-04 决定**（M6-P2 S11 整个 Phase 的审查 B M-1，按推荐）：单元格还开着（没按回车）就退出编辑或失去编辑权时，S5 起阅读的视图停在提交之前：选区不下移，写跨表公式时停在被引用的表。
+  - 需求方选“恢复表格原来的结果”：槽位留住视图时若单元格还开着、取下之前已经提交，就用提交之后的视图，两条路一样；文字文档不受影响。
+  - 先写失败的单元测试，再加表格 E2E（本机 Chromium、WebKit 串行）；实施记录里“表格的结果不变”的说法订正。
+- **2026-12-05 决定**（托管 Mac #15 `67a773b4` 的产物分析之后，四项都按推荐；分析见 P2 实施记录）：
+  - WebKit 片末尾卡住是托管 Mac 的环境门槛：连续起约一千个 WebKit 浏览器之后，各种操作一次停 10～16 秒，与 P2 的代码无关。托管 Mac 的 WebKit 拆成两片，浏览器项目各跑一半，崩溃与重启项目排在两片都通过之后；WebKit 的片里每 5 分钟按进程名记一次系统进程的个数与内存（只记名字，不记命令行），查清累积的是什么。用例、断言与时限不变。
+  - partial-mirror 失败是 M3 起就有的竞争（没能进入编辑、回到阅读时不等释放就读编辑状态）：现在修，回到阅读之前先等释放有结果，时限同退出编辑，几条回到阅读的路一并处理；先写失败的单元测试，再在本机串行跑相关 E2E（经 `run.py` 按 e2e 登记）。
+  - Chromium 两条（条件格式撤销没生效；停用后按保存先核对编辑权）原因从 trace 定不下来：只加失败时的诊断附件，断言与时限不变；最终一轮再失败就停下分析。
+  - DEF-095 保持登记，本 Phase 不改用例（拆片之后时限不再紧）。
+- **2026-12-07 决定**（原六项 CI #118 `fd444b58` 的 WebKit flaky 分析之后，按推荐；分析见 P2 实施记录“最终一轮”）：
+  - `handover-same-browser.spec.ts:187` 是测试的时序问题，与 M5-P8 的 `conflict.spec.ts:166` 同一机制：连上时心跳刚好到点，续上的申请在途，用例一跳 10 秒让页面 10 秒的请求时限当即到点。
+  - 只改这一条：照 11-13 批准的写法，改用 `awaitLostLeaseHeartbeat`（挪进 `support/sheet.ts` 共用）；断言、时限与页面代码不变。DEF-086 其余同类写法的逐处审查仍留 M7。
+  - 本机先用临时脚手架造出这次的竞争，旧写法失败、新写法通过；再在三个浏览器上串行跑相关 3 条。之后推送本分支（托管 Mac 随推送触发），并手动触发原六项 CI。
+- **2026-12-09 决定**（原六项 CI #119 `5e5ddc58` 六项全部通过；托管 Mac #17 的 Chromium 片失败之后，按推荐；分析见 P2 实施记录“再一轮”）：
+  - `handover-log.spec.ts:71`：按墙上时间 A 的回应比 B 的发出请求早 2 毫秒。测试构建的交接日志把“发出请求”记在发出之后，B 恰好在这两步之间停了约 2 毫秒，A 已经回应；交接本身正确，与 P2 无关。
+  - 需求方选“先记下再发出”：`self-takeover.ts` 的 `ask()` 先报出、再发出（生产构建里没有日志，行为不变），断言与时限不改。先写失败的单元测试，本机在三个浏览器上串行跑这条用例；之后推送本分支（托管 Mac 随推送触发），并手动触发原六项 CI。
+- **2026-12-10 决定**（原六项 CI #121 与托管 Mac #18 全部通过、DEF-094 关闭之后；M6-P2 的 Codex 合并前评审，阻断 0、重要 2、一般 1，见 [Codex 评审](docs/v0.1/M6-文字文档/reviews/P2-合并前评审-Codex.md)）：
+  - CX2：SDK 右侧侧栏里攒着、还没写进文档的改动，退出编辑与失去编辑权之前没有等。文字文档里是段落设置的行距（攒 16 ms）；表格图片侧栏的变换面板（300 ms）是同一处漏等。需求方选“侧栏展开就等”（推荐），不改 SDK：
+    - 侧栏展开时的输入，按其中最长的 300 ms 加 20 ms 余量等；
+    - 文字文档接上与表格共用的面板防抖；
+    - 表格的图片变换面板一并修好。
+  - DEF-096：E2E 里点需要联网的控件，没有考虑点击前后断网又恢复。需求方确认（推荐）排进 M6-P3 第一步：只改测试，断言与时限不变。
+  - CX1（后台采样器测试夹具的异常收尾）、CX3（规范删掉的链接区间在链接资源里的条目）按局部修复处理，都先写失败的测试。
+  - 修完经同模型独立复验，再推送本分支（托管 Mac 随推送触发）、手动触发原六项 CI；全部通过才合并。
+  - 结果：推送前的快速门禁拦下 CX2 接线的回归（文字文档编辑器经表格的出口引用了面板防抖的常量），三个常量挪到不连带表格的出口。补修之后，`b7b6ae62` 的原六项 CI #122 与托管 Mac #19 全部通过（P2 实施记录“收尾一轮”）。
 - **需要需求方的**：P3 用长拼音看候选框；P4 从 WPS 复制来源；托管 Mac 跑不了真实 Safari 时批准本机运行；合并之前的 Codex 评审。
 - **保持不变**：原断言、时限、资源门槛与“未知异常即停止”。下方各段“不启动 M6”的约束，已由本批准取代。
 
@@ -218,14 +267,16 @@ Excel、Safari/Finder，M4 DEF-073/UR-035、完整验收和标签继续挂账；
 | `pnpm db:generate --name <名称>` | 按表定义生成迁移（人工审阅后入库；合并后的迁移不再修改） |
 | `pnpm --filter @nerve-office/e2e run update:sheet-template` | 经编辑器页重新生成新建表格用的模板快照（SDK 升级或插件档案变更之后；需要 `pnpm db:up` 与构建，同 `pnpm test:e2e`） |
 | `pnpm --filter @nerve-office/e2e run update:read-only-sample` | 同上，重新生成只读 E2E 用的样本（`tests/e2e/support/read-only-sample.json`：打开与画完每张表之后逐字节不变的形式） |
-| `pnpm --filter @nerve-office/e2e run safari:selftest [--front] [--steps <步骤,…>] [--idle <秒>] [--idle-wait <秒>] [--timeout <秒>] [--runs <次数>]` | 在本机真实 Safari 上跑编辑器的页面自检（测试构建的 `selftest.html`：只读入口、公式、进入与退出编辑，M3-P4 起另有捕获时机——变更检测、公式时序的两种模式、自动行高、大表复制、组合输入、环境与隐藏之后存下，都观察真实的自动保存、核对服务器上的内容；M3-P5 起另有交接——两个标签页的本人接管（另一页照常回应、收不到交接消息）与刷新时在途的保存；M3-P6 起另有请求编辑的两条路 `request-waiter`、`paused-holder`，另一方由驱动脚本经接口扮演；M4-P1 起另有本机发件箱的复核——存储的事实、密钥交给 Worker、Worker 的停顿（探针 Worker 与生产的发件箱 Worker）、写入管道与 OPFS 镜像各段、捕获成本、首屏与公式冻结；共 29 步，一次约 20 分钟，`--steps` 只跑其中几步，整次运行默认限时 1800 秒（`--timeout`），`--runs` 是发件箱复核的运行次数（默认 40）；不进 CI）。Playwright 里的校准是 `specs/editor/selftest.spec.ts`，两种打开状态（暂停与 `E2E_AUTOSAVE=running`）都要通过。开头等用户空闲满 `--idle` 秒（默认 120，最多等 `--idle-wait` 秒，默认 1800），屏幕锁着不跑；跑的时候用户一动这一次就作废（退出码 4）；`paused-holder` 用一个写明用途的窗口盖住屏幕约 3 分钟，按 Esc 或点它中止。Safari 会暂停一开始就在后台打开的页面：窗口要露在外面，`--front` 把 Safari 带到前台；结果在 `tests/e2e/safari-results/`（不在 `test-results/` 里，Playwright 运行不会清掉） |
-| `pnpm --filter @nerve-office/e2e run measure:switch` / `measure:memory` / `measure:probe` | 实测阅读与编辑之间切换的耗时（三个浏览器、三份文档）/ 反复切换的内存（Chromium，CDP 回收之后的堆与 DOM 计数）/ 本机发件箱的复核在三个浏览器的持久上下文（会落盘）里跑足次数（`MEASURE_PROBE_RUNS`，默认 40，每个浏览器约 9 分钟；M4-P1）；`measure:probe -- -g 冷热` 只跑首屏与公式冻结的冷热对照（`MEASURE_WARMUP_ROUNDS` 轮，默认 4，每个浏览器约 3 分钟；`MEASURE_WARMUP_FORMULA=main-thread` 换成主线程公式作对照，DEF-072）；不进常规 E2E 与 CI，机器空闲时跑；结果在 `tests/e2e/measure/test-results/` |
+| `pnpm --filter @nerve-office/e2e run safari:probe [--idle <秒>] [--idle-wait <秒>] [--timeout <秒>]` | 探测这台 Mac 能不能跑真实 Safari 的页面自检（M6-P2 S10，托管 Mac 的 safari job 先跑它）：经 `run.py` 按 native 登记，核对会话保护在运行、`desktop.ts` 读得出空闲与锁屏且屏幕没锁、照自检的门槛等到用户空闲（等完再看一次锁屏）且期间没人操作；再在 Safari 前台打开本机小服务的探测页约 10 秒，核对页面一直可见、动画帧一直在来、交回时有键盘焦点；显示器休眠与屏保的设置只记录。不能跑是事实（退出码 0，结论写在 `tests/e2e/safari-results/` 与 GitHub 的步骤输出、注解里）；准备阶段失败是 3（没经 native 登记、参数不对、`--timeout` 小于 20、在 GitHub Actions 里没有 `GITHUB_OUTPUT`），别的出错是 1；桌面检查没过时不打开 Safari |
+| `pnpm --filter @nerve-office/e2e run safari:selftest [--front] [--steps <步骤,…>] [--idle <秒>] [--idle-wait <秒>] [--timeout <秒>] [--runs <次数>]` | 在本机真实 Safari 上跑编辑器的页面自检（测试构建的 `selftest.html`：只读入口、公式、进入与退出编辑，M3-P4 起另有捕获时机——变更检测、公式时序的两种模式、自动行高、大表复制、组合输入、环境与隐藏之后存下，都观察真实的自动保存、核对服务器上的内容；M3-P5 起另有交接——两个标签页的本人接管（另一页照常回应、收不到交接消息）与刷新时在途的保存；M3-P6 起另有请求编辑的两条路 `request-waiter`、`paused-holder`，另一方由驱动脚本经接口扮演；M4-P1 起另有本机发件箱的复核——存储的事实、密钥交给 Worker、Worker 的停顿（探针 Worker 与生产的发件箱 Worker）、写入管道与 OPFS 镜像各段、捕获成本、首屏与公式冻结；共 29 步，一次约 20 分钟，`--steps` 只跑其中几步，整次运行默认限时 1800 秒（`--timeout`），`--runs` 是发件箱复核的运行次数（默认 40）；M6-P2 S10 起 `--steps` 另可选文字文档的四步 `doc-read-only,doc-format,doc-enter-exit,doc-composition`，校准是 `specs/doc-editor/selftest.spec.ts`；不进原六项 CI，托管 Mac 的 safari job 在探测为能跑时跑文字文档的四步）。Playwright 里的校准是 `specs/editor/selftest.spec.ts`，两种打开状态（暂停与 `E2E_AUTOSAVE=running`）都要通过。开头等用户空闲满 `--idle` 秒（默认 120，最多等 `--idle-wait` 秒，默认 1800），屏幕锁着不跑；跑的时候用户一动这一次就作废（退出码 4）；`paused-holder` 用一个写明用途的窗口盖住屏幕约 3 分钟，按 Esc 或点它中止。Safari 会暂停一开始就在后台打开的页面：窗口要露在外面，`--front` 把 Safari 带到前台；结果在 `tests/e2e/safari-results/`（不在 `test-results/` 里，Playwright 运行不会清掉） |
+| `pnpm --filter @nerve-office/e2e run measure:switch` / `measure:memory` / `measure:probe` | 实测阅读与编辑之间切换的耗时（三个浏览器、三份文档）/ 反复切换的内存（Chromium，CDP 回收之后的堆与 DOM 计数）/ 本机发件箱的复核在三个浏览器的持久上下文（会落盘）里跑足次数（`MEASURE_PROBE_RUNS`，默认 40，每个浏览器约 9 分钟；M4-P1）；`measure:probe -g 冷热` 只跑首屏与公式冻结的冷热对照（参数直接跟在脚本名后面、不加 `--`：pnpm 会把 `--` 原样传给 Playwright，其后的参数都成了文件名、筛选失效，2026-11-30 因此多跑了三个浏览器；只跑一个浏览器再加 `--project=chromium`；`MEASURE_WARMUP_ROUNDS` 轮，默认 4，每个浏览器约 3 分钟；`MEASURE_WARMUP_FORMULA=main-thread` 换成主线程公式作对照，DEF-072）；不进常规 E2E 与 CI，机器空闲时跑；结果在 `tests/e2e/measure/test-results/` |
 | `pnpm --filter @nerve-office/e2e run measure:local-save` | M4-P2 的真实本机保存端到端测量：三浏览器、约 1 MiB/5 MiB/perf-50k、在线与离线，默认每组 20 次（`MEASURE_LOCAL_SAVE_ROUNDS`）；使用持久浏览器目录、真实自动保存和 Worker，逐轮解密核对；不进常规 E2E/CI，不与其他检查并行；结果在 `tests/e2e/measure/test-results/local-save/` |
 | 崩溃项目（M4-P1）：在 `tests/e2e` 下 `npx playwright test --project=crash-chromium --project=crash-chrome --project=crash-webkit --no-deps` | 写入中途结束整棵浏览器进程、以同一个持久目录重开（`support/browser-crash.ts`），核对本机发件箱读回旧的或新的一份、Chromium 删库之后从 OPFS 恢复；每个浏览器一个项目、项目里一个工作进程（三个项目之间并行）；macOS 上 crash-webkit 要求机器上没有别的 Playwright WebKit（工具认出时报错）；`pnpm test:e2e` 里也跑（重启后端的项目依赖它） |
 | `node --expose-gc apps/api/scripts/measure-snapshot-inspection.ts` | 实测快照检查的子进程池（耗时、事件循环延迟、内存，DEF-018；先 `pnpm --filter "@nerve-office/api..." run build`；可以在生产镜像里跑，见脚本开头；不进 CI） |
 | `pnpm test:integration` | 集成测试（需要数据库；先构建后端，进程测试用构建产物） |
 | `pnpm test:e2e` | 构建后端与前端的测试构建后跑 E2E（真实后端与数据库，需要 `pnpm db:up`；端口每次自动挑选，后端日志在 `tests/e2e/test-results/e2e-server.log`） |
 | `E2E_AUTOSAVE=running`（环境变量） | E2E 的夹具不暂停定时的自动保存（默认暂停，M3-P4），按生产镜像的样子跑；在 `tests/e2e` 下与 `--project=chromium --project=chrome --project=webkit --grep-invert @test-build` 一起直接 `npx playwright test`（要列出浏览器的项目：配置里的重启项目依赖所有浏览器的项目，命令行的 grep 不作用于被依赖的项目，不列就把 `@test-build` 的也跑了；写成 `--project=名字`，要跑的文件路径放在前面、后面都行——写成 `--project 名字` 时紧跟在后面的文件路径会被当成项目名，报 "Project(s) … not found"），核对容器 E2E 会跑的用例在自动保存照常运行时也成立 |
+| `E2E_PART=browsers:<片>/<片数>` / `E2E_PART=after-browsers`（环境变量） | 只跑其中一段（M6-P2 S11，托管 Mac 的 WebKit 拆两片，需求方 2026-12-05）：前者只有浏览器项目，取 Playwright 分片的第几片（片数至少 2）；后者只有崩溃与重启项目，不再依赖浏览器项目（工作流排在各片都通过之后）。不设时一次跑全部；别的写法让配置报错。托管 Mac 用的 WebKit 两片（`browsers:1/2`、`browsers:2/2`）与 `after-browsers` 合起来恰好是原来的 WebKit 一片，由 `tests/e2e/support/playwright-projects.test.ts` 按实际列举核对 |
 | `pnpm test:e2e:container` | 构建生产镜像，起一套测试环境（应用 + PostgreSQL + Caddy 的 HTTPS，见 `deploy/README.md`），对它跑 E2E（默认只跑 Chromium，`--browsers` 可多选）、公开生产流程的持久浏览器崩溃恢复和重启用例，跑完删除；生产 crash 仅选择 `production-recovery.spec.ts`，后端重启排在所有浏览器与 crash 项目之后；部署核对里另有本机密钥的主密钥（每次随机生成）缺失、写法不对时应用拒绝启动的两项，跑完扫各容器的日志里有没有主密钥；需要 Docker，各容器的日志在 `tests/e2e/test-results/container/`；放到后台跑用 tmux 或 `setsid`，不用 `nohup` |
 | `pnpm build` / `pnpm clean` | 构建 / 删除构建产物 |
 | `pnpm gate [名称…]` | A01 等检查：pins、config、stories、migrations、schema、deps、licenses、artifacts、budgets、audit |
