@@ -9,6 +9,7 @@ import contextMenuSource from './context-menu.ts?raw'
 import csvArrayCellsSource from './csv-array-cells.ts?raw'
 import csvSheetCommandSource from './csv-sheet-command.ts?raw'
 import docBodySource from './doc-body.ts?raw'
+import docInputSource from './doc-input.ts?raw'
 import docViewSource from './doc-view.ts?raw'
 import domMarkersSource from './dom-markers.ts?raw'
 import formulaProtocolSource from './formula-protocol.ts?raw'
@@ -92,6 +93,7 @@ const SOURCES: Readonly<Record<string, string>> = {
   'csv-array-cells.ts': csvArrayCellsSource,
   'csv-sheet-command.ts': csvSheetCommandSource,
   'doc-body.ts': docBodySource,
+  'doc-input.ts': docInputSource,
   'doc-view.ts': docViewSource,
   'dom-markers.ts': domMarkersSource,
   'formula-protocol.ts': formulaProtocolSource,

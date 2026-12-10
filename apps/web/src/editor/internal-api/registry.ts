@@ -643,4 +643,16 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
     ].join(''),
     regression: '单元测试 internal-api/doc-view.test.ts（按文档取主选区、页眉页脚里的不算，主视口的读写，画布跟上容器，服务与视口不在时为 undefined）、doc-view-state.test.ts（含等版面稳定）、doc-editor.test.ts（重建时恢复、取出）；E2E tests/e2e/specs/doc-editor/read-only.spec.ts"进入再退出编辑"（交互屏障一撤掉正文就已排好，滚动位置与选区恢复，本机三个浏览器）',
   })),
+  {
+    name: 'isDocHiddenInput',
+    origin: 'docs-ui 的 DocSelectionRenderService 给每份文档建的隐藏输入框的 DOM 约定：contentEditable 的 div，data-u-comp="editor"、id 为 __editor_<unitId>（_initInput）；平台对这个约定的封装（经不连带表格的界面出口 common-ui.ts）',
+    purpose: '文字文档的输入策略（ED/doc-input/，M6-P3 S2 spec §2、§3）：输入法事件归一只处理这份文档的隐藏输入框上的组字事件，别的元素（页头与对话框里的输入框、SDK 的其他编辑器）上的组字原样放行；S3 的 `/` 接管同样按它认出这份文档的按键与输入',
+    evidence: [
+      '1.0.1 docs-ui 的 lib/es/index.js：_initDOM 建容器 univer-doc-selection-container-<unitId> 与里面的输入框，放进布局服务的根容器、没有时放在 body 下（:3696-3713）；',
+      '_initInput 设 contentEditable、dataset.uComp = "editor" 与 id（:3718-3739）；_initInputEvents 在这个元素上（目标阶段）收 keydown、input、三种组字事件、paste、focus 与 blur（:4016-4083），',
+      '组字控制器 DocIMEInputController 的文字取自事件的 data（:24997-25040）。M0-P5 的平台策略同样按 id 认出它（spikes/m0/src/harness/doc-policy.ts）；',
+      'DEF-013 的五份真实输入法记录里组字事件的目标都是它（spikes/m0/e2e/results/v13/ime-real/）',
+    ].join(''),
+    regression: '单元测试 internal-api/doc-input.test.ts（真实 SDK 的 _initInput 建出的元素认得出；别的文档的、没有标记的、id 不对的与不是元素的目标都不认）、doc-input/ime-normalize.test.ts；E2E tests/e2e/specs/doc-editor/ime.spec.ts（M6-P3 S2，本机三个浏览器：WebKit 顺序组字之后撤销、重做正确）',
+  },
 ]
