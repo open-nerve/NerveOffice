@@ -8,7 +8,7 @@ import { HANDOVER_LOG_GLOBAL } from '../../../../apps/web/src/editor/testing/han
 import { createUser } from '../../support/database.ts'
 import { expect, test } from '../../support/fixtures.ts'
 import { loginThroughApi } from '../../support/session.ts'
-import { createSheetThroughApi, EDITOR_TEST_TIMEOUT, openAndEnterEditing, openReader, takeOverHereButton, typeInCell, waitForEditorAccess } from '../../support/sheet.ts'
+import { createSheetThroughApi, EDITOR_TEST_TIMEOUT, openAndEnterEditing, openReader, takeOverHere, typeInCell, waitForEditorAccess } from '../../support/sheet.ts'
 
 // 打开编辑器的用例：整份 spec 放宽时限（support/sheet.ts 里有实测数字与理由）
 test.describe.configure({ timeout: EDITOR_TEST_TIMEOUT })
@@ -34,8 +34,7 @@ test.describe('US-M3-08 测试构建的交接日志（观察钩子）', { tag: '
     await typeInCell(page, 'A1', 'from the first tab')
     const other = await context.newPage()
     await openReader(other, documentId)
-    await takeOverHereButton(other).click()
-    await waitForEditorAccess(other, 'edit')
+    await takeOverHere(other)
     await waitForEditorAccess(page, 'read')
 
     const a = await logOf(page)

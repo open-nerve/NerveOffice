@@ -22,11 +22,12 @@ import { randomUUID } from 'node:crypto'
 import { HANDOVER_LOG_GLOBAL } from '../../../../apps/web/src/editor/testing/handover-log.ts'
 import { advanceTo, advanceUntil, holdSaves, pausedNow, pauseTime, recordWrites, setPageHidden } from '../../support/autosave.ts'
 import { CURRENT_CLIENT } from '../../support/client-format.ts'
+import { clickNeedingConnection } from '../../support/connection-click.ts'
 import { createUser, editLeaseEndReason, editLeaseEpoch, editLeaseTakeover } from '../../support/database.ts'
 import { expect, test } from '../../support/fixtures.ts'
 import { currentLocalKey, diskSnapshot, readLocalDisk } from '../../support/local-draft.ts'
 import { actAs, loginThroughApi } from '../../support/session.ts'
-import { blockSaves, cellOf, createSheetThroughApi, deafenHandover, editingNotice, EDITOR_TEST_TIMEOUT, enterEditButton, isSaveRequest, lostNotice, openAndEnterEditing, openReader, saveAndWait, saveButton, savedContent, statusRegion, takeOverHereButton, typeInCell, waitForEditorAccess, waitForLostToReading } from '../../support/sheet.ts'
+import { blockSaves, cellOf, createSheetThroughApi, deafenHandover, editingNotice, EDITOR_TEST_TIMEOUT, enterEditButton, isSaveRequest, lostNotice, openAndEnterEditing, openReader, saveAndWait, saveButton, savedContent, statusRegion, takeOverHere, takeOverHereButton, typeInCell, waitForEditorAccess, waitForLostToReading } from '../../support/sheet.ts'
 
 // 打开编辑器的用例：整份 spec 放宽时限（support/sheet.ts 里有实测数字与理由）
 test.describe.configure({ timeout: EDITOR_TEST_TIMEOUT })
@@ -217,7 +218,7 @@ test.describe('US-M3-08 本人接管："在此编辑"', () => {
       expect(await rejection.json()).toMatchObject({ error: { code: 'EDIT_LEASE_LOST', details: { reason: 'taken_over', forced: false } } })
       await expect(lostNotice(page)).toContainText('本浏览器的另一个标签页接手了编辑')
       await waitForEditorAccess(page, 'read')
-      await lostNotice(page).getByRole('button', { name: '另存为副本', exact: true }).click()
+      await clickNeedingConnection(page, lostNotice(page).getByRole('button', { name: '另存为副本', exact: true }), '另存为副本')
       const copy = (await savedContent(page, await copiedDocumentId(page))).snapshot
       expect([cellOf(copy, 'A1')?.v, cellOf(copy, 'B1')]).toEqual(['交接截止前已落盘的 A1', undefined])
       const cloud = (await savedContent(other, documentId)).snapshot
@@ -255,8 +256,7 @@ test.describe('US-M3-08 本人接管："在此编辑"', () => {
         order.push('B 申请')
     })
     const takeovers = recordTakeovers(other, documentId)
-    await takeOverHereButton(other).click()
-    await waitForEditorAccess(other, 'edit')
+    await takeOverHere(other)
     await expect(saveButton(other)).toBeVisible()
 
     // A：存上、回到阅读，读屏状态区说明（之后的检查读到自己在本浏览器的另一个标签页编辑时一起说）
@@ -323,7 +323,7 @@ test.describe('US-M3-08 本人接管："在此编辑"', () => {
     // M4-P3 的统一准备入口接上本机草稿；B 在恢复内容上继续编辑并保存
     await typeInCell(other, 'B1', 'second tab')
     await saveAndWait(other)
-    await lost.getByRole('button', { name: '另存为副本', exact: true }).click()
+    await clickNeedingConnection(page, lost.getByRole('button', { name: '另存为副本', exact: true }), '另存为副本')
     const copyId = await copiedDocumentId(page)
     const copiedContent = (await savedContent(page, copyId)).snapshot
     expect([cellOf(copiedContent, 'A1')?.v, cellOf(copiedContent, 'B1')]).toEqual(['only in the deaf tab', undefined])
@@ -385,7 +385,7 @@ test.describe('US-M3-08 本人接管："在此编辑"', () => {
     await expect(lost).toContainText('编辑权已失效：你在本浏览器的另一个标签页接手了编辑。本页的修改没有保存：可以另存为副本，或者放弃这些修改。')
     await waitForEditorAccess(page, 'read')
     await saves.unblock()
-    await lost.getByRole('button', { name: '另存为副本', exact: true }).click()
+    await clickNeedingConnection(page, lost.getByRole('button', { name: '另存为副本', exact: true }), '另存为副本')
     const copyId = await copiedDocumentId(page)
     expect(cellOf((await savedContent(page, copyId)).snapshot, 'A1')?.v).toBe('only in the deaf tab')
     await typeInCell(other, 'B1', 'second tab')
@@ -410,8 +410,7 @@ test.describe('US-M3-08 本人接管："在此编辑"', () => {
     await openReader(page, documentId)
     await expect(editingNotice(page)).toHaveText(ELSEWHERE)
     const takeovers = recordTakeovers(page, documentId)
-    await takeOverHereButton(page).click()
-    await waitForEditorAccess(page, 'edit')
+    await takeOverHere(page)
     expect(takeovers).toEqual(['self'])
     expect(await editLeaseTakeover(documentId)).toBe('self')
     await typeInCell(page, 'A1', 'after the closed tab')
@@ -429,8 +428,7 @@ test.describe('US-M3-08 本人接管："在此编辑"', () => {
     await openReader(page, documentId)
     await expect(editingNotice(page)).toHaveText(ELSEWHERE)
     const takeovers = recordTakeovers(page, documentId)
-    await takeOverHereButton(page).click()
-    await waitForEditorAccess(page, 'edit')
+    await takeOverHere(page)
     expect(takeovers).toEqual(['self'])
     expect(await editLeaseTakeover(documentId)).toBe('self')
     expect(await editLeaseEpoch(documentId)).toBe(epoch + 1)
@@ -521,8 +519,7 @@ test.describe('US-M3-08 本人接管："在此编辑"', () => {
       await openReader(anotherDevice, documentId)
       await expect(editingNotice(anotherDevice)).toHaveText(ELSEWHERE)
       const takeovers = recordTakeovers(anotherDevice, documentId)
-      await takeOverHereButton(anotherDevice).click()
-      await waitForEditorAccess(anotherDevice, 'edit')
+      await takeOverHere(anotherDevice)
       expect(takeovers).toEqual(['self'])
       expect(await editLeaseTakeover(documentId)).toBe('self')
 
@@ -552,7 +549,7 @@ test.describe('US-M3-08 本人接管："在此编辑"', () => {
     await waitForEditorAccess(page, 'read')
     expect(acquisitions).toEqual([])
     await saves.unblock()
-    await lost.getByRole('button', { name: '另存为副本', exact: true }).click()
+    await clickNeedingConnection(page, lost.getByRole('button', { name: '另存为副本', exact: true }), '另存为副本')
     const copyId = await copiedDocumentId(page)
     expect(cellOf((await savedContent(page, copyId)).snapshot, 'A1')?.v).toBe('only on the first device')
 

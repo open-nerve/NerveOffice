@@ -18,6 +18,7 @@
 import type { Page, Request } from '@playwright/test'
 import type { ProbeCommand } from '../../support/editor-probe.ts'
 import { revisionEtag, SHEET_TEMPLATE } from '@nerve-office/contracts'
+import { clickNeedingConnection } from '../../support/connection-click.ts'
 import { archiveSpace, createDocument, createDocumentIn, createTeamSpace, createUser, editLeaseEndReason, withDatabase } from '../../support/database.ts'
 import { commandMark, editorView, probeCommands, runFacade, scrollAndSelect } from '../../support/editor-probe.ts'
 import { chooseAutosave, expect, test } from '../../support/fixtures.ts'
@@ -28,7 +29,7 @@ import { expectEntriesUnchanged, grantClipboard, OTHER_READ_ONLY_ENTRIES, PROBE_
 import { ALERT, closePermissionAlert, OPENED, scene, watch } from '../../support/read-only.ts'
 import { withSaveFirst } from '../../support/save-before-heartbeat.ts'
 import { loginThroughApi } from '../../support/session.ts'
-import { appendSheet, cellOf, createSheetThroughApi, createSheetThroughUi, editingBy, editingNotice, EDITOR_TEST_TIMEOUT, editorSurface, enterEditButton, enterEditing, exitEditButton, exitEditing, isSaveRequest, lostNotice, openAndEnterEditing, openReader, READING_NOTE, readingNote, requestEditButton, saveAndWait, saveButton, savedContent, saveStatus, selectCell, sheetTab, typeInCell, waitForEditorAccess, waitForLostToReading, wouldPromptOnLeave } from '../../support/sheet.ts'
+import { appendSheet, cellOf, clickToEdit, createSheetThroughApi, createSheetThroughUi, editingBy, editingNotice, EDITOR_TEST_TIMEOUT, editorSurface, enterEditButton, enterEditing, exitEditButton, exitEditing, isSaveRequest, lostNotice, openAndEnterEditing, openReader, READING_NOTE, readingNote, requestEditButton, saveAndWait, saveButton, savedContent, saveStatus, selectCell, sheetTab, typeInCell, waitForEditorAccess, waitForLostToReading, wouldPromptOnLeave } from '../../support/sheet.ts'
 
 // 打开编辑器的用例：整份 spec 放宽时限（support/sheet.ts 里有实测数字与理由）
 test.describe.configure({ timeout: EDITOR_TEST_TIMEOUT })
@@ -446,7 +447,7 @@ test.describe('US-M3-12 失去编辑权之后另存为副本（M3-P2 设计 §3.
       await waitForEditorAccess(page, 'read')
 
       // 另存为副本：成功之后本页按服务器上的最新版本回到阅读（只能查看），读屏状态区说明已另存为副本，链接在新标签页打开它
-      await lost.getByRole('button', { name: '另存为副本', exact: true }).click()
+      await clickNeedingConnection(page, lost.getByRole('button', { name: '另存为副本', exact: true }), '另存为副本')
       await waitForLostToReading(page)
       const notice = page.locator('#editor-chrome').getByRole('status').filter({ hasText: '已另存为副本' })
       await expect(notice).toContainText(/已另存为副本《共同的表（冲突副本 \d{4}-\d{2}-\d{2} \d{2}:\d{2}）》。/)
@@ -576,7 +577,7 @@ test.describe('US-M3-12 失去编辑权之后另存为副本（M3-P2 设计 §3.
       expect(fault.attempts()).toBe(1)
       expect(page.workers().filter(worker => /\/formula\.worker-/.test(new URL(worker.url()).pathname))).toHaveLength(0)
       expect(await wouldPromptOnLeave(page)).toBe(true)
-      await lost.getByRole('button', { name: '另存为副本', exact: true }).click()
+      await clickNeedingConnection(page, lost.getByRole('button', { name: '另存为副本', exact: true }), '另存为副本')
       await waitForLostToReading(page)
       await waitForEditorAccess(page, 'read')
       await expect(saveStatus(page)).toHaveText('只能查看')
@@ -667,8 +668,7 @@ test.describe('US-M3-01 进入、退出编辑没有成功时焦点留在页头�
     // 别人退出编辑；我（手里的持有者还是别人）点"请求编辑"：没人在编辑，随即进入编辑；改一处，断网时键盘按"退出编辑"：保存失败，留在编辑，
     // 焦点还在"退出编辑"上
     await exitEditing(anotherDevice)
-    await requestEditButton(page).click()
-    await waitForEditorAccess(page, 'edit')
+    await clickToEdit(page, requestEditButton(page), '请求编辑')
     await typeInCell(page, 'A1', 'x')
     await expect(saveStatus(page)).toHaveText('有未保存的修改')
     const isContent = (url: URL): boolean => url.pathname === `/api/documents/${documentId}/content`

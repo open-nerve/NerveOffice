@@ -1,7 +1,8 @@
 // 与生产容器共用：所有输入、撤销、重开与下载走公开页面，没有测试构建探针。
 import type { TestUser } from '../../support/database.ts'
 import { Buffer } from 'node:buffer'
-import { chooseCsv, documentsAt, downloadCsv } from '../../support/csv.ts'
+import { clickNeedingConnection } from '../../support/connection-click.ts'
+import { chooseCsv, clickCsvAction, documentsAt, downloadCsv } from '../../support/csv.ts'
 import { createFolderIn, createUser } from '../../support/database.ts'
 import { expect, test } from '../../support/fixtures.ts'
 import { pressUniverShortcut } from '../../support/keyboard.ts'
@@ -63,13 +64,13 @@ for (const destination of destinations) {
     const folderId = await destination.folder(user)
     await loginThroughApi(page, user)
     await page.goto(`/spaces/${user.personalSpaceId}${folderId === undefined ? '' : `/folders/${folderId}`}`)
-    await page.getByRole('link', { name: '从 CSV 新建', exact: true }).click()
+    await clickNeedingConnection(page, page.getByRole('link', { name: '从 CSV 新建', exact: true }), '从 CSV 新建')
     await chooseCsv(page, '新建唯一标记,001,=1+2\n尾行,-2.5,"含,逗号"')
     await expect(page.getByText('共 2 行、3 列', { exact: true })).toBeVisible()
     await page.evaluate(() => {
       document.documentElement.dataset.csvPublic = 'same-document'
     })
-    await page.getByRole('button', { name: '确认创建并导入', exact: true }).click()
+    await clickCsvAction(page, '确认创建并导入')
     await expect(page.getByText('CSV 已导入，请查看页头保存状态。', { exact: true })).toBeVisible()
     await expect(page.locator('html')).toHaveAttribute('data-csv-public', 'same-document')
     await saveAndWait(page)

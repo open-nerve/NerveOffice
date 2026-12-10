@@ -15,7 +15,7 @@ import { currentLocalKey, diskSnapshot, readLocalDisk } from '../../support/loca
 import { recoverySnapshot, seedRecovery } from '../../support/local-recovery.ts'
 import { openOutboxProbe, probe } from '../../support/outbox-probe.ts'
 import { actAs, loginThroughApi, loginThroughUi } from '../../support/session.ts'
-import { cellOf, createSheetThroughApi, EDITOR_TEST_TIMEOUT, openAndEnterEditing, savedContent, saveStatus, takeOverHereButton, typeInCell, waitForEditorAccess } from '../../support/sheet.ts'
+import { cellOf, clickEditEntry, clickToEdit, createSheetThroughApi, EDITOR_TEST_TIMEOUT, openAndEnterEditing, saveAndWait, savedContent, saveStatus, takeOverHereButton, typeInCell, waitForEditorAccess } from '../../support/sheet.ts'
 
 test.describe.configure({ timeout: EDITOR_TEST_TIMEOUT })
 
@@ -95,11 +95,11 @@ async function confirmRecovery(page: Page): Promise<'restore' | 'takeover-self'>
   const enabled = async (button: Locator): Promise<boolean> => await button.isVisible() && await button.isEnabled()
   await expect.poll(async () => await enabled(restore) || await enabled(takeover)).toBe(true)
   if (await enabled(restore)) {
-    await restore.click()
+    await clickEditEntry(page, restore, '恢复并编辑')
     return 'restore'
   }
   await expect(page.locator('[data-slot="recovery-notice"]').getByRole('button', { name: '另存为副本', exact: true })).toBeEnabled()
-  await takeover.click()
+  await clickEditEntry(page, takeover, '在此编辑')
   return 'takeover-self'
 }
 
@@ -150,8 +150,7 @@ test.describe('US-M4-04 新页面明确恢复与副本隔离', { tag: '@test-bui
 
   test('云端已确认且本机无原件，刷新保持阅读，不因残留记号普通申请', async ({ page }) => {
     const h = await actualDraft(page, 'reload-no-draft')
-    await page.locator('#editor-chrome').getByRole('button', { name: '保存', exact: true }).click()
-    await expect(saveStatus(page)).toHaveText('已保存到云端')
+    await saveAndWait(page)
     await expect.poll(async () => (await readLocalDisk(page, h.key)).draft).toBeNull()
     await readySeededReload(page, h.key, h.disk)
     const acquires = recordAcquires(page, h.documentId)
@@ -194,8 +193,7 @@ test.describe('US-M4-04 新页面明确恢复与副本隔离', { tag: '@test-bui
       expect(await revisionOf(h.documentId)).toBe(1)
       const restore = copy.locator('[data-slot="recovery-notice"]').getByRole('button', { name: '恢复并编辑' })
       await expect(restore).toBeEnabled()
-      await restore.click()
-      await waitForEditorAccess(copy, 'edit')
+      await clickToEdit(copy, restore, '恢复并编辑')
       await expect(saveStatus(copy)).toHaveText('已保存到云端')
       expect(acquires.at(-1)?.clientInstanceId).not.toBe(h.marker.clientInstanceId)
       expect(cellOf((await savedContent(copy, h.documentId)).snapshot, 'A1')?.v).toBe('刷新前真正落盘的修改')

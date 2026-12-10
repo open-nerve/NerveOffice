@@ -2,10 +2,11 @@
 // 跨空间移动之后权限随之改变；查看者看不到这些入口。行内按钮的可读名称是"操作 对象"。
 // 选目标位置时按下的按钮随之卸载（"移动"、点进的文件夹、回到根目录时的"上一级"）：焦点交给"目标位置"这一行（DEF-049）。
 import type { Page, Request } from '@playwright/test'
+import { clickNeedingConnection } from '../../support/connection-click.ts'
 import { createDocument, createDocumentIn, createFolderIn, createTeamSpace, createUser } from '../../support/database.ts'
 import { expect, test } from '../../support/fixtures.ts'
 import { loginThroughApi } from '../../support/session.ts'
-import { waitForEditorAccess } from '../../support/sheet.ts'
+import { createFromList } from '../../support/sheet.ts'
 
 const FOLDER_URL = /\/spaces\/[\da-f-]{36}\/folders\/[\da-f-]{36}$/
 
@@ -31,10 +32,11 @@ function watchDocumentWrites(page: Page): { readonly paths: string[], readonly s
 
 /** 在当前位置新建一个文件夹 */
 async function createFolder(page: Page, name: string): Promise<void> {
-  await page.getByRole('button', { name: '新建文件夹', exact: true }).click()
   const form = page.getByRole('form', { name: '新建文件夹' })
+  // 开始了的样子是表单打开：表单里提交的按钮也叫"新建文件夹"，按控件本身的变化认不出
+  await clickNeedingConnection(page, page.getByRole('button', { name: '新建文件夹', exact: true }), '新建文件夹', { started: async () => await form.count() > 0 })
   await form.getByLabel('文件夹名称', { exact: true }).fill(name)
-  await form.getByRole('button', { name: '新建文件夹', exact: true }).click()
+  await clickNeedingConnection(page, form.getByRole('button', { name: '新建文件夹', exact: true }), '新建文件夹（表单）')
   await expect(form).toHaveCount(0)
 }
 
@@ -56,9 +58,8 @@ test.describe('US-M2-07 文件夹与文档的整理', () => {
     // 在这个文件夹里新建表格：一次请求就建在这一层（契约的 folderId），不再"先建到根目录、再移进来"；
     // 建好之后整页打开编辑器页，回到文件夹时它就在这一层
     const writes = watchDocumentWrites(page)
-    await page.getByRole('button', { name: '新建表格', exact: true }).click()
-    // 新建意图在编辑器完成打开后才清除：先等就绪，再核对最终地址。
-    await waitForEditorAccess(page, 'edit')
+    // 新建意图在编辑器完成打开后才清除：先等就绪（createFromList），再核对最终地址。
+    await createFromList(page, '新建表格')
     await expect(page).toHaveURL(/\/documents\/[\da-f-]{36}$/)
     expect(writes.paths).toEqual(['/api/documents'])
     writes.stop()
@@ -67,22 +68,22 @@ test.describe('US-M2-07 文件夹与文档的整理', () => {
 
     // 改名（行内表单，不是弹窗）
     await openActions(page, '未命名表格')
-    await page.getByRole('button', { name: '改名', exact: true }).click()
+    await clickNeedingConnection(page, page.getByRole('button', { name: '改名', exact: true }), '改名')
     await page.getByLabel('未命名表格 的新名称', { exact: true }).fill('季度方案')
-    await page.getByRole('button', { name: '保存', exact: true }).click()
+    await clickNeedingConnection(page, page.getByRole('button', { name: '保存', exact: true }), '保存（改名）')
     await expect(page.getByRole('list', { name: '文档列表' })).toContainText('季度方案')
 
     // 移回空间的根目录：目标位置就是当前空间的根，说明里回述去处
     await openActions(page, '季度方案')
-    await page.getByRole('button', { name: '移动', exact: true }).click()
-    await page.getByRole('form', { name: '移动' }).getByRole('button', { name: '移动到这里', exact: true }).click()
+    await clickNeedingConnection(page, page.getByRole('button', { name: '移动', exact: true }), '移动')
+    await clickNeedingConnection(page, page.getByRole('form', { name: '移动' }).getByRole('button', { name: '移动到这里', exact: true }), '移动到这里')
     await expect(page.getByText('已把「季度方案」移动到我的空间')).toBeVisible()
     await expect(page.getByRole('list', { name: '文档列表' })).toHaveCount(0)
 
     // 删除：进回收站，说明里给出回收站的入口
     await page.getByRole('navigation', { name: '位置' }).getByRole('link', { name: '我的空间', exact: true }).click()
     await openActions(page, '季度方案')
-    await page.getByRole('button', { name: '删除', exact: true }).click()
+    await clickNeedingConnection(page, page.getByRole('button', { name: '删除', exact: true }), '删除')
     await expect(page.getByText('已把「季度方案」移到回收站')).toBeVisible()
     await page.getByRole('link', { name: '打开回收站', exact: true }).click()
 
@@ -96,7 +97,7 @@ test.describe('US-M2-07 文件夹与文档的整理', () => {
 
     // 再删一次，这回永久删除（要确认）
     await openActions(page, '季度方案')
-    await page.getByRole('button', { name: '删除', exact: true }).click()
+    await clickNeedingConnection(page, page.getByRole('button', { name: '删除', exact: true }), '删除')
     await page.getByRole('link', { name: '打开回收站', exact: true }).click()
     await page.getByRole('button', { name: '永久删除 季度方案', exact: true }).click()
     await page.getByRole('dialog').getByRole('button', { name: '永久删除', exact: true }).click()
@@ -115,28 +116,28 @@ test.describe('US-M2-07 文件夹与文档的整理', () => {
 
     // 文件夹改名：列表里是新名称，旧名称不在了
     await openActions(page, '方案')
-    await page.getByRole('button', { name: '改名', exact: true }).click()
+    await clickNeedingConnection(page, page.getByRole('button', { name: '改名', exact: true }), '改名')
     await page.getByLabel('方案 的新名称', { exact: true }).fill('季度方案')
-    await page.getByRole('button', { name: '保存', exact: true }).click()
+    await clickNeedingConnection(page, page.getByRole('button', { name: '保存', exact: true }), '保存（改名）')
     await expect(folders.getByRole('link', { name: '季度方案', exact: true })).toBeVisible()
     await expect(folders.getByRole('link', { name: '方案', exact: true })).toHaveCount(0)
 
     // 把文档移进"季度方案"：在目标位置里点进那个文件夹，再"移动到这里"
     await openActions(page, '合同')
-    await page.getByRole('button', { name: '移动', exact: true }).click()
+    await clickNeedingConnection(page, page.getByRole('button', { name: '移动', exact: true }), '移动')
     const moveDocument = page.getByRole('form', { name: '移动' })
     await moveDocument.getByRole('button', { name: '进入 季度方案', exact: true }).click()
     await expect(moveDocument.getByText('目标位置：我的空间 / 季度方案')).toBeVisible()
-    await moveDocument.getByRole('button', { name: '移动到这里', exact: true }).click()
+    await clickNeedingConnection(page, moveDocument.getByRole('button', { name: '移动到这里', exact: true }), '移动到这里')
     await expect(page.getByText('已把「合同」移动到我的空间 / 季度方案')).toBeVisible()
     await expect(page.getByRole('list', { name: '文档列表' })).toHaveCount(0)
 
     // 把文件夹"草稿"也移进"季度方案"：根目录下不再有它
     await openActions(page, '草稿')
-    await page.getByRole('button', { name: '移动', exact: true }).click()
+    await clickNeedingConnection(page, page.getByRole('button', { name: '移动', exact: true }), '移动')
     const moveFolder = page.getByRole('form', { name: '移动' })
     await moveFolder.getByRole('button', { name: '进入 季度方案', exact: true }).click()
-    await moveFolder.getByRole('button', { name: '移动到这里', exact: true }).click()
+    await clickNeedingConnection(page, moveFolder.getByRole('button', { name: '移动到这里', exact: true }), '移动到这里')
     await expect(page.getByText('已把「草稿」移动到我的空间 / 季度方案')).toBeVisible()
     await expect(folders.getByRole('link', { name: '草稿', exact: true })).toHaveCount(0)
 
@@ -163,7 +164,7 @@ test.describe('US-M2-07 文件夹与文档的整理', () => {
     await page.goto('/')
     await page.getByRole('button', { name: '操作 合同', exact: true }).press('Enter')
     // "移动"随面板换成表单而卸载：焦点交给目标位置（默认是它现在所在的地方）
-    await page.getByRole('button', { name: '移动', exact: true }).press('Enter')
+    await clickNeedingConnection(page, page.getByRole('button', { name: '移动', exact: true }), '移动', { press: 'Enter' })
     const form = page.getByRole('form', { name: '移动' })
     const target = (label: string) => form.getByText(`目标位置：${label}`, { exact: true })
     await expect(target('我的空间')).toBeFocused()
@@ -185,7 +186,7 @@ test.describe('US-M2-07 文件夹与文档的整理', () => {
 
     await form.getByRole('button', { name: '进入 方案', exact: true }).press('Enter')
     await expect(target('我的空间 / 方案')).toBeFocused()
-    await form.getByRole('button', { name: '移动到这里', exact: true }).press('Enter')
+    await clickNeedingConnection(page, form.getByRole('button', { name: '移动到这里', exact: true }), '移动到这里', { press: 'Enter' })
     await expect(page.getByText('已把「合同」移动到我的空间 / 方案')).toBeVisible()
     await expect(page.getByRole('list', { name: '文档列表' })).toHaveCount(0)
   })
@@ -207,10 +208,10 @@ test.describe('US-M2-07 文件夹与文档的整理', () => {
     await loginThroughApi(page, lead)
     await page.goto(`/spaces/${from.id}`)
     await openActions(page, '合同')
-    await page.getByRole('button', { name: '移动', exact: true }).click()
+    await clickNeedingConnection(page, page.getByRole('button', { name: '移动', exact: true }), '移动')
     const form = page.getByRole('form', { name: '移动' })
     await form.getByLabel('目标空间', { exact: true }).selectOption({ label: to.name })
-    await form.getByRole('button', { name: '移动到这里', exact: true }).click()
+    await clickNeedingConnection(page, form.getByRole('button', { name: '移动到这里', exact: true }), '移动到这里')
     await expect(page.getByText(`已把「合同」移动到${to.name}`)).toBeVisible()
     await page.goto(`/spaces/${to.id}`)
     await expect(page.getByRole('list', { name: '文档列表' })).toContainText('合同')
@@ -301,7 +302,7 @@ test('US-M4-02 在线打开改名表单后断网：输入保留、提交零请�
   await loginThroughApi(page, owner)
   await page.goto('/')
   await openActions(page, '断网前打开')
-  await page.getByRole('button', { name: '改名', exact: true }).click()
+  await clickNeedingConnection(page, page.getByRole('button', { name: '改名', exact: true }), '改名')
   const name = page.getByLabel('断网前打开 的新名称', { exact: true })
   const writes: Request[] = []
   page.on('request', (request) => {
@@ -324,7 +325,7 @@ test('US-M4-02 在线打开改名表单后断网：输入保留、提交零请�
   }
   const save = page.getByRole('button', { name: '保存', exact: true })
   await expect(save).toHaveAttribute('aria-disabled', 'false')
-  await save.click()
+  await clickNeedingConnection(page, save, '保存（改名）')
   await expect(page.getByRole('list', { name: '文档列表' })).toContainText('离线期间输入的名称')
   expect(writes).toHaveLength(1)
 })

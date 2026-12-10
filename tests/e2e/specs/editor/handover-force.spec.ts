@@ -9,6 +9,7 @@
 import type { Page, Request } from '@playwright/test'
 import type { TestUser } from '../../support/database.ts'
 import { CURRENT_CLIENT } from '../../support/client-format.ts'
+import { clickNeedingConnection } from '../../support/connection-click.ts'
 import { createDocument, createDocumentIn, createTeamSpace, createUser, editLeaseReservation, editLeaseTakeover, grantDocument } from '../../support/database.ts'
 import { expect, test } from '../../support/fixtures.ts'
 import { plainName, shownName } from '../../support/people.ts'
@@ -96,8 +97,8 @@ test.describe('US-M3-09 强制接管', () => {
     await expect(dialog).toHaveCount(0)
     expect(takeovers).toEqual([])
 
-    await forceTakeOverButton(anotherDevice).click()
-    await forceDialog(anotherDevice).getByRole('button', { name: '强制接管', exact: true }).click()
+    await clickNeedingConnection(anotherDevice, forceTakeOverButton(anotherDevice), '强制接管')
+    await clickNeedingConnection(anotherDevice, forceDialog(anotherDevice).getByRole('button', { name: '强制接管', exact: true }), '强制接管（确认框）')
     await waitForEditorAccess(anotherDevice, 'edit')
     await expect(saveButton(anotherDevice)).toBeVisible()
     expect(takeovers).toEqual(['force'])
@@ -111,7 +112,7 @@ test.describe('US-M3-09 强制接管', () => {
     await expect(lostNotice(page)).toHaveText(new RegExp(`^${literal(`编辑权已失效：空间管理员 ${shownName(lead)} 强制接管了编辑。本页的修改没有保存：可以另存为副本，或者放弃这些修改。`)}`))
     await waitForEditorAccess(page, 'read')
     expect(await editLeaseTakeover(documentId)).toBe('forced')
-    await lostNotice(page).getByRole('button', { name: '另存为副本', exact: true }).click()
+    await clickNeedingConnection(page, lostNotice(page).getByRole('button', { name: '另存为副本', exact: true }), '另存为副本')
     const copyId = await copiedDocumentId(page)
     expect(cellOf((await savedContent(page, copyId)).snapshot, 'A1')?.v).toBe('holder unsaved')
     const saved = (await savedContent(anotherDevice, documentId)).snapshot
@@ -214,7 +215,7 @@ test.describe('US-M3-09 强制接管', () => {
     const renewed = page.waitForResponse(response => response.request().method() === 'PUT' && new URL(response.url()).pathname === `/api/documents/${documentId}/edit-lease`)
     await page.clock.fastForward(HEARTBEAT_MS)
     expect((await renewed).status()).toBe(200)
-    await requestPrompt(page).getByRole('button', { name: '交出', exact: true }).click()
+    await clickNeedingConnection(page, requestPrompt(page).getByRole('button', { name: '交出', exact: true }), '交出')
     await waitForEditorAccess(page, 'read')
     const reservation = await editLeaseReservation(documentId)
     expect(reservation?.reservedFor).toBe(requester.id)

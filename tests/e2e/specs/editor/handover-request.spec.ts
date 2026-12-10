@@ -11,11 +11,12 @@ import type { Page, Request } from '@playwright/test'
 import type { TestUser } from '../../support/database.ts'
 import { editStatusSchema } from '@nerve-office/contracts'
 import { pauseTime, setPageHidden } from '../../support/autosave.ts'
+import { clickNeedingConnection } from '../../support/connection-click.ts'
 import { createDocumentIn, createTeamSpace, createUser, editLeaseEndReason, editLeaseEpoch, editLeaseReservation, editLeaseTakeover, expireEditLease } from '../../support/database.ts'
 import { expect, test } from '../../support/fixtures.ts'
 import { shownName } from '../../support/people.ts'
 import { loginThroughApi } from '../../support/session.ts'
-import { cancelRequestButton, cellOf, disconnectTab, editingBy, editingNotice, EDITOR_TEST_TIMEOUT, editorSurface, enterEditButton, exitEditButton, lostNotice, openAndEnterEditing, openReader, requestEditButton, requestPrompt, saveAndWait, saveButton, savedContent, selectCell, statusRegion, takeOverHereButton, typeInCell, waitForEditorAccess } from '../../support/sheet.ts'
+import { cancelRequestButton, cellOf, disconnectTab, editingBy, editingNotice, EDITOR_TEST_TIMEOUT, editorSurface, enterEditButton, exitEditing, lostNotice, openAndEnterEditing, openReader, requestEditButton, requestPrompt, saveAndWait, saveButton, savedContent, selectCell, statusRegion, takeOverHereButton, typeInCell, waitForEditorAccess } from '../../support/sheet.ts'
 
 // 打开编辑器的用例：整份 spec 放宽时限（support/sheet.ts 里有实测数字与理由）
 test.describe.configure({ timeout: EDITOR_TEST_TIMEOUT })
@@ -183,7 +184,7 @@ test.describe('US-M3-06 请求编辑与交出', () => {
     await typeInCell(page, 'B1', 'before handover')
 
     const handedOver = page.waitForResponse(response => isHandover(response.request(), documentId))
-    await requestPrompt(page).getByRole('button', { name: '交出', exact: true }).click()
+    await clickNeedingConnection(page, requestPrompt(page).getByRole('button', { name: '交出', exact: true }), '交出')
     expect((await handedOver).status()).toBe(200)
     await waitForEditorAccess(page, 'read')
     await expect(statusRegion(page)).toHaveText(`已保存并把编辑权交给了 ${shownName(requester)}`)
@@ -201,7 +202,7 @@ test.describe('US-M3-06 请求编辑与交出', () => {
     await requesterWaiting(anotherDevice, requester, holder, documentId)
     await prompted(page, requester, documentId)
 
-    await requestPrompt(page).getByRole('button', { name: '继续编辑', exact: true }).click()
+    await clickNeedingConnection(page, requestPrompt(page).getByRole('button', { name: '继续编辑', exact: true }), '继续编辑')
     await expect(requestPrompt(page)).toHaveCount(0)
     await expect(saveButton(page)).toBeVisible()
 
@@ -289,7 +290,7 @@ test.describe('US-M3-06 请求编辑与交出', () => {
     await prompted(page, requester, documentId)
     // 请求方切到后台
     await setPageHidden(anotherDevice, true)
-    await requestPrompt(page).getByRole('button', { name: '交出', exact: true }).click()
+    await clickNeedingConnection(page, requestPrompt(page).getByRole('button', { name: '交出', exact: true }), '交出')
     await waitForEditorAccess(page, 'read')
     const reservation = await editLeaseReservation(documentId)
     expect(reservation?.reservedFor).toBe(requester.id)
@@ -355,8 +356,7 @@ test.describe('US-M3-06 请求编辑与交出', () => {
         writes.push('释放')
     })
 
-    await exitEditButton(page).click()
-    await waitForEditorAccess(page, 'read')
+    await exitEditing(page)
     await expect(statusRegion(page)).toHaveText(`已保存并把编辑权交给了 ${shownName(requester)}`)
     expect(writes).toEqual(['交出'])
 
@@ -538,7 +538,7 @@ test.describe('US-M3-06 请求编辑与交出', () => {
     await expect(cancelRequestButton(reopened)).toBeVisible()
     await expect(statusRegion(reopened)).toContainText(waitingFor(holder))
     await prompted(page, requester, documentId)
-    await requestPrompt(page).getByRole('button', { name: '交出', exact: true }).click()
+    await clickNeedingConnection(page, requestPrompt(page).getByRole('button', { name: '交出', exact: true }), '交出')
     await waitForEditorAccess(reopened, 'edit')
     expect(acquisitions).toEqual([null])
   })

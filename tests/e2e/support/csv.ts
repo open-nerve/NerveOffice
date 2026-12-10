@@ -3,6 +3,7 @@ import type { Page } from '@playwright/test'
 import { Buffer } from 'node:buffer'
 import { readFile } from 'node:fs/promises'
 import { sheetSnapshotFor } from '@nerve-office/contracts'
+import { clickNeedingConnection, controlChanged } from './connection-click.ts'
 import { expect } from './fixtures.ts'
 
 /** 正式文件输入，不向产品控制器注入解析结果。 */
@@ -10,6 +11,18 @@ export async function chooseCsv(page: Page, data: string | Uint8Array): Promise<
   const picking = page.waitForEvent('filechooser')
   await page.getByRole('button', { name: /^(?:选择文件|更换文件)$/ }).click()
   await (await picking).setFiles({ name: 'sample.csv', mimeType: 'text/csv', buffer: typeof data === 'string' ? Buffer.from(data, 'utf8') : Buffer.from(data) })
+}
+
+/**
+ * 点 CSV 新建页的"确认创建并导入"或"重试"（DEF-096）：开始了的样子是页面说正在处理，或者按钮换了（确认没成换成"重试"，
+ * 重试之后换回"确认创建并导入"）、整页换了地址。点击时短暂离线、这一下被忽略的（页面的状态说明说当前无法连接服务），
+ * 等联网恢复之后再点一次
+ */
+export async function clickCsvAction(page: Page, label: '确认创建并导入' | '重试'): Promise<void> {
+  const button = page.getByRole('button', { name: label, exact: true })
+  const changed = controlChanged(page, button)
+  const working = page.getByRole('status').filter({ hasText: /^正在处理，请稍候…$/ })
+  await clickNeedingConnection(page, button, label, { started: async () => await changed() || await working.count() > 0 })
 }
 
 /** 文件保留在浏览器本轮受管临时目录，由运行器收尾；这里只读取实际下载字节。 */

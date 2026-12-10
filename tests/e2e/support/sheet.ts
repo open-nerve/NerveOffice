@@ -5,6 +5,7 @@ import type { CreatableDocumentType, SaveContentResponse } from '@nerve-office/c
 import type { Locator, Page, Request, Route } from '@playwright/test'
 import { gunzipSync } from 'node:zlib'
 import { EDIT_LEASE_HEARTBEAT_SECONDS, revisionFromEtag, saveContentResponseSchema, SHEET_TEMPLATE } from '@nerve-office/contracts'
+import { clickNeedingConnection } from './connection-click.ts'
 import { editLeaseEndReason } from './database.ts'
 import { e2eOrigin } from './environment.ts'
 import { expect } from './fixtures.ts'
@@ -180,18 +181,85 @@ export async function waitForLostToReading(page: Page): Promise<void> {
   await waitForEditorAccess(page, 'read')
 }
 
+/** 编辑器容器的状态与 access、页头看得见的状态，一次读出：判断点下去的这一下开始了没有（DEF-096，support/connection-click.ts） */
+async function switchSignals(page: Page): Promise<{ readonly state: string | null, readonly access: string | null, readonly status: string }> {
+  return page.evaluate(({ surface, access }) => {
+    const element = document.querySelector(surface)
+    return {
+      state: element?.getAttribute('data-editor-state') ?? null,
+      access: element?.getAttribute(access) ?? null,
+      status: document.querySelector('#editor-chrome [data-slot="header-status"]')?.textContent ?? '',
+    }
+  }, { surface: EDITOR_SURFACE, access: EDITOR_ACCESS })
+}
+
+/** 要先向服务端确认会话时页头的说法（点"编辑""退出编辑""保存"都可能先确认） */
+const CHECKING_SESSION = '正在确认登录状态…'
+
+/**
+ * 阅读时页头里那一个按钮（"编辑""在此编辑""请求编辑"）点下去之后换成的说法：进行中，或者已经有了结果
+ * （那边没能交出时"仍在此编辑"，请求在等时"取消请求"）
+ */
+const ENTER_PROGRESS = /^(?:正在进入编辑…|正在接手…|仍在此编辑|正在请求…|取消请求|正在取消…)$/
+
+/**
+ * 点进入编辑的按钮开始了的样子：点下去的那个事件里挂上交互屏障（容器 loading），或者已经是可编辑的编辑器；页头说正在确认登录状态、
+ * 正在进入编辑；那个按钮换成了进行中的说法
+ */
+async function enteringStarted(page: Page): Promise<boolean> {
+  const { state, access, status } = await switchSignals(page)
+  if (state === 'loading' || access === 'edit' || status === CHECKING_SESSION || status === '正在进入编辑…')
+    return true
+  return chrome(page).getByRole('banner').getByRole('button', { name: ENTER_PROGRESS }).isVisible()
+}
+
+/** 点"退出编辑"开始了的样子：容器 loading，或者已经是只读的编辑器；页头说正在确认登录状态、正在退出编辑 */
+async function exitingStarted(page: Page): Promise<boolean> {
+  const { state, access, status } = await switchSignals(page)
+  return state === 'loading' || access === 'read' || status === CHECKING_SESSION || status === '正在退出编辑…'
+}
+
+/** 点"保存"开始了的样子：页头的保存状态是正在确认登录状态、保存中、已保存到云端，或只差公式的结果（修改都已存上） */
+const SAVE_STARTED = new Set([CHECKING_SESSION, '保存中…', '已保存到云端', '公式结果尚未保存（算完之后自动保存）'])
+
+async function saveStarted(page: Page): Promise<boolean> {
+  return SAVE_STARTED.has((await switchSignals(page)).status)
+}
+
 /**
  * 点"编辑"，等可编辑的编辑器就绪（M3-P2：申请编辑权、以可编辑重建）。点下去的那个事件里页面就挂上交互屏障
- * （data-editor-state 变成 loading），所以之后等到的就绪是新建的那一个；进不去（被占用、不能编辑了）时等不到 edit，用例失败
+ * （data-editor-state 变成 loading），所以之后等到的就绪是新建的那一个；进不去（被占用、不能编辑了）时等不到 edit，用例失败。
+ * 点击时浏览器短暂离线、这一下被忽略的，等联网恢复之后再点一次（DEF-096）
  */
 export async function enterEditing(page: Page, stage: 'ready' | 'steady' = 'ready'): Promise<void> {
-  await enterEditButton(page).click()
+  await clickToEdit(page, enterEditButton(page), '编辑', stage)
+}
+
+/** 点"在此编辑"（本人接管：那边先保存再交出），等可编辑的编辑器就绪；点击时短暂离线同"编辑"（DEF-096） */
+export async function takeOverHere(page: Page, stage: 'ready' | 'steady' = 'ready'): Promise<void> {
+  await clickToEdit(page, takeOverHereButton(page), '在此编辑', stage)
+}
+
+/**
+ * 点阅读时页头里的那个按钮（name 是它此刻的说法："编辑"，或者同一个位置上的"在此编辑""请求编辑"：持有者是自己、别人已经不在编辑时
+ * 随即进入），等可编辑的编辑器就绪；点击时短暂离线同"编辑"（DEF-096）
+ */
+export async function clickToEdit(page: Page, button: Locator, name: string, stage: 'ready' | 'steady' = 'ready'): Promise<void> {
+  await clickEditEntry(page, button, name)
   await waitForEditorAccess(page, 'edit', stage)
 }
 
-/** 点"退出编辑"，等只读的编辑器就绪（M3-P2：先保存、释放编辑权、以只读重建） */
+/**
+ * 只点进入编辑的按钮（阅读时页头里的那一个，或者恢复说明里的"恢复并编辑"），不等结果：之后可能进入编辑、也可能回到阅读，由调用方核对；
+ * 点击时短暂离线同"编辑"（DEF-096）；press 是用键盘按的键（例如 'Enter'），省略时用鼠标点
+ */
+export async function clickEditEntry(page: Page, button: Locator, name: string, options: { readonly press?: string } = {}): Promise<void> {
+  await clickNeedingConnection(page, button, name, { ...options, started: async () => enteringStarted(page) })
+}
+
+/** 点"退出编辑"，等只读的编辑器就绪（M3-P2：先保存、释放编辑权、以只读重建）；点击时短暂离线同"编辑"（DEF-096） */
 export async function exitEditing(page: Page, stage: 'ready' | 'steady' = 'ready'): Promise<void> {
-  await exitEditButton(page).click()
+  await clickNeedingConnection(page, exitEditButton(page), '退出编辑', { started: async () => exitingStarted(page) })
   await waitForEditorAccess(page, 'read', stage)
 }
 
@@ -230,10 +298,18 @@ export async function reloadAndEnterEditing(page: Page, stage: 'ready' | 'steady
 /** 在列表页点"新建表格"，整页打开编辑器页（?edit=new：刚建好的直接进入编辑，进入之后地址里去掉它）；返回新文档的 id */
 export async function createSheetThroughUi(page: Page): Promise<string> {
   await page.goto('/')
-  await page.getByRole('button', { name: '新建表格' }).click()
-  await waitForEditorAccess(page, 'edit')
+  await createFromList(page, '新建表格')
   await expect(page).toHaveURL(/\/documents\/[\da-f-]{36}$/)
   return new URL(page.url()).pathname.split('/').at(-1) ?? ''
+}
+
+/**
+ * 在已经打开的列表页点"新建表格"或"新建文字文档"，等新文档在编辑器页进入编辑（?edit=new）。
+ * 点击时短暂离线、这一下被忽略的，等联网恢复之后再点一次（DEF-096；开始了的样子是按钮换成"正在新建…"或者整页换了地址）
+ */
+export async function createFromList(page: Page, label: '新建表格' | '新建文字文档', stage: 'ready' | 'steady' = 'ready'): Promise<void> {
+  await clickNeedingConnection(page, page.getByRole('button', { name: label, exact: true }), label)
+  await waitForEditorAccess(page, 'edit', stage)
 }
 
 /** A1 写法 → 从 0 开始的行号与列号（只用到单个字母的列） */
@@ -336,9 +412,9 @@ export async function expectFoundOnce(page: Page, text: string): Promise<void> {
   await expect(find).toBeHidden()
 }
 
-/** 点保存并等到"已保存到云端" */
+/** 点保存并等到"已保存到云端"；点击时浏览器短暂离线、这一下被忽略的，等联网恢复之后再点一次（DEF-096） */
 export async function saveAndWait(page: Page): Promise<void> {
-  await saveButton(page).click()
+  await clickNeedingConnection(page, saveButton(page), '保存', { started: async () => saveStarted(page) })
   await expect(saveStatus(page)).toHaveText('已保存到云端')
 }
 

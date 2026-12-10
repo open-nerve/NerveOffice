@@ -4,6 +4,7 @@ import type { BrowserContext, Page, TestInfo } from '@playwright/test'
 import type { TestUser } from './database.ts'
 import type { Workbook } from './sheet.ts'
 import { Buffer } from 'node:buffer'
+import { clickNeedingConnection } from './connection-click.ts'
 import { expireEditLease } from './database.ts'
 import { expect } from './fixtures.ts'
 import { currentLocalKey, diskSnapshot, readLocalDisk } from './local-draft.ts'
@@ -225,7 +226,7 @@ export async function handoverRecovery({ page, context, owner, ordering, mirrore
     await asleep.reconnect()
     await page.clock.fastForward(10_000)
     await expect(lostNotice(page)).toBeVisible()
-    await lostNotice(page).getByRole('button', { name: '另存为副本', exact: true }).click()
+    await clickNeedingConnection(page, lostNotice(page).getByRole('button', { name: '另存为副本', exact: true }), '另存为副本')
     await waitForLostToReading(page)
     const link = page.locator('#editor-chrome').getByRole('link', { name: '打开副本（新标签页）', exact: true })
     await expect(link).toBeVisible()

@@ -6,6 +6,7 @@ import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { SHEET_TEMPLATE } from '@nerve-office/contracts'
 import sharp from 'sharp'
+import { clickNeedingConnection } from '../../support/connection-click.ts'
 import { createUser } from '../../support/database.ts'
 // nameBox 只是名称框（公开界面）的定位器，不用探针
 import { nameBox } from '../../support/editor-probe.ts'
@@ -294,15 +295,15 @@ test('US-M5-09 正式插图后从列表复制，删除原文档不破坏副本�
   await exitEditing(page, 'steady')
   await page.goto(`/spaces/${owner.personalSpaceId}`)
   await page.getByRole('button', { name: `操作 ${title}`, exact: true }).click()
-  await page.getByRole('button', { name: '复制', exact: true }).click()
-  await page.getByRole('form', { name: '复制' }).getByRole('button', { name: '复制到这里', exact: true }).click()
+  await clickNeedingConnection(page, page.getByRole('button', { name: '复制', exact: true }), '复制')
+  await clickNeedingConnection(page, page.getByRole('form', { name: '复制' }).getByRole('button', { name: '复制到这里', exact: true }), '复制到这里')
   const copyLink = page.getByRole('link', { name: '打开副本', exact: true })
   await expect(copyLink).toBeVisible()
   const copyId = (await copyLink.getAttribute('href'))!.split('/').at(-1)!
   expect(copyId).not.toBe(documentId)
   expect((await savedContent(page, copyId)).text).toBe(original.text)
   await page.getByRole('button', { name: `操作 ${title}`, exact: true }).click()
-  await page.getByRole('button', { name: '删除', exact: true }).click()
+  await clickNeedingConnection(page, page.getByRole('button', { name: '删除', exact: true }), '删除')
   await expect(page.getByText(`已把「${title}」移到回收站`)).toBeVisible()
   await openAndEnterEditing(page, copyId, 'steady')
   expect(await sourceBytes(page, paths)).toEqual(bytes)

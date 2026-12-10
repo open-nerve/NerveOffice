@@ -13,6 +13,7 @@ import type { Locator, Page, Route } from '@playwright/test'
 import type { Workbook } from '../../support/sheet.ts'
 import { canonicalContentText } from '@nerve-office/contracts'
 import { autosaveLog, capturesOf, clearAutosaveLog, holdSaves, logNow, pauseTime, recordWrites, releaseAutosave, saveParam, setPageHidden, settleAfterEdit, skipAhead, uploadedText, uploadsOf } from '../../support/autosave.ts'
+import { clickNeedingConnection } from '../../support/connection-click.ts'
 import { archiveSpace, createDocument, createDocumentIn, createTeamSpace, createUser, editLeaseEndReason, expireSessions, revisionOf } from '../../support/database.ts'
 import { cellRect, probeFormulasSettled, probeSnapshot, setCellValue } from '../../support/editor-probe.ts'
 import { expect, test } from '../../support/fixtures.ts'
@@ -22,7 +23,7 @@ import { pressUniverShortcut } from '../../support/keyboard.ts'
 import { canvasOrigin, clickImage, expectImageAt } from '../../support/read-only-checks.ts'
 import { sampleWithoutImagesFor } from '../../support/read-only-sample.ts'
 import { loginThroughApi, loginThroughUi } from '../../support/session.ts'
-import { cellOf, createSheetThroughApi, EDITOR_TEST_TIMEOUT, editorSurface, enterEditing, exitEditButton, exitEditing, isSaveRequest, lostNotice, openAndEnterEditing, reloadAndEnterEditing, resourceOf, ribbon, saveAndCapture, saveButton, savedContent, saveStatus, selectCell, typeInCell, waitForEditorAccess, waitForLostToReading, wouldPromptOnLeave } from '../../support/sheet.ts'
+import { cellOf, createSheetThroughApi, EDITOR_TEST_TIMEOUT, editorSurface, enterEditing, exitEditButton, exitEditing, isSaveRequest, lostNotice, openAndEnterEditing, reloadAndEnterEditing, resourceOf, ribbon, saveAndCapture, saveAndWait, saveButton, savedContent, saveStatus, selectCell, typeInCell, waitForEditorAccess, waitForLostToReading, wouldPromptOnLeave } from '../../support/sheet.ts'
 
 // 打开编辑器的用例：整份 spec 放宽时限（support/sheet.ts 里有实测数字与理由）
 test.describe.configure({ timeout: EDITOR_TEST_TIMEOUT })
@@ -125,8 +126,7 @@ test.describe('US-M3-02 修改自动保存，保存状态如实显示', { tag: '
     const documentId = await openNewSheet(page, 'autosave-button')
     const writes = recordWrites(page, documentId)
     await typeInCell(page, 'A1', 'button')
-    await saveButton(page).click()
-    await expect(saveStatus(page)).toHaveText('已保存到云端')
+    await saveAndWait(page)
     await typeInCell(page, 'A2', 'shortcut')
     await page.keyboard.press('ControlOrMeta+s')
     await expect(saveStatus(page)).toHaveText('已保存到云端')
@@ -580,7 +580,7 @@ test.describe('US-M3-02 修改自动保存，保存状态如实显示', { tag: '
     await waitForEditorAccess(page, 'read')
     expect(writes.saves).toHaveLength(2)
     // 副本照常：是本页的内容（两处都在）
-    await lost.getByRole('button', { name: '另存为副本', exact: true }).click()
+    await clickNeedingConnection(page, lost.getByRole('button', { name: '另存为副本', exact: true }), '另存为副本')
     await waitForLostToReading(page)
     const notice = page.locator('#editor-chrome').getByRole('status').filter({ hasText: '已另存为副本' })
     const link = notice.getByRole('link', { name: '打开副本（新标签页）', exact: true })
@@ -656,8 +656,7 @@ test.describe('面板的防抖：退出编辑之前先让面板里最后的改�
     await page.getByRole('button', { name: '添加批注' }).click()
     await page.getByRole('textbox', { name: '在此输入' }).click()
     await page.keyboard.type('remember')
-    await exitEditButton(page).click()
-    await waitForEditorAccess(page, 'read')
+    await exitEditing(page)
     const { snapshot } = await savedContent(page, documentId)
     expect(resourceOf(snapshot, 'SHEET_NOTE_PLUGIN')).toMatchObject({ [FIRST_SHEET]: { 3: { 3: { note: 'remember', row: 3, col: 3 } } } })
   })
@@ -671,8 +670,7 @@ test.describe('面板的防抖：退出编辑之前先让面板里最后的改�
     // 新建的规则是"数字等于 100"：把数值改成 250
     const value = page.getByRole('complementary', { name: '侧边栏' }).getByRole('textbox').last()
     await value.fill('250')
-    await exitEditButton(page).click()
-    await waitForEditorAccess(page, 'read')
+    await exitEditing(page)
     const { snapshot } = await savedContent(page, documentId)
     expect(resourceOf(snapshot, 'SHEET_DATA_VALIDATION_PLUGIN')).toMatchObject({
       [FIRST_SHEET]: [{ type: 'decimal', operator: 'equal', formula1: '250', ranges: [{ startRow: 2, startColumn: 2, endRow: 2, endColumn: 2 }] }],

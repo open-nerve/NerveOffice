@@ -1,4 +1,5 @@
 import { Buffer } from 'node:buffer'
+import { clickNeedingConnection } from '../../support/connection-click.ts'
 import { chooseCsv, documentsAt } from '../../support/csv.ts'
 import { createTeamSpace, createUser } from '../../support/database.ts'
 import { expect, test } from '../../support/fixtures.ts'
@@ -50,7 +51,7 @@ test('US-M5-13 CSV 新建在 JSON 膨胀超限时零 POST、零文档', async ({
   const user = await createUser('csv-reject-create')
   await loginThroughApi(page, user)
   await page.goto(`/spaces/${user.personalSpaceId}`)
-  await page.getByRole('link', { name: '从 CSV 新建', exact: true }).click()
+  await clickNeedingConnection(page, page.getByRole('link', { name: '从 CSV 新建', exact: true }), '从 CSV 新建')
   const posts: string[] = []
   page.on('request', request => request.method() === 'POST' && new URL(request.url()).pathname === '/api/documents' && posts.push(request.url()))
   await chooseCsv(page, snapshotOverflowCsv())
@@ -67,7 +68,7 @@ test('US-M5-13 CSV 新建预览后失去创建权限，原 CSRF 不变仍拒绝�
   await loginThroughApi(page, user)
   await loginThroughApi(anotherDevice, lead)
   await page.goto(`/spaces/${space.id}`)
-  await page.getByRole('link', { name: '从 CSV 新建', exact: true }).click()
+  await clickNeedingConnection(page, page.getByRole('link', { name: '从 CSV 新建', exact: true }), '从 CSV 新建')
   await chooseCsv(page, '不应创建')
   await expect(page.getByText('共 1 行、1 列', { exact: true })).toBeVisible()
   const beforeSession = await (await page.request.get('/api/auth/session')).json() as { csrfToken: string }

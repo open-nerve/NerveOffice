@@ -6,10 +6,11 @@
 // （打开之前装上，之后照常流动），要到点时拨。容器 E2E 也跑：断言只看焦点与模式
 import type { Locator, Page } from '@playwright/test'
 import type { TestUser } from '../../support/database.ts'
+import { clickNeedingConnection } from '../../support/connection-click.ts'
 import { createDocumentIn, createTeamSpace, createUser } from '../../support/database.ts'
 import { expect, test } from '../../support/fixtures.ts'
 import { loginThroughApi } from '../../support/session.ts'
-import { backLink, cancelRequestButton, EDITOR_TEST_TIMEOUT, focusPlace, forceTakeOverButton, lostNotice, openAndEnterEditing, openReader, requestEditButton, requestPrompt, saveButton, selectCell, takeOverHereButton, waitForEditorAccess } from '../../support/sheet.ts'
+import { backLink, cancelRequestButton, clickEditEntry, EDITOR_TEST_TIMEOUT, focusPlace, forceTakeOverButton, lostNotice, openAndEnterEditing, openReader, requestEditButton, requestPrompt, saveButton, selectCell, takeOverHereButton, waitForEditorAccess } from '../../support/sheet.ts'
 
 // 打开编辑器的用例：整份 spec 放宽时限（support/sheet.ts 里有实测数字与理由）
 test.describe.configure({ timeout: EDITOR_TEST_TIMEOUT })
@@ -71,7 +72,7 @@ test.describe('M3-P5 交接路径之后的焦点（规范 §2.4）', () => {
     await expect(cancelRequestButton(anotherDevice)).toBeFocused()
 
     await prompted(page)
-    await pressWithKeyboard(page, requestPrompt(page).getByRole('button', { name: '交出', exact: true }))
+    await clickNeedingConnection(page, requestPrompt(page).getByRole('button', { name: '交出', exact: true }), '交出', { press: 'Enter' })
     await waitForEditorAccess(page, 'read')
     await expect(requestPrompt(page)).toHaveCount(0)
     await expect.poll(async () => focusPlace(page)).toBe('editor')
@@ -93,7 +94,7 @@ test.describe('M3-P5 交接路径之后的焦点（规范 §2.4）', () => {
     await expect(cancelRequestButton(anotherDevice)).toBeVisible()
 
     await prompted(page)
-    await pressWithKeyboard(page, requestPrompt(page).getByRole('button', { name: '继续编辑', exact: true }))
+    await clickNeedingConnection(page, requestPrompt(page).getByRole('button', { name: '继续编辑', exact: true }), '继续编辑', { press: 'Enter' })
     await expect(requestPrompt(page)).toHaveCount(0)
     await expect(backLink(page)).toBeFocused()
     await expect(saveButton(page)).toBeVisible()
@@ -106,7 +107,7 @@ test.describe('M3-P5 交接路径之后的焦点（规范 §2.4）', () => {
     const other = await context.newPage()
     await openReader(other, documentId)
     await typingInCell(page)
-    await pressWithKeyboard(other, takeOverHereButton(other))
+    await clickEditEntry(other, takeOverHereButton(other), '在此编辑', { press: 'Enter' })
     await waitForEditorAccess(other, 'edit')
     await expect.poll(async () => focusPlace(other)).toBe('editor')
     await waitForEditorAccess(page, 'read')
@@ -121,8 +122,8 @@ test.describe('M3-P5 交接路径之后的焦点（规范 §2.4）', () => {
     await loginThroughApi(anotherDevice, lead)
     await openReader(anotherDevice, documentId)
     await typingInCell(page)
-    await forceTakeOverButton(anotherDevice).click()
-    await anotherDevice.getByRole('dialog', { name: '强制接管编辑？' }).getByRole('button', { name: '强制接管', exact: true }).click()
+    await clickNeedingConnection(anotherDevice, forceTakeOverButton(anotherDevice), '强制接管')
+    await clickNeedingConnection(anotherDevice, anotherDevice.getByRole('dialog', { name: '强制接管编辑？' }).getByRole('button', { name: '强制接管', exact: true }), '强制接管（确认框）')
     await waitForEditorAccess(anotherDevice, 'edit')
 
     await page.clock.fastForward(HEARTBEAT_MS)

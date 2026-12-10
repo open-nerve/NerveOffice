@@ -4,6 +4,8 @@ import type { TestUser } from '../../support/database.ts'
 import type { Workbook } from '../../support/sheet.ts'
 import { Buffer } from 'node:buffer'
 import { sheetSnapshotFor } from '@nerve-office/contracts'
+import { clickNeedingConnection } from '../../support/connection-click.ts'
+import { clickCsvAction } from '../../support/csv.ts'
 import { createFolderIn, createTeamSpace, createUser } from '../../support/database.ts'
 import { probeSnapshot } from '../../support/editor-probe.ts'
 import { expect, test } from '../../support/fixtures.ts'
@@ -15,7 +17,7 @@ test.describe.configure({ timeout: EDITOR_TEST_TIMEOUT })
 async function openCreation(page: Page, user: TestUser, folderId?: string): Promise<void> {
   await loginThroughApi(page, user)
   await page.goto(`/spaces/${user.personalSpaceId}${folderId === undefined ? '' : `/folders/${folderId}`}`)
-  await page.getByRole('link', { name: '从 CSV 新建', exact: true }).click()
+  await clickNeedingConnection(page, page.getByRole('link', { name: '从 CSV 新建', exact: true }), '从 CSV 新建')
   await expect(page.getByRole('button', { name: '选择文件', exact: true })).toBeEnabled()
 }
 
@@ -83,7 +85,7 @@ for (const destination of destinations) {
     await page.evaluate(() => {
       document.documentElement.dataset.csvSamePage = 'preserved'
     })
-    await page.getByRole('button', { name: '确认创建并导入' }).click()
+    await clickCsvAction(page, '确认创建并导入')
     try {
       await expect(page.getByText('CSV 已导入，请查看页头保存状态。', { exact: true })).toBeVisible()
     }
@@ -148,7 +150,7 @@ test('US-M5-13 创建响应丢失后同 requestId 核对，只创建一份且重
   expect(createStatuses).toEqual([201])
   const document = required(created)
   const original = await savedContent(page, document.id)
-  await page.getByRole('button', { name: '重试' }).click()
+  await clickCsvAction(page, '重试')
   await expect(page.getByText('已找到上一次创建的文档，本轮 CSV 未自动导入。', { exact: true })).toBeVisible()
   expect(requests).toHaveLength(2)
   expect(requests[1]).toEqual(requests[0])
@@ -175,7 +177,7 @@ test('US-M5-13 创建后加载失败保留文档入口，重试打开导入而�
   await expect(page.getByRole('link', { name: '打开已创建文档' })).toBeVisible()
   expect(posts).toHaveLength(1)
   failContent = false
-  await page.getByRole('button', { name: '重试' }).click()
+  await clickCsvAction(page, '重试')
   await expect(page.getByText('CSV 已导入，请查看页头保存状态。', { exact: true })).toBeVisible()
   expect(posts).toHaveLength(1)
   const list = await documents(page, user.personalSpaceId)
@@ -190,7 +192,7 @@ test('US-M5-13 丢失创建响应后失去新建权限，原请求仍能核对�
   const space = await createTeamSpace('CSV重放权限', lead, [[lead, 'admin'], [user, 'editor']])
   await loginThroughApi(page, user)
   await page.goto(`/spaces/${space.id}`)
-  await page.getByRole('link', { name: '从 CSV 新建', exact: true }).click()
+  await clickNeedingConnection(page, page.getByRole('link', { name: '从 CSV 新建', exact: true }), '从 CSV 新建')
   await expect(page.getByRole('button', { name: '选择文件', exact: true })).toBeEnabled()
   const requests: unknown[] = []
   const createStatuses: number[] = []
@@ -222,7 +224,7 @@ test('US-M5-13 丢失创建响应后失去新建权限，原请求仍能核对�
   const afterSession = await (await page.request.get('/api/auth/session')).json() as { csrfToken: string }
   expect(afterSession.csrfToken).toBe(session.csrfToken)
   const replayed = page.waitForResponse(response => new URL(response.url()).pathname === '/api/documents' && response.request().method() === 'POST')
-  await page.getByRole('button', { name: '重试', exact: true }).click()
+  await clickCsvAction(page, '重试')
   expect(await (await replayed).json()).toMatchObject({ id, replayed: true, permissions: { canEdit: false } })
   await expect(page.getByText('已找到上一次创建的文档，本轮 CSV 未自动导入。', { exact: true })).toBeVisible()
   expect(requests).toHaveLength(2)

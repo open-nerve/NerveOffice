@@ -2,6 +2,7 @@
 // 顺带核对页头的排布（审查 B3）：搜索框加进页头之后，当前用户那一组仍然贴着右边。
 // 搜索失败之后用键盘按"重试"：进行中按钮不卸载，搜到之后焦点交给结果的列表（规范 §2.4，M3-P2 收尾）。
 import type { Locator, Page } from '@playwright/test'
+import { clickNeedingConnection } from '../../support/connection-click.ts'
 import { createDocumentIn, createFolderIn, createUser } from '../../support/database.ts'
 import { expect, test } from '../../support/fixtures.ts'
 import { plainName, shownName } from '../../support/people.ts'
@@ -119,7 +120,7 @@ test.describe('US-M2-12 按标题搜索', () => {
 
     // 先把根目录下那一份删掉：回收站里的不该被搜到
     await page.getByRole('button', { name: '操作 年度预算表', exact: true }).click()
-    await page.getByRole('button', { name: '删除', exact: true }).click()
+    await clickNeedingConnection(page, page.getByRole('button', { name: '删除', exact: true }), '删除')
     await expect(page.getByText('已把「年度预算表」移到回收站')).toBeVisible()
 
     const box = page.getByRole('search')

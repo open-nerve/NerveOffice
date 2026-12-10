@@ -12,6 +12,7 @@
 // 人名按 support/people.ts 的写法断言（登录名在前）。US-M2-10 在 S4 改为 active（tests/stories.json）；
 // 越权访问的关键路径（猜地址、取消分享与移出空间、停用之后的访问）在 security/unauthorized-access.spec.ts（US-M2-14）。
 import type { Locator, Page, Route } from '@playwright/test'
+import { clickNeedingConnection } from '../../support/connection-click.ts'
 import { createDocument, createDocumentIn, createFolderIn, createTeamSpace, createUser, grantDocument, grantsOn } from '../../support/database.ts'
 import { expect, test } from '../../support/fixtures.ts'
 import { searchList } from '../../support/list-search.ts'
@@ -34,7 +35,7 @@ async function openActions(page: Page, title: string): Promise<void> {
 
 /** 点"分享"，等对话框出现、授权列表加载完 */
 async function openShareDialog(page: Page, title: string): Promise<Locator> {
-  await page.getByRole('button', { name: '分享', exact: true }).click()
+  await clickNeedingConnection(page, page.getByRole('button', { name: '分享', exact: true }), '分享')
   const dialog = page.getByRole('dialog', { name: `分享「${title}」` })
   await expect(dialog.getByRole('heading', { name: '已分享给', exact: true })).toBeVisible()
   return dialog
@@ -67,7 +68,7 @@ test.describe('US-M2-10 单独分享', () => {
       contentType: 'application/json',
       body: JSON.stringify({ error: { code: 'SERVICE_UNAVAILABLE', message: '服务暂时不可用', requestId: 'e2e' } }),
     }))
-    await page.getByRole('button', { name: '分享', exact: true }).click()
+    await clickNeedingConnection(page, page.getByRole('button', { name: '分享', exact: true }), '分享')
     const dialog = page.getByRole('dialog', { name: '分享「重试的表」' })
     const problem = dialog.getByRole('alert').filter({ hasText: '分享的情况没能加载' })
     await expect(problem).toContainText('服务暂时不可用，请稍后重试')
@@ -120,13 +121,13 @@ test.describe('US-M2-10 单独分享', () => {
 
     // 给查看者（默认的角色）：说明填进了那个一直在的状态区
     await pickColleague(page, dialog, reader)
-    await dialog.getByRole('button', { name: '分享', exact: true }).click()
+    await clickNeedingConnection(page, dialog.getByRole('button', { name: '分享', exact: true }), '分享（对话框）')
     await expect(dialog.getByRole('status').and(notice)).toHaveText(`已分享给 ${shownName(reader)}（查看者）`)
     await expect(dialog.getByRole('combobox', { name: `${plainName(reader)} 的角色` })).toHaveValue('viewer')
     // 给编辑者：已经有授权的人不再是候选
     await pickColleague(page, dialog, writer)
     await dialog.getByLabel('角色', { exact: true }).selectOption({ label: '编辑者' })
-    await dialog.getByRole('button', { name: '分享', exact: true }).click()
+    await clickNeedingConnection(page, dialog.getByRole('button', { name: '分享', exact: true }), '分享（对话框）')
     await expect(dialog.getByRole('combobox', { name: `${plainName(writer)} 的角色` })).toHaveValue('editor')
     expect(await grantsOn(documentId)).toEqual({ [reader.username]: 'viewer', [writer.username]: 'editor' })
     await searchList(page, '要分享给的同事', reader.username)
@@ -134,16 +135,16 @@ test.describe('US-M2-10 单独分享', () => {
 
     // 调整：选好之后点"保存"才提交
     await dialog.getByRole('combobox', { name: `${plainName(reader)} 的角色` }).selectOption({ label: '编辑者' })
-    await dialog.getByRole('button', { name: `保存 ${plainName(reader)} 的角色`, exact: true }).click()
+    await clickNeedingConnection(page, dialog.getByRole('button', { name: `保存 ${plainName(reader)} 的角色`, exact: true }), '保存角色')
     await expect(dialog.getByRole('listitem').filter({ hasText: shownName(reader) })).toHaveAttribute('aria-busy', 'false')
     await expect.poll(async () => grantsOn(documentId)).toEqual({ [reader.username]: 'editor', [writer.username]: 'editor' })
 
     // 取消：先确认。说明等确认框关掉之后才写进状态区（M2-P5 复验 S1）：确认框开着时 Radix 把它之外的内容（这个对话框）标为
     // aria-hidden，那时写进去的读屏多半不播报，确认框关掉之后文字不再变化，也不会补播。记下状态区每一次内容变化的那一刻
     await recordStatusWrites(notice)
-    await dialog.getByRole('button', { name: `取消分享 ${plainName(writer)}`, exact: true }).click()
+    await clickNeedingConnection(page, dialog.getByRole('button', { name: `取消分享 ${plainName(writer)}`, exact: true }), '取消分享')
     const confirm = page.getByRole('dialog', { name: `取消分享给 ${plainName(writer)}？` })
-    await confirm.getByRole('button', { name: '取消分享', exact: true }).click()
+    await clickNeedingConnection(page, confirm.getByRole('button', { name: '取消分享', exact: true }), '取消分享（确认框）')
     await expect(confirm).toHaveCount(0)
     await expect(dialog.getByRole('status').and(notice)).toHaveText(`已取消分享给 ${shownName(writer)}`)
     await expectWrittenAfterClose(page, `已取消分享给 ${shownName(writer)}`)
@@ -229,8 +230,8 @@ test.describe('US-M2-10 单独分享', () => {
     await page.goto('/')
     await openActions(page, '会被取消的表')
     const dialog = await openShareDialog(page, '会被取消的表')
-    await dialog.getByRole('button', { name: `取消分享 ${plainName(friend)}`, exact: true }).click()
-    await page.getByRole('dialog', { name: `取消分享给 ${plainName(friend)}？` }).getByRole('button', { name: '取消分享', exact: true }).click()
+    await clickNeedingConnection(page, dialog.getByRole('button', { name: `取消分享 ${plainName(friend)}`, exact: true }), '取消分享')
+    await clickNeedingConnection(page, page.getByRole('dialog', { name: `取消分享给 ${plainName(friend)}？` }).getByRole('button', { name: '取消分享', exact: true }), '取消分享（确认框）')
     await expect(dialog.getByText('还没有单独分享给任何人。')).toBeVisible()
     // 前提：确实取消成功了（库里已经没有这条授权），下面的"不能访问"才说明问题
     expect(await grantsOn(documentId)).toEqual({})
@@ -279,13 +280,13 @@ test.describe('US-M2-10 单独分享', () => {
     await loginThroughApi(page, owner)
     await openAndEnterEditing(page, documentId, 'steady')
     await expect(saveStatus(page)).toHaveText('已保存到云端')
-    await page.locator('#editor-chrome').getByRole('button', { name: '分享', exact: true }).click()
+    await clickNeedingConnection(page, page.locator('#editor-chrome').getByRole('button', { name: '分享', exact: true }), '分享')
     const dialog = page.getByRole('dialog', { name: '分享「编辑器里分享的表」' })
     await expect(dialog.getByText('还没有单独分享给任何人。')).toBeVisible()
     // 逐个键入（不是直接填值）：按键落在对话框的输入框里，编辑器不把它们当成单元格的输入。等这个关键词的候选出现再点
     await dialog.getByLabel('要分享给的同事', { exact: true }).pressSequentially(colleague.username)
     await dialog.getByRole('list', { name: '找到的同事' }).getByRole('button', { name: shownName(colleague), exact: true }).click()
-    await dialog.getByRole('button', { name: '分享', exact: true }).click()
+    await clickNeedingConnection(page, dialog.getByRole('button', { name: '分享', exact: true }), '分享（对话框）')
     await expect(dialog.getByRole('combobox', { name: `${plainName(colleague)} 的角色` })).toHaveValue('viewer')
     expect(await grantsOn(documentId)).toEqual({ [colleague.username]: 'viewer' })
     await dialog.getByRole('button', { name: '关闭', exact: true }).click()
@@ -338,7 +339,7 @@ test.describe('US-M2-10 单独分享', () => {
       await recordStatusWrites(headerAnnouncement(page))
       await saveButton(page).click()
       await expect(saveStatus(page)).toHaveText('保存中…')
-      await page.locator('#editor-chrome').getByRole('button', { name: '分享', exact: true }).click()
+      await clickNeedingConnection(page, page.locator('#editor-chrome').getByRole('button', { name: '分享', exact: true }), '分享')
       const dialog = page.getByRole('dialog', { name: `分享「${title}」` })
       await expect(dialog.getByText('还没有单独分享给任何人。')).toBeVisible()
       // 前提：对话框开着，页头的其余部分已经对读屏隐藏（保存按钮按角色找不到）
@@ -397,8 +398,7 @@ test('US-M4-11 已打开的取消分享确认框离线不能执行，取消可�
   const dialog = await openShareDialog(page, '离线分享确认')
   const revoke = dialog.getByRole('button', { name: `取消分享 ${plainName(colleague)}`, exact: true })
   // 焦点恢复的前提是入口已经获得键盘焦点；WebKit 的鼠标点击不保证聚焦按钮。
-  await revoke.focus()
-  await page.keyboard.press('Enter')
+  await clickNeedingConnection(page, revoke, '取消分享', { press: 'Enter' })
   const confirmation = page.getByRole('dialog', { name: `取消分享给 ${plainName(colleague)}？` })
   const confirm = confirmation.getByRole('button', { name: '取消分享', exact: true })
   await confirm.focus()
@@ -422,8 +422,8 @@ test('US-M4-11 已打开的取消分享确认框离线不能执行，取消可�
     await context.setOffline(false)
   }
   await expect(revoke).toHaveAttribute('aria-disabled', 'false')
-  await revoke.click()
-  await confirmation.getByRole('button', { name: '取消分享', exact: true }).click()
+  await clickNeedingConnection(page, revoke, '取消分享')
+  await clickNeedingConnection(page, confirmation.getByRole('button', { name: '取消分享', exact: true }), '取消分享（确认框）')
   await expect.poll(async () => grantsOn(documentId)).toEqual({})
   expect(writes).toHaveLength(1)
 })

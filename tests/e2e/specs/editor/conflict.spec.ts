@@ -13,6 +13,7 @@
 // 两个人（US-M3-11）：甲断网、编辑权到期，乙接手并保存；甲回来之后的保存一定被拒，甲的内容另存为副本（服务端按快照新建，
 // 放在哪里按甲在原文档所在空间的新建权限，标题带上失效时的时间）。期间没人保存过时自动续上的情形在 lease-recovery.spec.ts
 import type { Workbook } from '../../support/sheet.ts'
+import { clickNeedingConnection } from '../../support/connection-click.ts'
 import { createDocumentIn, createFolderIn, createTeamSpace, createUser, expireEditLease, withDatabase } from '../../support/database.ts'
 import { expect, test } from '../../support/fixtures.ts'
 import { currentLocalKey, diskSnapshot, readLocalDisk } from '../../support/local-draft.ts'
@@ -244,7 +245,7 @@ test.describe('US-M3-11 过期的会话不能覆盖别人的保存：编辑权�
     expect(rejected.revision).toBeGreaterThanOrEqual(2)
 
     // 另存为副本：副本是甲的内容；甲在这个空间能新建，放进原文档所在的文件夹；标题是原标题加失效时的时间（页面所在的时区，写到分钟）
-    await lost.getByRole('button', { name: '另存为副本', exact: true }).click()
+    await clickNeedingConnection(page, lost.getByRole('button', { name: '另存为副本', exact: true }), '另存为副本')
     await waitForLostToReading(page)
     const notice = page.locator('#editor-chrome').getByRole('status').filter({ hasText: '已另存为副本' })
     const link = notice.getByRole('link', { name: '打开副本（新标签页）', exact: true })
