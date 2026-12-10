@@ -436,4 +436,5 @@ Codex 合并前评审 CX2：文字文档改了“段落设置”的行距之后�
   - 时长取侧栏里两个面板中最长的 300 ms（这张表两类编辑器共用）。文字文档多等不到 0.3 秒；侧栏里别的面板（条件格式等）的输入同样多等至多 0.3 秒，数据验证的详情照旧按自己的 1 秒。
   - 时长按面板写成常量再取最大，审计结论写在 `panel-debounces.ts` 的文件头，其中包括文字文档档案其余界面包里的延迟只管界面。
 - **文字文档的接线**：`DocEditor` 的 `settlePanels`、`uncommittedInput`、`onUncommittedInputChange` 不再是固定值，与表格一样接 `watchPanelDebounces`。没有单元格编辑器，所以只会是 `none` 或 `pending`。见 ADR-027 的同日补充。
+- **出口**：`PANEL_DEBOUNCES`、`PANEL_UNCOMMITTED_ATTRIBUTE`、`PANEL_UNCOMMITTED_EVENT` 由表格的出口 `index.ts` 挪到不连带表格的 `common.ts`（`panel-debounces.ts` 只引用同目录的 `dom-markers.ts`，每个符号仍只在一个出口导出），`panel-debounce-watch.ts` 改从那里引用。最初的接线经 `index.ts` 引用，把 `@univerjs/sheets`、`@univerjs/engine-formula` 带进了文字文档编辑器的静态引用，推送前的门禁由 `tools/src/lint/doc-editor-closure.test.ts` 拦下（见 P2 实施记录）。
 - **回归**：单元测试 `panel-debounce-watch.test.ts`（清单与收起、展开）、`doc-editor.test.ts`（接线）；E2E 两条，时间停住时改了之后立即退出编辑，服务器上是改过的：文字文档段落设置的行距、表格图片变换面板的宽度。SDK 改了时长或写法时，这两条先失败。

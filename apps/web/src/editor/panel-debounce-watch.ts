@@ -19,7 +19,7 @@
 // 在等的 settled 中最早的那一刻：早到了（时钟与计时器有出入）或者到点被推后了，就接着等剩下的——不提前说"写进了模型"。
 // 做不到的（盲区）：SDK 改了防抖的时长或写法（E2E 回归先失败）；不经这些 DOM 事件的改动（目前没有）
 
-import { PANEL_DEBOUNCES, PANEL_UNCOMMITTED_EVENT } from './internal-api/index.ts'
+import { PANEL_DEBOUNCES, PANEL_UNCOMMITTED_EVENT } from './internal-api/common.ts'
 
 /** 到点之后再多等的一点（毫秒）：让 SDK 的计时器先执行（见文件头），不是对 SDK 时长的估计 */
 export const PANEL_SETTLE_MARGIN_MS = 20

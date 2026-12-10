@@ -1,7 +1,7 @@
 // 面板的防抖（M3-P4 设计 §3.4；Codex 评审 CX4，M3-P6 设计 §3.13）：面板开着时的输入才算，到 SDK 的防抖到点（含余量）之前是"防抖中"，
 // 开始与到点各通知一次；settled 等调用时的到点；页头里的不算；销毁时放行、不再通知
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { PANEL_DEBOUNCES, PANEL_UNCOMMITTED_EVENT } from './internal-api/index.ts'
+import { PANEL_DEBOUNCES, PANEL_UNCOMMITTED_EVENT } from './internal-api/common.ts'
 import { PANEL_SETTLE_MARGIN_MS, watchPanelDebounces } from './panel-debounce-watch.ts'
 
 const NOTE_MS = PANEL_DEBOUNCES.find(debounce => debounce.panel === 'note')?.delayMs ?? Number.NaN
