@@ -859,7 +859,7 @@ const WEB_TEST_CODE = ['**/*.test.{ts,tsx}', '**/*.test-support.{ts,tsx}']
  * 预期的值（M6-P2 S10：自检、计划与服务器上的核对共用）。
  * 它们在 editor/testing/ 下（只在测试构建里），E2E 经模块边界的例外引用它们，所以它们不引用任何模块（nerve/editor-testing-shared）
  */
-const SELFTEST_SHARED_FILES = ['testing/read-only-entries.ts', 'testing/doc-read-only-entries.ts', 'testing/doc-selftest-edits.ts', 'testing/content-compare.ts', 'testing/selftest-report.ts', 'testing/switch-timing.ts', 'testing/local-save-timing.ts', 'testing/local-save-report.ts', 'testing/capture-samples.ts', 'testing/autosave-control.ts', 'testing/handover-log.ts', 'testing/rebuild-calculation-gate.ts', 'testing/selftest-reload-diagnostics.ts']
+const SELFTEST_SHARED_FILES = ['testing/read-only-entries.ts', 'testing/doc-read-only-entries.ts', 'testing/doc-selftest-edits.ts', 'testing/content-compare.ts', 'testing/selftest-report.ts', 'testing/switch-timing.ts', 'testing/local-save-timing.ts', 'testing/local-save-report.ts', 'testing/capture-samples.ts', 'testing/autosave-control.ts', 'testing/handover-log.ts', 'testing/rebuild-calculation-gate.ts', 'testing/selftest-reload-diagnostics.ts', 'testing/ime-records.ts']
 
 /** 链接地址判定的跨引擎用例（M3-P3 设计 §3.2，相对 contracts 元素的路径）：Node 的单元测试与 E2E 共用的测试辅助 */
 const LINK_ADDRESS_CASES_FILE = 'documents/link-address.test-support.ts'

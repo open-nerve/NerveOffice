@@ -4,6 +4,7 @@
 import type { RestrictedImports } from './lint-harness.test-support.ts'
 import { describe, expect, it } from 'vitest'
 import {
+  E2E_FILE,
   EDITOR_FILE,
   INTERNAL_API_FILE,
   INTERNAL_MESSAGE,
@@ -250,7 +251,7 @@ describe('US-M1-11 lint 规则的自测：编辑器的 E2E 探针（editor/testi
 }, LINT_TIMEOUT)
 
 describe('US-M1-11 lint 规则的自测：页面自检与 E2E 共用的文件不引用任何模块（M3-P2 设计 §3.5，nerve/editor-testing-shared）', () => {
-  const SHARED_FILES = ['read-only-entries.ts', 'content-compare.ts', 'selftest-report.ts', 'switch-timing.ts', 'autosave-control.ts', 'handover-log.ts', 'rebuild-calculation-gate.ts'].map(file => `apps/web/src/editor/testing/${file}`)
+  const SHARED_FILES = ['read-only-entries.ts', 'content-compare.ts', 'selftest-report.ts', 'switch-timing.ts', 'autosave-control.ts', 'handover-log.ts', 'rebuild-calculation-gate.ts', 'ime-records.ts'].map(file => `apps/web/src/editor/testing/${file}`)
   const REPORT_FILE = 'apps/web/src/editor/testing/selftest-report.ts'
 
   it('静态导入、import type、再导出都报错：同目录的文件、编辑器的公开入口、别的包都算', async () => {
@@ -282,6 +283,12 @@ describe('US-M1-11 lint 规则的自测：页面自检与 E2E 共用的文件不
     expect(others).not.toContain('ImportExpression')
     for (const file of SHARED_FILES)
       expect(restrictedSyntaxSelectors(await configFor(file)), file).toEqual([...others, 'ImportExpression'])
+  })
+
+  it('E2E 可以引用这些文件（例如 DEF-013 记录的转换 ime-records.ts，M6-P3 S2）；testing/ 里别的文件不行（例如页面自检的驱动 doc-selftest-input.ts）', async () => {
+    const from = (file: string, name: string): string => `import { ${name} } from '../../../../apps/web/src/editor/testing/${file}'\n\nexport const f = ${name}\n`
+    expect(await rulesFor(from('ime-records.ts', 'imeReplayOf'), E2E_FILE)).not.toContain('boundaries/dependencies')
+    expect(await rulesFor(from('doc-selftest-input.ts', 'typeText'), E2E_FILE)).toContain('boundaries/dependencies')
   })
 }, LINT_TIMEOUT)
 

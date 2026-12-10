@@ -9,6 +9,7 @@
 // - SDK 的消息（ui 的消息与通知都是 sonner 的 toast，每条一个元素，与 E2E 的 support/shortcut-sweep.ts 的 TOAST 相同）：按弹出的先后记下文字；
 // - 功能区的项按 data-u-command（ui 的工具栏项带它，值是菜单项的 id；表格的自检已经这样用），只在看得见的工具栏里找（功能区放不下时
 //   收进“更多”的项看不见），不用 SDK 的 DOM 标记 data-u-comp（它只在 internal-api 登记，lint 拦下）。
+import type { CompositionOrder } from './ime-records.ts'
 import type { KeyCombo } from './selftest-dom.ts'
 import { byRole, isVisible } from './selftest-dom.ts'
 
@@ -51,16 +52,7 @@ export function typeText(input: HTMLElement, text: string): boolean {
 }
 
 // ---- 组字 ----
-
-/** 组合结束时浏览器派发的顺序 */
-export type CompositionOrder = 'chrome' | 'webkit'
-
-/** Chromium 系（Chrome、Edge）是 chrome，Safari 与 Playwright 的 WebKit 是 webkit；认不出的按 chrome */
-export function compositionOrderOf(userAgent: string): CompositionOrder {
-  if (/Chrome\/|Chromium\/|Edg\//.test(userAgent))
-    return 'chrome'
-  return /AppleWebKit\//.test(userAgent) ? 'webkit' : 'chrome'
-}
+// 提交的顺序按浏览器选：判定（compositionOrderOf）在 ./ime-records.ts，DEF-013 记录的转换按同一个判定认出记录的浏览器（M6-P3 S2 spec §4）
 
 /** 要派发的一个事件 */
 export type InputStep

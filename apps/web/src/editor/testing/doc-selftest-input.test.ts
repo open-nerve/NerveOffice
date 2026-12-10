@@ -2,7 +2,7 @@
 // 依次派发时每个事件之后清空微任务、之间不让出宏任务；打字是 beforeinput 与 input（beforeinput 被取消时不插入）；粘贴交回页面有没有处理它；
 // SDK 的消息按弹出的先后记下；功能区的项只在看得见的工具栏里找。
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { compositionCommitEvents, compositionOrderOf, compositionStartEvents, compositionStepEvents, dispatchInputSteps, DOC_KEYS, docInputOf, pasteText, ribbonItem, ribbonSplitMain, typeText, watchToasts } from './doc-selftest-input.ts'
+import { compositionCommitEvents, compositionStartEvents, compositionStepEvents, dispatchInputSteps, DOC_KEYS, docInputOf, pasteText, ribbonItem, ribbonSplitMain, typeText, watchToasts } from './doc-selftest-input.ts'
 
 afterEach(() => {
   document.body.innerHTML = ''
@@ -16,18 +16,7 @@ function laidOut<T extends Element>(element: T): T {
   return element
 }
 
-const CHROME = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36'
-const EDGE = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36 Edg/141.0.0.0'
-const SAFARI = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.6 Safari/605.1.15'
-
-describe('组字的事件序列', () => {
-  it('提交的顺序按浏览器选：Chrome 与 Edge（Chromium 系）是 chrome，Safari 与 Playwright 的 WebKit 是 webkit，认不出的按 chrome', () => {
-    expect(compositionOrderOf(CHROME)).toBe('chrome')
-    expect(compositionOrderOf(EDGE)).toBe('chrome')
-    expect(compositionOrderOf(SAFARI)).toBe('webkit')
-    expect(compositionOrderOf('Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0')).toBe('chrome')
-  })
-
+describe('组字的事件序列（提交的顺序按浏览器选，判定在 ./ime-records.ts，测试在 ./ime-records.test.ts）', () => {
   it('开始与每一步：compositionstart（空的），每步 compositionupdate 与组字中的 input', () => {
     expect(compositionStartEvents()).toEqual([{ event: 'compositionstart', data: '' }])
     expect(compositionStepEvents('ni h')).toEqual([

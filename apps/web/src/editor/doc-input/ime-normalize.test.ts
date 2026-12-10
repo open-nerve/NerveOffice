@@ -1,8 +1,10 @@
 // 输入法事件归一（ime-normalize.ts，M6-P3 S2 spec §3、§5.1）：SDK 收到的事件序列。真实 SDK 的组字控制器在 jsdom 里建不出来（spec §1.4），
 // 这里用替身挂在隐藏输入框上（目标阶段），像 SDK 那样在命令完成之后（几次微任务之后）才记下 update 的文字；撤销重做的结果在 E2E 里核对
+import type { ImeReplay, ReplayEvent } from '../testing/ime-records.ts'
 import type { ImeNormalizer } from './ime-normalize.ts'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { watchComposition } from '../composition-watch.ts'
+import { def013Replays } from '../testing/def013-records.test-support.ts'
 import { normalizeImeEvents } from './ime-normalize.ts'
 
 /** 浏览器派发原生事件时，每个监听执行完都有一次微任务检查点；测试里每派发一个“原生”事件就清空微任务来模拟（spec §1.1） */
@@ -431,5 +433,132 @@ describe('出错时输入不能停下（P3 设计 §3.12）', () => {
     expect(reported.every(error => error === failure)).toBe(true)
     expect(h().received.every(item => item.native)).toBe(true)
     expect(compositionsAtSdk(h()).at(-1)).toBe('compositionend:你')
+  })
+})
+
+/** 记录里的一条事件造成 DOM 事件（写法同上面的 composition、inputEvent 与 key） */
+function domEventOf(event: ReplayEvent): Event {
+  switch (event.type) {
+    case 'keydown':
+    case 'keyup': {
+      const dom = new KeyboardEvent(event.type, { key: event.key, code: event.code, isComposing: event.isComposing, metaKey: event.meta, shiftKey: event.shift, bubbles: true, cancelable: true, composed: true })
+      const { keyCode } = event
+      Object.defineProperty(dom, 'keyCode', { get: () => keyCode })
+      return dom
+    }
+    case 'beforeinput':
+    case 'input':
+      return new InputEvent(event.type, { data: event.data, inputType: event.inputType, isComposing: event.isComposing, bubbles: true, cancelable: event.type === 'beforeinput', composed: true })
+    case 'compositionstart':
+    case 'compositionupdate':
+    case 'compositionend':
+      return new CompositionEvent(event.type, { data: event.data, bubbles: true, composed: true })
+  }
+}
+
+function replayDataOf(event: ReplayEvent): string {
+  switch (event.type) {
+    case 'keydown':
+    case 'keyup':
+      return ''
+    case 'beforeinput':
+    case 'input':
+    case 'compositionstart':
+    case 'compositionupdate':
+    case 'compositionend':
+      return event.data ?? ''
+  }
+}
+
+/** 回放的节奏：按记录的间隔推进假的计时器（待发的 end 由计时器补发）；一个紧接一个、最后再推进（待发的 end 由下一个事件先补发） */
+type Rhythm = 'recorded' | 'back-to-back'
+
+/** 回放的经过 */
+interface Replayed {
+  /** 派发的每个“原生”事件的先后 */
+  readonly order: ReadonlyMap<Event, number>
+  /** 隐藏输入框上派发的每个 compositionend 的先后 */
+  readonly ends: readonly number[]
+  /** 补发的 end 在推进计时器时到达 SDK 的次数，与在下一个事件到来时先补发的次数 */
+  readonly byTimer: number
+  readonly byEvent: number
+  /** 每个事件派发之前（按记录的间隔推进之后），补发的 update 还在等 end 的次数 */
+  readonly pendingBeforeEvent: number
+}
+
+/** 按记录的顺序派发记录里的事件（不派发按标准补上的）：目标是隐藏输入框的派发在替身的输入框上，别的派发在另一个元素上；每个之后清空微任务 */
+async function replayInto(harness: Harness, replay: ImeReplay, rhythm: Rhythm): Promise<Replayed> {
+  const supplied = (type: string): number => harness.received.filter(item => !item.native && item.type === type).length
+  const waiting = (): number => supplied('compositionupdate') - supplied('compositionend')
+  const order = new Map<Event, number>()
+  const ends: number[] = []
+  let byTimer = 0
+  let byEvent = 0
+  let pendingBeforeEvent = 0
+  const advance = async (ms: number): Promise<void> => {
+    const before = supplied('compositionend')
+    await vi.advanceTimersByTimeAsync(ms)
+    byTimer += supplied('compositionend') - before
+  }
+  const events = replay.events.filter(event => event.source === 'recorded')
+  let previousAt = events[0]?.at ?? 0
+  for (const event of events) {
+    if (rhythm === 'recorded') {
+      await advance(event.at - previousAt)
+      previousAt = event.at
+    }
+    if (waiting() > 0)
+      pendingBeforeEvent += 1
+    const before = supplied('compositionend')
+    const dom = domEventOf(event)
+    order.set(dom, order.size)
+    if (event.type === 'compositionend' && event.target === 'hidden-input')
+      ends.push(order.size - 1)
+    await harness.native(event.target === 'hidden-input' ? harness.input : harness.other, dom)
+    byEvent += supplied('compositionend') - before
+  }
+  await advance(0)
+  return { order, ends, byTimer, byEvent, pendingBeforeEvent }
+}
+
+/** WebKit 顺序的提交（提交时文字与最后一次非空的 update 不同）的次数：spec §1.3 的表 */
+const WEBKIT_COMMITS: Readonly<Record<string, number>> = { 'k4gsd7': 0, '3z2rqh': 4, 'd9rkox': 4, 'xx68yx': 0, 'vev6yo': 0 }
+
+describe('DEF-013 记录的回放（spec §5.1）：五份各按两种节奏派发；每次组字 SDK 只收到一个 end，到达时记下的文字与它相同，之后的事件都在它之后', () => {
+  const cases = def013Replays().flatMap(replay => (['recorded', 'back-to-back'] as const).map(rhythm => ({
+    title: `${replay.name}（${replay.browser}，${rhythm === 'recorded' ? '按记录的间隔' : '一个紧接一个'}）`,
+    replay,
+    rhythm,
+  })))
+
+  it.each(cases)('$title', async ({ replay, rhythm }) => {
+    const commits = WEBKIT_COMMITS[replay.name]
+    expect(commits, replay.name).toBeDefined()
+    const run = await replayInto(h(), replay, rhythm)
+    const { received } = h()
+    // 不走缺陷的那条分支：文字非空的 end 到达 SDK 时，它记下的文字与 end 相同
+    const ends = received.filter(item => item.type === 'compositionend')
+    expect(ends.filter(item => item.data !== '' && item.previous !== item.data).map(item => `${item.data}（记下的是 ${item.previous}）`)).toEqual([])
+    // 每次组字 SDK 恰好收到一个 end：开始与结束交替，次数与组字相同
+    expect(received.filter(item => item.type === 'compositionstart' || item.type === 'compositionend').map(item => item.type))
+      .toEqual(replay.compositions.flatMap(() => ['compositionstart', 'compositionend']))
+    // 结束之后的事件都在这次结束到达 SDK 之后才到达
+    const endsAtSdk = received.flatMap((item, index) => item.type === 'compositionend' ? [index] : [])
+    run.ends.forEach((endOrder, k) => {
+      const early = received.slice(0, endsAtSdk[k]).filter(item => item.native && (run.order.get(item.event) ?? -1) > endOrder)
+      expect(early.map(item => `${item.type}:${item.data}`), `第 ${k + 1} 次组字`).toEqual([])
+    })
+    // 补发的 update 与 end 的对数，等于 WebKit 顺序的提交次数；Chrome 的两份 SDK 收到的与派发的逐条相同
+    expect({ updates: received.filter(item => !item.native && item.type === 'compositionupdate').length, ends: ends.filter(item => !item.native).length }).toEqual({ updates: commits, ends: commits })
+    if (replay.browser === 'chrome') {
+      expect(received.every(item => item.native)).toBe(true)
+      expect(received.map(item => `${item.type}:${item.data}`)).toEqual(replay.events.filter(event => event.source === 'recorded' && event.target === 'hidden-input').map(event => `${event.type}:${replayDataOf(event)}`))
+    }
+    // 两条补发的路径都用真实的序列走到：按记录的间隔时都由计时器补发（下一个事件到来之前已经补发）；一个紧接一个时都由下一个事件先补发
+    if (rhythm === 'recorded')
+      expect({ byTimer: run.byTimer, byEvent: run.byEvent, pendingBeforeEvent: run.pendingBeforeEvent }).toEqual({ byTimer: commits, byEvent: 0, pendingBeforeEvent: 0 })
+    else
+      expect({ byTimer: run.byTimer, byEvent: run.byEvent, pendingBeforeEvent: run.pendingBeforeEvent }).toEqual({ byTimer: 0, byEvent: commits, pendingBeforeEvent: commits })
+    expect(vi.getTimerCount()).toBe(0)
   })
 })
