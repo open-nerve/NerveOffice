@@ -11,10 +11,11 @@
 // - SDK 的右侧侧栏（ui 的 Sidebar，Codex 合并前评审 CX2，2026-12-10 需求方选“侧栏展开就等”）：里面有两个面板按延迟写模型——
 //   docs-ui 的段落设置把行距与行距规则攒 16 ms 才执行 DocParagraphSettingCommand（rxjs 的 bufferTime(16)，1.0.1 的 lib/es/index.js:23021；
 //   缩进与段前段后立即执行），卸载时退订、攒着的丢掉；drawing-ui 的图片变换面板（DrawingTransform）的宽、高、横纵位置按 lodash 的 debounce
-//   300 ms 才通知写模型（INPUT_DEBOUNCE_TIME，:3663、:3759-3830；文字文档的图片侧栏与表格的图片侧栏共用这个面板，表格自 M5 有图片起
-//   同样漏等）。侧栏关上时只把 visible 置假（ui :27221），里面的面板不卸载、DOM 还在，面板的根元素又都没有标记：所以按侧栏展开
-//   （aria-expanded，ui :6378）认出面板开着，时长取其中最长的 300 ms——段落设置多等不到 0.3 秒，侧栏里别的面板（条件格式等）的输入同样
-//   多等至多 0.3 秒（数据验证的详情另有自己的 1 秒）。
+//   300 ms 才通知写模型（INPUT_DEBOUNCE_TIME，:3663、:3759-3832）：表格的图片侧栏（sheets-drawing-ui）用它，自 M5 有图片起同样漏等；
+//   文字文档的图片侧栏也挂着它，但 docs-drawing-ui 传 hasTransform: false（:5186），面板藏着、输入不进去，文字文档里攒着再写的只有行距。
+//   侧栏关上时只把 visible 置假（ui :27221），里面的面板不卸载、DOM 还在，面板的根元素又都没有标记：所以按侧栏展开（aria-expanded，
+//   ui :6380）认出面板开着，时长取其中最长的 300 ms（两类编辑器共用这一张表）——文字文档多等不到 0.3 秒，侧栏里别的面板（条件格式等）的
+//   输入同样多等至多 0.3 秒（数据验证的详情另有自己的 1 秒）。
 // 别的面板没有这样写模型的防抖：M3-P4 S4 核对 refer/univer 的各个界面包——条件格式、筛选、排序、查找替换、超链接、数字格式、编辑栏与名称框的
 // 防抖只管界面；M6-P2 的 CX2 核对文字文档档案的界面包（docs-ui、docs-drawing-ui、drawing-ui、docs-hyper-link-ui、find-replace、
 // docs-find-replace、ui）——悬停、滚动、重画、查找的匹配与段落设置侧栏的换 key 重建（ParagraphSettingIndex 的 300 ms）只管界面；

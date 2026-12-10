@@ -20,7 +20,7 @@
 // 页面显示"编辑器加载失败"。打开自检的失败不是加载失败：编辑器照常返回，结果在 openCheck 上，能不能编辑由编辑器页决定。
 // 建好之后：重建时交来的视图状态（doc-view-state.ts，S5）等主视口排好再恢复选区与滚动位置，不挡创建、不让创建失败，编辑器销毁时停下。
 // 接口对齐会话层的 ModeEditor（S4 由装配接上）：表格专属的成员（单元格编辑、公式收齐，ADR-027 §4 名字不改）按固定值回答；面板防抖与表格
-// 共用 panel-debounce-watch.ts（SDK 右侧侧栏里的段落设置、图片变换攒着还没写进文档的输入，M6-P2 的 Codex 合并前评审 CX2）。
+// 共用 panel-debounce-watch.ts（SDK 右侧侧栏里段落设置的行距攒着还没写进文档的输入，M6-P2 的 Codex 合并前评审 CX2）。
 // 视图状态（S5 spec §10）：阅读与编辑之间重建时，重建之前取出（viewState）、重建之后恢复正文里的主选区与主视口的滚动位置；
 // 选区与滚动经内部 API 的窄封装读（internal-api 的 doc-view.ts），设选区经 Facade。
 // 这个文件与它静态引用到的都不连带表格与公式的包（tools/src/lint/doc-editor-closure.test.ts 核对；S4 再按构建产物核对）
@@ -78,8 +78,8 @@ export interface DocEditor {
   /** 表格专属（单元格编辑器）：文字文档没有，恒为假 */
   readonly isCellEditing: () => boolean
   /**
-   * 还没写进模型的输入：SDK 右侧侧栏里的改动（段落设置的行距、图片的变换面板）到它的防抖到点之前是 pending（panel-debounce-watch.ts，
-   * Codex 合并前评审 CX2）；没有单元格编辑器，不会是 open；销毁之后是 none
+   * 还没写进模型的输入：SDK 右侧侧栏展开时的改动（这里攒着再写的是段落设置的行距）到防抖到点之前是 pending，按侧栏里最长的 300 ms 等
+   * （panel-debounce-watch.ts、internal-api 的 PANEL_DEBOUNCES，Codex 合并前评审 CX2）；没有单元格编辑器，不会是 open；销毁之后是 none
    */
   readonly uncommittedInput: () => UncommittedInput
   /** 上面的变了：开始与到点各通知一次 */

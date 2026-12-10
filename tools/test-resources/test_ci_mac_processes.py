@@ -174,7 +174,7 @@ class SessionProcesses:
     - 收尾（end）：还在运行的，向它的进程组发 SIGKILL（child_group.signal_child_group：已回收的不再按组号发），等它退出；交回没能确认退出的
       进程号。用例的记录在这之后才删，没能确认时保留并报错（AGENTS.md：仍有写入者的资源保留并报告）；
     - 中断（guard）：整个用例（setUp、用例本身与 cleanup）在它里面跑。收到 SIGINT、SIGTERM 时抛出 Interrupted（unittest 记作出错，照常执行
-      cleanup），离开时再收尾一次，然后照原来的处理继续（resume）。不能只靠 cleanup：unittest（Python 3.9）在 KeyboardInterrupt 时不执行
+      cleanup），离开时再收尾一次，然后照原来的处理继续（resume）；装处理的中途收到的，装完再抛。不能只靠 cleanup：unittest（Python 3.9）在 KeyboardInterrupt 时不执行
       addCleanup，SIGTERM 的默认处理不给 Python 收尾的机会。"""
 
     SIGNALS = (signal.SIGINT, signal.SIGTERM)
@@ -216,9 +216,14 @@ class SessionProcesses:
 
     @contextlib.contextmanager
     def guard(self):
-        for signum in self.SIGNALS:
-            self.previous[signum] = signal.signal(signum, self.handle)
+        # 装处理的中途收到的信号只记下，装完再处理：在 try 之外抛出，就不恢复原来的处理、也不照原处理继续
+        self.deferring = True
         try:
+            for signum in self.SIGNALS:
+                self.previous[signum] = signal.signal(signum, self.handle)
+            self.deferring = False
+            if self.pending:
+                raise Interrupted(self.pending[0])
             with patch.object(subprocess, "Popen", self.popen):
                 yield
         finally:
@@ -630,6 +635,27 @@ class StartStopFixtureTests(unittest.TestCase):
         self.assertEqual(len(result.errors), 1, result.errors)
         self.assertIn("Interrupted", result.errors[0][1])
         self.assertFalse(test.directory.parent.exists())
+
+    def test_a_signal_while_the_handlers_are_being_installed_is_handled_once_they_are(self):
+        # 装处理的中途（SIGINT 的刚装上、SIGTERM 的还没装）收到 SIGINT：记下，装完再处理——恢复原来的处理、照原处理继续，用例不开始。
+        # 原来在 try 之外抛出：处理不恢复，也不照原处理继续（528e7a8d 复验的推测 S1）
+        child = SessionChild(reaped_pid())
+        for signum in SessionProcesses.SIGNALS:
+            self.addCleanup(signal.signal, signum, signal.getsignal(signum))
+        signal.signal(signal.SIGINT, signal.default_int_handler)
+        before = signal.getsignal(signal.SIGTERM)
+        install = signal.signal
+
+        def installing(signum, handler):
+            previous = install(signum, handler)
+            if signum == signal.SIGINT and isinstance(getattr(handler, "__self__", None), SessionProcesses):
+                handler(signal.SIGINT, None)
+            return previous
+        with patch.object(signal, "signal", side_effect=installing), self.assertRaises(KeyboardInterrupt):
+            self.probe(child, lambda inner: None)
+        self.assertEqual(self.events, [], "用例不该开始，也就没有要结束的进程")
+        self.assertIs(signal.getsignal(signal.SIGINT), signal.default_int_handler)
+        self.assertIs(signal.getsignal(signal.SIGTERM), before)
 
     def test_a_real_sigterm_is_handled_the_same_way(self):
         # 真的发一次（处理已经装上时才安全）：核对装上的就是这里的处理，而不只是直接调用它

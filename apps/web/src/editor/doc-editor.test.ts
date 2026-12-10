@@ -409,8 +409,8 @@ describe('文字文档编辑器：守卫与粘贴的处理（M6-P2 S5 spec §3�
 })
 
 describe('文字文档编辑器：侧栏面板的防抖（Codex 合并前评审 CX2）', () => {
-  // docs-ui 的段落设置把行距攒 16 毫秒才写进文档、drawing-ui 的图片变换面板按 300 毫秒防抖（都在 SDK 的右侧侧栏里，关上侧栏只藏起来）：
-  // 这段时间退出编辑或失去编辑权，捕获的是写进之前的内容。编辑器与表格共用面板的防抖（panel-debounce-watch.ts），这里核对接线
+  // docs-ui 的段落设置把行距攒 16 毫秒才写进文档（在 SDK 的右侧侧栏里，关上侧栏只藏起来；侧栏按其中最长的 300 毫秒等，那是表格图片侧栏的
+  // 变换面板）：这段时间退出编辑或失去编辑权，捕获的是写进之前的内容。编辑器与表格共用面板的防抖（panel-debounce-watch.ts），这里核对接线
 
   /** SDK 的右侧侧栏（ui 的 Sidebar 的 DOM 标记），里面一个输入框 */
   function sidebar(expanded: boolean): { readonly element: HTMLElement, readonly input: HTMLInputElement } {
