@@ -77,8 +77,8 @@ const SHEET_PACKAGE = /^@univerjs\/(?:sheets(?:-[\w-]+)?|engine-formula|rpc)(?:\
 //   测试核对（tools/src/lint/internal-api-sources.test.ts 递归列出目录，多了少了都失败；子目录里的文件同样列出）；
 // - 文件之间的引用只认静态的导入导出语句，路径只能写成 ./<文件名>（同目录）：子目录、../ 绕路等别的相对路径报为认不出的写法；
 //   动态 import() 由 lint 在 internal-api 里禁止（nerve/editor-internal-api，扫描认不出它引入了哪个文件、用了哪些名字）；
-// - 从两个出口出发、顺着同目录的引用走到的每个文件都要在清单里，清单里也不能有走不到的文件（登记表本身除外）。internal-api 之外
-//   只能经两个出口引用（lint 的 nerve/editor-internal-api-exits），所以走得到的就是会进产物的全部
+// - 从四个出口出发、顺着同目录的引用走到的每个文件都要在清单里，清单里也不能有走不到的文件（登记表本身除外）。internal-api 之外
+//   只能经四个出口引用（lint 的 nerve/editor-internal-api-exits），所以走得到的就是会进产物的全部
 
 /** internal-api 里的源文件（测试与测试辅助除外）：文件名 → 源码。与目录里的文件一致（tools/src/lint/internal-api-sources.test.ts 核对） */
 const SOURCES: Readonly<Record<string, string>> = {
@@ -336,7 +336,7 @@ describe('内部 API 登记表', () => {
 })
 
 describe('内部 API 登记表：扫描 internal-api 里每个文件对 @univerjs/* 的引用（M2-P6 复验 N4）', () => {
-  it('文件的清单是全的：从两个出口顺着同目录的引用走到的文件都在清单里，清单里没有走不到的文件（登记表本身除外）', () => {
+  it('文件的清单是全的：从四个出口顺着同目录的引用走到的文件都在清单里，清单里没有走不到的文件（登记表本身除外）', () => {
     expect(reachableFrom(SCANNED, EXITS).missing, '这些文件不在 SOURCES 里：加进去，它们对 SDK 的引用才会被扫描').toEqual([])
     expect(unreachableFiles(SCANNED), '这些文件从出口走不到：删掉，或者经出口导出').toEqual([])
   })
