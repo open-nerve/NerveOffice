@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import M0_DOC_ALL from '../../../../packages/contracts/src/documents/testdata/m0-doc-all.json' with { type: 'json' }
 import { DocEditorLoadError } from './doc-editor-error.ts'
 import { createDocEditor } from './doc-editor.ts'
+import { installDocInputPolicy } from './doc-input/input-policy.ts'
 import { linksOf, withBodyLink, withExtraSectionBreak, withHeaderFooter, withHeaderLink, withTraditionalFlavor } from './doc-normalize.test-support.ts'
 import { normalizeDocSnapshot } from './doc-normalize.ts'
 import { readDocViewState, restoreDocViewStateWhenReady } from './doc-view-state.ts'
@@ -59,6 +60,13 @@ const pastePolicy = vi.hoisted(() => ({ dispose: vi.fn() }))
 vi.mock('./profile/doc-paste-policy.ts', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./profile/doc-paste-policy.ts')>()
   return { ...actual, installDocPastePolicy: vi.fn(() => ({ dispose: pastePolicy.dispose })) }
+})
+// 输入策略（doc-input/input-policy.ts，M6-P3 S2）认的隐藏输入框随文档的渲染单元建立，jsdom 里没有界面插件：这里只核对编排（何时装、装给哪份文档
+// 与哪个窗口、何时摘），装配本身在 input-policy.test.ts，归一在 ime-normalize.test.ts
+const inputPolicy = vi.hoisted(() => ({ dispose: vi.fn() }))
+vi.mock('./doc-input/input-policy.ts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./doc-input/input-policy.ts')>()
+  return { ...actual, installDocInputPolicy: vi.fn(() => ({ dispose: inputPolicy.dispose })) }
 })
 
 const SAMPLE = JSON.stringify(M0_DOC_ALL)
@@ -144,6 +152,8 @@ afterEach(() => {
   vi.mocked(installDocReadOnlyGuard).mockClear()
   vi.mocked(installDocPastePolicy).mockClear()
   pastePolicy.dispose.mockClear()
+  vi.mocked(installDocInputPolicy).mockClear()
+  inputPolicy.dispose.mockClear()
   vi.mocked(readDocViewState).mockClear()
   vi.mocked(restoreDocViewStateWhenReady).mockClear()
 })
@@ -405,6 +415,100 @@ describe('文字文档编辑器：守卫与粘贴的处理（M6-P2 S5 spec §3�
     await vi.advanceTimersByTimeAsync(READY_TIMEOUT_MS)
     expect(await creating).toBeInstanceOf(DocEditorLoadError)
     expect(pastePolicy.dispose).toHaveBeenCalledOnce()
+  })
+})
+
+describe('文字文档编辑器：输入策略（M6-P3 S2 spec §2、§5.1）', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs()
+    history.replaceState(null, '', '/')
+  })
+
+  /** 测试构建里先引入测试的模块（档案故障开关、输入策略开关）才开始创建：等挂上粘贴的处理（等渲染完成之前的一步）再推进生命周期 */
+  async function openInTestBuild(access: 'edit' | 'read'): Promise<Awaited<ReturnType<typeof createDocEditor>>> {
+    const facade = steppedLifecycle()
+    const creating = createDocEditor({ container: document.createElement('div'), snapshot: SAMPLE, access })
+    await vi.waitFor(() => expect(installDocPastePolicy).toHaveBeenCalledOnce())
+    facade.reach(LifecycleStages.Ready)
+    facade.reach(LifecycleStages.Rendered)
+    return creating
+  }
+
+  it('编辑时：挂上粘贴的处理之后、渲染完成之前装上，给这份文档（unitId）与编辑器所在的窗口', async () => {
+    const facade = steppedLifecycle()
+    const creating = createDocEditor({ container: document.createElement('div'), snapshot: SAMPLE, access: 'edit' })
+    // 还没推进到渲染完成：已经装上
+    expect(installDocInputPolicy).toHaveBeenCalledExactlyOnceWith({ unitId: 'm0-doc-all', view: window })
+    expect(orderOf(vi.mocked(installDocInputPolicy))).toBeGreaterThan(orderOf(vi.mocked(installDocPastePolicy)))
+    facade.reach(LifecycleStages.Ready)
+    facade.reach(LifecycleStages.Rendered)
+    const editor = await creating
+    await editor.dispose()
+  })
+
+  it('阅读时：不装（阅读时不能输入）', async () => {
+    const { editor } = await open('read')
+    try {
+      expect(installDocInputPolicy).not.toHaveBeenCalled()
+    }
+    finally {
+      await editor.dispose()
+    }
+  })
+
+  it('销毁时撤掉，先于 Univer 销毁（待发的 compositionend 先补发给还在的 SDK）', async () => {
+    const { editor } = await open('edit')
+    const univerDispose = vi.spyOn(Univer.prototype, 'dispose')
+    expect(inputPolicy.dispose).not.toHaveBeenCalled()
+    await editor.dispose()
+    expect(inputPolicy.dispose).toHaveBeenCalledOnce()
+    expect(orderOf(inputPolicy.dispose)).toBeLessThan(orderOf(univerDispose))
+  })
+
+  it('加载失败（到时限还没渲染完成）时同样撤掉', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const facade = steppedLifecycle()
+    const creating = createDocEditor({ container: document.createElement('div'), snapshot: SAMPLE, access: 'edit' }).catch((reason: unknown) => reason)
+    facade.reach(LifecycleStages.Ready)
+    await vi.advanceTimersByTimeAsync(READY_TIMEOUT_MS)
+    expect(await creating).toBeInstanceOf(DocEditorLoadError)
+    expect(inputPolicy.dispose).toHaveBeenCalledOnce()
+  })
+
+  it('测试构建、地址不带 inputPolicy：编辑时照常装上', async () => {
+    vi.stubEnv('MODE', 'e2e')
+    history.replaceState(null, '', '/documents/doc-1')
+    const editor = await openInTestBuild('edit')
+    try {
+      expect(installDocInputPolicy).toHaveBeenCalledExactlyOnceWith({ unitId: 'm0-doc-all', view: window })
+    }
+    finally {
+      await editor.dispose()
+    }
+  })
+
+  it('测试构建、地址带 inputPolicy=off：编辑时也不装（SDK 1.0.1 默认行为的对照用例）', async () => {
+    vi.stubEnv('MODE', 'e2e')
+    history.replaceState(null, '', '/documents/doc-1?inputPolicy=off')
+    const editor = await openInTestBuild('edit')
+    try {
+      expect(installDocInputPolicy).not.toHaveBeenCalled()
+    }
+    finally {
+      await editor.dispose()
+    }
+  })
+
+  it('测试构建、inputPolicy 的取值认不出：创建失败，报错写明开关；什么都不建（没有 Facade，容器上没有标记）', async () => {
+    vi.stubEnv('MODE', 'e2e')
+    history.replaceState(null, '', '/documents/doc-1?inputPolicy=on')
+    const newApi = vi.spyOn(FUniver, 'newAPI')
+    const container = document.createElement('div')
+    const error = await createDocEditor({ container, snapshot: SAMPLE, access: 'edit' }).catch((reason: unknown) => reason)
+    expect(String(error)).toContain('输入策略开关（inputPolicy）的取值认不出：“on”')
+    expect(newApi).not.toHaveBeenCalled()
+    expect(container.hasAttribute(EDITOR_ACCESS_ATTRIBUTE)).toBe(false)
+    expect(installDocInputPolicy).not.toHaveBeenCalled()
   })
 })
 

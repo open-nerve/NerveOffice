@@ -13,9 +13,10 @@
 //    组合输入（页面自己的界面里的不算），加载过程中的命令也看得到；
 // 5. 取出快照里的资源（打开自检的"之前"一侧：SDK 会改动交给它的对象）；createDocument，核对 unitId；
 // 6. 刚建好时第一次打开自检（profile/open-check.ts）；挂上粘贴只收纯文本的钩子（profile/doc-paste-policy.ts，S5）；
-//    只读时整份文档设为只读（没设成报 read-only-failed）；等渲染完成
+//    编辑时装上输入策略（doc-input/input-policy.ts，M6-P3 S2：输入法事件的归一；测试构建里地址带 inputPolicy=off 时不装，
+//    testing/input-policy-switch.ts）；只读时整份文档设为只读（没设成报 read-only-failed）；等渲染完成
 //    （READY_TIMEOUT_MS），只读时清空本文档的撤销栈；就绪之后再核对一次 hook 集合与加载问题；
-// 7. 测试构建：装上探针（testing/doc-probe.ts，window.__nerveDocProbe）。探针与故障开关都只能动态引入（lint），生产构建里这两个分支与分块都被去掉。
+// 7. 测试构建：装上探针（testing/doc-probe.ts，window.__nerveDocProbe）。探针、档案故障开关与输入策略开关都只能动态引入（lint），生产构建里这些分支与分块都被去掉。
 // 任何一步失败都按相反的顺序销毁已经创建的一切并抛出（加载的各个阶段抛 DocEditorLoadError，带原因；其余意外的错误原样抛出），
 // 页面显示"编辑器加载失败"。打开自检的失败不是加载失败：编辑器照常返回，结果在 openCheck 上，能不能编辑由编辑器页决定。
 // 建好之后：重建时交来的视图状态（doc-view-state.ts，S5）等主视口排好再恢复选区与滚动位置，不挡创建、不让创建失败，编辑器销毁时停下。
@@ -45,6 +46,7 @@ import { createChangeCounter } from './change-tracking/change-counter.ts'
 import { createCleanupStack } from './cleanup-stack.ts'
 import { watchComposition } from './composition-watch.ts'
 import { DocEditorLoadError } from './doc-editor-error.ts'
+import { installDocInputPolicy } from './doc-input/input-policy.ts'
 import { normalizeDocSnapshot } from './doc-normalize.ts'
 import { readDocViewState, restoreDocViewStateWhenReady } from './doc-view-state.ts'
 import { parseDocumentSnapshot } from './document-snapshot.ts'
@@ -172,6 +174,11 @@ async function mount(options: CreateDocEditorOptions, snapshot: DocumentSnapshot
   const pluginEntries = import.meta.env.MODE === 'e2e'
     ? (await importTesting(async () => import('./testing/profile-fault.ts'))).pluginEntriesUnderFault(location.search, DOC_PLUGIN_GROUPS, docPluginEntries)
     : docPluginEntries
+  // 测试构建：输入策略的开关（testing/input-policy-switch.ts，M6-P3 S2）：地址带 inputPolicy=off 时编辑也不装，给 SDK 默认行为的对照用例。
+  // 同上，在创建任何东西之前看地址（写错了的取值在这里就报错，什么都不建），生产构建里这个分支与开关的分块都被去掉
+  const inputPolicyOn = import.meta.env.MODE === 'e2e'
+    ? (await importTesting(async () => import('./testing/input-policy-switch.ts'))).inputPolicyEnabled(location.search)
+    : true
   const { container, access } = options
   container.setAttribute(EDITOR_ACCESS_ATTRIBUTE, access)
   cleanup.defer(() => container.removeAttribute(EDITOR_ACCESS_ATTRIBUTE))
@@ -242,6 +249,13 @@ async function mount(options: CreateDocEditorOptions, snapshot: DocumentSnapshot
   // 粘贴只收纯文本（profile/doc-paste-policy.ts）：剪贴板服务由 docs-ui 在文档插件启动时提供，所以在创建文档之后挂上
   const paste = installDocPastePolicy(univer)
   cleanup.defer(() => paste.dispose())
+  // 输入策略（doc-input/input-policy.ts，M6-P3 S2：输入法事件的归一）：只在编辑时装（阅读时不能输入）。在编辑器所在窗口的捕获阶段监听，
+  // 按 id 现查这份文档的隐藏输入框，不需要它已经建好；装在等渲染完成之前。cleanup 按相反的顺序执行：先于 Univer 销毁，待发的 compositionend
+  // 先补发给还在的 SDK
+  if (access === 'edit' && inputPolicyOn) {
+    const input = installDocInputPolicy({ unitId: snapshot.unitId, view: container.ownerDocument.defaultView ?? window })
+    cleanup.defer(() => input.dispose())
+  }
   // 整份文档设为只读：只改本地权限点、不写资源，放在资源比较之后（比较的仍是刚创建时的样子）
   if (readOnly !== undefined) {
     try {
