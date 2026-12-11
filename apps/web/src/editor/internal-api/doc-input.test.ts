@@ -1,7 +1,7 @@
 // 文字文档的隐藏输入框（doc-input.ts，M6-P3 S2 spec §2）：按真实 SDK 建出的元素核对 DOM 约定，SDK 改了 id 或标记时这里先失败
 import { DocSelectionRenderService } from '@univerjs/docs-ui'
 import { afterEach, describe, expect, it } from 'vitest'
-import { clearDocHiddenInput, docHiddenInputText, isDocHiddenInput } from './doc-input.ts'
+import { clearDocHiddenInput, docHiddenInputText, isDocHiddenInput, isDocHiddenInputScroll } from './doc-input.ts'
 
 afterEach(() => {
   document.body.replaceChildren()
@@ -88,5 +88,49 @@ describe('隐藏输入框的文字（M6-P3 S3 spec §7）：与 SDK 的 _eventHa
     expect(byPlatform.innerHTML).toBe(bySdk.innerHTML)
     expect(byPlatform.childNodes.length).toBe(0)
     expect(docHiddenInputText(byPlatform)).toBe('')
+  })
+})
+
+/**
+ * 真实 SDK 给这份文档建的整个输入框容器：docs-ui 的 DocSelectionRenderService._initDOM 建容器、1px 的父元素与输入框（_initInput 设样式），
+ * 没有布局服务的根容器时放在 body 下。收事件的那一步换成空的（jsdom 里建不出渲染单元）
+ */
+function sdkInputDom(unitId: string): { readonly container: HTMLElement, readonly inputParent: HTMLElement, readonly input: HTMLElement } {
+  const service = Object.create(DocSelectionRenderService.prototype) as object
+  Object.assign(service, { _context: { unitId }, _layoutService: { rootContainerElement: null }, _initInputEvents: () => {} })
+  const initDom = Reflect.get(service, '_initDOM') as (this: object) => void
+  initDom.call(service)
+  const field = (name: string): HTMLElement => Reflect.get(service, name) as HTMLElement
+  return { container: field('_container'), inputParent: field('_inputParent'), input: field('_input') }
+}
+
+describe('隐藏输入框容器里的滚动（M6-P3 S3 spec §4.5）：组字的文字进出时，SDK 包着输入框的 1px 父元素随光标滚动', () => {
+  it('真实 SDK 把输入框包在 1px、overflow: hidden 的父元素里，放进这份文档的输入框容器：容器里的 scroll 都算', () => {
+    const { container, inputParent, input } = sdkInputDom('doc-1')
+    expect(input.parentElement).toBe(inputParent)
+    expect(inputParent.parentElement).toBe(container)
+    expect([inputParent.style.width, inputParent.style.height, inputParent.style.overflow]).toEqual(['1px', '1px', 'hidden'])
+    expect(isDocHiddenInputScroll(inputParent, input)).toBe(true)
+    expect(isDocHiddenInputScroll(input, input)).toBe(true)
+    expect(isDocHiddenInputScroll(container, input)).toBe(true)
+  })
+
+  it('容器之外的不算：body、文档、窗口、没有目标、别的文档的输入框容器', () => {
+    const { input } = sdkInputDom('doc-1')
+    const other = sdkInputDom('doc-2')
+    expect(isDocHiddenInputScroll(document.body, input)).toBe(false)
+    expect(isDocHiddenInputScroll(document, input)).toBe(false)
+    expect(isDocHiddenInputScroll(window, input)).toBe(false)
+    expect(isDocHiddenInputScroll(null, input)).toBe(false)
+    expect(isDocHiddenInputScroll(other.inputParent, input)).toBe(false)
+  })
+
+  it('输入框不在这份文档的输入框容器里时一律不算（只按 SDK 的这个结构认）', () => {
+    const loose = sdkHiddenInput('doc-1')
+    expect(isDocHiddenInputScroll(loose, loose)).toBe(false)
+    expect(isDocHiddenInputScroll(document.body, loose)).toBe(false)
+    const { inputParent } = sdkInputDom('doc-2')
+    inputParent.append(loose)
+    expect(isDocHiddenInputScroll(inputParent, loose)).toBe(false)
   })
 })

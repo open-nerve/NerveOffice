@@ -295,6 +295,22 @@ describe('关上（S3 spec §4.5）', () => {
     expect(menu.isOpen()).toBe(true)
   })
 
+  it('输入框容器里的 scroll 不关（真实组字时 SDK 包着输入框的 1px 父元素随文字滚动）；容器之外的照样关上', () => {
+    // 照 SDK 的结构（docs-ui 的 _initDOM）：这份文档的输入框容器 > 1px 的父元素 > 输入框
+    const container = document.createElement('div')
+    container.id = 'univer-doc-selection-container-doc-1'
+    const inputParent = document.createElement('div')
+    container.append(inputParent)
+    inputParent.append(input)
+    document.body.append(container)
+    openMenu()
+    for (const target of [inputParent, input, container])
+      target.dispatchEvent(new Event('scroll'))
+    expect(menu.isOpen()).toBe(true)
+    document.body.dispatchEvent(new Event('scroll'))
+    expect(menu.isOpen()).toBe(false)
+  })
+
   it('关上时撤掉开着时挂的监听', () => {
     const added = vi.spyOn(window, 'addEventListener')
     const removed = vi.spyOn(window, 'removeEventListener')

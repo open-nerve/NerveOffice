@@ -6,12 +6,14 @@
 // - 按键由输入策略的 keydown 监听先交给它（keydown；那个监听挂在建 Univer 之前，早于 SDK 的快捷键服务）：↓↑ 换项（到头回绕）、回车执行、
 //   Esc 关上，都取消默认、不往下传；输入法处理过的键与单按修饰键不管；其他键（含带修饰键的这几个）关上菜单、照常往下传；
 // - 关上：菜单之外的 pointerdown、输入框失焦、菜单之外的 wheel、别的元素的 scroll、resize、页面变为隐藏、pagehide（这些监听只在开着时挂上），
+//   输入框容器里的 scroll 除外（组字的文字进出时，SDK 包着输入框的 1px 父元素随之滚动，不挪动正文；internal-api 的 isDocHiddenInputScroll），
 //   以及装配的一方调用 close（beforeinput、compositionstart 等，input-policy.ts）；
 // - 样式写在 head 里带标记的 style 元素中，随菜单建立加上、销毁时去掉（写法同 read-only/advanced-find.ts；页面的 CSP 允许内联样式）。
 //   外观照 SDK 的右键菜单面板（ui 的 ContextMenuPanel）：白底、圆角、阴影，宽 212px，项高 28px，当前项灰底。
 // 选中一项时先关上菜单，再交给打开时给的 choose（执行在 slash-input.ts）
 import type { SlashItem } from './slash-items.ts'
 import { imeHandledKey } from '../ime/ime-key.ts'
+import { isDocHiddenInputScroll } from '../internal-api/common-ui.ts'
 
 /** 菜单元素（值为 menu）与样式元素（值为 style）上的标记属性：E2E 与排查按它找 */
 export const SLASH_MENU_MARKER = 'data-nerve-slash-menu'
@@ -187,6 +189,11 @@ export function createSlashMenu({ view, items, report = error => reportError(err
       if (outside(event))
         close()
     }
+    // 输入框容器里的滚动只是输入框自己的（真实组字时随文字进出），不挪动正文在画面上的位置
+    const closeIfScrolled = (event: Event): void => {
+      if (outside(event) && !isDocHiddenInputScroll(event.target, input))
+        close()
+    }
     const closeIfHidden = (): void => {
       if (page.visibilityState === 'hidden')
         close()
@@ -194,7 +201,7 @@ export function createSlashMenu({ view, items, report = error => reportError(err
     const onWindow: readonly (readonly [string, (event: Event) => void])[] = [
       ['pointerdown', closeIfOutside],
       ['wheel', closeIfOutside],
-      ['scroll', closeIfOutside],
+      ['scroll', closeIfScrolled],
       ['resize', close],
       ['pagehide', close],
     ]

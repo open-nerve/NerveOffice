@@ -684,4 +684,15 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
     ].join(''),
     regression: '单元测试 internal-api/doc-input.test.ts（按真实 SDK 的 _eventHandle 核对：读到的文字一致，清空之后一样）、doc-input/slash-input.test.ts；E2E tests/e2e/specs/doc-editor/slash.spec.ts（M6-P3 S3，US-M6-09，本机三个浏览器：input 那一路与组字里的 `/` 只进一次，SDK 的菜单不开）',
   })),
+  {
+    name: 'isDocHiddenInputScroll',
+    origin: 'docs-ui 的 DocSelectionRenderService 给每份文档建的输入框容器的 DOM 约定：id 为 univer-doc-selection-container-<unitId> 的容器，里面是 1px、overflow: hidden 的父元素，再里面是隐藏输入框（_initDOM、_initInput）；平台对这个约定的封装（经不连带表格的界面出口 common-ui.ts）',
+    purpose: '平台的 `/` 菜单（ED/doc-input/slash-menu.ts，M6-P3 S3 spec §4.5）：菜单开着时别的元素的 scroll 关上菜单（页面或容器滚动，菜单就不在光标旁边了），输入框容器里的 scroll 除外——真实输入法组字时，组字的文字进出隐藏输入框，浏览器随之滚动那个 1px 的父元素，清空时滚回原处；这类滚动不挪动正文在画面上的位置。Chromium 经 CDP 的真实组字在空段落里提交 `/` 时，平台菜单刚打开就被这一次滚回关上（P3 实施记录 S3）',
+    evidence: [
+      '1.0.1 docs-ui 的 lib/es/index.js：_initDOM 建容器（id 为 univer-doc-selection-container-<unitId>）、父元素与输入框，父元素放进容器、输入框放进父元素（:3696-3713）；',
+      '_initInput 把父元素设为 position: absolute、高宽 1px、overflow: hidden（:3718-3724）；_positionInput 以 position: fixed 把容器放到光标的左上角（:3443-3451）；',
+      'M6-P3 S3 的诊断：Chromium 经 CDP 组字时，输入框里有组字的文字之后父元素收到 scroll，平台插入 `/`、提交时 SDK 清空输入框之后父元素又收到一次 scroll（P3 实施记录 S3）',
+    ].join(''),
+    regression: '单元测试 internal-api/doc-input.test.ts（按真实 SDK 的 _initDOM 建出的元素核对：父元素 1px、overflow: hidden，容器里的 scroll 都算，容器之外的、别的文档的与输入框不在容器里的都不算）、doc-input/slash-menu.test.ts（容器里的 scroll 不关菜单，容器之外的照样关上）；E2E tests/e2e/specs/doc-editor/slash.spec.ts（M6-P3 S3，US-M6-09：Chromium 经 CDP 的真实组字在空段落里提交 `/`，平台菜单打开、在光标旁边）',
+  },
 ]
