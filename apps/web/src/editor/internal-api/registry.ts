@@ -40,7 +40,7 @@ const FORMULA_BAR_RELEASE_REGRESSION = '单元测试 read-only/formula-bar.test.
 const SHEET_INPUT_POLICY_REGRESSION = [
   '单元测试 sheet-input-policy.test.ts（单元格编辑器与编辑栏的隐藏输入框上 WebKit 的顺序归成 Chrome 的，别的隐藏输入框原样放行；按字面量的单元 id 建元素，SHEET_EDITOR_UNITS 的成员变了先报出）、',
   'sheet-editor.test.ts（编辑时装上、阅读时不装，随编辑器销毁）；',
-  'E2E tests/e2e/specs/editor/ime.spec.ts（DEF-097，本机三个浏览器）：已有内容的单元格在单元格编辑器里、在编辑栏里开头组字，新的单元格里键入之后开头组字，两种提交顺序都是撤销、重做正确，回车之后单元格里是选定的文字',
+  'E2E tests/e2e/specs/editor/ime.spec.ts（DEF-097，本机三个浏览器）：已有内容的单元格在单元格编辑器里、在编辑栏里开头组字，新的单元格里键入之后开头组字，只选中单元格、直接组字（编辑器随之打开），两种提交顺序都是撤销、重做正确，回车之后单元格里是选定的文字',
 ].join('')
 /** 只读的快捷键回归（M2-P6 复核 F1、F2 之后）：E2E 的探针经它们列出快捷键、读编辑栏 */
 const READ_ONLY_SHORTCUTS_E2E = [
@@ -495,7 +495,7 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
     origin: '@univerjs/core 的常量：表格的两个内部文档编辑器的单元 id，单元格编辑器与编辑栏（[DOCS_NORMAL_EDITOR_UNIT_ID_KEY, DOCS_FORMULA_BAR_EDITOR_UNIT_ID_KEY]，1.0.1 core 的 lib/es/index.js:13150）',
     purpose: '表格编辑器页的输入策略（ED/sheet-input-policy.ts，M6-P3 S2 spec §9，DEF-097）：输入法事件的归一按它认出单元格编辑器与编辑栏的隐藏输入框（isDocHiddenInput），别的 docs-ui 编辑器原样放行',
     evidence: [
-      '1.0.1 docs-ui 的 lib/es/index.js 按它区分表格的编辑器：组字控制器 DocIMEInputController 收组字时（:25108、:25117-25118），以及样式与链接的取法（:6340、:6387、:9951-9957）。',
+      '1.0.1 docs-ui 的 lib/es/index.js 按它区分表格的编辑器：键入控制器 DocInputController（:25108、:25117-25118）与组字的命令 doc.command.ime-input 的处理函数（:9951、:9957）取链接与样式时，另有内部粘贴（:5115）、删除时留住输入的样式（:6340）与空的居中段落复位对齐（:6387）。',
       'sheets-ui 的单元格编辑器元素 id（SHEET_CELL_EDITOR_ELEMENT_ID）是 __editor_ 加 DOCS_NORMAL_EDITOR_UNIT_ID_KEY（lib/es/index.js:21083），编辑栏的见 DOCS_FORMULA_BAR_EDITOR_UNIT_ID_KEY 一项。',
       'M6-P3 S2 第 5 批改前的 E2E：在这两个隐藏输入框上按 WebKit 的顺序组字，已有内容时撤销按拼音的长度多删，键入之后重做插回拼音（DEF-097）',
     ].join(''),
@@ -670,6 +670,6 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
       '组字控制器 DocIMEInputController 的文字取自事件的 data（:24997-25040）。M0-P5 的平台策略同样按 id 认出它（spikes/m0/src/harness/doc-policy.ts）；',
       'DEF-013 的五份真实输入法记录里组字事件的目标都是它（spikes/m0/e2e/results/v13/ime-real/）',
     ].join(''),
-    regression: `单元测试 internal-api/doc-input.test.ts（真实 SDK 的 _initInput 建出的元素认得出；别的文档的、没有标记的、id 不对的与不是元素的目标都不认）、doc-input/ime-normalize.test.ts；E2E tests/e2e/specs/doc-editor/ime.spec.ts（M6-P3 S2，本机三个浏览器：WebKit 顺序组字之后撤销、重做正确）；${SHEET_INPUT_POLICY_REGRESSION}`,
+    regression: `单元测试 internal-api/doc-input.test.ts（真实 SDK 的 _initInput 建出的元素认得出；别的文档的、没有标记的、id 不对的与不是元素的目标都不认）、ime/ime-normalize.test.ts；E2E tests/e2e/specs/doc-editor/ime.spec.ts（M6-P3 S2，本机三个浏览器：WebKit 顺序组字之后撤销、重做正确）；${SHEET_INPUT_POLICY_REGRESSION}`,
   },
 ]

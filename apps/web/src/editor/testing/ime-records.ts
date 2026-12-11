@@ -1,5 +1,5 @@
 // DEF-013 的五份真实输入法记录（M0 v13 的人工记录：spikes/m0/e2e/results/v13/ime-real/，记录页见 spikes/m0/src/harness/ime-recorder.ts）
-// 转换成回放（M6-P3 S2 spec §4）。单元测试（ime-records.test.ts、doc-input/ime-normalize.test.ts 的回放）与 E2E（support/doc-ime.ts）共用：
+// 转换成回放（M6-P3 S2 spec §4）。单元测试（ime-records.test.ts、ime/ime-normalize.test.ts 的回放）与 E2E（support/doc-ime.ts）共用：
 // 纯函数，不读文件，不引用任何模块（SELFTEST_SHARED_FILES），调用方读记录交给它。web 的单元测试读不了文件，模块边界也不许引用 spikes/，
 // 所以五份逐字节复制到 ./def013-records/（文件名用记录的名字：原件名里的大写字母过不了文件名的 lint），E2E 在 Node 里读同一批副本；
 // 原件与副本的摘要都要等于 DEF013_RECORDS 里的常量（tests/e2e/support/doc-ime.test.ts）。

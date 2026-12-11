@@ -1,6 +1,6 @@
 // 表格编辑器页的输入策略（M6-P3 S2 spec §9，DEF-097）：装上之后，单元格编辑器与编辑栏的隐藏输入框（按 id 与 SDK 的标记现查，装上之后才建的
 // 也认）上的组字按 Chrome 的顺序到达 SDK；别的隐藏输入框（文字文档的、表格里别的 docs-ui 编辑器的）原样放行；销毁时待发的先补发，之后不再拦。
-// 归一本身的各种情形在 doc-input/ime-normalize.test.ts
+// 归一本身的各种情形在 ime/ime-normalize.test.ts
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SHEET_EDITOR_UNITS } from './internal-api/index.ts'
 import { installSheetInputPolicy } from './sheet-input-policy.ts'

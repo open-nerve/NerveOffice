@@ -504,12 +504,20 @@ describe('表格编辑器页的输入策略（M6-P3 S2 spec §9，DEF-097：单�
     return creating
   }
 
-  it('编辑时：创建工作簿之前装上（同步的部分），给编辑器所在的窗口', async () => {
-    const facade = steppingFacade([], 'unit-p3')
+  it('编辑时：创建工作簿之前装上，给编辑器所在的窗口', async () => {
+    // 与创建工作簿比先后：步进的 Facade 把 createWorkbook 记进 log（同“链接的改写”一组）
+    const log: string[] = []
+    const facade = steppingFacade(log, 'unit-p3')
+    vi.mocked(installSheetInputPolicy).mockImplementationOnce(() => {
+      log.push('installSheetInputPolicy')
+      return { dispose: inputPolicy.dispose }
+    })
     vi.mocked(sheetPluginEntries).mockReturnValue([])
     const creating = createSheetEditor({ container: document.createElement('div'), snapshot: sheetSnapshotFor('unit-p3'), access: 'edit' })
-    // 还没推进到渲染完成：已经装上
     expect(installSheetInputPolicy).toHaveBeenCalledExactlyOnceWith({ view: window })
+    expect(log).toContain('createWorkbook')
+    expect(log.indexOf('installSheetInputPolicy')).toBeGreaterThanOrEqual(0)
+    expect(log.indexOf('installSheetInputPolicy')).toBeLessThan(log.indexOf('createWorkbook'))
     await reachReady(facade)
     const editor = await creating
     await editor.dispose()

@@ -4,7 +4,10 @@
 // 装着输入法事件的归一（apps/web 的 editor/sheet-input-policy.ts），两种提交顺序的结果相同：
 // - 已有“abcdef”的单元格，在单元格编辑器里、在编辑栏里，开头组字“ni hao”选定“你好”：撤销一次回到“abcdef”，重做一次是“你好abcdef”；
 // - 新的单元格里键入“abcdef”、开头组字：撤销一次清空（单元格编辑器把键入与组字算作一步），重做一次是“你好abcdef”；
-// - 三种情形都是回车之后单元格里是“你好abcdef”。每种情形、每种顺序一条用例，各用一份新表格。
+// - 前三种回车之后单元格里是“你好abcdef”；
+// - 已有“abcdef”的单元格只选中、不进入编辑，直接组字（最常见的路径，S2 独立审查 Minor 4）：第一次 compositionupdate 打开单元格编辑器，
+//   键盘打开时替换原有的内容，撤销一次清空，重做一次是“你好”，回车之后单元格里是“你好”。
+// 每种情形、每种顺序一条用例，各用一份新表格。
 // 驱动同文字文档（support/doc-ime.ts 的 dispatchImeGroups：向给定的隐藏输入框派发合成的事件）。编辑器里的文字经探针读编辑栏（单元格编辑器
 // 里的内容同步到编辑栏）；撤销、重做按 Univer 的快捷键，等命令执行完。SDK 默认行为的对照只在文字文档上做（specs/doc-editor/ime.spec.ts
 // 的 inputPolicy=off，同一个组字控制器）。用到探针：标签 @test-build
@@ -32,6 +35,8 @@ const ORDER_NAMES: Readonly<Record<CompositionOrder, string>> = { chrome: 'Chrom
 
 const BASE = 'abcdef'
 const COMPOSED = '你好abcdef'
+/** 只选中单元格、直接组字时编辑器里与回车之后的文字：键盘打开编辑器时替换原有的内容 */
+const DIRECT = '你好'
 
 /**
  * 内存里一格的文字：富文本取正文（去掉结尾的段落符与节符），否则取值；没有这一格时为 null。
@@ -105,22 +110,43 @@ async function typedInCellEditor(page: Page, order: CompositionOrder): Promise<v
   await composeUndoRedo(page, { inputId: CELL_EDITOR_INPUT, order, undone: '', label: `${ORDER_NAMES[order]}，单元格编辑器、键入之后` })
 }
 
-/** 三种情形：用例标题里的说法，与在 CELL 里做到重做一次为止的步骤（之后由用例回车提交） */
-const FLOWS: readonly { readonly title: string, readonly run: (page: Page, order: CompositionOrder) => Promise<void> }[] = [
-  { title: '已有“abcdef”的单元格，在单元格编辑器里开头组字“ni hao”选定“你好”：撤销一次回到“abcdef”，重做一次是“你好abcdef”', run: existingInCellEditor },
-  { title: '已有“abcdef”的单元格，在编辑栏里开头组字“ni hao”选定“你好”：撤销一次回到“abcdef”，重做一次是“你好abcdef”', run: existingInFormulaBar },
-  { title: '新的单元格里键入“abcdef”、开头组字“ni hao”选定“你好”：撤销一次清空（单元格编辑器把键入与组字算作一步），重做一次是“你好abcdef”', run: typedInCellEditor },
+/**
+ * 已有“abcdef”的单元格：只选中、不进入编辑，直接组字（S2 独立审查 Minor 4：最常见的路径）。第一次 compositionupdate 经单元格编辑器的
+ * onInputBefore$ 打开它（sheets-ui 1.0.1 的 lib/es/index.js:35466-35472 的 _showEditorByKeyboard，键盘打开时替换原有的内容），组字进新打开的
+ * 编辑器；归一补发的 update 再发一次 onInputBefore$ 时编辑器已经可见，不会重开（同一处的 isVisible 守卫）
+ */
+async function directOnSelectedCell(page: Page, order: CompositionOrder): Promise<void> {
+  const label = `${ORDER_NAMES[order]}，只选中单元格、直接组字`
+  await setCellValue(page, CELL, BASE)
+  await expect.poll(async () => cellText(page, CELL)).toBe(BASE)
+  await selectCell(page, CELL)
+  await expect(page.locator(`[id="${CELL_EDITOR_INPUT}"]`)).toBeFocused()
+  await expect.poll(async () => formulaBarText(page)).toBe(BASE)
+  await compose(page, CELL_EDITOR_INPUT, order)
+  await expect.poll(async () => formulaBarText(page), { message: `${label}：组字提交之后` }).toBe(DIRECT)
+  await undoOrRedo(page, 'Z')
+  await expect.poll(async () => formulaBarText(page), { message: `${label}：撤销一次之后` }).toBe('')
+  await undoOrRedo(page, 'Y')
+  await expect.poll(async () => formulaBarText(page), { message: `${label}：重做一次之后` }).toBe(DIRECT)
+}
+
+/** 四种情形：用例标题里的说法，在 CELL 里做到重做一次为止的步骤（之后由用例回车提交），与回车之后单元格里的文字 */
+const FLOWS: readonly { readonly title: string, readonly run: (page: Page, order: CompositionOrder) => Promise<void>, readonly committed: string }[] = [
+  { title: '已有“abcdef”的单元格，在单元格编辑器里开头组字“ni hao”选定“你好”：撤销一次回到“abcdef”，重做一次是“你好abcdef”', run: existingInCellEditor, committed: COMPOSED },
+  { title: '已有“abcdef”的单元格，在编辑栏里开头组字“ni hao”选定“你好”：撤销一次回到“abcdef”，重做一次是“你好abcdef”', run: existingInFormulaBar, committed: COMPOSED },
+  { title: '新的单元格里键入“abcdef”、开头组字“ni hao”选定“你好”：撤销一次清空（单元格编辑器把键入与组字算作一步），重做一次是“你好abcdef”', run: typedInCellEditor, committed: COMPOSED },
+  { title: '已有“abcdef”的单元格只选中、不进入编辑，直接组字“ni hao”选定“你好”：编辑器随之打开、替换原有的内容，撤销一次清空，重做一次是“你好”', run: directOnSelectedCell, committed: DIRECT },
 ]
 
 test.describe('DEF-097 表格的单元格编辑器与编辑栏：组字之后撤销、重做（装着输入法事件的归一）', { tag: '@test-build' }, () => {
   for (const order of ORDERS) {
     for (const flow of FLOWS) {
-      test(`${ORDER_NAMES[order]}：${flow.title}；回车之后单元格里是“你好abcdef”`, async ({ page }) => {
+      test(`${ORDER_NAMES[order]}：${flow.title}；回车之后单元格里是“${flow.committed}”`, async ({ page }) => {
         await loginThroughApi(page, await createUser(`sheet-ime-${order}`, '作者'))
         await openAndEnterEditing(page, await createSheetThroughApi(page), 'steady')
         await flow.run(page, order)
         await page.keyboard.press('Enter')
-        await expect.poll(async () => cellText(page, CELL), { message: '回车之后单元格里的文字' }).toBe(COMPOSED)
+        await expect.poll(async () => cellText(page, CELL), { message: '回车之后单元格里的文字' }).toBe(flow.committed)
       })
     }
   }

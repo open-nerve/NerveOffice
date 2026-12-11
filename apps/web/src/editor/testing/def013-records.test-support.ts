@@ -1,5 +1,5 @@
 // DEF-013 的五份记录（M6-P3 S2 spec §4）：副本（./def013-records/，与 spikes/m0/e2e/results/v13/ime-real/ 的原件逐字节相同）按模块引入原文，
-// 给 ime-records.test.ts 与 doc-input/ime-normalize.test.ts 的回放用。web 的单元测试读不了文件，模块边界也不许引用 spikes/；
+// 给 ime-records.test.ts 与 ime/ime-normalize.test.ts 的回放用。web 的单元测试读不了文件，模块边界也不许引用 spikes/；
 // 原件与副本的摘要由 E2E 一侧的 Node 测试（tests/e2e/support/doc-ime.test.ts）核对
 import type { ImeReplay } from './ime-records.ts'
 import R3Z2RQH from './def013-records/3z2rqh.json?raw'
