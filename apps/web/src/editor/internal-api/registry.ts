@@ -663,13 +663,25 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
   {
     name: 'isDocHiddenInput',
     origin: 'docs-ui 的 DocSelectionRenderService 给每份文档建的隐藏输入框的 DOM 约定：contentEditable 的 div，data-u-comp="editor"、id 为 __editor_<unitId>（_initInput）；平台对这个约定的封装（经不连带表格的界面出口 common-ui.ts）',
-    purpose: '文字文档的输入策略（ED/doc-input/，M6-P3 S2 spec §2、§3）：输入法事件归一只处理这份文档的隐藏输入框上的组字事件，别的元素（页头与对话框里的输入框、SDK 的其他编辑器）上的组字原样放行；S3 的 `/` 接管同样按它认出这份文档的按键与输入。表格编辑器页的输入策略（ED/sheet-input-policy.ts，S2 spec §9，DEF-097）同样按它认出单元格编辑器与编辑栏的隐藏输入框',
+    purpose: '文字文档的输入策略（ED/doc-input/，M6-P3 S2 spec §2、§3）：输入法事件归一只处理这份文档的隐藏输入框上的组字事件，别的元素（页头与对话框里的输入框、SDK 的其他编辑器）上的组字原样放行；S3 的 `/` 接管同样按它认出这份文档的按键与输入；平台的 `/` 菜单锚在它的位置（SDK 把它放在光标的左上角），菜单开着时读屏的属性（aria-haspopup、aria-expanded、aria-controls、aria-activedescendant）设在它上面、关上时去掉（S3 spec §4.2、§4.3）。表格编辑器页的输入策略（ED/sheet-input-policy.ts，S2 spec §9，DEF-097）同样按它认出单元格编辑器与编辑栏的隐藏输入框',
     evidence: [
       '1.0.1 docs-ui 的 lib/es/index.js：_initDOM 建容器 univer-doc-selection-container-<unitId> 与里面的输入框，放进布局服务的根容器、没有时放在 body 下（:3696-3713）；',
-      '_initInput 设 contentEditable、dataset.uComp = "editor" 与 id（:3718-3739）；_initInputEvents 在这个元素上（目标阶段）收 keydown、input、三种组字事件、paste、focus 与 blur（:4016-4083），',
+      '_initInput 设 contentEditable、dataset.uComp = "editor" 与 id（:3718-3739）；_positionInput 以 position: fixed 把输入框的容器放到光标的左上角（:3439-3451，_updateInputPosition 取光标的位置，:3901-3916）；_initInputEvents 在这个元素上（目标阶段）收 keydown、input、三种组字事件、paste、focus 与 blur（:4016-4083），',
       '组字控制器 DocIMEInputController 的文字取自事件的 data（:24997-25040）。M0-P5 的平台策略同样按 id 认出它（spikes/m0/src/harness/doc-policy.ts）；',
       'DEF-013 的五份真实输入法记录里组字事件的目标都是它（spikes/m0/e2e/results/v13/ime-real/）',
     ].join(''),
-    regression: `单元测试 internal-api/doc-input.test.ts（真实 SDK 的 _initInput 建出的元素认得出；别的文档的、没有标记的、id 不对的与不是元素的目标都不认）、ime/ime-normalize.test.ts；E2E tests/e2e/specs/doc-editor/ime.spec.ts（M6-P3 S2，本机三个浏览器：WebKit 顺序组字之后撤销、重做正确）；${SHEET_INPUT_POLICY_REGRESSION}`,
+    regression: `单元测试 internal-api/doc-input.test.ts（真实 SDK 的 _initInput 建出的元素认得出；别的文档的、没有标记的、id 不对的与不是元素的目标都不认）、ime/ime-normalize.test.ts；E2E tests/e2e/specs/doc-editor/ime.spec.ts（M6-P3 S2，本机三个浏览器：WebKit 顺序组字之后撤销、重做正确）、slash.spec.ts（M6-P3 S3，US-M6-09：菜单在光标旁边打开，焦点留在输入框里）；${SHEET_INPUT_POLICY_REGRESSION}`,
   },
+  ...['docHiddenInputText', 'clearDocHiddenInput'].map(name => ({
+    name,
+    origin: 'docs-ui 的 DocSelectionRenderService 处理隐藏输入框事件的约定（_eventHandle）：先读输入框的 textContent，再按需把它清空；平台对这个约定的封装（经不连带表格的界面出口 common-ui.ts）',
+    purpose: '文字文档的 `/` 接管（ED/doc-input/slash-input.ts，M6-P3 S3 spec §3.3、§3.4、§7）：SDK 的 `/` 判定读的是输入框当时的文字（input 与 compositionupdate 经 onInputBefore$），平台照同一个口径判定——组字时输入框里恰为 `/` 的 update 不交给 SDK；input 那一路拦下之后照 SDK 的做法清空输入框，免得残留的 `/` 并进下一次输入',
+    evidence: [
+      '1.0.1 docs-ui 的 lib/es/index.js：_eventHandle 读 this._input.textContent || ""，preserveInput 为假时 innerHTML = ""（:4100-4103）；',
+      'keydown、input、compositionend 清空，compositionstart、compositionupdate 保留（_initInputEvents，:4016-4078）；',
+      '段落菜单服务的 _shouldOpenSlashMenuFromInput 取 config.content（即上面读到的文字），恰为 `/`、选区折叠、可以编辑时开菜单（:27684-27690）；',
+      'M6-P3 S3 的可行性核对：Chromium 派发 compositionupdate 时输入框里还是上一次的组字文字（CDP 记下的 data|textContent，P3 实施记录 S3 一节）',
+    ].join(''),
+    regression: '单元测试 internal-api/doc-input.test.ts（按真实 SDK 的 _eventHandle 核对：读到的文字一致，清空之后一样）、doc-input/slash-input.test.ts；E2E tests/e2e/specs/doc-editor/slash.spec.ts（M6-P3 S3，US-M6-09，本机三个浏览器：input 那一路与组字里的 `/` 只进一次，SDK 的菜单不开）',
+  })),
 ]

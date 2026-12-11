@@ -1,7 +1,7 @@
 // 输入法事件归一（ime-normalize.ts，M6-P3 S2 spec §3、§5.1）：SDK 收到的事件序列。真实 SDK 的组字控制器在 jsdom 里建不出来（spec §1.4），
 // 这里用替身挂在隐藏输入框上（目标阶段），像 SDK 那样在命令完成之后（几次微任务之后）才记下 update 的文字；撤销重做的结果在 E2E 里核对
 import type { ImeReplay, ReplayEvent } from '../testing/ime-records.ts'
-import type { ImeNormalizer } from './ime-normalize.ts'
+import type { ImeNormalizer, ImeTakeover } from './ime-normalize.ts'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { watchComposition } from '../composition-watch.ts'
 import { def013Replays } from '../testing/def013-records.test-support.ts'
@@ -433,6 +433,170 @@ describe('出错时输入不能停下（P3 设计 §3.12）', () => {
     expect(reported.every(error => error === failure)).toBe(true)
     expect(h().received.every(item => item.native)).toBe(true)
     expect(compositionsAtSdk(h()).at(-1)).toBe('compositionend:你')
+  })
+})
+
+/** 换成带接管点的归一（S3 spec §3.4）：撤掉 setup 装的那一个，接管点的调用记进 log */
+function withTakeover(takeover: Partial<ImeTakeover>): { readonly reported: unknown[], readonly commits: (readonly [string, EventTarget])[] } {
+  h().normalizer.dispose()
+  const reported: unknown[] = []
+  const commits: (readonly [string, EventTarget])[] = []
+  const normalizer = normalizeImeEvents(window, {
+    isDocInput: target => target === h().input,
+    report: error => reported.push(error),
+    takeover: {
+      withholdUpdate: takeover.withholdUpdate ?? (() => false),
+      claimEnd: takeover.claimEnd ?? (() => false),
+      commit: takeover.commit ?? ((data, target) => {
+        h().log.push(`commit:${data}`)
+        commits.push([data, target])
+      }),
+    },
+  })
+  cleanups.push(normalizer.dispose)
+  return { reported, commits }
+}
+
+describe('接管点（文字文档的 `/`，S3 spec §3.4）', () => {
+  it('withholdUpdate 回答 true 的 update：SDK 收不到，也不记作它见过；之后的 end 与 SDK 见过的比较，不同就照 S2 补发', async () => {
+    const asked: string[] = []
+    withTakeover({
+      withholdUpdate: (event) => {
+        asked.push(event.data)
+        return event.data === '/f'
+      },
+    })
+    await compose(h(), ['/', '/f'])
+    await h().native(h().input, composition('compositionend', '/f'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(asked).toEqual(['/', '/f'])
+    expect(compositionsAtSdk(h())).toEqual(['compositionstart:', 'compositionupdate:/', 'compositionupdate:/f（补）', 'compositionend:/f（补）'])
+    expect(h().received.filter(item => item.type === 'compositionend').map(item => item.previous)).toEqual(['/f'])
+  })
+
+  it('自己补发的 update 不问 withholdUpdate；别的元素上的 update 也不问', async () => {
+    const asked: string[] = []
+    withTakeover({
+      withholdUpdate: (event) => {
+        asked.push(event.data)
+        return false
+      },
+    })
+    await compose(h(), ['ni'])
+    await commitWebkit(h(), '你')
+    await vi.advanceTimersByTimeAsync(0)
+    await h().native(h().other, composition('compositionstart', ''))
+    await h().native(h().other, composition('compositionupdate', 'a'))
+    await h().native(h().other, composition('compositionend', 'a'))
+    expect(asked).toEqual(['ni'])
+  })
+
+  it('claimEnd 回答 true：原 end 收不到；补发文字为空的 end（SDK 撤回组字、组合观察结束），送到之后才调用 commit，拿到文字与目标', async () => {
+    const asked: string[] = []
+    const { commits, reported } = withTakeover({
+      claimEnd: (data) => {
+        asked.push(data)
+        return data === '/'
+      },
+    })
+    await compose(h(), ['/', '/f'])
+    await h().native(h().input, composition('compositionend', '/'))
+    expect(asked).toEqual(['/'])
+    expect(compositionsAtSdk(h())).toEqual(['compositionstart:', 'compositionupdate:/', 'compositionupdate:/f', 'compositionend:（补）'])
+    expect(commits).toEqual([['/', h().input]])
+    // 组合观察在 document 的捕获阶段，先于 SDK（目标阶段）看到补发的 end；commit 在两者之后
+    expect(h().log.slice(-3)).toEqual(['watch:结束', 'sdk:compositionend:', 'commit:/'])
+    expect(vi.getTimerCount()).toBe(0)
+    expect(reported).toEqual([])
+  })
+
+  it('提交的文字与 SDK 见过的相同（Chrome 的顺序）时同样接管', async () => {
+    const { commits } = withTakeover({ claimEnd: data => data === '/' })
+    await compose(h(), ['/'])
+    await commitChrome(h(), '/')
+    expect(compositionsAtSdk(h())).toEqual(['compositionstart:', 'compositionupdate:/', 'compositionupdate:/', 'compositionend:（补）'])
+    expect(commits).toEqual([['/', h().input]])
+  })
+
+  it('claimEnd 回答 false：照 S2（不同就补发，相同就放行）；文字为空的 end（取消组字）不问', async () => {
+    const asked: string[] = []
+    const { commits } = withTakeover({
+      claimEnd: (data) => {
+        asked.push(data)
+        return false
+      },
+    })
+    await compose(h(), ['ni'])
+    await commitWebkit(h(), '你')
+    await vi.advanceTimersByTimeAsync(0)
+    await compose(h(), ['hao'])
+    await commitChrome(h(), '好')
+    await compose(h(), ['x'])
+    await h().native(h().input, composition('compositionend', ''))
+    expect(asked).toEqual(['你', '好'])
+    expect(commits).toEqual([])
+    expect(compositionsAtSdk(h())).toEqual([
+      'compositionstart:',
+      'compositionupdate:ni',
+      'compositionupdate:你（补）',
+      'compositionend:你（补）',
+      'compositionstart:',
+      'compositionupdate:hao',
+      'compositionupdate:好',
+      'compositionend:好',
+      'compositionstart:',
+      'compositionupdate:x',
+      'compositionend:',
+    ])
+  })
+
+  it('接管点抛错：上报，按没有接管走（update 照常交给 SDK，end 照 S2）', async () => {
+    const withholdFailure = new Error('判不了 update')
+    const claimFailure = new Error('判不了 end')
+    const { reported, commits } = withTakeover({
+      withholdUpdate: () => {
+        throw withholdFailure
+      },
+      claimEnd: () => {
+        throw claimFailure
+      },
+    })
+    await compose(h(), ['/'])
+    await commitWebkit(h(), '/x')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(reported).toEqual([withholdFailure, claimFailure])
+    expect(commits).toEqual([])
+    expect(compositionsAtSdk(h())).toEqual(['compositionstart:', 'compositionupdate:/', 'compositionupdate:/x（补）', 'compositionend:/x（补）'])
+  })
+
+  it('补发空的 end 出错：上报，把原来的 end 原样补发（退回 SDK 的默认行为），不调用 commit', async () => {
+    const { reported, commits } = withTakeover({ claimEnd: data => data === '/' })
+    const original = h().input.dispatchEvent.bind(h().input)
+    const failure = new Error('补发失败')
+    vi.spyOn(h().input, 'dispatchEvent').mockImplementation((event: Event) => {
+      if (event.type === 'compositionend' && (event as CompositionEvent).data === '')
+        throw failure
+      return original(event)
+    })
+    await compose(h(), ['/'])
+    await h().native(h().input, composition('compositionend', '/'))
+    expect(reported).toEqual([failure])
+    expect(commits).toEqual([])
+    expect(compositionsAtSdk(h()).slice(-1)).toEqual(['compositionend:/（补）'])
+  })
+
+  it('commit 抛错：上报（SDK 已撤回组字）', async () => {
+    const failure = new Error('插不进')
+    const { reported } = withTakeover({
+      claimEnd: () => true,
+      commit: () => {
+        throw failure
+      },
+    })
+    await compose(h(), ['/'])
+    await h().native(h().input, composition('compositionend', '/'))
+    expect(reported).toEqual([failure])
+    expect(compositionsAtSdk(h()).slice(-1)).toEqual(['compositionend:（补）'])
   })
 })
 

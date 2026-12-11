@@ -22,10 +22,27 @@
 // 认哪些隐藏输入框由装配的一方给出（isDocInput）：文字文档是这份文档的（doc-input/input-policy.ts）；表格编辑器页是单元格编辑器与编辑栏的
 // （sheet-input-policy.ts，DEF-097：同一个组字控制器、同一个缺陷）。下文的“这份文档”指认得的隐藏输入框。两类编辑器共用，放在中性的
 // editor/ime/（S2 独立审查 Minor 6；按键判定 ime-key.ts 同）
+// 接管点（M6-P3 S3 spec §3.4，可选，文字文档的 `/` 用，表格编辑器页不给）：SDK 在组字时读隐藏输入框的文字判定开不开它的 `/` 菜单
+// （docs-ui 的段落菜单服务，compositionupdate 经 onInputBefore$；Chromium 派发 update 时输入框里还是上一次的组字文字）。
+// - withholdUpdate：这份文档的输入框上、不是自己补发的 update 交给 SDK 之前问一次，回答 true 就拦下：SDK 收不到，也不记作它见过的文字；
+// - claimEnd：文字非空的原生 end 交给 SDK 之前问一次（先于上面“相同就放行、不同就补发”的比较），回答 true 就接管提交：拦下原事件，
+//   在同一个元素上补发文字为空的 end（SDK 按整次组字攒下的撤销信息撤回已写进正文的组字文字，不进历史，复位），再调用 commit，
+//   由装配的一方写进提交的文字。补发空的 end 出错时把原来的 end 原样补发，退回 SDK 的默认行为（end 不触发 SDK 的菜单）；
+// - 接管点出错时接住、上报，按没有接管走；commit 出错时上报（SDK 的组字已撤回，这次提交的文字没有写进正文）
 
 /** 待发期间先补发、再放行的事件：不论目标在哪里（组字事件与页面隐藏另行处理） */
 const FLUSH_EVENTS = ['keydown', 'keyup', 'beforeinput', 'input', 'pointerdown', 'mousedown', 'paste', 'cut', 'drop', 'blur', 'focusout', 'pagehide'] as const
 const COMPOSITION_EVENTS = ['compositionstart', 'compositionupdate', 'compositionend'] as const
+
+/** 归一的接管点（S3 spec §3.4）：都由装配的一方给出 */
+export interface ImeTakeover {
+  /** 这份文档的输入框上、不是自己补发的 compositionupdate 交给 SDK 之前问一次：true 就拦下（SDK 收不到，也不记作它见过的文字） */
+  readonly withholdUpdate: (event: CompositionEvent) => boolean
+  /** 这份文档的输入框上、文字非空的原生 compositionend 交给 SDK 之前问一次：true 就接管提交 */
+  readonly claimEnd: (data: string) => boolean
+  /** 接管之后、SDK 已撤回组字时调用：写进提交的文字；target 是这份文档的输入框 */
+  readonly commit: (data: string, target: EventTarget) => void
+}
 
 export interface ImeNormalizeOptions {
   /** 认得的隐藏输入框（internal-api 的 isDocHiddenInput）：文字文档的这份文档，或表格编辑器页的单元格编辑器与编辑栏 */
@@ -34,6 +51,8 @@ export interface ImeNormalizeOptions {
   readonly schedule?: (run: () => void) => () => void
   /** 监听里接住的异常（默认 reportError） */
   readonly report?: (error: unknown) => void
+  /** 接管点（文字文档的 `/`）；不给时只有归一 */
+  readonly takeover?: ImeTakeover
 }
 
 export interface ImeNormalizer {
@@ -57,6 +76,7 @@ interface PendingEnd {
 export function normalizeImeEvents(view: Window, options: ImeNormalizeOptions): ImeNormalizer {
   const schedule = options.schedule ?? nextMacrotask
   const report = options.report ?? ((error: unknown) => reportError(error))
+  const { takeover } = options
   /** 自己补发的事件 */
   const ours = new WeakSet<Event>()
   /** 这份文档的隐藏输入框上这次组字最后一次非空的 update 的文字（SDK 也忽略空的 update） */
@@ -110,6 +130,31 @@ export function normalizeImeEvents(view: Window, options: ImeNormalizeOptions): 
     }
   }
 
+  /** 问一个接管点：出错时上报，当作没有接管 */
+  const asks = (question: () => boolean): boolean => {
+    try {
+      return question()
+    }
+    catch (error) {
+      report(error)
+      return false
+    }
+  }
+
+  /** 接管提交：拦下原来的 end，补发文字为空的 end 让 SDK 撤回组字，再交给 commit；补发失败时把原来的 end 原样补发 */
+  const takeOverEnd = (event: Event, target: EventTarget, data: string, commit: ImeTakeover['commit']): void => {
+    event.stopImmediatePropagation()
+    try {
+      supply(target, 'compositionend', '')
+    }
+    catch (error) {
+      report(error)
+      supply(target, 'compositionend', data)
+      return
+    }
+    guarded(() => commit(data, target))
+  }
+
   const onComposition = (event: Event): void => guarded(() => {
     if (ours.has(event))
       return
@@ -122,13 +167,21 @@ export function normalizeImeEvents(view: Window, options: ImeNormalizeOptions): 
       return
     }
     if (event.type === 'compositionupdate') {
+      if (takeover !== undefined && asks(() => takeover.withholdUpdate(event))) {
+        event.stopImmediatePropagation()
+        return
+      }
       if (data !== '')
         lastUpdate = data
       return
     }
     const last = lastUpdate
     lastUpdate = ''
-    if (data !== '' && data !== last && target !== null)
+    if (data === '' || target === null)
+      return
+    if (takeover !== undefined && asks(() => takeover.claimEnd(data)))
+      takeOverEnd(event, target, data, takeover.commit)
+    else if (data !== last)
       replaceEnd(event, target, data)
   })
 

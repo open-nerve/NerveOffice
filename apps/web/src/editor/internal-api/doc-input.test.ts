@@ -1,7 +1,7 @@
 // 文字文档的隐藏输入框（doc-input.ts，M6-P3 S2 spec §2）：按真实 SDK 建出的元素核对 DOM 约定，SDK 改了 id 或标记时这里先失败
 import { DocSelectionRenderService } from '@univerjs/docs-ui'
 import { afterEach, describe, expect, it } from 'vitest'
-import { isDocHiddenInput } from './doc-input.ts'
+import { clearDocHiddenInput, docHiddenInputText, isDocHiddenInput } from './doc-input.ts'
 
 afterEach(() => {
   document.body.replaceChildren()
@@ -50,5 +50,43 @@ describe('文字文档的隐藏输入框', () => {
     expect(isDocHiddenInput(document, 'doc-1')).toBe(false)
     expect(isDocHiddenInput(window, 'doc-1')).toBe(false)
     expect(isDocHiddenInput(null, 'doc-1')).toBe(false)
+  })
+})
+
+/** SDK 处理隐藏输入框事件的那一步（DocSelectionRenderService._eventHandle）：交回它读到的文字。取选区的几个方法换成空的（jsdom 里没有渲染单元） */
+function sdkEventHandle(input: HTMLElement, preserveInput: boolean): string {
+  const service = Object.create(DocSelectionRenderService.prototype) as object
+  Object.assign(service, { _input: input, _getPendingSelection: () => null, _getAllTextRanges: () => [], _getActiveRange: () => null })
+  const eventHandle = Reflect.get(service, '_eventHandle') as (this: object, event: Event, func: (config: { content: string }) => void, preserveInput: boolean) => void
+  let content: string | undefined
+  eventHandle.call(service, new Event('input'), (config) => {
+    content = config.content
+  }, preserveInput)
+  if (content === undefined)
+    throw new Error('SDK 没有交出读到的文字')
+  return content
+}
+
+describe('隐藏输入框的文字（M6-P3 S3 spec §7）：与 SDK 的 _eventHandle 同一个口径', () => {
+  it.each([
+    ['只有 `/`', '/'],
+    ['几段文字', '<span>a</span>/<b>b</b>'],
+    ['空的', ''],
+  ])('读到的文字与 SDK 读到的一致：%s', (_name, html) => {
+    const input = sdkHiddenInput('doc-1')
+    input.innerHTML = html
+    expect(docHiddenInputText(input)).toBe(sdkEventHandle(input, true))
+  })
+
+  it('清空之后的样子与 SDK 处理完 keydown、input、compositionend 时一样（没有子节点、文字为空）', () => {
+    const bySdk = sdkHiddenInput('doc-1')
+    bySdk.innerHTML = '<span>/</span>x'
+    sdkEventHandle(bySdk, false)
+    const byPlatform = sdkHiddenInput('doc-2')
+    byPlatform.innerHTML = '<span>/</span>x'
+    clearDocHiddenInput(byPlatform)
+    expect(byPlatform.innerHTML).toBe(bySdk.innerHTML)
+    expect(byPlatform.childNodes.length).toBe(0)
+    expect(docHiddenInputText(byPlatform)).toBe('')
   })
 })
