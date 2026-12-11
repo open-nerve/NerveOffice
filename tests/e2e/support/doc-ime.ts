@@ -135,13 +135,20 @@ export function replayGroups(replay: ImeReplay, segment: CompositionSegment): Im
  * - 组内在同一个任务里派发；组与组之间让出一个宏任务（MessageChannel：时间经 page.clock 停住时照样让得出去）。归一排下的补发计时器
  *   到没到点都行：之后的任何事件到达时先补发（spec §3.3），停住时间的用例另拨时钟让它到点；
  * - 组字相关的 beforeinput 不能取消（Input Events 的规定），别的可以；被取消的 beforeinput 之后不派发同一种 input（浏览器不执行它）
+ *
+ * inputId：派发到哪个隐藏输入框（docs-ui 给编辑器建的元素的 id，`__editor_` 加编辑器的单元 id）。不给时是探针给出的这份文字文档的；
+ * 表格的单元格编辑器与编辑栏给它们的 id（DEF-097，specs/editor/ime.spec.ts）
  */
-export async function dispatchImeGroups(page: Page, groups: readonly ImeGroup[]): Promise<void> {
-  await page.evaluate(async (all) => {
-    const unitId = window.__nerveDocProbe?.document.getId()
-    const input = unitId === undefined ? null : document.getElementById(`__editor_${unitId}`)
-    if (input === null)
-      throw new Error('页面里没有文字文档的隐藏输入框：要跑测试构建（web 的 build:e2e），而且编辑器已经就绪')
+export async function dispatchImeGroups(page: Page, groups: readonly ImeGroup[], options: { readonly inputId?: string } = {}): Promise<void> {
+  await page.evaluate(async ({ all, inputId }) => {
+    const docUnitId = inputId === null ? window.__nerveDocProbe?.document.getId() : undefined
+    const id = inputId ?? (docUnitId === undefined ? undefined : `__editor_${docUnitId}`)
+    const input = id === undefined ? null : document.getElementById(id)
+    if (input === null) {
+      throw new Error(inputId === null
+        ? '页面里没有文字文档的隐藏输入框：要跑测试构建（web 的 build:e2e），而且编辑器已经就绪'
+        : `页面里没有隐藏输入框 ${inputId}：编辑器还没有就绪，或者 SDK 改了它的 id`)
+    }
     // 每个事件之后让出的微任务轮数：SDK 记下组字的那一段是几层 async，留出几倍的余量（同页面自检）
     const drain = async (): Promise<void> => {
       for (let turn = 0; turn < 20; turn += 1)
@@ -189,7 +196,7 @@ export async function dispatchImeGroups(page: Page, groups: readonly ImeGroup[])
         await drain()
       }
     }
-  }, groups)
+  }, { all: groups, inputId: options.inputId ?? null })
 }
 
 /** 一次组字：输入法里的文字依次是 updates，选定 commit */

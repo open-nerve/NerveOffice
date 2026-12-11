@@ -79,6 +79,7 @@ import { checkCreated, recheckReady } from './profile/open-check.ts'
 import { CHANGE_DETECTION_EXCLUDED_MUTATIONS, SHEET_PLUGIN_GROUPS, SHEET_PROFILE_ID, sheetPluginEntries } from './profile/sheet-profile.ts'
 import { installReadOnlyGuard } from './read-only/read-only-guard.ts'
 import { SheetEditorLoadError } from './sheet-editor-error.ts'
+import { installSheetInputPolicy } from './sheet-input-policy.ts'
 import { captureWorkbookData } from './snapshot-capture-form.ts'
 import { watchUncommittedInput } from './uncommitted-input.ts'
 import { readViewState, restoreViewState } from './view-state.ts'
@@ -415,6 +416,13 @@ async function mount(options: CreateSheetEditorOptions, snapshot: WorkbookSnapsh
   cleanup.defer(cellEditing.dispose)
   const lifecycle = watchLifecycle({ univerAPI, installImagePolicy: async () => installRestrictedImageFunction(univer, location.origin) })
   cleanup.defer(lifecycle.dispose)
+  // 输入策略（sheet-input-policy.ts，M6-P3 S2 spec §9，DEF-097：单元格编辑器与编辑栏里的输入法事件归一）：只在编辑时装（阅读时不能输入）。
+  // 在编辑器所在窗口的捕获阶段监听，按 id 现查两个编辑器的隐藏输入框，不需要它们已经建好；装在创建工作簿之前。cleanup 按相反的顺序执行：
+  // 先于 Univer 销毁，待发的 compositionend 先补发给还在的 SDK
+  if (access === 'edit') {
+    const inputPolicy = installSheetInputPolicy({ view: container.ownerDocument.defaultView ?? window })
+    cleanup.defer(() => inputPolicy.dispose())
+  }
   // 组合输入与面板的防抖（M3-P4）：只看页面上的 DOM 事件，与 SDK 无关；随编辑器销毁
   const composition = watchComposition(container.ownerDocument, { ignoreWithin: options.pageUi })
   cleanup.defer(composition.dispose)

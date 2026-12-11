@@ -37,6 +37,7 @@ import { CHANGE_DETECTION_EXCLUDED_MUTATIONS, sheetPluginEntries } from './profi
 import { installReadOnlyGuard } from './read-only/read-only-guard.ts'
 import { SheetEditorLoadError } from './sheet-editor-error.ts'
 import { createSheetEditor } from './sheet-editor.ts'
+import { installSheetInputPolicy } from './sheet-input-policy.ts'
 import { readViewState, restoreViewState } from './view-state.ts'
 
 vi.hoisted(() => {
@@ -95,6 +96,9 @@ vi.mock('./internal-api/ui.ts', async (importOriginal) => {
 
 // 视图状态的取出与恢复本身由 view-state.test.ts 测；这里只核对编排（何时恢复、交给谁）
 vi.mock('./view-state.ts', () => ({ readViewState: vi.fn(() => undefined), restoreViewState: vi.fn(() => 'restored') }))
+// 表格编辑器页的输入策略（M6-P3 S2 spec §9，DEF-097）：换成记录调用的替身，核对何时装、何时撤；归一本身由 sheet-input-policy.test.ts 测
+const inputPolicy = vi.hoisted(() => ({ dispose: vi.fn() }))
+vi.mock('./sheet-input-policy.ts', () => ({ installSheetInputPolicy: vi.fn(() => ({ dispose: inputPolicy.dispose })) }))
 
 class FakeWorker extends EventTarget {
   static created: FakeWorker[] = []
@@ -132,6 +136,8 @@ beforeEach(() => {
   vi.mocked(createImageInputBridge).mockClear()
   imageRuntime.inputDispose.mockClear()
   imageRuntime.bridgeDispose.mockClear()
+  vi.mocked(installSheetInputPolicy).mockClear()
+  inputPolicy.dispose.mockClear()
 })
 
 afterEach(() => {
@@ -488,6 +494,55 @@ function localeServiceOf(univer: Univer): { readonly t: (key: string) => string 
     throw new Error('依赖替换里没有语言服务')
   return injectorOf(univer).get(identifier) as { readonly t: (key: string) => string }
 }
+
+describe('表格编辑器页的输入策略（M6-P3 S2 spec §9，DEF-097：单元格编辑器与编辑栏里的输入法事件归一）', () => {
+  async function open(access: EditorAccess): Promise<Awaited<ReturnType<typeof createSheetEditor>>> {
+    const facade = steppingFacade([], 'unit-p3')
+    vi.mocked(sheetPluginEntries).mockReturnValue([])
+    const creating = createSheetEditor({ container: document.createElement('div'), snapshot: sheetSnapshotFor('unit-p3'), access })
+    await reachReady(facade)
+    return creating
+  }
+
+  it('编辑时：创建工作簿之前装上（同步的部分），给编辑器所在的窗口', async () => {
+    const facade = steppingFacade([], 'unit-p3')
+    vi.mocked(sheetPluginEntries).mockReturnValue([])
+    const creating = createSheetEditor({ container: document.createElement('div'), snapshot: sheetSnapshotFor('unit-p3'), access: 'edit' })
+    // 还没推进到渲染完成：已经装上
+    expect(installSheetInputPolicy).toHaveBeenCalledExactlyOnceWith({ view: window })
+    await reachReady(facade)
+    const editor = await creating
+    await editor.dispose()
+  })
+
+  it('阅读时：不装（阅读时不能输入）', async () => {
+    // 只读守卫换成记录调用的替身（步进的 Facade 没有真实的工作簿，同“只读时的编排”）
+    vi.mocked(installReadOnlyGuard).mockImplementationOnce(() => recordingGuard([]))
+    const editor = await open('read')
+    try {
+      expect(installSheetInputPolicy).not.toHaveBeenCalled()
+    }
+    finally {
+      await editor.dispose()
+    }
+  })
+
+  it('销毁时撤掉，先于 Univer 销毁（待发的 compositionend 先补发给还在的 SDK）', async () => {
+    const editor = await open('edit')
+    const univerDispose = vi.spyOn(Univer.prototype, 'dispose')
+    expect(inputPolicy.dispose).not.toHaveBeenCalled()
+    await editor.dispose()
+    expect(inputPolicy.dispose).toHaveBeenCalledOnce()
+    expect(inputPolicy.dispose.mock.invocationCallOrder[0]).toBeLessThan(univerDispose.mock.invocationCallOrder[0] ?? 0)
+  })
+
+  it('创建的过程中出错（创建工作簿时）：随其他资源一并撤掉', async () => {
+    fakeFacade()
+    expect(await createFailingAtWorkbook('edit')).toBeInstanceOf(SheetEditorLoadError)
+    expect(installSheetInputPolicy).toHaveBeenCalledOnce()
+    expect(inputPolicy.dispose).toHaveBeenCalledOnce()
+  })
+})
 
 describe('销毁之后的语言服务（internal-api 的 disposalSafeLocaleOverride）', () => {
   // sheets-formula 的进度计时器在计算开始 1 秒后调用它（取"正在分析公式..."），编辑器销毁时不清（main 16f8a1d 的 CI 上的页面异常）

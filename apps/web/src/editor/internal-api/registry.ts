@@ -36,6 +36,12 @@ const READ_ONLY_E2E = 'E2E tests/e2e/specs/editor/read-only.spec.ts（M2-P3 S3�
 const READ_ONLY_GUARD_REGRESSION = `单元测试 read-only/read-only-guard.test.ts；${READ_ONLY_E2E}`
 /** 编辑栏的编辑器被聚焦就放开（P3 审查 A1）：单元测试与 E2E */
 const FORMULA_BAR_RELEASE_REGRESSION = '单元测试 read-only/formula-bar.test.ts（焦点落到编辑栏的编辑器时放开、别的编辑器不管）、read-only-guard.test.ts；E2E tests/e2e/specs/editor/read-only.spec.ts"编辑栏点不进去"（点编辑框、从名称框按下在编辑框上松开之后，查找与方向键照常，编辑栏没有收到输入；本机三个浏览器）'
+/** 表格编辑器页的输入法事件归一（M6-P3 S2 spec §9，DEF-097）：单元测试与三个浏览器的 E2E */
+const SHEET_INPUT_POLICY_REGRESSION = [
+  '单元测试 sheet-input-policy.test.ts（单元格编辑器与编辑栏的隐藏输入框上 WebKit 的顺序归成 Chrome 的，别的隐藏输入框原样放行；按字面量的单元 id 建元素，SHEET_EDITOR_UNITS 的成员变了先报出）、',
+  'sheet-editor.test.ts（编辑时装上、阅读时不装，随编辑器销毁）；',
+  'E2E tests/e2e/specs/editor/ime.spec.ts（DEF-097，本机三个浏览器）：已有内容的单元格在单元格编辑器里、在编辑栏里开头组字，新的单元格里键入之后开头组字，两种提交顺序都是撤销、重做正确，回车之后单元格里是选定的文字',
+].join('')
 /** 只读的快捷键回归（M2-P6 复核 F1、F2 之后）：E2E 的探针经它们列出快捷键、读编辑栏 */
 const READ_ONLY_SHORTCUTS_E2E = [
   'E2E tests/e2e/specs/editor/read-only-shortcuts.spec.ts：只读时在三种选区（空单元格、整行、整列）下逐个按遍 SDK 注册的全部快捷键（按页面的平台取修饰键），',
@@ -485,6 +491,17 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
     regression: `${FORMULA_BAR_RELEASE_REGRESSION}；${READ_ONLY_SHORTCUTS_E2E}`,
   },
   {
+    name: 'SHEET_EDITOR_UNITS',
+    origin: '@univerjs/core 的常量：表格的两个内部文档编辑器的单元 id，单元格编辑器与编辑栏（[DOCS_NORMAL_EDITOR_UNIT_ID_KEY, DOCS_FORMULA_BAR_EDITOR_UNIT_ID_KEY]，1.0.1 core 的 lib/es/index.js:13150）',
+    purpose: '表格编辑器页的输入策略（ED/sheet-input-policy.ts，M6-P3 S2 spec §9，DEF-097）：输入法事件的归一按它认出单元格编辑器与编辑栏的隐藏输入框（isDocHiddenInput），别的 docs-ui 编辑器原样放行',
+    evidence: [
+      '1.0.1 docs-ui 的 lib/es/index.js 按它区分表格的编辑器：组字控制器 DocIMEInputController 收组字时（:25108、:25117-25118），以及样式与链接的取法（:6340、:6387、:9951-9957）。',
+      'sheets-ui 的单元格编辑器元素 id（SHEET_CELL_EDITOR_ELEMENT_ID）是 __editor_ 加 DOCS_NORMAL_EDITOR_UNIT_ID_KEY（lib/es/index.js:21083），编辑栏的见 DOCS_FORMULA_BAR_EDITOR_UNIT_ID_KEY 一项。',
+      'M6-P3 S2 第 5 批改前的 E2E：在这两个隐藏输入框上按 WebKit 的顺序组字，已有内容时撤销按拼音的长度多删，键入之后重做插回拼音（DEF-097）',
+    ].join(''),
+    regression: SHEET_INPUT_POLICY_REGRESSION,
+  },
+  {
     name: 'IRenderManagerService',
     origin: '@univerjs/engine-render 的渲染管理服务（Facade 之外）',
     purpose: '只读守卫（read-only/freeze-handles.ts、header-resize.ts）：按 unitId 取这份文档的渲染单元（getRenderUnitById），再取它的冻结线控制器与行列调整控制器',
@@ -646,13 +663,13 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
   {
     name: 'isDocHiddenInput',
     origin: 'docs-ui 的 DocSelectionRenderService 给每份文档建的隐藏输入框的 DOM 约定：contentEditable 的 div，data-u-comp="editor"、id 为 __editor_<unitId>（_initInput）；平台对这个约定的封装（经不连带表格的界面出口 common-ui.ts）',
-    purpose: '文字文档的输入策略（ED/doc-input/，M6-P3 S2 spec §2、§3）：输入法事件归一只处理这份文档的隐藏输入框上的组字事件，别的元素（页头与对话框里的输入框、SDK 的其他编辑器）上的组字原样放行；S3 的 `/` 接管同样按它认出这份文档的按键与输入',
+    purpose: '文字文档的输入策略（ED/doc-input/，M6-P3 S2 spec §2、§3）：输入法事件归一只处理这份文档的隐藏输入框上的组字事件，别的元素（页头与对话框里的输入框、SDK 的其他编辑器）上的组字原样放行；S3 的 `/` 接管同样按它认出这份文档的按键与输入。表格编辑器页的输入策略（ED/sheet-input-policy.ts，S2 spec §9，DEF-097）同样按它认出单元格编辑器与编辑栏的隐藏输入框',
     evidence: [
       '1.0.1 docs-ui 的 lib/es/index.js：_initDOM 建容器 univer-doc-selection-container-<unitId> 与里面的输入框，放进布局服务的根容器、没有时放在 body 下（:3696-3713）；',
       '_initInput 设 contentEditable、dataset.uComp = "editor" 与 id（:3718-3739）；_initInputEvents 在这个元素上（目标阶段）收 keydown、input、三种组字事件、paste、focus 与 blur（:4016-4083），',
       '组字控制器 DocIMEInputController 的文字取自事件的 data（:24997-25040）。M0-P5 的平台策略同样按 id 认出它（spikes/m0/src/harness/doc-policy.ts）；',
       'DEF-013 的五份真实输入法记录里组字事件的目标都是它（spikes/m0/e2e/results/v13/ime-real/）',
     ].join(''),
-    regression: '单元测试 internal-api/doc-input.test.ts（真实 SDK 的 _initInput 建出的元素认得出；别的文档的、没有标记的、id 不对的与不是元素的目标都不认）、doc-input/ime-normalize.test.ts；E2E tests/e2e/specs/doc-editor/ime.spec.ts（M6-P3 S2，本机三个浏览器：WebKit 顺序组字之后撤销、重做正确）',
+    regression: `单元测试 internal-api/doc-input.test.ts（真实 SDK 的 _initInput 建出的元素认得出；别的文档的、没有标记的、id 不对的与不是元素的目标都不认）、doc-input/ime-normalize.test.ts；E2E tests/e2e/specs/doc-editor/ime.spec.ts（M6-P3 S2，本机三个浏览器：WebKit 顺序组字之后撤销、重做正确）；${SHEET_INPUT_POLICY_REGRESSION}`,
   },
 ]
