@@ -3,7 +3,10 @@
 // 顺序（S3 spec §3.2）：
 // 1. 解析快照（不合格报 snapshot-invalid，什么都不建）；加载时的规范（doc-normalize.ts，S6：版式改为 MODERN、去掉页眉页脚与多余的分节符，
 //    建文档之前做，阅读与编辑显示的都是规范后的内容，不经命令、不进撤销栈）；容器写上打开方式（editor-instance.ts 的 EDITOR_ACCESS_ATTRIBUTE），销毁时去掉；
-// 2. 资源守卫（只看文字文档的 hook）与 Univer（editor-instance.ts：身份替换、销毁之后不抛错的语言服务、资源守卫；语言包 DOC_ZH_CN）；
+// 2. 资源守卫（只看文字文档的 hook）与 Univer（editor-instance.ts：身份替换、销毁之后不抛错的语言服务、资源守卫；语言包 DOC_ZH_CN）。
+//    编辑时在建 Univer 之前装上输入策略（doc-input/input-policy.ts：M6-P3 S2 输入法事件的归一，S3 `/` 的接管与平台菜单；测试构建里地址带
+//    inputPolicy=off 时不装，testing/input-policy-switch.ts）：它在窗口的捕获阶段监听，要排在 SDK 的快捷键服务之前（S3 spec §1.3、§6.2）。
+//    建 Univer 抛错时当即撤掉；建成之后登记它的销毁，先于 Univer 执行；
 // 3. 本实例的图片服务（images/platform-image-io.ts：读取用页面交来的许可，没有许可时安全关闭，读取与上传都不进行）；
 //    按 doc@1 档案注册插件（图片服务交给 Drawing；测试构建里经档案故障开关 testing/profile-fault.ts，地址点名的组不注册）；FUniver.newAPI；
 // 4. 创建文档之前装上监听：入口守卫（profile/doc-entry-guards.ts，S5：第一个执行前订阅者，取消时说明）、
@@ -13,8 +16,7 @@
 //    组合输入（页面自己的界面里的不算），加载过程中的命令也看得到；
 // 5. 取出快照里的资源（打开自检的"之前"一侧：SDK 会改动交给它的对象）；createDocument，核对 unitId；
 // 6. 刚建好时第一次打开自检（profile/open-check.ts）；挂上粘贴只收纯文本的钩子（profile/doc-paste-policy.ts，S5）；
-//    编辑时装上输入策略（doc-input/input-policy.ts，M6-P3 S2：输入法事件的归一；测试构建里地址带 inputPolicy=off 时不装，
-//    testing/input-policy-switch.ts）；只读时整份文档设为只读（没设成报 read-only-failed）；等渲染完成
+//    输入策略接上文档（读正文与选区、按命令的 id 执行，S3 spec §6.2）；只读时整份文档设为只读（没设成报 read-only-failed）；等渲染完成
 //    （READY_TIMEOUT_MS），只读时清空本文档的撤销栈；就绪之后再核对一次 hook 集合与加载问题；
 // 7. 测试构建：装上探针（testing/doc-probe.ts，window.__nerveDocProbe）。探针、档案故障开关与输入策略开关都只能动态引入（lint），生产构建里这些分支与分块都被去掉。
 // 任何一步失败都按相反的顺序销毁已经创建的一切并抛出（加载的各个阶段抛 DocEditorLoadError，带原因；其余意外的错误原样抛出），
@@ -185,8 +187,23 @@ async function mount(options: CreateDocEditorOptions, snapshot: DocumentSnapshot
 
   // 资源守卫（打开自检）：一个编辑器一个，随 Univer 一起销毁（它就是 Univer 里的资源管理服务）
   const resourceGuard = createResourceLoadGuard(UniverInstanceType.UNIVER_DOC)
-  const univer = createEditorUniver({ access, locale: DOC_ZH_CN, resourceGuard })
+  // 输入策略（doc-input/input-policy.ts，M6-P3 S2、S3）：只在编辑时装（阅读时不能输入）。在编辑器所在窗口的捕获阶段监听、按 id 现查这份文档的
+  // 隐藏输入框，不需要它已经建好；装在建 Univer 之前，监听排在 SDK 的快捷键服务（构造时在窗口的捕获阶段监听 keydown）之前（S3 spec §1.3）
+  const inputPolicy = access === 'edit' && inputPolicyOn
+    ? installDocInputPolicy({ unitId: snapshot.unitId, view: container.ownerDocument.defaultView ?? window })
+    : undefined
+  let univer: Univer
+  try {
+    univer = createEditorUniver({ access, locale: DOC_ZH_CN, resourceGuard })
+  }
+  catch (error) {
+    inputPolicy?.dispose()
+    throw error
+  }
   cleanup.defer(() => univer.dispose())
+  // 排在 Univer 的销毁之后登记、先于它执行（cleanup 按相反的顺序）：待发的 compositionend 先补发给还在的 SDK
+  if (inputPolicy !== undefined)
+    cleanup.defer(() => inputPolicy.dispose())
   // 图片刷新只重读文档里仍引用的来源（M5R-M-11）：文档建好之前没有，全部重读；取不到（例如正在销毁）时同样全部重读
   let liveDocument: Pick<FDocument, 'save'> | undefined
   const liveSources = (): ReadonlySet<string> | undefined => {
@@ -249,13 +266,20 @@ async function mount(options: CreateDocEditorOptions, snapshot: DocumentSnapshot
   // 粘贴只收纯文本（profile/doc-paste-policy.ts）：剪贴板服务由 docs-ui 在文档插件启动时提供，所以在创建文档之后挂上
   const paste = installDocPastePolicy(univer)
   cleanup.defer(() => paste.dispose())
-  // 输入策略（doc-input/input-policy.ts，M6-P3 S2：输入法事件的归一）：只在编辑时装（阅读时不能输入）。在编辑器所在窗口的捕获阶段监听，
-  // 按 id 现查这份文档的隐藏输入框，不需要它已经建好；装在等渲染完成之前。cleanup 按相反的顺序执行：先于 Univer 销毁，待发的 compositionend
-  // 先补发给还在的 SDK
-  if (access === 'edit' && inputPolicyOn) {
-    const input = installDocInputPolicy({ unitId: snapshot.unitId, view: container.ownerDocument.defaultView ?? window })
-    cleanup.defer(() => input.dispose())
-  }
+  // 输入策略接上文档（S3 spec §6.2）：`/` 的接管现读正文（Facade 的 getBody 交回正文本身，不拷贝）与正文里的主选区，经 Facade 按命令的 id 执行
+  // （入口守卫与只读防火墙照常看得到）
+  inputPolicy?.connect({
+    dataStream: () => {
+      try {
+        return fDocument.getBody().dataStream
+      }
+      catch {
+        return undefined
+      }
+    },
+    selection: () => docMainSelection(univer, snapshot.unitId),
+    execute: async (id, params) => univerAPI.executeCommand(id, params),
+  })
   // 整份文档设为只读：只改本地权限点、不写资源，放在资源比较之后（比较的仍是刚创建时的样子）
   if (readOnly !== undefined) {
     try {

@@ -5,7 +5,9 @@
 // 1. 创建公式 Worker（模块 Worker），先挂上它的回报与错误的监听（主线程模式没有 Worker，M3-P4 设计 §3.14）；
 // 2. 创建 Univer（editor-instance.ts，与文字文档的编辑器共用：身份替换，授权服务按 access 回答，ADR-009；语言服务换成销毁之后不抛错的
 //    实现，internal-api 的 disposalSafeLocaleOverride；资源守卫：资源管理服务换成只观察的子类，M3-P4 的打开自检），
-//    按档案注册插件（界面的配置按 access）；FUniver.newAPI；
+//    按档案注册插件（界面的配置按 access）；FUniver.newAPI。编辑时在创建 Univer 之前装上输入策略（sheet-input-policy.ts，M6-P3 S2 的 DEF-097：
+//    单元格编辑器与编辑栏里的输入法事件归一）：它在窗口的捕获阶段监听，排在 SDK 的快捷键服务之前（S3 spec §1.3、§6.3）；
+//    创建 Univer 抛错时当即撤掉，建成之后登记它的销毁、先于 Univer 执行；
 // 3. 在创建工作簿之前挂上入口守卫、链接的改写（M3-P3）、只读守卫（只读时：防火墙与撤销拦截）、变更检测、单元格编辑与生命周期的监听，
 //    加载过程中的命令也看得到、拦得住、改得到；更要紧的是执行前监听的先后，见 mount 里的不变量（M2-P6 复核 F3）；
 // 4. 取出载入的快照里的资源（打开自检的"之前"）；createWorkbook，核对 unitId；刚返回时做打开自检的第一次核对（档案完整性、
@@ -337,8 +339,22 @@ async function mount(options: CreateSheetEditorOptions, snapshot: WorkbookSnapsh
 
   // 资源守卫（打开自检，M3-P4 设计 §3.11 第 1 条）：一个编辑器一个，随 Univer 一起销毁（它就是 Univer 里的资源管理服务）
   const resourceGuard = createResourceLoadGuard(UniverInstanceType.UNIVER_SHEET)
-  const univer = createEditorUniver({ access, locale: SHEET_ZH_CN, resourceGuard })
+  // 输入策略（sheet-input-policy.ts，M6-P3 S2 spec §9，DEF-097）：只在编辑时装（阅读时不能输入）。在编辑器所在窗口的捕获阶段监听、按 id 现查
+  // 两个编辑器的隐藏输入框，不需要它们已经建好；装在创建 Univer 之前，监听排在 SDK 的快捷键服务（构造时在窗口的捕获阶段监听 keydown）之前
+  // （S3 spec §1.3、§6.3）
+  const inputPolicy = access === 'edit' ? installSheetInputPolicy({ view: container.ownerDocument.defaultView ?? window }) : undefined
+  let univer: Univer
+  try {
+    univer = createEditorUniver({ access, locale: SHEET_ZH_CN, resourceGuard })
+  }
+  catch (error) {
+    inputPolicy?.dispose()
+    throw error
+  }
   cleanup.defer(() => univer.dispose())
+  // 排在 Univer 的销毁之后登记、先于它执行（cleanup 按相反的顺序）：待发的 compositionend 先补发给还在的 SDK
+  if (inputPolicy !== undefined)
+    cleanup.defer(() => inputPolicy.dispose())
   // 图片刷新只重读文档里仍引用的来源（M5R-M-11）：工作簿建好之前没有文档，全部重读；取不到（例如正在销毁）时同样全部重读
   let liveWorkbook: { readonly save: () => unknown } | undefined
   const liveSources = (): ReadonlySet<string> | undefined => {
@@ -416,13 +432,6 @@ async function mount(options: CreateSheetEditorOptions, snapshot: WorkbookSnapsh
   cleanup.defer(cellEditing.dispose)
   const lifecycle = watchLifecycle({ univerAPI, installImagePolicy: async () => installRestrictedImageFunction(univer, location.origin) })
   cleanup.defer(lifecycle.dispose)
-  // 输入策略（sheet-input-policy.ts，M6-P3 S2 spec §9，DEF-097：单元格编辑器与编辑栏里的输入法事件归一）：只在编辑时装（阅读时不能输入）。
-  // 在编辑器所在窗口的捕获阶段监听，按 id 现查两个编辑器的隐藏输入框，不需要它们已经建好；装在创建工作簿之前。cleanup 按相反的顺序执行：
-  // 先于 Univer 销毁，待发的 compositionend 先补发给还在的 SDK
-  if (access === 'edit') {
-    const inputPolicy = installSheetInputPolicy({ view: container.ownerDocument.defaultView ?? window })
-    cleanup.defer(() => inputPolicy.dispose())
-  }
   // 组合输入与面板的防抖（M3-P4）：只看页面上的 DOM 事件，与 SDK 无关；随编辑器销毁
   const composition = watchComposition(container.ownerDocument, { ignoreWithin: options.pageUi })
   cleanup.defer(composition.dispose)

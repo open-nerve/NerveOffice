@@ -19,7 +19,7 @@ import { KeyCode } from '@univerjs/ui'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createChangeTracker } from './change-tracking/change-tracker.ts'
 import { CsvOperationError } from './csv/csv-operation-error.ts'
-import { EDITOR_ACCESS_ATTRIBUTE } from './editor-instance.ts'
+import { createEditorUniver, EDITOR_ACCESS_ATTRIBUTE } from './editor-instance.ts'
 import { ROUND_STOP_TIMEOUT_MS } from './formula-round-stop.ts'
 import { FormulaWorkerError } from './formula-worker-failure.ts'
 import { installRestrictedImageFunction } from './image-function/install-image-policy.ts'
@@ -99,6 +99,11 @@ vi.mock('./view-state.ts', () => ({ readViewState: vi.fn(() => undefined), resto
 // 表格编辑器页的输入策略（M6-P3 S2 spec §9，DEF-097）：换成记录调用的替身，核对何时装、何时撤；归一本身由 sheet-input-policy.test.ts 测
 const inputPolicy = vi.hoisted(() => ({ dispose: vi.fn() }))
 vi.mock('./sheet-input-policy.ts', () => ({ installSheetInputPolicy: vi.fn(() => ({ dispose: inputPolicy.dispose })) }))
+// 创建 Univer 照常，只是记下调用（输入策略要装在它之前，M6-P3 S3 spec §6.3）
+vi.mock('./editor-instance.ts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./editor-instance.ts')>()
+  return { ...actual, createEditorUniver: vi.fn(actual.createEditorUniver) }
+})
 
 class FakeWorker extends EventTarget {
   static created: FakeWorker[] = []
@@ -138,6 +143,7 @@ beforeEach(() => {
   imageRuntime.bridgeDispose.mockClear()
   vi.mocked(installSheetInputPolicy).mockClear()
   inputPolicy.dispose.mockClear()
+  vi.mocked(createEditorUniver).mockClear()
 })
 
 afterEach(() => {
@@ -495,7 +501,7 @@ function localeServiceOf(univer: Univer): { readonly t: (key: string) => string 
   return injectorOf(univer).get(identifier) as { readonly t: (key: string) => string }
 }
 
-describe('表格编辑器页的输入策略（M6-P3 S2 spec §9，DEF-097：单元格编辑器与编辑栏里的输入法事件归一）', () => {
+describe('表格编辑器页的输入策略（M6-P3 S2 spec §9，DEF-097：单元格编辑器与编辑栏里的输入法事件归一；S3 spec §6.3）', () => {
   async function open(access: EditorAccess): Promise<Awaited<ReturnType<typeof createSheetEditor>>> {
     const facade = steppingFacade([], 'unit-p3')
     vi.mocked(sheetPluginEntries).mockReturnValue([])
@@ -504,23 +510,27 @@ describe('表格编辑器页的输入策略（M6-P3 S2 spec §9，DEF-097：单�
     return creating
   }
 
-  it('编辑时：创建工作簿之前装上，给编辑器所在的窗口', async () => {
-    // 与创建工作簿比先后：步进的 Facade 把 createWorkbook 记进 log（同“链接的改写”一组）
-    const log: string[] = []
-    const facade = steppingFacade(log, 'unit-p3')
-    vi.mocked(installSheetInputPolicy).mockImplementationOnce(() => {
-      log.push('installSheetInputPolicy')
-      return { dispose: inputPolicy.dispose }
+  it('编辑时：创建 Univer 之前装上（监听排在 SDK 的快捷键服务之前），给编辑器所在的窗口', async () => {
+    const editor = await open('edit')
+    try {
+      expect(installSheetInputPolicy).toHaveBeenCalledExactlyOnceWith({ view: window })
+      expect(createEditorUniver).toHaveBeenCalledOnce()
+      expect(vi.mocked(installSheetInputPolicy).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(createEditorUniver).mock.invocationCallOrder[0] ?? 0)
+    }
+    finally {
+      await editor.dispose()
+    }
+  })
+
+  it('创建 Univer 抛错：当即撤掉，原样抛出；Worker 照样终止', async () => {
+    const failure = new Error('创建 Univer 出错')
+    vi.mocked(createEditorUniver).mockImplementationOnce(() => {
+      throw failure
     })
     vi.mocked(sheetPluginEntries).mockReturnValue([])
-    const creating = createSheetEditor({ container: document.createElement('div'), snapshot: sheetSnapshotFor('unit-p3'), access: 'edit' })
-    expect(installSheetInputPolicy).toHaveBeenCalledExactlyOnceWith({ view: window })
-    expect(log).toContain('createWorkbook')
-    expect(log.indexOf('installSheetInputPolicy')).toBeGreaterThanOrEqual(0)
-    expect(log.indexOf('installSheetInputPolicy')).toBeLessThan(log.indexOf('createWorkbook'))
-    await reachReady(facade)
-    const editor = await creating
-    await editor.dispose()
+    await expect(createSheetEditor({ container: document.createElement('div'), snapshot: sheetSnapshotFor('unit-p3'), access: 'edit' })).rejects.toBe(failure)
+    expect(inputPolicy.dispose).toHaveBeenCalledOnce()
+    expect(FakeWorker.created[0]?.terminate).toHaveBeenCalledOnce()
   })
 
   it('阅读时：不装（阅读时不能输入）', async () => {
