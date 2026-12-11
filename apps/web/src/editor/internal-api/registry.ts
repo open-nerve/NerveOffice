@@ -679,7 +679,7 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
     evidence: [
       '1.0.1 docs-ui 的 lib/es/index.js：_eventHandle 读 this._input.textContent || ""，preserveInput 为假时 innerHTML = ""（:4100-4103）；',
       'keydown、input、compositionend 清空，compositionstart、compositionupdate 保留（_initInputEvents，:4016-4078）；',
-      '段落菜单服务的 _shouldOpenSlashMenuFromInput 取 config.content（即上面读到的文字），恰为 `/`、选区折叠、可以编辑时开菜单（:27684-27690）；',
+      '段落菜单服务的 _shouldOpenSlashMenuFromInput 取 config.content（即上面读到的文字），恰为 `/`、选区折叠、可以编辑时开菜单（:27688-27694，恰为 `/` 的判定在 :27692；:27682-27687 是 keydown 那一路的 _shouldOpenSlashMenu）；',
       'M6-P3 S3 的可行性核对：Chromium 派发 compositionupdate 时输入框里还是上一次的组字文字（CDP 记下的 data|textContent，P3 实施记录 S3 一节）',
     ].join(''),
     regression: '单元测试 internal-api/doc-input.test.ts（按真实 SDK 的 _eventHandle 核对：读到的文字一致，清空之后一样）、doc-input/slash-input.test.ts；E2E tests/e2e/specs/doc-editor/slash.spec.ts（M6-P3 S3，US-M6-09，本机三个浏览器：input 那一路与组字里的 `/` 只进一次，SDK 的菜单不开）',

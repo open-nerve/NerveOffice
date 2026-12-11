@@ -1,10 +1,12 @@
 // `/` 的接管（M6-P3 S3 spec §3、§4.6，P3 设计 §3.5，总设计 §2.2 第 11 条）：SDK 1.0.1 开段落菜单的三条触发（keydown 的 `/`、组字的 update、
-// beforeinput/input 的 `/`，docs-ui :27647-27690）一条也不让它碰到，`/` 由平台插入、只进一次，空段落里另开平台的菜单（slash-menu.ts）。
+// beforeinput/input 的 `/`，docs-ui :27647-27694）一条也不让它碰到，`/` 由平台插入、只进一次，空段落里另开平台的菜单（slash-menu.ts）。
 // - 事件由输入策略在窗口的捕获阶段交来（input-policy.ts，监听挂在建 Univer 之前，早于 SDK 的快捷键服务），只管这份文档的隐藏输入框；
 // - 组字里的 `/` 经归一的接管点（../ime/ime-normalize.ts 的 ImeTakeover）：扣下输入框里恰为 `/` 的 update，组字以 `/` 提交时由归一先让 SDK
 //   撤回组字，再交到这里插入；
 // - 插入用 SDK 的 insert-special-character（带上光标处的样式、链接与修饰，同键入），经文档接口按命令的 id 执行（入口守卫与只读防火墙照常看得到）；
 //   先按插入之前的选区与正文判定开不开菜单（doc-structure.ts），记下 `/` 的位置；选了一项时核对 `/` 还在光标前面，删去它再执行这一项；
+// - 选区不折叠只出在组字那一路（SDK 撤回组字时连同多段、表格里的与整篇的选区一起恢复；按键与输入那几路不折叠时不接管）：交给文档接口照键入的
+//   做法换掉整个选区（replaceSelection，replace-selection.ts）——插入特殊字符的命令只换活动的那一段（S3 独立审查 M-1）；不开菜单；
 // - 接上文档（connect）之前一律不接管。异常交给 report，只带异常本身，不带正文与输入的文字
 import type { ImeTakeover } from '../ime/ime-normalize.ts'
 import type { SlashItem } from './slash-items.ts'
@@ -14,7 +16,7 @@ import { imeHandledKey } from '../ime/ime-key.ts'
 import { clearDocHiddenInput, docHiddenInputText } from '../internal-api/common-ui.ts'
 
 const SLASH = '/'
-/** 插入一个字（带上光标处的样式等，同键入；docs-ui :16312-16355） */
+/** 插入一个字（带上光标处的样式等，同键入；docs-ui :16312-16357） */
 const INSERT_COMMAND = 'doc.command.insert-special-character'
 /** 删去光标前一个字（同退格） */
 const DELETE_LEFT_COMMAND = 'doc.command.delete-left'
@@ -33,6 +35,11 @@ export interface SlashDocument {
   readonly selection: () => SlashSelection | undefined
   /** 按命令的 id 执行：命令的 mutation 在这次调用里同步完成，交回是否执行了 */
   readonly execute: (id: string, params?: object) => Promise<boolean>
+  /**
+   * 选区不折叠时把整个选区换成 text：照 SDK 键入的做法（多段、表格里的矩形选区与整篇一起换掉，一步撤销；样式、链接与修饰照键入的取法），
+   * 同样经命令执行；mutation 在这次调用里同步完成，交回是否执行了
+   */
+  readonly replaceSelection: (text: string) => Promise<boolean>
 }
 
 export interface SlashInputOptions {
@@ -81,14 +88,18 @@ export function createSlashInput({ isDocInput, menu, report }: SlashInputOptions
     }
   }
 
-  /** 平台插入一个 `/`（S3 spec §3.5）：先按插入之前的选区与正文判定开不开菜单，再插入；不等插入交回就开菜单（mutation 已同步完成） */
+  /**
+   * 平台写进一个 `/`（S3 spec §3.5）：选区折叠时先按插入之前的选区与正文判定开不开菜单，再插入；不等插入交回就开菜单（mutation 已同步完成）。
+   * 选区不折叠时照键入换掉整个选区，不开菜单
+   */
   const insert = (input: HTMLElement, document: SlashDocument, selection: SlashSelection | undefined): void => {
-    const stream = collapsed(selection) ? document.dataStream() : undefined
-    const position = collapsed(selection) && stream !== undefined ? docPositionAt(stream, selection.start) : undefined
-    const at = position?.emptyParagraph === true && !position.inTable ? selection?.start : undefined
+    const caret = collapsed(selection) ? selection : undefined
+    const stream = caret === undefined ? undefined : document.dataStream()
+    const position = caret !== undefined && stream !== undefined ? docPositionAt(stream, caret.start) : undefined
+    const at = position?.emptyParagraph === true && !position.inTable ? caret?.start : undefined
     let result: Promise<boolean>
     try {
-      result = document.execute(INSERT_COMMAND, { value: SLASH })
+      result = selection === undefined || caret !== undefined ? document.execute(INSERT_COMMAND, { value: SLASH }) : document.replaceSelection(SLASH)
     }
     catch (error) {
       report(error)

@@ -16,6 +16,7 @@ import M0_DOC_ALL from '../../../../packages/contracts/src/documents/testdata/m0
 import { DocEditorLoadError } from './doc-editor-error.ts'
 import { createDocEditor } from './doc-editor.ts'
 import { installDocInputPolicy } from './doc-input/input-policy.ts'
+import { replaceSelectionParams } from './doc-input/replace-selection.ts'
 import { linksOf, withBodyLink, withExtraSectionBreak, withHeaderFooter, withHeaderLink, withTraditionalFlavor } from './doc-normalize.test-support.ts'
 import { normalizeDocSnapshot } from './doc-normalize.ts'
 import { readDocViewState, restoreDocViewStateWhenReady } from './doc-view-state.ts'
@@ -492,6 +493,27 @@ describe('文字文档编辑器：输入策略（M6-P3 S2 spec §2、§5.1，S3 
       const execute = vi.spyOn(facade.api(), 'executeCommand').mockResolvedValue(true)
       await expect(port.execute('doc.command.h1-heading', { probe: 1 })).resolves.toBe(true)
       expect(execute).toHaveBeenCalledExactlyOnceWith('doc.command.h1-heading', { probe: 1 })
+    }
+    finally {
+      await editor.dispose()
+    }
+  })
+
+  it('接上的接口换掉选区：按现读的正文与主选区照键入的取法算参数（默认颜色取主题的 gray.900），经 Facade 执行 replace-selection、交回它的结果；取不到主选区时不执行、交回 false（S3 独立审查 M-1）', async () => {
+    const { editor, facade } = await open('edit')
+    try {
+      const port = inputPolicy.connect.mock.calls[0]?.[0] as import('./doc-input/slash-input.ts').SlashDocument
+      const body = facade.api().getActiveDocument()?.getBody()
+      expect(body, '取得到正文').toBeDefined()
+      const ranges = vi.spyOn(DocSelectionManagerService.prototype, 'getTextRanges').mockReturnValue([{ startOffset: 30, endOffset: 33, collapsed: false, isActive: true, segmentId: '' }] as never)
+      const execute = vi.spyOn(facade.api(), 'executeCommand').mockResolvedValue(true)
+      await expect(port.replaceSelection('/')).resolves.toBe(true)
+      const expected = body === undefined ? undefined : replaceSelectionParams({ unitId: 'm0-doc-all', body, selection: { start: 30, end: 33 }, text: '/', defaultColor: { rgb: facade.api().getCurrentTheme().gray[900] } })
+      expect(execute).toHaveBeenCalledExactlyOnceWith('doc.command.replace-selection', expected)
+      expect(expected?.body.textRuns, '前提：样本里第一个字加粗，样式里有默认颜色').toEqual([{ st: 0, ed: 1, ts: { cl: { rgb: facade.api().getCurrentTheme().gray[900] }, bl: 1 } }])
+      ranges.mockReturnValue([] as never)
+      await expect(port.replaceSelection('/')).resolves.toBe(false)
+      expect(execute).toHaveBeenCalledOnce()
     }
     finally {
       await editor.dispose()

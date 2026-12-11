@@ -311,16 +311,21 @@ describe('关上（S3 spec §4.5）', () => {
     expect(menu.isOpen()).toBe(false)
   })
 
-  it('关上时撤掉开着时挂的监听', () => {
-    const added = vi.spyOn(window, 'addEventListener')
-    const removed = vi.spyOn(window, 'removeEventListener')
+  it('关上时撤掉开着时挂的监听：窗口上的、输入框上的与 document 上的（审查 M-3）', () => {
+    const targets = { window, input, document } as const
+    const spies = Object.entries(targets).map(([name, target]) => ({
+      name,
+      added: vi.spyOn(target, 'addEventListener'),
+      removed: vi.spyOn(target, 'removeEventListener'),
+    }))
+    const calls = (pick: 'added' | 'removed'): string[] => spies.flatMap(spy => spy[pick].mock.calls.map(call => `${spy.name}:${String(call[0])}`)).sort()
     openMenu()
-    const listened = added.mock.calls.map(call => call[0])
-    expect(listened.length).toBeGreaterThan(0)
+    const listened = calls('added')
+    expect(listened).toEqual(expect.arrayContaining(['window:pointerdown', 'input:focusout', 'document:visibilitychange']))
     menu.close()
-    expect(removed.mock.calls.map(call => call[0]).sort()).toEqual([...listened].sort())
+    expect(calls('removed')).toEqual(listened)
     menu.close()
-    expect(removed.mock.calls.length).toBe(listened.length)
+    expect(calls('removed')).toEqual(listened)
   })
 })
 

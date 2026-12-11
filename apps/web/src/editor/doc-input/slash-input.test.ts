@@ -4,7 +4,7 @@ import type { FakeDocument } from './slash-document.test-support.ts'
 import type { SlashInput } from './slash-input.ts'
 import type { SlashMenu } from './slash-menu.ts'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { DELETE_LEFT, EMPTY_CELL, EMPTY_PARAGRAPH, fakeDocument, IN_TEXT, INSERT, INSERT_SLASH } from './slash-document.test-support.ts'
+import { DELETE_LEFT, EMPTY_CELL, EMPTY_PARAGRAPH, fakeDocument, IN_TEXT, INSERT, INSERT_SLASH, REPLACE_SLASH } from './slash-document.test-support.ts'
 import { createSlashInput } from './slash-input.ts'
 import { SLASH_ITEMS } from './slash-items.ts'
 import { createSlashMenu, SLASH_MENU_MARKER } from './slash-menu.ts'
@@ -299,7 +299,7 @@ describe('组字里的 `/`：归一的接管点（S3 spec §3.4）', () => {
     expect(slash.takeover.withholdUpdate(update())).toBe(false)
   })
 
-  it('claimEnd：文字恰为 `/`、已接上文档、取得到选区时接管（选区不折叠也接管：插入换掉选区）', () => {
+  it('claimEnd：文字恰为 `/`、已接上文档、取得到选区时接管（选区不折叠也接管：提交时换掉整个选区）', () => {
     expect(slash.takeover.claimEnd('/')).toBe(false)
     const doc = connected(IN_TEXT)
     expect(slash.takeover.claimEnd('/')).toBe(true)
@@ -317,6 +317,15 @@ describe('组字里的 `/`：归一的接管点（S3 spec §3.4）', () => {
     expect(doc.calls).toEqual([INSERT_SLASH])
     expect(doc.stream).toBe('ab\r/\r\n')
     expect(menu.isOpen()).toBe(true)
+  })
+
+  it('commit：选区不折叠时（SDK 撤回组字时连同多段、表格里的与整篇的选区一起恢复）照键入的做法换掉整个选区，不用插入的命令（它只换活动的一段）；不开菜单（S3 独立审查 M-1）', () => {
+    const doc = connected(EMPTY_PARAGRAPH)
+    doc.range = { start: 0, end: 3 }
+    slash.takeover.commit('/', input)
+    expect(doc.calls).toEqual([REPLACE_SLASH])
+    expect(doc.stream).toBe('/\r\n')
+    expect(menu.isOpen()).toBe(false)
   })
 })
 
@@ -352,6 +361,29 @@ describe('插入没有成功（S3 spec §3.5）', () => {
     expect(event.defaultPrevented).toBe(true)
     expect(menu.isOpen()).toBe(false)
     expect(report).toHaveBeenCalledExactlyOnceWith(error)
+  })
+
+  it('选区不折叠时换掉选区：交回 false 不重试；出错（含同步抛出）上报异常本身', async () => {
+    const doc = connected(IN_TEXT)
+    doc.range = { start: 0, end: 2 }
+    doc.results.set('replaceSelection', async () => Promise.resolve(false))
+    slash.takeover.commit('/', input)
+    await settle()
+    expect(doc.calls).toEqual([REPLACE_SLASH])
+    expect(report).not.toHaveBeenCalled()
+    const error = new Error('换掉选区出错')
+    doc.results.set('replaceSelection', async () => Promise.reject(error))
+    slash.takeover.commit('/', input)
+    await settle()
+    expect(report).toHaveBeenCalledExactlyOnceWith(error)
+    const thrown = new Error('换掉选区同步出错')
+    doc.replaceSelection = () => {
+      throw thrown
+    }
+    slash.takeover.commit('/', input)
+    expect(report).toHaveBeenLastCalledWith(thrown)
+    expect(doc.calls).toEqual([REPLACE_SLASH, REPLACE_SLASH])
+    expect(menu.isOpen()).toBe(false)
   })
 
   it('早先那次插入的结果晚到：不关后来打开的菜单', async () => {

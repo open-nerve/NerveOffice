@@ -49,6 +49,7 @@ import { createCleanupStack } from './cleanup-stack.ts'
 import { watchComposition } from './composition-watch.ts'
 import { DocEditorLoadError } from './doc-editor-error.ts'
 import { installDocInputPolicy } from './doc-input/input-policy.ts'
+import { REPLACE_SELECTION_COMMAND, replaceSelectionParams, typingDefaultColor } from './doc-input/replace-selection.ts'
 import { normalizeDocSnapshot } from './doc-normalize.ts'
 import { readDocViewState, restoreDocViewStateWhenReady } from './doc-view-state.ts'
 import { parseDocumentSnapshot } from './document-snapshot.ts'
@@ -267,7 +268,8 @@ async function mount(options: CreateDocEditorOptions, snapshot: DocumentSnapshot
   const paste = installDocPastePolicy(univer)
   cleanup.defer(() => paste.dispose())
   // 输入策略接上文档（S3 spec §6.2）：`/` 的接管现读正文（Facade 的 getBody 交回正文本身，不拷贝）与正文里的主选区，经 Facade 按命令的 id 执行
-  // （入口守卫与只读防火墙照常看得到）
+  // （入口守卫与只读防火墙照常看得到）。选区不折叠时照键入换掉整个选区（S3 独立审查 M-1）：参数按现读的正文、主选区、文档样式与主题算
+  // （replace-selection.ts），同样经 Facade 执行
   inputPolicy?.connect({
     dataStream: () => {
       try {
@@ -279,6 +281,13 @@ async function mount(options: CreateDocEditorOptions, snapshot: DocumentSnapshot
     },
     selection: () => docMainSelection(univer, snapshot.unitId),
     execute: async (id, params) => univerAPI.executeCommand(id, params),
+    replaceSelection: async (text) => {
+      const selection = docMainSelection(univer, snapshot.unitId)
+      if (selection === undefined)
+        return false
+      const defaultColor = typingDefaultColor(fDocument.getDocumentDataModel().getDocumentStyle().textStyle, univerAPI.getCurrentTheme().gray[900])
+      return univerAPI.executeCommand(REPLACE_SELECTION_COMMAND, replaceSelectionParams({ unitId: snapshot.unitId, body: fDocument.getBody(), selection, text, defaultColor }))
+    },
   })
   // 整份文档设为只读：只改本地权限点、不写资源，放在资源比较之后（比较的仍是刚创建时的样子）
   if (readOnly !== undefined) {

@@ -294,6 +294,43 @@ const COMPOSITION_SEQUENCES: readonly { readonly updates: readonly string[], rea
   { updates: ['n', 'ni'], commit: '你' },
 ]
 
+/**
+ * 比较用的内容（comparableDocContent），去掉段落的 id：选区不折叠时换成 `/` 要与键入的结果逐项相同，整篇替换时 SDK 给新起的段落随机的 id
+ */
+async function contentWithoutParagraphIds(page: Page): Promise<unknown> {
+  const content = comparableDocContent(await docSnapshot(page))
+  return JSON.parse(JSON.stringify(content), (key: string, value: unknown) => (key === 'paragraphId' ? undefined : value)) as unknown
+}
+
+/** 全选到整篇：光标放在“正文段落”的开头，按四次全选（SDK 的全选逐级扩大：段落、整篇，到整篇之后不再变，docs-ui 的 DocSelectAllCommand） */
+async function selectWholeDocument(page: Page): Promise<void> {
+  await caretAt(page, '正文段落', 0)
+  for (let press = 0; press < 4; press += 1) {
+    await page.keyboard.press('ControlOrMeta+a')
+    await wait(page, 150)
+  }
+}
+
+/** 选区不折叠时提交组字的一处：放好选区的办法；键入 `/` 之后正文的 dataStream（original 是放选区之前的） */
+interface RangeSpot {
+  readonly name: string
+  readonly select: (page: Page) => Promise<void>
+  readonly typed: (original: string) => string
+}
+
+/** 链接里的两个字（一段普通的选区）；整篇（多段文字选区、表格的矩形选区与整篇的标记，S3 独立审查 M-1 的情形） */
+const RANGE_SPOTS: readonly RangeSpot[] = [
+  {
+    name: '链接里的两个字',
+    select: async page => setDocSelection(page, '外部网页', 1, 3),
+    typed: (original) => {
+      const at = original.indexOf('外部网页') + 1
+      return `${original.slice(0, at)}/${original.slice(at + 2)}`
+    },
+  },
+  { name: '整篇（多段、表格与图片）', select: selectWholeDocument, typed: () => '/\r\n' },
+]
+
 // ---- 落笔的几处与核对：分支都在这些辅助函数里，用例里只有顺序的操作与断言 ----
 
 /** 表格的结束标记 */
@@ -482,6 +519,50 @@ async function typedLook(page: Page, spot: StyleSpot, ch: string): Promise<unkno
   await undoByShortcut(page)
   await expect.poll(async () => stream(page), { message: `${spot.name}：撤销 ${ch}` }).toBe(before)
   return { ts: run?.ts ?? {}, ranges, decorations }
+}
+
+/** 选了一项之后接着键入的两种情形：`/` 不带样式；先经工具栏的命令加粗（`/` 随之加粗） */
+const AFTER_PICK_SPOTS: readonly { readonly name: string, readonly bold: boolean }[] = [
+  { name: '`/` 不带样式', bold: false },
+  { name: '先加粗（`/` 随之加粗）', bold: true },
+]
+
+/** 把新起的空段落 at 设成标题1 的一种做法（base 是这时的正文） */
+type HeadingRoute = (page: Page, at: number, base: string) => Promise<void>
+
+/** 平台：键入 `/`，按键选“标题1”（平台删去 `/` 再执行这一项，S3 spec §4.6） */
+async function headingBySlash(page: Page, at: number, base: string): Promise<void> {
+  await page.keyboard.type('/')
+  await expect(slashMenu(page)).toBeVisible()
+  await chooseByKeys(page, '标题1')
+  await expectItemApplied(page, '标题1', at, base)
+}
+
+/** SDK 自己的等价操作：键入 a、退格（同一条 delete-left），再直接执行标题1 的命令 */
+async function headingAfterBackspace(page: Page, at: number, base: string): Promise<void> {
+  await page.keyboard.type('a')
+  await expect.poll(async () => stream(page), { message: 'a 进了正文' }).toBe(inserted(base, at, 'a'))
+  await page.keyboard.press('Backspace')
+  await expect.poll(async () => stream(page), { message: '退格删去 a' }).toBe(base)
+  expect((await executeDocCommand(page, 'doc.command.h1-heading')).error, '标题1 执行了').toBeUndefined()
+  expect((await paragraphFrom(page, at))?.paragraphStyle?.namedStyleType, '成了标题1').toBe(4)
+}
+
+/**
+ * 新起的空段落里（bold 时先加粗）按 route 设成标题1，再键入 x：交回 x 的样式与这一段的命名样式。delete-left 把被删的字的样式写进样式缓存
+ * （docs-ui :6241），选了一项之后接着键入的字带不带它，由这一项的命令决定（S3 独立审查观察 5）
+ */
+async function typedAfterHeading(page: Page, bold: boolean, route: HeadingRoute): Promise<unknown> {
+  const at = await emptyParagraphAfter(page, '正文段落')
+  await wait(page, QUIET_MS)
+  const base = await stream(page)
+  if (bold)
+    expect((await executeDocCommand(page, 'doc.command.set-inline-format-bold')).error, '加粗执行了').toBeUndefined()
+  await route(page, at, base)
+  await page.keyboard.type('x')
+  await expect.poll(async () => stream(page), { message: 'x 进了正文' }).toBe(inserted(base, at, 'x'))
+  const run = ((JSON.parse(await docSnapshot(page)) as { body: StyledBody }).body.textRuns ?? []).find(item => item.st <= at && at < item.ed)
+  return { ts: run?.ts ?? {}, named: (await paragraphFrom(page, at))?.paragraphStyle?.namedStyleType }
 }
 
 /**
@@ -741,6 +822,17 @@ test.describe('US-M6-09 `/` 不吞字与平台菜单（装着输入策略）', {
     }
   })
 
+  test('US-M6-09 选了标题1 之后接着键入（`/` 不带样式、先加粗两种）：键入的字的样式与 SDK 自己的等价操作（键入一个字、退格、直接执行标题1）相同（S3 独立审查观察 5）', async ({ page }) => {
+    await openDocAll(page, 'slash-after-pick')
+    for (const spot of AFTER_PICK_SPOTS) {
+      await test.step(spot.name, async () => {
+        const native = await typedAfterHeading(page, spot.bold, headingAfterBackspace)
+        const picked = await typedAfterHeading(page, spot.bold, headingBySlash)
+        expect(picked, `${spot.name}：选了标题1 之后键入的字与 SDK 的等价操作相同`).toEqual(native)
+      })
+    }
+  })
+
   test('US-M6-09 菜单开着时接着打字、组字（两种提交顺序）：一个字也不丢，菜单关上', async ({ page }) => {
     await openDocAll(page, 'slash-menu-typing')
     const at = await emptyParagraphAfter(page, '正文段落')
@@ -787,6 +879,36 @@ test.describe('US-M6-09 `/` 不吞字与平台菜单（装着输入策略）', {
     await expect(slashMenu(page)).toHaveCount(0)
   })
 
+  test('US-M6-09 选区不折叠时以 `/` 提交组字（只组 `/`、改成别的再提交 `/`，两种提交顺序）：链接里的两个字、整篇（多段、表格与图片），结果与同一选区直接键入 `/`（SDK 的键入）逐项相同，撤销一次复原；两种菜单都不开（S3 独立审查 M-1）', async ({ page }) => {
+    await openDocAll(page, 'slash-range-compose')
+    const original = await stream(page)
+    for (const spot of RANGE_SPOTS) {
+      await test.step(spot.name, async () => {
+        await spot.select(page)
+        await page.keyboard.type('/')
+        await expect.poll(async () => stream(page), { message: `${spot.name}：键入 \`/\` 换掉选区` }).toBe(spot.typed(original))
+        const typed = await contentWithoutParagraphIds(page)
+        await wait(page, QUIET_MS)
+        await undoByShortcut(page)
+        await expect.poll(async () => stream(page), { message: `${spot.name}：撤销一次复原` }).toBe(original)
+        const undone = await contentWithoutParagraphIds(page)
+        for (const order of ['chrome', 'webkit'] as const) {
+          for (const updates of [['/'], ['/', '/f']]) {
+            const label = `${spot.name}：${updates.join(',')} 之后按 ${order} 的顺序提交 \`/\``
+            await spot.select(page)
+            await composeWithDom(page, { updates, commit: '/', order, dom: 'before' })
+            await expect.poll(async () => contentWithoutParagraphIds(page), { message: `${label}：与键入 \`/\` 相同` }).toEqual(typed)
+            expect(await sdkMenu(page), `${label}：SDK 的菜单不开`).toEqual(NO_SDK_MENU)
+            await expect(slashMenu(page), `${label}：平台菜单不开`).toHaveCount(0)
+            await wait(page, QUIET_MS)
+            await undoByShortcut(page)
+            await expect.poll(async () => contentWithoutParagraphIds(page), { message: `${label}：撤销一次复原（同键入之后撤销）` }).toEqual(undone)
+          }
+        }
+      })
+    }
+  })
+
   test('US-M6-09 快速连打：空段落里 `/a`，非空段落里 `a/b`、`x//y`、`/q/`，顺序不乱', async ({ page }) => {
     await openDocAll(page, 'slash-rapid')
     const empty = await emptyParagraphAfter(page, '正文段落')
@@ -805,7 +927,7 @@ test.describe('US-M6-09 `/` 不吞字与平台菜单（装着输入策略）', {
 })
 
 test.describe('US-M6-09 SDK 行为的对照：地址带 inputPolicy=off（不装输入策略）', { tag: '@test-build' }, () => {
-  test('US-M6-09 对照：空段落里键入的 `/` 被吞掉、SDK 的菜单打开；Safari 中文标点的序列下 `/` 进正文、SDK 的菜单也打开（SDK 1.0.1 的行为，上游修好时这条报出）', async ({ page }) => {
+  test('US-M6-09 对照：空段落里键入的 `/` 被吞掉、SDK 的菜单打开；Safari 中文标点的序列下 `/` 进正文、SDK 的菜单也打开；以 `/` 起头的组字在两种写 DOM 的时机、两种提交顺序下 SDK 的菜单同样打开（SDK 1.0.1 的行为，上游修好时这条报出）', async ({ page }) => {
     await openDocAll(page, 'slash-off', '?inputPolicy=off')
     await emptyParagraphAfter(page, '正文段落')
     const before = await stream(page)
@@ -820,5 +942,17 @@ test.describe('US-M6-09 SDK 行为的对照：地址带 inputPolicy=off（不装
     await dispatchImeGroups(page, safariPunctuationGroups('/', SLASH_KEY))
     await expect.poll(async () => stream(page), { message: 'Safari 的序列：`/` 进了正文' }).toBe(inserted(plain, at, '/'))
     expect(await sdkMenu(page), 'Safari 的序列：SDK 的菜单也打开').toEqual({ focusInInput: false, panel: true })
+    // 组字那一条的“SDK 的菜单不开”靠策略拦下输入框里恰为 `/` 的 update：同样的合成序列，不装策略时 SDK 的菜单打开（S3 独立审查 M-2）
+    for (const dom of ['before', 'after'] as const) {
+      for (const order of ['chrome', 'webkit'] as const) {
+        await test.step(`组字：${dom}/${order}，/、/f 之后提交 →`, async () => {
+          await page.keyboard.press('Escape')
+          await focusDoc(page)
+          await caretAt(page, '中英文混排', 0)
+          await composeWithDom(page, { updates: ['/', '/f'], commit: '→', order, dom })
+          expect(await sdkMenu(page), `组字 ${dom}/${order}：SDK 的菜单打开`).toEqual({ focusInInput: false, panel: true })
+        })
+      }
+    }
   })
 })
