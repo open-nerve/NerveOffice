@@ -19,8 +19,8 @@
 // SDK 停在组字中，退出没成、留在编辑时它在下一次组字之前丢下键入（S2 独立审查 Minor 2）
 // 出错时输入不能停下（P3 设计 §3.12）：每个监听都接住异常并上报，原事件照常放行；补发失败时把拦下的 end 原样补发一次，退回 SDK 的默认行为。
 // 不记录输入的内容：上报只带异常本身
-// 认哪些隐藏输入框由装配的一方给出（isDocInput）：文字文档是这份文档的（doc-input/input-policy.ts）；表格编辑器页是单元格编辑器与编辑栏的
-// （sheet-input-policy.ts，DEF-097：同一个组字控制器、同一个缺陷）。下文的“这份文档”指认得的隐藏输入框。两类编辑器共用，放在中性的
+// 认哪些隐藏输入框由装配的一方给出（isDocInput）：文字文档是这份文档的（doc-input/input-policy.ts）；表格编辑器页是页面上全部 docs-ui
+// 编辑器的（sheet-input-policy.ts，DEF-097、DEF-098：同一个组字控制器、同一个缺陷）。下文的“这份文档”指认得的隐藏输入框。两类编辑器共用，放在中性的
 // editor/ime/（S2 独立审查 Minor 6；按键判定 ime-key.ts 同）
 // 接管点（M6-P3 S3 spec §3.4，可选，文字文档的 `/` 用，表格编辑器页不给）：SDK 在组字时读隐藏输入框的文字判定开不开它的 `/` 菜单
 // （docs-ui 的段落菜单服务，compositionupdate 经 onInputBefore$；Chromium 派发 update 时输入框里还是上一次的组字文字）。
@@ -45,7 +45,7 @@ export interface ImeTakeover {
 }
 
 export interface ImeNormalizeOptions {
-  /** 认得的隐藏输入框（internal-api 的 isDocHiddenInput）：文字文档的这份文档，或表格编辑器页的单元格编辑器与编辑栏 */
+  /** 认得的隐藏输入框：文字文档的这份文档（internal-api 的 isDocHiddenInput），或表格编辑器页上全部 docs-ui 编辑器的（isAnyDocHiddenInput） */
   readonly isDocInput: (target: EventTarget | null) => boolean
   /** 排一个宏任务、交回取消它的函数（默认 setTimeout 0）：测试换成假的计时器 */
   readonly schedule?: (run: () => void) => () => void

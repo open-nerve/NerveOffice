@@ -1,7 +1,8 @@
-// 文字文档的隐藏输入框（doc-input.ts，M6-P3 S2 spec §2）：按真实 SDK 建出的元素核对 DOM 约定，SDK 改了 id 或标记时这里先失败
+// 文字文档的隐藏输入框（doc-input.ts，M6-P3 S2 spec §2）：按真实 SDK 建出的元素核对 DOM 约定，SDK 改了 id 或标记时这里先失败。
+// 表格编辑器页认全部 docs-ui 编辑框的判定（isAnyDocHiddenInput，S2 spec §10，DEF-098）同样按真实 SDK 建出的元素核对
 import { DocSelectionRenderService } from '@univerjs/docs-ui'
 import { afterEach, describe, expect, it } from 'vitest'
-import { clearDocHiddenInput, docHiddenInputText, isDocHiddenInput, isDocHiddenInputScroll } from './doc-input.ts'
+import { clearDocHiddenInput, docHiddenInputText, isAnyDocHiddenInput, isDocHiddenInput, isDocHiddenInputScroll } from './doc-input.ts'
 
 afterEach(() => {
   document.body.replaceChildren()
@@ -50,6 +51,47 @@ describe('文字文档的隐藏输入框', () => {
     expect(isDocHiddenInput(document, 'doc-1')).toBe(false)
     expect(isDocHiddenInput(window, 'doc-1')).toBe(false)
     expect(isDocHiddenInput(null, 'doc-1')).toBe(false)
+  })
+})
+
+describe('任何一份文档的隐藏输入框（isAnyDocHiddenInput，M6-P3 S2 spec §10，DEF-098）', () => {
+  it.each([
+    ['单元格编辑器', '__INTERNAL_EDITOR__DOCS_NORMAL'],
+    ['编辑栏', '__INTERNAL_EDITOR__DOCS_FORMULA_BAR'],
+    ['面板里的公式框', '__INTERNAL_EDITOR__embedding_formula_editor-3fa9'],
+    ['范围选择框（RichTextEditor）', '__INTERNAL_EDITOR__RICH_TEXT_EDITOR-8c1d'],
+    ['调用方给的、不带内部编辑器前缀的编辑器', 'custom-editor'],
+    ['文字文档', 'doc-1'],
+  ])('真实 SDK 建出的输入框都认得出，不论单元 id：%s', (_name, unitId) => {
+    expect(isAnyDocHiddenInput(sdkHiddenInput(unitId))).toBe(true)
+  })
+
+  it('id 对、没有 SDK 的标记的元素不算', () => {
+    const lookalike = document.createElement('div')
+    lookalike.id = sdkHiddenInput('doc-1').id
+    expect(isAnyDocHiddenInput(lookalike)).toBe(false)
+  })
+
+  it('有标记、id 不以前缀开头或只有前缀的元素不算', () => {
+    const other = sdkHiddenInput('doc-1')
+    other.id = 'doc-1'
+    expect(isAnyDocHiddenInput(other)).toBe(false)
+    other.id = 'x__editor_doc-1'
+    expect(isAnyDocHiddenInput(other)).toBe(false)
+    other.id = '__editor_'
+    expect(isAnyDocHiddenInput(other)).toBe(false)
+  })
+
+  it('不是元素的目标不算：文字节点、文档、窗口、没有目标；页头那样的普通输入框也不算', () => {
+    const input = sdkHiddenInput('doc-1')
+    input.textContent = '你好'
+    expect(isAnyDocHiddenInput(input.firstChild)).toBe(false)
+    expect(isAnyDocHiddenInput(document)).toBe(false)
+    expect(isAnyDocHiddenInput(window)).toBe(false)
+    expect(isAnyDocHiddenInput(null)).toBe(false)
+    const field = document.createElement('input')
+    document.body.append(field)
+    expect(isAnyDocHiddenInput(field)).toBe(false)
   })
 })
 

@@ -1,19 +1,26 @@
-// 表格编辑器页的输入策略（M6-P3 S2 spec §9，DEF-097）：装上之后，单元格编辑器与编辑栏的隐藏输入框（按 id 与 SDK 的标记现查，装上之后才建的
-// 也认）上的组字按 Chrome 的顺序到达 SDK；别的隐藏输入框（文字文档的、表格里别的 docs-ui 编辑器的）原样放行；销毁时待发的先补发，之后不再拦。
-// 归一本身的各种情形在 ime/ime-normalize.test.ts
+// 表格编辑器页的输入策略（M6-P3 S2 spec §9、§10，DEF-097、DEF-098）：装上之后，页面上全部 docs-ui 编辑器的隐藏输入框（单元格编辑器、编辑栏、
+// 面板里的公式框与范围选择框等；按 id 的前缀与 SDK 的标记现查，装上之后才建的也认）上的组字按 Chrome 的顺序到达 SDK；不是 docs-ui 隐藏输入框的元素
+// 原样放行；销毁时待发的先补发，之后不再拦。归一本身的各种情形在 ime/ime-normalize.test.ts
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { SHEET_EDITOR_UNITS } from './internal-api/index.ts'
 import { installSheetInputPolicy } from './sheet-input-policy.ts'
 
 /** SDK 在隐藏输入框上（目标阶段）收到的组字事件：类型与文字 */
 type Received = readonly [type: string, data: string]
 
 /**
- * 单元格编辑器与编辑栏的单元 id：core 的 DOCS_NORMAL_EDITOR_UNIT_ID_KEY 与 DOCS_FORMULA_BAR_EDITOR_UNIT_ID_KEY 的值（SHEET_EDITOR_UNITS
- * 的两个成员）。这里写字面量：E2E 里聚焦之后的活动元素就是 #__editor_ 加它们（S2 第 4 批的观察，P3 审查 A1 的探查），常量改了值这里先报出
+ * 单元格编辑器的单元 id：core 的 DOCS_NORMAL_EDITOR_UNIT_ID_KEY 的值。E2E 里聚焦之后的活动元素就是 #__editor_ 加它
+ * （S2 第 4 批的观察）。表格编辑器页上别的编辑器见下面“认全部”的一组
  */
 const CELL_EDITOR_UNIT = '__INTERNAL_EDITOR__DOCS_NORMAL'
-const FORMULA_BAR_UNIT = '__INTERNAL_EDITOR__DOCS_FORMULA_BAR'
+
+/** 挂上记录收到的组字事件的替身，放进页面 */
+function recording(element: HTMLElement): { readonly element: HTMLElement, readonly received: Received[] } {
+  document.body.append(element)
+  const received: Received[] = []
+  for (const type of ['compositionstart', 'compositionupdate', 'compositionend'])
+    element.addEventListener(type, event => received.push([event.type, (event as CompositionEvent).data]))
+  return { element, received }
+}
 
 /** 照 SDK（docs-ui 的 _initInput）建一个编辑器的隐藏输入框，挂上记录收到的组字事件的替身 */
 function hiddenInput(unitId: string): { readonly element: HTMLElement, readonly received: Received[] } {
@@ -21,11 +28,7 @@ function hiddenInput(unitId: string): { readonly element: HTMLElement, readonly 
   element.id = `__editor_${unitId}`
   element.dataset.uComp = 'editor'
   element.contentEditable = 'true'
-  document.body.append(element)
-  const received: Received[] = []
-  for (const type of ['compositionstart', 'compositionupdate', 'compositionend'])
-    element.addEventListener(type, event => received.push([event.type, (event as CompositionEvent).data]))
-  return { element, received }
+  return recording(element)
 }
 
 /** WebKit 的提交顺序：最后一次 update 仍是拼音，end 的文字是最终文字 */
@@ -47,15 +50,14 @@ afterEach(() => {
   document.body.replaceChildren()
 })
 
-describe('表格编辑器页的输入策略（M6-P3 S2 spec §9，DEF-097）', () => {
-  it('认的是 SDK 的 SHEET_EDITOR_UNITS：单元格编辑器与编辑栏两个（SDK 升级时成员变了，例如加进全屏的单元格编辑器，这里先报出，回头核对）', () => {
-    expect(SHEET_EDITOR_UNITS).toEqual([CELL_EDITOR_UNIT, FORMULA_BAR_UNIT])
-  })
-
+describe('表格编辑器页的输入策略（M6-P3 S2 spec §9、§10，DEF-097、DEF-098）', () => {
   it.each([
     ['单元格编辑器', CELL_EDITOR_UNIT],
-    ['编辑栏', FORMULA_BAR_UNIT],
-  ])('%s的隐藏输入框（装上之后才建的）：WebKit 的顺序归成 Chrome 的——先补发最终文字的 update，一个宏任务之后补发 end，原 end 收不到', (_name, unitId) => {
+    ['编辑栏', '__INTERNAL_EDITOR__DOCS_FORMULA_BAR'],
+    ['面板里的公式框（FormulaEditor）', '__INTERNAL_EDITOR__embedding_formula_editor-3fa9'],
+    ['范围选择框（RangeSelector 画的 RichTextEditor）', '__INTERNAL_EDITOR__RICH_TEXT_EDITOR-8c1d'],
+    ['调用方给了单元 id、不带内部编辑器前缀的编辑器', 'custom-editor'],
+  ])('认全部 docs-ui 编辑框——%s的隐藏输入框（装上之后才建的）：WebKit 的顺序归成 Chrome 的，先补发最终文字的 update，一个宏任务之后补发 end，原 end 收不到', (_name, unitId) => {
     const policy = installSheetInputPolicy({ view: window })
     try {
       const input = hiddenInput(unitId)
@@ -69,11 +71,13 @@ describe('表格编辑器页的输入策略（M6-P3 S2 spec §9，DEF-097）', (
     }
   })
 
-  it('别的隐藏输入框（文字文档的、表格里别的 docs-ui 编辑器的，例如面板里的公式框）：原样放行', () => {
+  it('不是 docs-ui 隐藏输入框的元素：原样放行（页头那样的输入框、id 对而没有 SDK 标记的元素）', () => {
     const policy = installSheetInputPolicy({ view: window })
     try {
-      for (const unitId of ['doc-1', 'formula-input-3fa9']) {
-        const other = hiddenInput(unitId)
+      const lookalike = document.createElement('div')
+      lookalike.id = `__editor_${CELL_EDITOR_UNIT}`
+      for (const element of [document.createElement('input'), lookalike]) {
+        const other = recording(element)
         commitInWebKitOrder(other.element)
         vi.advanceTimersByTime(0)
         expect(other.received).toEqual(WEBKIT_ORDER)

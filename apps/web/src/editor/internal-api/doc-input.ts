@@ -14,6 +14,15 @@ const DOC_INPUT_ID_PREFIX = '__editor_'
 /** 输入框容器的 id：前缀加文档的 unitId（_initDOM） */
 const DOC_INPUT_CONTAINER_ID_PREFIX = 'univer-doc-selection-container-'
 
+/**
+ * target 是某一份文档的隐藏输入框，不论哪一份：id 以前缀开头、前缀之后不空，并且带 SDK 的标记。表格编辑器页的输入策略
+ * （ED/sheet-input-policy.ts，M6-P3 S2 spec §10，DEF-098）按它认出页面上全部 docs-ui 编辑器的输入框：单元格编辑器、编辑栏、
+ * 面板里的公式框与范围选择框等。它们的单元 id 有的随机、有的由调用方给（不一定带内部编辑器的前缀），所以不按单元 id 认
+ */
+export function isAnyDocHiddenInput(target: EventTarget | null): boolean {
+  return target instanceof HTMLElement && target.id.length > DOC_INPUT_ID_PREFIX.length && target.id.startsWith(DOC_INPUT_ID_PREFIX) && target.dataset.uComp === DOC_INPUT_MARKER
+}
+
 /** target 是 unitId 这份文档的隐藏输入框：id 与 SDK 的标记都对上才算 */
 export function isDocHiddenInput(target: EventTarget | null, unitId: string): boolean {
   return target instanceof HTMLElement && target.id === `${DOC_INPUT_ID_PREFIX}${unitId}` && target.dataset.uComp === DOC_INPUT_MARKER
