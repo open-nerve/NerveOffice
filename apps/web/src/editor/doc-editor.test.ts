@@ -65,10 +65,10 @@ vi.mock('./profile/doc-paste-policy.ts', async (importOriginal) => {
 })
 // 输入策略（doc-input/input-policy.ts，M6-P3 S2、S3）认的隐藏输入框随文档的渲染单元建立，jsdom 里没有界面插件：这里只核对编排（何时装、装给哪份文档
 // 与哪个窗口、何时接上文档、何时摘）与接上的接口，装配本身在 input-policy.test.ts，归一在 ime-normalize.test.ts，接管在 slash-input.test.ts
-const inputPolicy = vi.hoisted(() => ({ dispose: vi.fn(), connect: vi.fn() }))
+const inputPolicy = vi.hoisted(() => ({ dispose: vi.fn(), connect: vi.fn(), settle: vi.fn() }))
 vi.mock('./doc-input/input-policy.ts', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./doc-input/input-policy.ts')>()
-  return { ...actual, installDocInputPolicy: vi.fn(() => ({ dispose: inputPolicy.dispose, connect: inputPolicy.connect })) }
+  return { ...actual, installDocInputPolicy: vi.fn(() => ({ dispose: inputPolicy.dispose, connect: inputPolicy.connect, settle: inputPolicy.settle })) }
 })
 // 建 Univer 照常，只是记下调用（输入策略要装在它之前，S3 spec §6.2）
 vi.mock('./editor-instance.ts', async (importOriginal) => {
@@ -162,6 +162,7 @@ afterEach(() => {
   vi.mocked(installDocInputPolicy).mockClear()
   inputPolicy.dispose.mockClear()
   inputPolicy.connect.mockClear()
+  inputPolicy.settle.mockClear()
   vi.mocked(createEditorUniver).mockClear()
   vi.mocked(readDocViewState).mockClear()
   vi.mocked(restoreDocViewStateWhenReady).mockClear()
@@ -538,6 +539,30 @@ describe('文字文档编辑器：输入策略（M6-P3 S2 spec §2、§5.1，S3 
     const { editor } = await open('read')
     try {
       expect(installDocInputPolicy).not.toHaveBeenCalled()
+    }
+    finally {
+      await editor.dispose()
+    }
+  })
+
+  it('收尾输入（M6-P3 S10，S3 独立审查 I-1：编辑模式开始切换、页面挂上交互屏障之前）：交给输入策略的收尾；销毁之后什么也不做', async () => {
+    const { editor } = await open('edit')
+    try {
+      editor.settleInput()
+      expect(inputPolicy.settle).toHaveBeenCalledOnce()
+    }
+    finally {
+      await editor.dispose()
+    }
+    editor.settleInput()
+    expect(inputPolicy.settle).toHaveBeenCalledOnce()
+  })
+
+  it('阅读时收尾输入什么也不做（没有输入策略）', async () => {
+    const { editor } = await open('read')
+    try {
+      expect(() => editor.settleInput()).not.toThrow()
+      expect(inputPolicy.settle).not.toHaveBeenCalled()
     }
     finally {
       await editor.dispose()

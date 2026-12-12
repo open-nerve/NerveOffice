@@ -695,4 +695,18 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
     ].join(''),
     regression: '单元测试 internal-api/doc-input.test.ts（按真实 SDK 的 _initDOM 建出的元素核对：父元素 1px、overflow: hidden，容器里的 scroll 都算，容器之外的、别的文档的与输入框不在容器里的都不算）、doc-input/slash-menu.test.ts（容器里的 scroll 不关菜单，容器之外的照样关上）；E2E tests/e2e/specs/doc-editor/slash.spec.ts（M6-P3 S3，US-M6-09：Chromium 经 CDP 的真实组字在空段落里提交 `/`，平台菜单打开、在光标旁边）',
   },
+  {
+    name: 'watchDocSlashMenuRequests',
+    origin: '@univerjs/docs-ui 的段落菜单服务（DocParagraphMenuService，渲染服务 IRenderManagerService 里这份文档的渲染单元里取）发出的 `/` 菜单请求（公开字段 slashMenuRequest$）；平台只数请求、不交出服务（经不连带表格的界面出口 common-ui.ts）',
+    // doc-slash-menu.ts：取服务与请求；injector.ts：参数与返回值的类型
+    sdk: { '@univerjs/core': ['Injector', 'Univer'], '@univerjs/docs-ui': ['DocParagraphMenuService'], '@univerjs/engine-render': ['IRenderManagerService'] },
+    purpose: '文字文档的 E2E 探针（只在测试构建里，testing/doc-probe.ts 的 slashMenuRequests）数 SDK 自己的 `/` 菜单请求：slash.spec.ts 判断“SDK 开没开 `/` 菜单”按请求数，是结构上的判定——装了输入策略时整条用例里一次都没有，不装策略的对照用例（地址带 inputPolicy=off）里键入、Safari 的序列与 `/` 起头的组字各自让它增加；不靠“等三帧看一次”的时间窗（1.0.1 的菜单渲染出来之后可能很快被悬停的重算关上，也可能来不及渲染；M6-P3 S10 的对照用例在 Chrome 上因此失败，同 contextMenuHosts 的做法，需求方 2026-11-11 决定“同类写法逐处审查”）。生产代码不用它',
+    evidence: [
+      '1.0.1 docs-ui 的 lib/es/index.js：DocParagraphMenuService 的 _slashMenuRequest$ 是 BehaviorSubject(null)，公开 slashMenuRequest$ 为它的 asObservable，nonce 从 0 起（:27520-27524）；',
+      '_openSlashMenu 同步取消事件的默认行为、showParagraphMenu、setParagraphMenuActive(true)，再发出带 ++nonce 的请求（:27665-27681），keydown 与 onInputBefore$ 两路都经它（:27659、:27663）；hideParagraphMenu 关上时发出 null（:27878 起，:27887）；',
+      '悬停的处理只在段落菜单活动时（_paragraphMenu.active）直接返回，否则 showParagraphMenu 换到悬停的段落、先关上原来的（:27596-27612，悬停按 16 毫秒节流，:27620）；段落菜单组件卸下时把服务当时的菜单标为不活动（:28930-28937），收到请求按 nonce 只处理一次（:28938-28945）。',
+      'M6-P3 S10 的诊断（Chrome，包住服务的方法记调用栈）：`/` 菜单打开时悬停菜单在别的段落上，旧组件卸下把新菜单标为不活动，约 20 毫秒后悬停的重算把它关上（P3 实施记录 S10“对照用例”一节）',
+    ].join(''),
+    regression: '单元测试 internal-api/doc-slash-menu.test.ts（数开始之后的请求，订阅时交出的当前值与关上时的 null 不算；退订之后不再数；没有渲染服务、没有这份文档的渲染单元时抛错）、testing/doc-probe.test.ts；E2E tests/e2e/specs/doc-editor/slash.spec.ts（M6-P3 S3、S10，US-M6-09：装了策略的各条用例里 SDK 的请求一次都没有；对照用例里键入、Safari 的序列与四种组字各自让请求增加）',
+  },
 ]

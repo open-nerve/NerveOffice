@@ -3,6 +3,7 @@
 // 打开即阅读：载入之后以只读创建；地址带 ?edit=new（新建表格之后的跳转）而且能编辑时直接进入编辑，进入之后去掉这个参数
 // （打开自检失败、只能阅读时同样去掉，M3-P4 设计 §3.12）。
 // 交互屏障：载入期间、进入与退出编辑、失去编辑权的过程中，以及每次新建编辑器时，页头之外的输入一律拦下（interaction-barrier.ts）。
+// 载入时装上一次（创建任何编辑器之前）、之后只切开关，总是排在编辑器在窗口上的监听之前（M6-P3 S10，S3 独立审查 I-1）。
 // 自动保存（M3-P4 设计 §3.10）：页面把可见性、联网与"会话是本人、令牌不是已知失效"（confirmedForWrite 的口径）交给编辑模式里的调度——
 // 可见性在 visibilitychange 里同步通知（切到后台的捕获与上传不靠计时器），confirmedForWrite 的每次变化都通知（确认开始与结束、会话、
 // 确认失败的原因、令牌失效）；确认会话失败（网络等）之后，恢复联网、回到前台时立即再确认，另按退避定时再确认（审查 A6：否则人一直在登录中、
@@ -46,6 +47,7 @@ import type { EditingSessionOptions, LocalSaveView } from './editing-session.ts'
 import type { LoadedContent } from './editor-api.ts'
 import type { HandoverTrace } from './handover-trace.ts'
 import type { EditorImageAccessController } from './image-access.ts'
+import type { InteractionBarrier } from './interaction-barrier.ts'
 import type { IssuedRequestMarker } from './issued-request.ts'
 import type { PendingSaveMarker } from './pending-save-marker.ts'
 import type { PageVisibility } from './reading-checks.ts'
@@ -63,7 +65,7 @@ import { DEFAULT_AUTOSAVE_LIMITS, retryDelay } from './autosave.ts'
 import { switchingMode } from './edit-mode.ts'
 import { EditorAssemblyLoadError } from './editor-assembly-error.ts'
 import { createEditorImageAccess } from './image-access.ts'
-import { blockInteractions } from './interaction-barrier.ts'
+import { installInteractionBarrier } from './interaction-barrier.ts'
 
 /**
  * 就绪时页头要的东西：标题与所在的空间（返回链接）、看得到它的途径（只凭授权时返回"与我共享"，M2-P5）、能不能分享（分享的入口）、
@@ -553,8 +555,8 @@ export function createEditorPage<Extension extends object, Extra extends object,
     // 取票前完成的停写可由在途确认覆盖；旧票失效及确认后晚到停写仍须补核。
     void recheckSession(true)
   }))
-  /** 交互屏障：撤掉它的函数 */
-  let releaseBarrier: (() => void) | undefined
+  /** 交互屏障：载入时装上（创建任何编辑器之前），之后只切开关；卸载时撤掉 */
+  let barrier: InteractionBarrier | undefined
   /** 编辑器容器的状态（写在容器的 data-editor-state 上） */
   let surfaceState: EditorSurfaceState = 'loading'
   let current = computeView()
@@ -677,19 +679,13 @@ export function createEditorPage<Extension extends object, Extra extends object,
 
   /**
    * 编辑器容器的状态与交互屏障（Codex 评审 CX1，独立复验 N1）：载入、换编辑器期间（loading）页头之外的输入一律拦下，包括
-   * Univer 挂在 body 下的浮层；编辑器就绪（ready、steady）或失败时撤掉
+   * Univer 挂在 body 下的浮层；编辑器就绪（ready、steady）或失败时撤掉。只切屏障的开关（M6-P3 S10）：屏障在载入时装上，先后不变
    */
   function setSurface(state: EditorSurfaceState): void {
     surfaceState = state
     surface.dataset.editorState = state
     surface.hidden = state === 'failed'
-    if (state === 'loading') {
-      releaseBarrier ??= blockInteractions(options.chrome)
-    }
-    else {
-      releaseBarrier?.()
-      releaseBarrier = undefined
-    }
+    barrier?.setBlocking(state === 'loading')
   }
 
   function finish(result: Exclude<EditorPageLoad, { kind: 'loading' | 'ready' }>): void {
@@ -1205,6 +1201,9 @@ export function createEditorPage<Extension extends object, Extra extends object,
       cleanups.push(
         options.visibility.onChange(() => recheckOnReturn(!options.visibility.hidden())),
       )
+      // 交互屏障在这里装上一次：在本页键盘、鼠标操作的监听之后（被拦下的也算有操作），在创建任何编辑器之前——排在 SDK 的快捷键与编辑器的
+      // 输入策略之前，退出编辑、失去编辑权时同样拦得住（M6-P3 S10，S3 独立审查 I-1）；之后只切开关
+      barrier ??= installInteractionBarrier(options.chrome)
       setSurface('loading')
       cleanups.push(sessionChannel.subscribe(() => void recheckSession()))
       let signedIn: SessionResponse
@@ -1507,8 +1506,8 @@ export function createEditorPage<Extension extends object, Extra extends object,
       recovery?.dispose()
       cancelRecheck?.()
       cancelRecheck = undefined
-      releaseBarrier?.()
-      releaseBarrier = undefined
+      barrier?.dispose()
+      barrier = undefined
       for (const cleanup of cleanups.splice(0))
         cleanup()
       mode?.dispose()

@@ -15,6 +15,7 @@ import type { ImeComposition, PunctuationKey } from '../../support/doc-ime.ts'
 import { AUTOSAVE_CAPTURE_QUIET_MS, AUTOSAVE_UPLOAD_QUIET_MS } from '@nerve-office/contracts'
 import { autosaveLog, capturesOf, logNow, pausedNow, pauseTime, recordWrites, releaseAutosave, skipAhead, uploadsOf } from '../../support/autosave.ts'
 import { startComposition } from '../../support/composition.ts'
+import { clickNeedingConnection } from '../../support/connection-click.ts'
 import { createUser } from '../../support/database.ts'
 import { bodyOf, offsetOf } from '../../support/doc-format.ts'
 import { commitGroup, comparableDocContent, composeInDoc, composingGroups, def013Replays, dispatchImeGroups, redoByShortcut, replayGroups, safariPunctuationGroups, undoByShortcut } from '../../support/doc-ime.ts'
@@ -23,7 +24,7 @@ import { createRoundtripDocument, uploadRoundtripImages } from '../../support/do
 import { convergedTemplate } from '../../support/doc-roundtrip.ts'
 import { expect, test } from '../../support/fixtures.ts'
 import { loginThroughApi } from '../../support/session.ts'
-import { EDITOR_TEST_TIMEOUT, enterEditButton, enterEditing, openAndEnterEditing, savedContent, saveStatus, waitForEditorAccess } from '../../support/sheet.ts'
+import { EDITOR_TEST_TIMEOUT, enterEditButton, enterEditing, exitEditButton, exitingStarted, openAndEnterEditing, savedContent, saveStatus, waitForEditorAccess } from '../../support/sheet.ts'
 
 // 打开编辑器的用例：整份 spec 放宽时限（support/sheet.ts 里有实测数字与理由）
 test.describe.configure({ timeout: EDITOR_TEST_TIMEOUT })
@@ -280,6 +281,34 @@ test.describe('US-M6-10 组字中不捕获（自动保存照常，时间停住�
       expect(bodyOf((await savedContent(page, documentId)).text).dataStream, '服务器上的正文在落笔处是“你好”').toBe(inserted(stream, at, PINYIN.commit))
     })
   }
+})
+
+// 组字刚选定、补发的组字结束还没发出时就开始离开编辑（M6-P3 S10；S2 独立审查 Minor 2 的补发残留）。WebKit 的提交顺序下归一拦下原生的结束、
+// 补发 update，结束排到下一个宏任务；离开在这之间开始（空闲释放、被接管，或不经指针的退出）时，编辑器先让输入策略收尾——补发结束——
+// 页面才挂交互屏障。原来补发的结束被屏障拦下，SDK 停在组字中（docs-ui 的 _isIMEInputApply）：退出没成、留在编辑之后，键入的字 SDK 一概不收。
+// 用例让退出没成：保存的请求按断网失败（同 editor/edit-mode.spec.ts 的“断网时按退出编辑”），留在编辑，接着键入
+test.describe('US-M6-10 组字刚选定就开始离开编辑（装着输入策略）', { tag: '@test-build' }, () => {
+  test('WebKit 的顺序：选定之后、补发的组字结束发出之前就开始退出编辑，先补发、再挂屏障；退出没成（保存失败、留在编辑）之后接着键入，字照常进正文', async ({ page }) => {
+    const documentId = await openDocAll(page, 'ime-exit')
+    await setDocSelection(page, PLAIN_SPOT.text, PLAIN_SPOT.offset)
+    const isContent = (url: URL): boolean => url.pathname === `/api/documents/${documentId}/content`
+    await page.route(isContent, async route => route.request().method() === 'PUT' ? route.abort('internetdisconnected') : route.continue())
+    // 组字、选定，派发完最后一个事件就在同一个任务里点“退出编辑”（只有 click，焦点不离开正文）：这时补发的结束还没发出
+    await clickNeedingConnection(page, exitEditButton(page), '退出编辑', {
+      started: async () => exitingStarted(page),
+      trigger: async () => dispatchImeGroups(page, [...composingGroups(PINYIN.updates), commitGroup('webkit', PINYIN.commit)], { thenClick: await exitEditButton(page).elementHandle() }),
+    })
+    await expect(saveStatus(page), '保存失败，留在编辑').toHaveText('保存失败，稍后自动重试')
+    await waitForEditorAccess(page, 'edit')
+    await page.unroute(isContent)
+    const composed = bodyOf(await docSnapshot(page)).dataStream
+    const landed = `${PINYIN.commit}${PLAIN_SPOT.text}`
+    expect(composed, '“你好”上屏在落笔处').toContain(landed)
+    // 断网之后再点的一次（DEF-096）另组了一次字：落笔处是最后那个“你好”之后
+    const caret = composed.indexOf(landed) + PINYIN.commit.length
+    await page.keyboard.type('x')
+    await expect.poll(async () => bodyOf(await docSnapshot(page)).dataStream, { message: '接着键入的字照常进正文（SDK 没有停在组字中）' }).toBe(inserted(composed, caret, 'x'))
+  })
 })
 
 test.describe('US-M6-10 SDK 行为的对照：地址带 inputPolicy=off（不装输入策略）', { tag: '@test-build' }, () => {

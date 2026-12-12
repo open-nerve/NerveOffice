@@ -214,7 +214,7 @@ async function enteringStarted(page: Page): Promise<boolean> {
 }
 
 /** 点"退出编辑"开始了的样子：容器 loading，或者已经是只读的编辑器；页头说正在确认登录状态、正在退出编辑 */
-async function exitingStarted(page: Page): Promise<boolean> {
+export async function exitingStarted(page: Page): Promise<boolean> {
   const { state, access, status } = await switchSignals(page)
   return state === 'loading' || access === 'read' || status === CHECKING_SESSION || status === '正在退出编辑…'
 }
@@ -264,6 +264,47 @@ export async function clickEditEntry(page: Page, button: Locator, name: string, 
 export async function exitEditing(page: Page, stage: 'ready' | 'steady' = 'ready', options: { readonly press?: string } = {}): Promise<void> {
   await clickNeedingConnection(page, exitEditButton(page), '退出编辑', { ...options, started: async () => exitingStarted(page) })
   await waitForEditorAccess(page, 'read', stage)
+}
+
+/**
+ * 不经指针开始退出编辑（M6-P3 S10）：调用"退出编辑"的 click()——只派发 click，没有 pointerdown、mousedown，焦点也不离开正文或单元格的隐藏输入框，
+ * 同 WebKit 上点按钮不移走焦点，也同空闲释放、被接管这些不经点击的离开。不等退出完成；点击时短暂离线同"退出编辑"（DEF-096）
+ */
+export async function startExitInPlace(page: Page): Promise<void> {
+  await clickNeedingConnection(page, exitEditButton(page), '退出编辑', {
+    started: async () => exitingStarted(page),
+    trigger: async () => exitEditButton(page).evaluate((button) => {
+      if (!(button instanceof HTMLElement))
+        throw new Error('"退出编辑"不是 HTML 元素')
+      button.click()
+    }),
+  })
+}
+
+/** 扣住的释放编辑权的请求：seen 是请求到了没有（被扣住），letGo 放它照常发出 */
+export interface HeldRelease {
+  readonly seen: () => boolean
+  readonly letGo: () => void
+}
+
+/**
+ * 扣住本页释放编辑权的请求（DELETE …/edit-lease）：退出编辑停在释放这一步——已经保存与捕获，交互屏障挂着、还没以只读重建（M6-P3 S10）。
+ * letGo 之后照常发出；别的请求原样放行
+ */
+export async function holdLeaseRelease(page: Page, documentId: string): Promise<HeldRelease> {
+  let letGo: () => void = () => {}
+  const held = new Promise<void>((resolve) => {
+    letGo = resolve
+  })
+  let seen = false
+  await page.route(`**/api/documents/${documentId}/edit-lease`, async (route) => {
+    if (route.request().method() !== 'DELETE')
+      return route.fallback()
+    seen = true
+    await held
+    return route.fallback()
+  })
+  return { seen: () => seen, letGo: () => letGo() }
 }
 
 /**

@@ -5,7 +5,7 @@
 //   组字的两种提交顺序在这里照同样的序列写）；回放按记录里的间隔分组（replayGroups）；
 // - 撤销、重做按 Univer 的快捷键，等命令执行完。
 // 用到探针（只在测试构建里）：调用方的用例打上 @test-build
-import type { Page } from '@playwright/test'
+import type { ElementHandle, Page } from '@playwright/test'
 import type { CompositionOrder, CompositionSegment, ImeReplay, ReplayEvent } from '../../../apps/web/src/editor/testing/ime-records.ts'
 import type { DocTextRun } from './doc-format.ts'
 import { readFileSync } from 'node:fs'
@@ -137,10 +137,12 @@ export function replayGroups(replay: ImeReplay, segment: CompositionSegment): Im
  * - 组字相关的 beforeinput 不能取消（Input Events 的规定），别的可以；被取消的 beforeinput 之后不派发同一种 input（浏览器不执行它）
  *
  * inputId：派发到哪个隐藏输入框（docs-ui 给编辑器建的元素的 id，`__editor_` 加编辑器的单元 id）。不给时是探针给出的这份文字文档的；
- * 表格的单元格编辑器与编辑栏给它们的 id（DEF-097，specs/editor/ime.spec.ts）
+ * 表格的单元格编辑器与编辑栏给它们的 id（DEF-097，specs/editor/ime.spec.ts）。
+ * thenClick：派发完最后一组、在同一个任务里调用它的 click()——只派发 click，没有 pointerdown、mousedown 与失焦，归一排下的补发（下一个宏任务）
+ * 还没到点。例如"退出编辑"：退出恰在补发的组字结束发出之前开始（M6-P3 S10）
  */
-export async function dispatchImeGroups(page: Page, groups: readonly ImeGroup[], options: { readonly inputId?: string } = {}): Promise<void> {
-  await page.evaluate(async ({ all, inputId }) => {
+export async function dispatchImeGroups(page: Page, groups: readonly ImeGroup[], options: { readonly inputId?: string, readonly thenClick?: ElementHandle<HTMLElement | SVGElement> } = {}): Promise<void> {
+  await page.evaluate(async ({ all, inputId, click }) => {
     const docUnitId = inputId === null ? window.__nerveDocProbe?.document.getId() : undefined
     const id = inputId ?? (docUnitId === undefined ? undefined : `__editor_${docUnitId}`)
     const input = id === undefined ? null : document.getElementById(id)
@@ -196,7 +198,12 @@ export async function dispatchImeGroups(page: Page, groups: readonly ImeGroup[],
         await drain()
       }
     }
-  }, { all: groups, inputId: options.inputId ?? null })
+    if (click !== null) {
+      if (!(click instanceof HTMLElement))
+        throw new Error('thenClick 不是 HTML 元素')
+      click.click()
+    }
+  }, { all: groups, inputId: options.inputId ?? null, click: options.thenClick ?? null })
 }
 
 /** 一次组字：输入法里的文字依次是 updates，选定 commit */

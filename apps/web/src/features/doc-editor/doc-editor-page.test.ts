@@ -122,6 +122,7 @@ function fakeFactory() {
       composing: () => false,
       onCompositionChange: () => () => {},
       settlePanels: async () => {},
+      settleInput: () => {},
       capture: () => content,
       viewState: () => undefined,
       openCheck: { ok: true },

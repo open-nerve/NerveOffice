@@ -82,6 +82,25 @@ describe('文字文档的输入策略（M6-P3 S2 spec §2）', () => {
     vi.advanceTimersByTime(0)
     expect(input.received).toEqual(WEBKIT_ORDER)
   })
+
+  it('收尾（M6-P3 S10，交互屏障拦下输入之前）：待发的 end 当即补发；监听仍在，之后照样归一；可以重复调用', () => {
+    const policy = installDocInputPolicy({ unitId: 'doc-1', view: window })
+    try {
+      const input = hiddenInput('doc-1')
+      commitInWebKitOrder(input.element)
+      policy.settle()
+      expect(input.received).toEqual(NORMALIZED)
+      expect(vi.getTimerCount()).toBe(0)
+      policy.settle()
+      input.received.length = 0
+      commitInWebKitOrder(input.element)
+      vi.advanceTimersByTime(0)
+      expect(input.received).toEqual(NORMALIZED)
+    }
+    finally {
+      policy.dispose()
+    }
+  })
 })
 
 describe('`/` 的接管与平台菜单的装配（S3 spec §6.1）', () => {
@@ -226,6 +245,25 @@ describe('`/` 的接管与平台菜单的装配（S3 spec §6.1）', () => {
       expect(keydown(input, '/').defaultPrevented).toBe(false)
       expect(log).toEqual(['sdk:keydown'])
       expect(report).toHaveBeenCalledWith(error)
+    }
+    finally {
+      policy.dispose()
+    }
+  })
+
+  it('收尾（M6-P3 S10，S3 独立审查 I-1）：菜单开着就关上，之后按 ↓ 原样到 SDK；监听仍在，`/` 照常接管；可以重复调用', () => {
+    const { policy, input, log } = setup()
+    try {
+      policy.connect(fakeDocument(EMPTY_PARAGRAPH, log))
+      keydown(input, '/')
+      expect(menuOpen()).toBe(true)
+      policy.settle()
+      policy.settle()
+      expect(menuOpen()).toBe(false)
+      log.length = 0
+      expect(keydown(input, 'ArrowDown').defaultPrevented).toBe(false)
+      expect(keydown(input, '/').defaultPrevented).toBe(true)
+      expect(log).toEqual(['sdk:keydown', `execute:${INSERT_SLASH}`])
     }
     finally {
       policy.dispose()

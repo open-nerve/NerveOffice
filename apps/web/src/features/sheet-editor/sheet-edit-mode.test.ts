@@ -194,6 +194,7 @@ function fakeFactory() {
           return () => compositionListeners.delete(listener)
         },
         settlePanels: vi.fn(async () => {}),
+        settleInput: vi.fn(),
         capture: vi.fn(() => {
           if (fake.failCapture)
             throw new Error('SDK 出错')

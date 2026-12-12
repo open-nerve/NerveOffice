@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
-import { blockInteractions } from '../document-editor/index.test-support.ts'
+import { installInteractionBarrier } from '../document-editor/index.test-support.ts'
 import { csvFile, csvFixture, pending } from './csv-controller.test-support.ts'
 import { CsvEntry } from './csv-entry.tsx'
 
@@ -148,13 +148,14 @@ describe('CSV 正式弹窗', () => {
   it('弹窗处于页头交互范围内，真实页面屏障不会吞掉取消操作', async () => {
     entry()
     fireEvent.click(screen.getByRole('button', { name: '导入 CSV' }))
-    const unblock = blockInteractions(screen.getByRole('banner', { hidden: true }))
+    const barrier = installInteractionBarrier(screen.getByRole('banner', { hidden: true }))
+    barrier.setBlocking(true)
     try {
       fireEvent.click(screen.getByRole('button', { name: '取消' }))
       await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     }
     finally {
-      unblock()
+      barrier.dispose()
     }
   })
 })

@@ -33,6 +33,7 @@ import type { ChangeClassifierConfig } from './change-tracking/change-classifier
 import type { ChangeCounter } from './change-tracking/change-counter.ts'
 import type { CleanupStack } from './cleanup-stack.ts'
 import type { CompositionWatch } from './composition-watch.ts'
+import type { DocInputPolicy } from './doc-input/input-policy.ts'
 import type { DocViewAccess, DocViewState } from './doc-view-state.ts'
 import type { DocumentSnapshot } from './document-snapshot.ts'
 import type { EditorAccess } from './editor-access.ts'
@@ -103,6 +104,11 @@ export interface DocEditor {
   readonly onCompositionChange: (listener: () => void) => () => void
   /** 等调用这一刻侧栏里防抖中的改动写进模型（同表格，panel-debounce-watch.ts 的 settled）：退出编辑、失去编辑权与按保存的捕获之前用 */
   readonly settlePanels: () => Promise<void>
+  /**
+   * 收尾输入（M6-P3 S10，S3 独立审查 I-1）：编辑模式开始切换（退出编辑、失去编辑权等）、页面挂上交互屏障之前调用。输入策略当即补发待发的
+   * 组字结束、关上平台的 `/` 菜单（doc-input/input-policy.ts 的 settle）；阅读时（没有输入策略）与销毁之后什么也不做
+   */
+  readonly settleInput: () => void
   /** 捕获：JSON.stringify(save())。规范化与内容哈希由会话层按页面上报的档案处理（M6-P1）；销毁之后抛错 */
   readonly capture: () => string
   /**
@@ -142,6 +148,8 @@ interface MountedDocEditor {
   readonly composition: CompositionWatch
   readonly panels: PanelDebounceWatch
   readonly openCheck: OpenCheck
+  /** 输入策略（只在编辑时装）：收尾输入用 */
+  readonly inputPolicy: Pick<DocInputPolicy, 'settle'> | undefined
 }
 
 function createDocument(univerAPI: FUniver, snapshot: DocumentSnapshot): FDocument {
@@ -303,7 +311,7 @@ async function mount(options: CreateDocEditorOptions, snapshot: DocumentSnapshot
   readOnly?.clearUndoStack()
   // 就绪之后再核对一次 hook 集合与这之前记下的加载问题：防 SDK 把注册挪到更晚
   const openCheck = recheckReady(created, { profile: DOC_PROFILE_ID, hookNames: resourceGuard.hookNames(), loadFailures: resourceGuard.loadFailures() })
-  return { univer, univerAPI, fDocument, changes, lifecycle, composition, panels, openCheck }
+  return { univer, univerAPI, fDocument, changes, lifecycle, composition, panels, openCheck, inputPolicy }
 }
 
 /**
@@ -352,7 +360,7 @@ export async function createDocEditor(options: CreateDocEditorOptions): Promise<
     cleanup.run()
     throw error
   }
-  const { fDocument, changes, lifecycle, composition, panels, openCheck } = mounted
+  const { fDocument, changes, lifecycle, composition, panels, openCheck, inputPolicy } = mounted
 
   let disposed = false
   /** 这一次销毁（第一次调用 dispose 时完成）：重复调用交回的都是它 */
@@ -393,6 +401,10 @@ export async function createDocEditor(options: CreateDocEditorOptions): Promise<
     composing: () => !disposed && composition.composing(),
     onCompositionChange: composition.onChange,
     settlePanels: async () => panels.settled(),
+    settleInput: () => {
+      if (!disposed)
+        inputPolicy?.settle()
+    },
     capture() {
       if (disposed)
         throw new Error('文字文档编辑器已经销毁')

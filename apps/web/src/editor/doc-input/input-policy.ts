@@ -1,5 +1,5 @@
 // 文字文档的输入策略（M6-P3 S2 spec §2、S3 spec §6.1，P3 设计 §3.3、§3.5）：编辑时由 doc-editor.ts 在建 Univer 之前装上、创建文档之后接上文档，
-// 随编辑器销毁（先于 Univer）。都在编辑器所在窗口的捕获阶段监听，按 internal-api 的 isDocHiddenInput 认这份文档的隐藏输入框：按 id 与 SDK 的标记现查，
+// 编辑模式开始切换、页面挂上交互屏障之前收尾（settle，M6-P3 S10），随编辑器销毁（先于 Univer）。都在编辑器所在窗口的捕获阶段监听，按 internal-api 的 isDocHiddenInput 认这份文档的隐藏输入框：按 id 与 SDK 的标记现查，
 // 输入框随文档的渲染单元建立，装上的时候不需要它已经存在。装上时依次：
 // 1. 平台的 `/` 菜单（slash-menu.ts，样式进 head）；
 // 2. `/` 的接管（slash-input.ts）；
@@ -28,6 +28,11 @@ export interface DocInputPolicyOptions {
 export interface DocInputPolicy {
   /** 接上文档（创建文档之后）：之后才接管 `/`；可以重复调用，以最后一次为准 */
   readonly connect: (document: SlashDocument) => void
+  /**
+   * 收尾（M6-P3 S10，S3 独立审查 I-1）：编辑器开始切换、交互屏障拦下输入之前调用。归一当即补发待发的 compositionend（屏障挂着时补发的也到不了 SDK），
+   * 平台的 `/` 菜单开着就关上（之后的按键到不了它，开着就成了点不动的菜单）。监听不动；出错时上报；可以重复调用
+   */
+  readonly settle: () => void
   /** 先撤掉策略自己的监听，再销毁归一（有待发的 compositionend 先补发），最后销毁菜单；可以重复调用 */
   readonly dispose: () => void
 }
@@ -74,6 +79,15 @@ export function installDocInputPolicy({ unitId, view, report = error => reportEr
   let disposed = false
   return {
     connect: document => slash.connect(document),
+    settle() {
+      normalizer.settle()
+      try {
+        menu.close()
+      }
+      catch (error) {
+        report(error)
+      }
+    },
     dispose() {
       if (disposed)
         return

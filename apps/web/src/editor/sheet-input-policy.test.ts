@@ -97,4 +97,23 @@ describe('表格编辑器页的输入策略（M6-P3 S2 spec §9，DEF-097）', (
     vi.advanceTimersByTime(0)
     expect(input.received).toEqual(WEBKIT_ORDER)
   })
+
+  it('收尾（M6-P3 S10，交互屏障拦下输入之前）：待发的 end 当即补发；监听仍在，之后照样归一；可以重复调用', () => {
+    const policy = installSheetInputPolicy({ view: window })
+    try {
+      const input = hiddenInput(CELL_EDITOR_UNIT)
+      commitInWebKitOrder(input.element)
+      policy.settle()
+      expect(input.received).toEqual(NORMALIZED)
+      expect(vi.getTimerCount()).toBe(0)
+      policy.settle()
+      input.received.length = 0
+      commitInWebKitOrder(input.element)
+      vi.advanceTimersByTime(0)
+      expect(input.received).toEqual(NORMALIZED)
+    }
+    finally {
+      policy.dispose()
+    }
+  })
 })

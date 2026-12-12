@@ -14,6 +14,7 @@
 import type { Page } from '@playwright/test'
 import type { CompositionOrder } from '../../../../apps/web/src/editor/testing/ime-records.ts'
 import type { Workbook } from '../../support/sheet.ts'
+import { clickNeedingConnection } from '../../support/connection-click.ts'
 import { createUser } from '../../support/database.ts'
 import { commitGroup, composingGroups, dispatchImeGroups } from '../../support/doc-ime.ts'
 import { commandMark, formulaBarText, probeSnapshot, setCellValue, waitForCommand } from '../../support/editor-probe.ts'
@@ -21,7 +22,7 @@ import { expect, test } from '../../support/fixtures.ts'
 import { pressUniverShortcut } from '../../support/keyboard.ts'
 import { formulaBarEditor, formulaBarInput } from '../../support/read-only-checks.ts'
 import { loginThroughApi } from '../../support/session.ts'
-import { cellOf, createSheetThroughApi, EDITOR_TEST_TIMEOUT, openAndEnterEditing, openCellEditor, selectCell } from '../../support/sheet.ts'
+import { cellOf, createSheetThroughApi, EDITOR_TEST_TIMEOUT, exitEditButton, exitingStarted, openAndEnterEditing, openCellEditor, saveStatus, selectCell, typeInCell, waitForEditorAccess } from '../../support/sheet.ts'
 
 // 打开编辑器的用例：整份 spec 放宽时限（support/sheet.ts 里有实测数字与理由）
 test.describe.configure({ timeout: EDITOR_TEST_TIMEOUT })
@@ -150,4 +151,31 @@ test.describe('DEF-097 表格的单元格编辑器与编辑栏：组字之后撤
       })
     }
   }
+})
+
+// 组字刚选定、补发的组字结束还没发出时就开始退出编辑（M6-P3 S10；S2 独立审查 Minor 2 的补发残留，表格编辑器页同文字文档）：编辑器先让输入策略
+// 收尾——补发结束——页面才挂交互屏障。原来补发的结束被屏障拦下，单元格编辑器的 SDK 停在组字中（docs-ui 的 _isIMEInputApply）：退出没成、
+// 留在编辑之后，在别的单元格键入也打不开单元格编辑器。用例让退出没成：保存的请求按断网失败，留在编辑，接着键入
+test.describe('DEF-097 组字刚选定就开始退出编辑（装着输入法事件的归一）', { tag: '@test-build' }, () => {
+  test('WebKit 的顺序：只选中单元格、直接组字，选定之后、补发的组字结束发出之前就开始退出，先补发、再挂屏障；退出没成（保存失败、留在编辑）之后在别的单元格键入，字照常进单元格', async ({ page }) => {
+    await loginThroughApi(page, await createUser('sheet-ime-exit', '作者'))
+    const documentId = await createSheetThroughApi(page)
+    await openAndEnterEditing(page, documentId, 'steady')
+    await selectCell(page, CELL)
+    await expect(page.locator(`[id="${CELL_EDITOR_INPUT}"]`)).toBeFocused()
+    const isContent = (url: URL): boolean => url.pathname === `/api/documents/${documentId}/content`
+    await page.route(isContent, async route => route.request().method() === 'PUT' ? route.abort('internetdisconnected') : route.continue())
+    // 组字、选定，派发完最后一个事件就在同一个任务里点“退出编辑”（只有 click，焦点不离开单元格编辑器）：这时补发的结束还没发出
+    await clickNeedingConnection(page, exitEditButton(page), '退出编辑', {
+      started: async () => exitingStarted(page),
+      trigger: async () => dispatchImeGroups(page, [...composingGroups(['n', 'ni', 'ni h', 'ni ha', 'ni hao']), commitGroup('webkit', '你好')], { inputId: CELL_EDITOR_INPUT, thenClick: await exitEditButton(page).elementHandle() }),
+    })
+    await expect(saveStatus(page), '保存失败，留在编辑').toHaveText('保存失败，稍后自动重试')
+    await waitForEditorAccess(page, 'edit')
+    await page.unroute(isContent)
+    // 退出先提交了单元格编辑（断网之后再点的一次另组了一次字，DEF-096）
+    await expect.poll(async () => cellText(page, CELL), { message: '退出时先提交了单元格编辑' }).toMatch(/^(?:你好)+$/)
+    await typeInCell(page, 'C3', 'x')
+    await expect.poll(async () => cellText(page, 'C3'), { message: '接着在别的单元格键入，字照常进单元格（SDK 没有停在组字中）' }).toBe('x')
+  })
 })

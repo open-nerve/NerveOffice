@@ -9,6 +9,8 @@
 //   先提交（等同回车），交给阅读的是提交之后的视图（M6-P2 S11，需求方 2026-12-04 定）；
 // - 公式计算进行中切换：销毁的旧编辑器留下的计时器到点时不再抛出没接住的异常（SDK 的进度计时器调已销毁的语言服务，
 //   internal-api 的 disposalSafeLocaleOverride）；
+// - 退出的过程中（交互屏障挂着）焦点仍在单元格上：Delete、退格不改单元格（M6-P3 S10，S3 独立审查 I-1：SDK 的快捷键原来排在屏障之前，
+//   改动在以只读重建时悄悄丢掉）；
 // - 阅读时页头里一行静态说明"阅读时显示的是已保存的版本，不是实时内容"（M3-P6，A14：已知限制在产品中可见），编辑时没有。
 // 失去编辑权之后另存为副本：上传本页捕获的内容（服务端按快照新建，M3-P2 S2 的接口），本页按服务器上的最新版本回到阅读。
 // 编辑器没能重新打开（以只读重建失败，审查 A3）时留在失去编辑权，焦点交给"另存为副本"；副本之后按最新的内容重建又失败也留着，
@@ -20,16 +22,16 @@ import type { ProbeCommand } from '../../support/editor-probe.ts'
 import { revisionEtag, SHEET_TEMPLATE } from '@nerve-office/contracts'
 import { clickNeedingConnection } from '../../support/connection-click.ts'
 import { archiveSpace, createDocument, createDocumentIn, createTeamSpace, createUser, editLeaseEndReason, withDatabase } from '../../support/database.ts'
-import { commandMark, editorView, probeCommands, runFacade, scrollAndSelect } from '../../support/editor-probe.ts'
+import { commandMark, editorView, probeCommands, runFacade, scrollAndSelect, shownCell } from '../../support/editor-probe.ts'
 import { chooseAutosave, expect, test } from '../../support/fixtures.ts'
 import { blockFormulaWorker, formulaRecoveryNotice } from '../../support/formula-worker-fault.ts'
 import { pressUniverShortcut } from '../../support/keyboard.ts'
 import { firstPage, launchPersistentProfile } from '../../support/persistent-profile.ts'
 import { expectEntriesUnchanged, grantClipboard, OTHER_READ_ONLY_ENTRIES, PROBE_FACADE_ENTRIES, UI_ENTRIES } from '../../support/read-only-checks.ts'
-import { ALERT, closePermissionAlert, OPENED, scene, watch } from '../../support/read-only.ts'
+import { ALERT, closePermissionAlert, nextFrames, OPENED, scene, watch } from '../../support/read-only.ts'
 import { withSaveFirst } from '../../support/save-before-heartbeat.ts'
 import { loginThroughApi } from '../../support/session.ts'
-import { appendSheet, cellOf, clickEditEntry, clickToEdit, createSheetThroughApi, createSheetThroughUi, editingBy, editingNotice, EDITOR_TEST_TIMEOUT, editorSurface, enterEditButton, enterEditing, exitEditButton, exitEditing, isSaveRequest, lostNotice, openAndEnterEditing, openReader, READING_NOTE, readingNote, requestEditButton, saveAndWait, saveButton, savedContent, saveStatus, selectCell, sheetTab, typeInCell, waitForEditorAccess, waitForLostToReading, wouldPromptOnLeave } from '../../support/sheet.ts'
+import { appendSheet, cellOf, clickEditEntry, clickToEdit, createSheetThroughApi, createSheetThroughUi, editingBy, editingNotice, EDITOR_TEST_TIMEOUT, editorSurface, enterEditButton, enterEditing, exitEditButton, exitEditing, holdLeaseRelease, isSaveRequest, lostNotice, openAndEnterEditing, openReader, READING_NOTE, readingNote, requestEditButton, saveAndWait, saveButton, savedContent, saveStatus, selectCell, sheetTab, startExitInPlace, typeInCell, waitForEditorAccess, waitForLostToReading, wouldPromptOnLeave } from '../../support/sheet.ts'
 
 // 打开编辑器的用例：整份 spec 放宽时限（support/sheet.ts 里有实测数字与理由）
 test.describe.configure({ timeout: EDITOR_TEST_TIMEOUT })
@@ -403,6 +405,37 @@ function calculationStarted(commands: readonly ProbeCommand[]): boolean {
 // 构造要确定：打开时那一轮在渲染完成之后就开始，探针在就绪之后才装上，看不到它的开始；所以阅读时经探针让全部公式重算（与 links.spec.ts 的
 // recalculate 相同，执行选项带 onlyLocal，阅读时同样执行），看到这一轮的开始通知就点"编辑"。本机实测（三个浏览器）开始到旧的编辑器销毁约 0.1 秒，
 // 远在 1 秒之内；重算要 0.9–1.7 秒，销毁时这一轮还没算完——用例核对这一点（旧的编辑器的命令日志里没有结果），不成立时这条用例什么也没测到
+test.describe('US-M3-01 退出编辑的过程中编辑器收不到输入（M6-P3 S3 独立审查 I-1）', { tag: '@test-build' }, () => {
+  test('US-M3-01 退出编辑的过程中（交互屏障挂着、释放编辑权的请求在途），焦点仍在原处：Delete、退格都不改选中的单元格；以只读重建之后与退出之前一致', async ({ page }) => {
+    await loginThroughApi(page, await createUser('exit-keys-sheet', '作者'))
+    const documentId = await createSheetThroughApi(page)
+    await openAndEnterEditing(page, documentId, 'steady')
+    await typeInCell(page, 'A1', 'keep')
+    await saveAndWait(page)
+    await selectCell(page, 'A1')
+    const focused = await page.evaluate(() => document.activeElement?.id)
+    const release = await holdLeaseRelease(page, documentId)
+    try {
+      // 不经指针开始退出：焦点留在单元格编辑器的隐藏输入框（WebKit 上点按钮不移走焦点；空闲释放、被接管时没有点击）
+      await startExitInPlace(page)
+      await expect(editorSurface(page), '退出已经开始：交互屏障挂着').toHaveAttribute('data-editor-state', 'loading')
+      await expect.poll(release.seen, { message: '没有修改：已经捕获，释放编辑权的请求在途（被扣住）' }).toBe(true)
+      expect(await page.evaluate(() => document.activeElement?.id), '焦点仍在原处').toBe(focused)
+      // SDK 的快捷键（Delete、退格清空选中的单元格）在窗口的捕获阶段监听：屏障要排在它前面才挡得住
+      for (const key of ['Delete', 'Backspace']) {
+        await page.keyboard.press(key)
+        await nextFrames(page)
+        expect(await shownCell(page, 'A1'), `退出的过程中按 ${key} 不改单元格`).toBe('keep')
+      }
+    }
+    finally {
+      release.letGo()
+    }
+    await waitForEditorAccess(page, 'read')
+    await expect.poll(async () => shownCell(page, 'A1'), { message: '以只读重建之后与退出之前一致' }).toBe('keep')
+  })
+})
+
 test.describe('US-M3-01 公式计算进行中点"编辑"：销毁的旧编辑器留下的计时器不再抛出异常', { tag: '@test-build' }, () => {
   test('US-M3-01 阅读时一轮计算刚开始就点"编辑"：旧的编辑器销毁时这一轮还没算完；进入编辑、过了 SDK 的 1 秒计时器之后，页面里没有没接住的异常', async ({ page, pageErrors }) => {
     const owner = await createUser('switch-calculating')

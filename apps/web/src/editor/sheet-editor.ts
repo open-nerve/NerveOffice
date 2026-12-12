@@ -47,6 +47,7 @@ import type { LifecycleWatch, SheetEditorLifecycle } from './lifecycle-watch.ts'
 import type { PanelDebounceWatch } from './panel-debounce-watch.ts'
 import type { OpenCheck } from './profile/open-check.ts'
 import type { FormulaExecution, FormulaMode } from './profile/sheet-profile.ts'
+import type { SheetInputPolicy } from './sheet-input-policy.ts'
 import type { UncommittedInput, UncommittedInputWatch } from './uncommitted-input.ts'
 import type { SheetViewState } from './view-state.ts'
 import type { WorkbookSnapshot } from './workbook-snapshot.ts'
@@ -146,6 +147,11 @@ export interface SheetEditor {
    * （M3-P4 设计 §3.4）。从不失败
    */
   readonly settlePanels: () => Promise<void>
+  /**
+   * 收尾输入（M6-P3 S10，S3 独立审查 I-1）：编辑模式开始切换（退出编辑、失去编辑权等）、页面挂上交互屏障之前调用。输入策略当即补发
+   * 单元格编辑器与编辑栏里待发的组字结束（sheet-input-policy.ts 的 settle）；阅读时（没有输入策略）与销毁之后什么也不做
+   */
+  readonly settleInput: () => void
   /** 捕获：JSON.stringify(save())；捕获前不调用 Facade 的读取方法（它们可能改动模型） */
   readonly capture: () => string
   /**
@@ -233,6 +239,8 @@ interface MountedEditor {
   /** 公式在哪里计算（测试构建的探针报告它，页面自检据此核对选中的模式确实生效） */
   readonly formulaMode: FormulaMode
   readonly formula: FormulaHost
+  /** 输入策略（只在编辑时装）：收尾输入用 */
+  readonly inputPolicy: Pick<SheetInputPolicy, 'settle'> | undefined
 }
 
 /** 公式由谁执行，以及就绪要等的那一方：Worker 模式等 Worker 回报装好了 IMAGE() 的限制，主线程模式没有 Worker、不用等 */
@@ -503,7 +511,7 @@ async function mount(options: CreateSheetEditorOptions, snapshot: WorkbookSnapsh
     if (control !== undefined)
       cleanup.defer(control.dispose)
   }
-  return { univer, univerAPI, workbook, changes, cellEditing, lifecycle, composition, panels, input, openCheck, formulaMode, formula, imageInput }
+  return { univer, univerAPI, workbook, changes, cellEditing, lifecycle, composition, panels, input, openCheck, formulaMode, formula, imageInput, inputPolicy }
 }
 
 /**
@@ -547,7 +555,7 @@ export async function createSheetEditor(options: CreateSheetEditorOptions): Prom
     await tearDown(cleanup, rounds)
     throw error
   }
-  const { univer, univerAPI, workbook, changes, cellEditing, lifecycle, composition, panels, input, openCheck, formula } = mounted
+  const { univer, univerAPI, workbook, changes, cellEditing, lifecycle, composition, panels, input, openCheck, formula, inputPolicy } = mounted
 
   let disposed = false
   /** 这一次销毁（第一次调用 dispose 时开始）：重复调用等的都是它，不再销毁一次 */
@@ -634,6 +642,10 @@ export async function createSheetEditor(options: CreateSheetEditorOptions): Prom
     composing: () => !disposed && composition.composing(),
     onCompositionChange: composition.onChange,
     settlePanels: async () => panels.settled(),
+    settleInput: () => {
+      if (!disposed)
+        inputPolicy?.settle()
+    },
     capture() {
       usable()
       // 多格数组公式锚点不带缓存值，重开时由 WHEN_EMPTY 定向重算、恢复溢出结果（M5R-I-07，snapshot-capture-form.ts）

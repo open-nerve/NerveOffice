@@ -13,11 +13,10 @@
 // - 文字为空（取消组字）或相同（Chrome 的顺序）：原样放行。别的元素（页头、对话框里的输入框、SDK 的其他编辑器）上的组字原样放行；
 // - 自己补发的事件记在 WeakSet 里，监听见到就放行，不靠 isTrusted（Chrome 的 compositionend 全是 untrusted）。
 // 在窗口的捕获阶段监听：早于组合观察（document 的捕获阶段，composition-watch.ts）与 SDK（目标阶段），组合观察只看到补发的那次结束，
-// “组字结束”正好在 SDK 收尾之时。交互屏障（features/document-editor/interaction-barrier.ts）同在窗口的捕获阶段，挂上时才注册：初次打开、
-// 进入编辑时挂在编辑器之前，排在归一之前；退出编辑、失去编辑权时挂在归一之后，归一先看到事件。两种先后下屏障挂着时 SDK 都收不到组字事件
-// （原生的由屏障或归一拦下，补发的由屏障拦下）。组字事件上的窗口：原生的 end 在屏障挂上之前到达、补发的 end 排到了挂上之后，
-// 补发的 end 被拦下，SDK 停在组字中。后一种先后下，接管点接管的 end 照样由文字文档的策略写进正文，SDK 的快捷键也排在屏障之前
-// （S3 独立审查 I-1）。两处都在 P3 设计 §7 的风险表里；要堵住，得改页面与编辑器之间的接线，未做。
+// “组字结束”正好在 SDK 收尾之时。交互屏障（features/document-editor/interaction-barrier.ts）同在窗口的捕获阶段，页面载入时装上、之后只切开关，
+// 总是排在归一之前（M6-P3 S10，S3 独立审查 I-1）：挂着时原生的与补发的事件都到不了这里与 SDK。所以编辑模式开始切换、页面挂上屏障之前，
+// 编辑器先调 settle 当即补发待发的 end（edit-mode.ts 的 setMode）；不然原生的 end 在挂上之前到达、补发的 end 排到了挂上之后被拦下，
+// SDK 停在组字中，退出没成、留在编辑时它在下一次组字之前丢下键入（S2 独立审查 Minor 2）
 // 出错时输入不能停下（P3 设计 §3.12）：每个监听都接住异常并上报，原事件照常放行；补发失败时把拦下的 end 原样补发一次，退回 SDK 的默认行为。
 // 不记录输入的内容：上报只带异常本身
 // 认哪些隐藏输入框由装配的一方给出（isDocInput）：文字文档是这份文档的（doc-input/input-policy.ts）；表格编辑器页是单元格编辑器与编辑栏的
@@ -57,6 +56,11 @@ export interface ImeNormalizeOptions {
 }
 
 export interface ImeNormalizer {
+  /**
+   * 收尾（M6-P3 S10）：有待发的 compositionend 当即补发，监听不动；没有待发时什么也不做（组字中也不动）；可以重复调用。
+   * 编辑器开始切换、交互屏障拦下输入之前调用：屏障排在这里的监听之前，挂着时补发的事件同样到不了 SDK
+   */
+  readonly settle: () => void
   /** 有待发的 compositionend 先补发，再撤掉监听；可以重复调用 */
   readonly dispose: () => void
 }
@@ -205,6 +209,7 @@ export function normalizeImeEvents(view: Window, options: ImeNormalizeOptions): 
     view.addEventListener(type, listener, { capture: true })
 
   return {
+    settle: () => guarded(flush),
     dispose() {
       if (disposed)
         return

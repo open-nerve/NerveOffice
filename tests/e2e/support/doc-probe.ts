@@ -53,6 +53,8 @@ interface DocEditorProbe {
   readonly policy: DocProbePolicy
   readonly viewState: () => DocProbeViewState | undefined
   readonly viewportReady: () => boolean
+  /** 装上探针之后这份文档的 SDK 发出的 `/` 菜单请求的次数（M6-P3 S10；数不了时抛错） */
+  readonly slashMenuRequests: () => number
 }
 
 declare global {

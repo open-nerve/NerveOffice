@@ -23,6 +23,7 @@ import { sampleMeta } from '../../shared/outbox/draft-record.test-support.ts'
 import { fakeLeaseClock, settle } from '../../shared/outbox/fake-lease-clock.test-support.ts'
 import { DEFAULT_AUTOSAVE_LIMITS } from './autosave.ts'
 import { createEditMode } from './edit-mode.ts'
+import { deferred } from './editing-session.test-support.ts'
 import { EditorAssemblyLoadError } from './editor-assembly-error.ts'
 import { createEditorPage } from './editor-page.ts'
 import { memoryIssuedRequest } from './issued-request.test-support.ts'
@@ -104,6 +105,8 @@ interface FakeEditor {
   disposed: boolean
   /** 改一处：正文换成 body，修改序号加一 */
   readonly edit: (body: string) => void
+  /** 收尾输入（settleInput）时调它；默认什么也不做 */
+  onSettle: () => void
 }
 
 function listen(listeners: Set<() => void>) {
@@ -147,12 +150,14 @@ function fakeFactory() {
         lifecycle: () => 'rendered',
         onLifecycle: () => () => {},
         openCheck: check,
+        settleInput: () => fake.onSettle(),
       },
       edit: (body) => {
         content = textOf(body)
         seq += 1
         changes.forEach(listener => listener())
       },
+      onSettle: () => {},
     }
     created.push(fake)
     return fake.editor
@@ -710,6 +715,108 @@ function gate() {
     },
   }
 }
+
+// M6-P3 S10（S3 独立审查 I-1，需求方 2026-12-12 定）：屏障在载入时装上（创建编辑器之前），之后只切开关，总是排在编辑器在窗口上的
+// 监听（SDK 的快捷键、输入策略）之前；开始切换时编辑模式先让编辑器收尾输入，再通知页面挂上屏障
+describe('交互屏障在载入时装上、之后只切开关（M6-P3 S10）', () => {
+  /** 编辑器建好之后才注册的窗口监听（同 SDK 的快捷键、编辑器的输入策略）：收到的事件的类型 */
+  function laterWindowListener(types: readonly string[]): { readonly reached: string[], readonly remove: () => void } {
+    const reached: string[] = []
+    const listener = (event: Event): void => {
+      reached.push(event.type)
+    }
+    for (const type of types)
+      window.addEventListener(type, listener, { capture: true })
+    return { reached, remove: () => types.forEach(type => window.removeEventListener(type, listener, { capture: true })) }
+  }
+
+  it('退出编辑的过程中（编辑器早已建好），编辑器的窗口监听也收不到页头之外的按键；退出之后照常', async () => {
+    const h = setup({ editIntent: true })
+    document.body.append(h.chrome, h.surface)
+    const released = deferred<void>()
+    h.editLease.release.mockImplementationOnce(async () => released.promise)
+    try {
+      await h.page.load()
+      expect(h.page.view().mode?.kind).toBe('editing')
+      const later = laterWindowListener(['keydown'])
+      try {
+        const exiting = h.page.exitEditing()
+        await settle()
+        expect(h.page.view().mode?.kind).toBe('exiting')
+        expect(h.surface.dataset.editorState).toBe('loading')
+        const backspace = new KeyboardEvent('keydown', { key: 'Backspace', bubbles: true, cancelable: true })
+        h.surface.dispatchEvent(backspace)
+        expect(backspace.defaultPrevented).toBe(true)
+        expect(later.reached).toEqual([])
+        released.resolve()
+        await exiting
+        expect(h.page.view().mode?.kind).toBe('reading')
+        h.surface.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true, cancelable: true }))
+        expect(later.reached).toEqual(['keydown'])
+      }
+      finally {
+        later.remove()
+      }
+    }
+    finally {
+      document.body.replaceChildren()
+    }
+  })
+
+  it('开始退出时先让编辑器收尾输入、再挂屏障：收尾时补发的组字结束到得了编辑器，挂上之后的才拦下', async () => {
+    const h = setup({ editIntent: true })
+    document.body.append(h.chrome, h.surface)
+    const released = deferred<void>()
+    h.editLease.release.mockImplementationOnce(async () => released.promise)
+    try {
+      await h.page.load()
+      const writer = h.doc.factory.last()
+      writer.onSettle = () => {
+        h.surface.dispatchEvent(new CompositionEvent('compositionend', { data: '你好', bubbles: true }))
+      }
+      const later = laterWindowListener(['compositionend'])
+      try {
+        const exiting = h.page.exitEditing()
+        await settle()
+        expect(h.page.view().mode?.kind).toBe('exiting')
+        expect(later.reached).toEqual(['compositionend'])
+        h.surface.dispatchEvent(new CompositionEvent('compositionend', { data: '你好', bubbles: true }))
+        expect(later.reached).toEqual(['compositionend'])
+        released.resolve()
+        await exiting
+      }
+      finally {
+        later.remove()
+      }
+    }
+    finally {
+      document.body.replaceChildren()
+    }
+  })
+
+  it('卸载时撤掉：之后页头之外的输入照常', async () => {
+    const h = setup()
+    document.body.append(h.chrome, h.surface)
+    try {
+      const loading = h.page.load()
+      h.page.dispose()
+      await loading
+      const later = laterWindowListener(['keydown'])
+      try {
+        const key = new KeyboardEvent('keydown', { key: 'a', bubbles: true, cancelable: true })
+        h.surface.dispatchEvent(key)
+        expect(key.defaultPrevented).toBe(false)
+        expect(later.reached).toEqual(['keydown'])
+      }
+      finally {
+        later.remove()
+      }
+    }
+    finally {
+      document.body.replaceChildren()
+    }
+  })
+})
 
 describe('按需引入这一类的分块（M6-P2 S4 spec §2）', () => {
   it('详情一到就开始引入、与读内容并行；内容到了、引入完成才组装', async () => {

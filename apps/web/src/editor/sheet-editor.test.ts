@@ -97,8 +97,8 @@ vi.mock('./internal-api/ui.ts', async (importOriginal) => {
 // 视图状态的取出与恢复本身由 view-state.test.ts 测；这里只核对编排（何时恢复、交给谁）
 vi.mock('./view-state.ts', () => ({ readViewState: vi.fn(() => undefined), restoreViewState: vi.fn(() => 'restored') }))
 // 表格编辑器页的输入策略（M6-P3 S2 spec §9，DEF-097）：换成记录调用的替身，核对何时装、何时撤；归一本身由 sheet-input-policy.test.ts 测
-const inputPolicy = vi.hoisted(() => ({ dispose: vi.fn() }))
-vi.mock('./sheet-input-policy.ts', () => ({ installSheetInputPolicy: vi.fn(() => ({ dispose: inputPolicy.dispose })) }))
+const inputPolicy = vi.hoisted(() => ({ dispose: vi.fn(), settle: vi.fn() }))
+vi.mock('./sheet-input-policy.ts', () => ({ installSheetInputPolicy: vi.fn(() => ({ dispose: inputPolicy.dispose, settle: inputPolicy.settle })) }))
 // 创建 Univer 照常，只是记下调用（输入策略要装在它之前，M6-P3 S3 spec §6.3）
 vi.mock('./editor-instance.ts', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./editor-instance.ts')>()
@@ -143,6 +143,7 @@ beforeEach(() => {
   imageRuntime.bridgeDispose.mockClear()
   vi.mocked(installSheetInputPolicy).mockClear()
   inputPolicy.dispose.mockClear()
+  inputPolicy.settle.mockClear()
   vi.mocked(createEditorUniver).mockClear()
 })
 
@@ -539,6 +540,31 @@ describe('表格编辑器页的输入策略（M6-P3 S2 spec §9，DEF-097：单�
     const editor = await open('read')
     try {
       expect(installSheetInputPolicy).not.toHaveBeenCalled()
+    }
+    finally {
+      await editor.dispose()
+    }
+  })
+
+  it('收尾输入（M6-P3 S10，S3 独立审查 I-1：编辑模式开始切换、页面挂上交互屏障之前）：交给输入策略的收尾；销毁之后什么也不做', async () => {
+    const editor = await open('edit')
+    try {
+      editor.settleInput()
+      expect(inputPolicy.settle).toHaveBeenCalledOnce()
+    }
+    finally {
+      await editor.dispose()
+    }
+    editor.settleInput()
+    expect(inputPolicy.settle).toHaveBeenCalledOnce()
+  })
+
+  it('阅读时收尾输入什么也不做（没有输入策略）', async () => {
+    vi.mocked(installReadOnlyGuard).mockImplementationOnce(() => recordingGuard([]))
+    const editor = await open('read')
+    try {
+      expect(() => editor.settleInput()).not.toThrow()
+      expect(inputPolicy.settle).not.toHaveBeenCalled()
     }
     finally {
       await editor.dispose()

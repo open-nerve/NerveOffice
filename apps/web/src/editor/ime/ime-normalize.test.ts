@@ -379,6 +379,44 @@ describe('销毁', () => {
   })
 })
 
+// 编辑器开始切换、交互屏障拦下输入之前，编辑器先让输入策略收尾（M6-P3 S10，S3 独立审查 I-1）：屏障排在归一之前，
+// 挂着时补发的 end 也到不了 SDK，所以待发的要在挂上之前补发
+describe('收尾（settle）', () => {
+  it('有待发的当即补发、取消计时器，SDK 记下的文字与 end 相同；监听仍在，之后 WebKit 顺序的 end 照样归一', async () => {
+    await compose(h(), ['ni', 'ni hao'])
+    await commitWebkit(h(), '你好')
+    h().normalizer.settle()
+    expect(compositionsAtSdk(h()).slice(-2)).toEqual(['compositionupdate:你好（补）', 'compositionend:你好（补）'])
+    expect(h().received.filter(item => item.type === 'compositionend').map(item => item.previous)).toEqual(['你好'])
+    expect(h().composing()).toBe(false)
+    expect(vi.getTimerCount()).toBe(0)
+    await compose(h(), ['hao'])
+    await commitWebkit(h(), '好')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(compositionsAtSdk(h()).slice(-2)).toEqual(['compositionupdate:好（补）', 'compositionend:好（补）'])
+  })
+
+  it('没有待发时什么也不做：组字中也不动（还没有结束可补）；可以重复调用', async () => {
+    h().normalizer.settle()
+    await compose(h(), ['ni'])
+    h().normalizer.settle()
+    h().normalizer.settle()
+    expect(compositionsAtSdk(h())).toEqual(['compositionstart:', 'compositionupdate:ni'])
+    expect(h().composing()).toBe(true)
+  })
+
+  it('补发出错：上报，不抛出', async () => {
+    await compose(h(), ['ni'])
+    await commitWebkit(h(), '你')
+    const failure = new Error('补发失败')
+    vi.spyOn(h().input, 'dispatchEvent').mockImplementation(() => {
+      throw failure
+    })
+    expect(() => h().normalizer.settle()).not.toThrow()
+    expect(h().reported).toEqual([failure])
+  })
+})
+
 describe('出错时输入不能停下（P3 设计 §3.12）', () => {
   it('补发 update 失败：上报，并把拦下的 compositionend 原样补发一次（退回 SDK 的默认行为）', async () => {
     await compose(h(), ['ni'])

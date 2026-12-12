@@ -4,8 +4,10 @@
 //   派发合成的事件；组字另有本文件的 composeWithDom（组字的文字在 compositionupdate 之前或之后写进输入框：SDK 与策略的 `/` 判定都读输入框的文字，
 //   Chromium 派发 update 时输入框里还是上一次的组字文字，S3 spec §1.2）；Chromium 内核另经 CDP 驱动浏览器自己的组字；
 // - 文档：回归样本 doc-all 的收敛形态（同 ime.spec.ts）；空段落由在“正文段落”那一段的末尾按回车新起，样本里另有标题之后与表格之后的空段落、空单元格；
-// - SDK 的菜单：等三帧（SDK 在下一帧把焦点移到它的菜单）之后，焦点还在隐藏输入框里、页面上没有 SDK 的菜单面板（ui 的 ContextMenuPanel，
-//   212px 宽的那一类）；平台的菜单按它的标记找（data-nerve-slash-menu="menu"）；
+// - SDK 的菜单：判定按探针数的 SDK 的 `/` 菜单请求（slashMenuRequests，M6-P3 S10）——SDK 判定要开菜单时在事件里同步发出请求，菜单之后
+//   可能来不及渲染、或者渲染之后很快被悬停的重算关上（1.0.1，P3 实施记录 S10“对照用例”一节），不能按几帧之后菜单在不在判定。装着策略时整条
+//   用例里一次请求都没有；另外等三帧（SDK 在下一帧把焦点移到它的菜单）之后，焦点还在隐藏输入框里、页面上没有 SDK 的菜单面板（ui 的
+//   ContextMenuPanel，212px 宽的那一类）。平台的菜单按它的标记找（data-nerve-slash-menu="menu"）；
 // - 撤销：SDK 把 300 毫秒之内的编辑合成一步（docs 的 DEBOUNCE_DELAY，S3 spec §1.4），要分开的两步之间等 QUIET_MS；
 // - 对照（地址带 inputPolicy=off）：锁定 SDK 1.0.1 的行为（设计 §3.11），上游修好时这条报出；
 // - 页面错误（策略接住的异常经 reportError 上报，同样是页面错误）由夹具在每条用例结束时核对一条也没有。
@@ -22,8 +24,9 @@ import { docCanvas, docSnapshot, executeDocCommand, focusDoc, setDocSelection } 
 import { createRoundtripDocument, uploadRoundtripImages } from '../../support/doc-roundtrip-documents.ts'
 import { convergedTemplate } from '../../support/doc-roundtrip.ts'
 import { expect, test } from '../../support/fixtures.ts'
+import { nextFrames } from '../../support/read-only.ts'
 import { loginThroughApi } from '../../support/session.ts'
-import { EDITOR_TEST_TIMEOUT, enterEditButton, enterEditing, openAndEnterEditing, saveStatus, waitForEditorAccess } from '../../support/sheet.ts'
+import { EDITOR_TEST_TIMEOUT, editorSurface, enterEditButton, enterEditing, holdLeaseRelease, openAndEnterEditing, saveStatus, startExitInPlace, waitForEditorAccess } from '../../support/sheet.ts'
 
 // 打开编辑器的用例：整份 spec 放宽时限（support/sheet.ts 里有实测数字与理由）
 test.describe.configure({ timeout: EDITOR_TEST_TIMEOUT })
@@ -43,8 +46,8 @@ const LIST_TYPES: Readonly<Record<string, string>> = { 有序列表: 'ORDER_LIST
 /** SDK 合并历史的间隔是 300 毫秒：等过它，之前的编辑就各自进了历史 */
 const QUIET_MS = 400
 
-/** 没有 SDK 的菜单：焦点还在隐藏输入框里，页面上没有 SDK 的菜单面板 */
-const NO_SDK_MENU = { focusInInput: true, panel: false }
+/** 没有 SDK 的菜单：装上探针（进入编辑）以来 SDK 一次 `/` 菜单请求都没有，焦点还在隐藏输入框里，页面上没有 SDK 的菜单面板 */
+const NO_SDK_MENU = { requests: 0, focusInInput: true, panel: false }
 
 /** 菜单的左边在光标右侧多远、离视口边缘至少多远（S3 spec §4.2） */
 const MENU_GAP = 16
@@ -125,13 +128,29 @@ async function emptyParagraphAfter(page: Page, text: string): Promise<number> {
   return end + 1
 }
 
-/** SDK 的菜单：等三帧（SDK 在下一帧把焦点移到它的菜单），焦点是否还在隐藏输入框里、SDK 的菜单面板在不在 */
-async function sdkMenu(page: Page): Promise<{ readonly focusInInput: boolean, readonly panel: boolean }> {
+/**
+ * SDK 的菜单：装上探针（进入编辑）以来 SDK 发出的 `/` 菜单请求的次数（判定按它：请求在事件里同步发出，菜单在不在取决于 SDK 自己的时序）；
+ * 另外等三帧（SDK 在下一帧把焦点移到它的菜单），焦点是否还在隐藏输入框里、SDK 的菜单面板在不在
+ */
+async function sdkMenu(page: Page): Promise<SdkMenuState> {
   return page.evaluate(async () => {
     for (let frame = 0; frame < 3; frame += 1)
       await new Promise(resolve => requestAnimationFrame(() => resolve(null)))
-    const unitId = window.__nerveDocProbe?.document.getId()
-    return { focusInInput: document.activeElement?.id === `__editor_${unitId}`, panel: document.querySelector('.univer-w-\\[212px\\]') !== null }
+    const probe = window.__nerveDocProbe
+    if (probe === undefined)
+      throw new Error('页面里没有文字文档的探针')
+    const unitId = probe.document.getId()
+    return { requests: probe.slashMenuRequests(), focusInInput: document.activeElement?.id === `__editor_${unitId}`, panel: document.querySelector('.univer-w-\\[212px\\]') !== null }
+  })
+}
+
+/** 装上探针（进入编辑）以来 SDK 发出的 `/` 菜单请求的次数：不等帧，请求在事件里同步发出 */
+async function sdkMenuRequests(page: Page): Promise<number> {
+  return page.evaluate(() => {
+    const probe = window.__nerveDocProbe
+    if (probe === undefined)
+      throw new Error('页面里没有文字文档的探针')
+    return probe.slashMenuRequests()
   })
 }
 
@@ -341,6 +360,8 @@ type MenuLabel = typeof MENU_LABELS[number]
 
 /** SDK 的菜单（sdkMenu 交回的） */
 interface SdkMenuState {
+  /** 装上探针（进入编辑）以来 SDK 发出的 `/` 菜单请求的次数 */
+  readonly requests: number
   readonly focusInInput: boolean
   readonly panel: boolean
 }
@@ -924,33 +945,66 @@ test.describe('US-M6-09 `/` 不吞字与平台菜单（装着输入策略）', {
     expect(await sdkMenu(page)).toEqual(NO_SDK_MENU)
     await expect(slashMenu(page)).toHaveCount(0)
   })
+
+  test('US-M6-09 菜单开着时开始退出编辑（没有点在菜单之外：空闲释放、被接管时同样）：菜单随即关上，之后按 ↓ 与回车不选项、不改正文；以只读重建之后与退出之前一致（M6-P3 S3 独立审查 I-1）', async ({ page }) => {
+    const documentId = await openDocAll(page, 'slash-exit')
+    const at = await emptyParagraphAfter(page, '正文段落')
+    const before = await stream(page)
+    await page.keyboard.type('/')
+    await expect(slashMenu(page)).toBeVisible()
+    await expect.poll(async () => stream(page), { message: '`/` 进了正文' }).toBe(inserted(before, at, '/'))
+    const typed = await docSnapshot(page)
+    const release = await holdLeaseRelease(page, documentId)
+    try {
+      // 不经指针开始退出：焦点留在隐藏输入框，也没有菜单之外的 pointerdown（WebKit 上点按钮不移走焦点；空闲释放、被接管时没有点击）
+      await startExitInPlace(page)
+      await expect(editorSurface(page), '退出已经开始：交互屏障挂着').toHaveAttribute('data-editor-state', 'loading')
+      await expect(slashMenu(page), '开始退出时菜单关上（输入策略收尾）').toHaveCount(0)
+      await expect.poll(release.seen, { message: '有修改：先保存、再捕获，释放编辑权的请求在途（被扣住）' }).toBe(true)
+      for (const key of ['ArrowDown', 'Enter']) {
+        await page.keyboard.press(key)
+        await nextFrames(page)
+        expect(comparableDocContent(await docSnapshot(page)), `退出的过程中按 ${key} 不选项、不改正文`).toEqual(comparableDocContent(typed))
+      }
+    }
+    finally {
+      release.letGo()
+    }
+    await waitForEditorAccess(page, 'read')
+    expect(await stream(page), '以只读重建之后正文与退出之前一致：`/` 还在，没有变成标题').toBe(inserted(before, at, '/'))
+  })
 })
 
 test.describe('US-M6-09 SDK 行为的对照：地址带 inputPolicy=off（不装输入策略）', { tag: '@test-build' }, () => {
-  test('US-M6-09 对照：空段落里键入的 `/` 被吞掉、SDK 的菜单打开；Safari 中文标点的序列下 `/` 进正文、SDK 的菜单也打开；以 `/` 起头的组字在两种写 DOM 的时机、两种提交顺序下 SDK 的菜单同样打开（SDK 1.0.1 的行为，上游修好时这条报出）', async ({ page }) => {
+  // 判定按 SDK 发出的 `/` 菜单请求（M6-P3 S10）：菜单渲染出来之后可能很快被悬停的重算关上、也可能来不及渲染（1.0.1，P3 实施记录 S10），
+  // 原来“等三帧，菜单开着、焦点在菜单里”的判定在 Chrome 上偶发失败
+  test('US-M6-09 对照：空段落里键入的 `/` 被吞掉、SDK 要开它的菜单；Safari 中文标点的序列下 `/` 进正文、SDK 也要开菜单；以 `/` 起头的组字在两种写 DOM 的时机、两种提交顺序下 SDK 同样要开菜单（SDK 1.0.1 的行为，上游修好时这条报出）', async ({ page }) => {
     await openDocAll(page, 'slash-off', '?inputPolicy=off')
     await emptyParagraphAfter(page, '正文段落')
     const before = await stream(page)
+    expect(await sdkMenuRequests(page), '进入编辑、新起空段落：SDK 还没有要开 `/` 菜单').toBe(0)
     await page.keyboard.type('/')
-    expect(await sdkMenu(page), 'keydown：SDK 的菜单打开，焦点移到菜单').toEqual({ focusInInput: false, panel: true })
+    await expect.poll(async () => sdkMenuRequests(page), { message: 'keydown：SDK 要开它的菜单' }).toBeGreaterThan(0)
     expect(await stream(page), 'keydown：`/` 被吞掉').toBe(before)
     await expect(slashMenu(page), '不装策略时没有平台菜单').toHaveCount(0)
     await page.keyboard.press('Escape')
     await focusDoc(page)
     const at = await caretAt(page, '中英文混排', 0)
     const plain = await stream(page)
+    const afterKeydown = await sdkMenuRequests(page)
     await dispatchImeGroups(page, safariPunctuationGroups('/', SLASH_KEY))
     await expect.poll(async () => stream(page), { message: 'Safari 的序列：`/` 进了正文' }).toBe(inserted(plain, at, '/'))
-    expect(await sdkMenu(page), 'Safari 的序列：SDK 的菜单也打开').toEqual({ focusInInput: false, panel: true })
-    // 组字那一条的“SDK 的菜单不开”靠策略拦下输入框里恰为 `/` 的 update：同样的合成序列，不装策略时 SDK 的菜单打开（S3 独立审查 M-2）
+    expect(await sdkMenuRequests(page), 'Safari 的序列：SDK 也要开它的菜单').toBeGreaterThan(afterKeydown)
+    // 组字那一条的“SDK 的菜单不开”靠策略拦下输入框里恰为 `/` 的 update：同样的合成序列，不装策略时 SDK 要开它的菜单（S3 独立审查 M-2）
     for (const dom of ['before', 'after'] as const) {
       for (const order of ['chrome', 'webkit'] as const) {
         await test.step(`组字：${dom}/${order}，/、/f 之后提交 →`, async () => {
           await page.keyboard.press('Escape')
           await focusDoc(page)
           await caretAt(page, '中英文混排', 0)
+          const requested = await sdkMenuRequests(page)
           await composeWithDom(page, { updates: ['/', '/f'], commit: '→', order, dom })
-          expect(await sdkMenu(page), `组字 ${dom}/${order}：SDK 的菜单打开`).toEqual({ focusInInput: false, panel: true })
+          expect(await sdkMenuRequests(page), `组字 ${dom}/${order}：SDK 要开它的菜单`).toBeGreaterThan(requested)
         })
       }
     }
