@@ -1,5 +1,5 @@
 diff --git a/lib/cjs/index.js b/lib/cjs/index.js
-index 71c91a2f47aa6a7c5bb8702dbaed8835c7a0a138..aa8763e191de0def9a364b6e67b3a2b85c9d6ea9 100644
+index 71c91a2f47aa6a7c5bb8702dbaed8835c7a0a138..538c0e8d9b200664bd243e130b5ebd71e51b5fc5 100644
 --- a/lib/cjs/index.js
 +++ b/lib/cjs/index.js
 @@ -3483,6 +3483,17 @@ let DocSelectionRenderService = class DocSelectionRenderService extends _univerj
@@ -72,8 +72,33 @@ index 71c91a2f47aa6a7c5bb8702dbaed8835c7a0a138..aa8763e191de0def9a364b6e67b3a2b8
  	}
  	_refreshLayoutAndSelection() {
  		if (this._disposed) return;
+@@ -30471,6 +30497,15 @@ function isSheetFormulaEditor(editorUnitId, univerInstanceService) {
+ 	const documentModel = univerInstanceService.getUnit(editorUnitId, _univerjs_core.UniverInstanceType.UNIVER_DOC);
+ 	return (documentModel === null || documentModel === void 0 || (_documentModel$getBod = documentModel.getBody()) === null || _documentModel$getBod === void 0 || (_documentModel$getBod = _documentModel$getBod.dataStream) === null || _documentModel$getBod === void 0 ? void 0 : _documentModel$getBod.startsWith("=")) ?? false;
+ }
++function restoreFocusedUnitKeepingDomFocus(univerInstanceService, unitId) {
++	// Focusing the host unit again turns FOCUSING_SHEET back on, and the sheet UI then moves DOM focus into the cell editor's
++	// hidden input: keys typed after an undo or redo in a panel editor went into the selected cell, and a range selector that
++	// lost focus rewrote its document, dropping its redo stack. Give back only the focus that this restore moved away (UR-045).
++	const focusedElement = typeof document === "undefined" ? null : document.activeElement;
++	univerInstanceService.focusUnit(unitId);
++	if (focusedElement == null || focusedElement === focusedElement.ownerDocument.body || !focusedElement.isConnected || typeof focusedElement.focus !== "function") return;
++	if (focusedElement.ownerDocument.activeElement !== focusedElement) focusedElement.focus({ preventScroll: true });
++}
+ function executeEditorUndoRedoCommand(options) {
+ 	var _univerInstanceServic;
+ 	const { commandId, commandService, editorUnitId, univerInstanceService } = options;
+@@ -30480,7 +30515,7 @@ function executeEditorUndoRedoCommand(options) {
+ 	const shouldRestoreFocus = !shouldUseSheetEditorContext && previousFocusedUnitId !== null && previousFocusedUnitId !== editorUnitId;
+ 	if (!shouldUseSheetEditorContext && previousFocusedUnitId !== editorUnitId) univerInstanceService.focusUnit(editorUnitId);
+ 	commandService.executeCommand(commandId).finally(() => {
+-		if (shouldRestoreFocus) univerInstanceService.focusUnit(previousFocusedUnitId);
++		if (shouldRestoreFocus) restoreFocusedUnitKeepingDomFocus(univerInstanceService, previousFocusedUnitId);
+ 	});
+ }
+ function createEditorUndoRedoKeyboardConfig(options) {
 diff --git a/lib/es/index.js b/lib/es/index.js
-index 2f6b43020902d1c3ea8b8e5bd41cdc07e04b3e51..7cf35906aea5aed4904874edd072c7168f767adb 100644
+index 2f6b43020902d1c3ea8b8e5bd41cdc07e04b3e51..0e020d7351a4e3b9945f7d0992a165cfe4c04991 100644
 --- a/lib/es/index.js
 +++ b/lib/es/index.js
 @@ -3455,6 +3455,17 @@ let DocSelectionRenderService = class DocSelectionRenderService extends RxDispos
@@ -146,3 +171,28 @@ index 2f6b43020902d1c3ea8b8e5bd41cdc07e04b3e51..7cf35906aea5aed4904874edd072c716
  	}
  	_refreshLayoutAndSelection() {
  		if (this._disposed) return;
+@@ -30443,6 +30469,15 @@ function isSheetFormulaEditor(editorUnitId, univerInstanceService) {
+ 	const documentModel = univerInstanceService.getUnit(editorUnitId, UniverInstanceType.UNIVER_DOC);
+ 	return (documentModel === null || documentModel === void 0 || (_documentModel$getBod = documentModel.getBody()) === null || _documentModel$getBod === void 0 || (_documentModel$getBod = _documentModel$getBod.dataStream) === null || _documentModel$getBod === void 0 ? void 0 : _documentModel$getBod.startsWith("=")) ?? false;
+ }
++function restoreFocusedUnitKeepingDomFocus(univerInstanceService, unitId) {
++	// Focusing the host unit again turns FOCUSING_SHEET back on, and the sheet UI then moves DOM focus into the cell editor's
++	// hidden input: keys typed after an undo or redo in a panel editor went into the selected cell, and a range selector that
++	// lost focus rewrote its document, dropping its redo stack. Give back only the focus that this restore moved away (UR-045).
++	const focusedElement = typeof document === "undefined" ? null : document.activeElement;
++	univerInstanceService.focusUnit(unitId);
++	if (focusedElement == null || focusedElement === focusedElement.ownerDocument.body || !focusedElement.isConnected || typeof focusedElement.focus !== "function") return;
++	if (focusedElement.ownerDocument.activeElement !== focusedElement) focusedElement.focus({ preventScroll: true });
++}
+ function executeEditorUndoRedoCommand(options) {
+ 	var _univerInstanceServic;
+ 	const { commandId, commandService, editorUnitId, univerInstanceService } = options;
+@@ -30452,7 +30487,7 @@ function executeEditorUndoRedoCommand(options) {
+ 	const shouldRestoreFocus = !shouldUseSheetEditorContext && previousFocusedUnitId !== null && previousFocusedUnitId !== editorUnitId;
+ 	if (!shouldUseSheetEditorContext && previousFocusedUnitId !== editorUnitId) univerInstanceService.focusUnit(editorUnitId);
+ 	commandService.executeCommand(commandId).finally(() => {
+-		if (shouldRestoreFocus) univerInstanceService.focusUnit(previousFocusedUnitId);
++		if (shouldRestoreFocus) restoreFocusedUnitKeepingDomFocus(univerInstanceService, previousFocusedUnitId);
+ 	});
+ }
+ function createEditorUndoRedoKeyboardConfig(options) {

@@ -19,18 +19,18 @@
 // 的 inputPolicy=off，同一个组字控制器）。用到探针：标签 @test-build
 import type { Page } from '@playwright/test'
 import type { CompositionOrder } from '../../../../apps/web/src/editor/testing/ime-records.ts'
+import type { PanelBox } from '../../support/panel-editors.ts'
 import type { Workbook } from '../../support/sheet.ts'
 import { clickNeedingConnection } from '../../support/connection-click.ts'
-import { DATA_VALIDATION_RANGE_INPUT, dataValidationDetail, selectDataValidationRangeText } from '../../support/data-validation.ts'
 import { createUser } from '../../support/database.ts'
 import { commitGroup, composingGroups, dispatchImeGroups } from '../../support/doc-ime.ts'
-import { commandMark, formulaBarText, probeSnapshot, setCellValue, waitForCommand } from '../../support/editor-probe.ts'
+import { formulaBarText, insertTextRecorded, probeSnapshot, setCellValue, undoOrRedo } from '../../support/editor-probe.ts'
 import { expect, test } from '../../support/fixtures.ts'
 import { pressUniverShortcut } from '../../support/keyboard.ts'
+import { CONDITIONAL_FORMULA_BOX, DATA_VALIDATION_FORMULA_BOX, DATA_VALIDATION_RANGE_BOX, focusedPanelBox, panelText } from '../../support/panel-editors.ts'
 import { formulaBarEditor, formulaBarInput } from '../../support/read-only-checks.ts'
 import { loginThroughApi } from '../../support/session.ts'
-import { selectAddress } from '../../support/sheet-capabilities.ts'
-import { cellOf, createSheetThroughApi, EDITOR_TEST_TIMEOUT, exitEditButton, exitingStarted, openAndEnterEditing, openCellEditor, ribbon, saveStatus, selectCell, typeInCell, waitForEditorAccess } from '../../support/sheet.ts'
+import { cellOf, createSheetThroughApi, EDITOR_TEST_TIMEOUT, exitEditButton, exitingStarted, openAndEnterEditing, openCellEditor, saveStatus, selectCell, typeInCell, waitForEditorAccess } from '../../support/sheet.ts'
 
 // 打开编辑器的用例：整份 spec 放宽时限（support/sheet.ts 里有实测数字与理由）
 test.describe.configure({ timeout: EDITOR_TEST_TIMEOUT })
@@ -65,33 +65,12 @@ async function compose(page: Page, inputId: string, order: CompositionOrder): Pr
   await dispatchImeGroups(page, [...composingGroups(['n', 'ni', 'ni h', 'ni ha', 'ni hao']), commitGroup(order, '你好')], { inputId })
 }
 
-/** 按 Univer 的快捷键撤销（Z）或重做（两种平台都有的 Ctrl/Cmd+Y），等命令执行完 */
-async function undoOrRedo(page: Page, key: 'Z' | 'Y'): Promise<void> {
-  const mark = await commandMark(page)
-  await pressUniverShortcut(page, key)
-  await waitForCommand(page, mark, { phase: 'executed', id: key === 'Z' ? 'univer.command.undo' : 'univer.command.redo' })
-}
-
-/** 编辑器（unitId）的撤销栈有几条（探针的 undoFocus） */
-async function undoDepth(page: Page, unitId: string): Promise<number> {
-  return page.evaluate((id) => {
-    const probe = window.__nerveEditorProbe
-    if (probe === undefined)
-      throw new Error('页面里没有编辑器的探针')
-    return probe.undoFocus(id).history.undos
-  }, unitId)
-}
-
 /**
- * 一次输入 BASE（Playwright 的 insertText：一次修改），等它记进编辑器（unitId）的撤销栈、比输入之前多一条：SDK 把连续的修改停 300 毫秒
- * 才记作一步（docs 的 DocStateChangeManagerService 的 DEBOUNCE_DELAY），这期间结束的组字与之前的输入并作一步。等到记进去，之后的组字单独是一步，
- * 撤销、重做的结果不随机器快慢变。read 读编辑器里的文字
+ * 一次输入 BASE，等它记进编辑器（unitId）的撤销栈（support/editor-probe.ts 的 insertTextRecorded）：SDK 把连续的修改停 300 毫秒才记作一步，
+ * 这期间结束的组字与之前的输入并作一步。等到记进去，之后的组字单独是一步，撤销、重做的结果不随机器快慢变。read 读编辑器里的文字
  */
 async function inputRecorded(page: Page, unitId: string, read: () => Promise<string>): Promise<void> {
-  const before = await undoDepth(page, unitId)
-  await page.keyboard.insertText(BASE)
-  await expect.poll(read, { message: '输入之后编辑器里的文字' }).toBe(BASE)
-  await expect.poll(async () => undoDepth(page, unitId), { message: '输入记进编辑器的撤销栈（单独一步）' }).toBe(before + 1)
+  await insertTextRecorded(page, { unitId, text: BASE, expected: BASE, read })
 }
 
 /**
@@ -210,91 +189,10 @@ test.describe('DEF-097 组字刚选定就开始退出编辑（装着输入法事
   })
 })
 
-// ---- DEF-098（M6-P3 S11、S12）：面板里的编辑框 ----
+// ---- DEF-098（M6-P3 S11、S12；范围框的重做 S13 起核对，DEF-099）：面板里的编辑框 ----
 
-/**
- * 面板里的公式框（sheets-formula-ui 的 FormulaEditor）的隐藏输入框：单元 id 是内部编辑器的前缀加 embedding_formula_editor- 与 4 位随机串
- * （1.0.1 的 lib/es/index.js:6591）。同 capabilities-conditional.spec.ts、capabilities-rules.spec.ts 的写法
- */
-const PANEL_FORMULA_INPUT = '[data-u-comp="editor"][id^="__editor___INTERNAL_EDITOR__embedding_formula_editor-"]'
-
-/** 面板里的编辑框：名字、隐藏输入框的选择器；open 打开面板、点进编辑框（全选之前） */
-interface PanelBox {
-  readonly name: string
-  readonly input: string
-  readonly open: (page: Page) => Promise<void>
-}
-
-/** 两种公式框：打开面板、新建规则、类型选“自定义公式”，点进公式框（范围与公式都画在画布上，第二个可见的画布是公式框） */
-const FORMULA_BOXES: readonly PanelBox[] = [
-  {
-    name: '条件格式的公式规则的公式框',
-    input: PANEL_FORMULA_INPUT,
-    open: async (page) => {
-      const sidebar = page.getByRole('complementary', { name: '侧边栏' })
-      await selectAddress(page, 'A2:A5')
-      await (await ribbon(page, '数据')).getByRole('button', { name: '条件格式', exact: true }).click()
-      await page.getByRole('menuitem', { name: '突出显示单元格', exact: true }).click()
-      await expect(sidebar.getByRole('button', { name: '确认', exact: true })).toBeVisible()
-      await sidebar.locator('[data-u-comp="select"]').first().click()
-      await page.getByRole('menuitemradio', { name: '自定义公式', exact: true }).click()
-      await sidebar.locator('canvas').filter({ visible: true }).nth(1).click({ position: { x: 12, y: 8 } })
-    },
-  },
-  {
-    name: '数据验证的自定义公式的公式框',
-    input: PANEL_FORMULA_INPUT,
-    open: async (page) => {
-      await openDataValidationRule(page)
-      await dataValidationDetail(page).locator('[data-u-comp="select"]').first().click()
-      await page.getByRole('menuitemradio', { name: '自定义公式', exact: true }).click()
-      await dataValidationDetail(page).locator('canvas').filter({ visible: true }).nth(1).click({ position: { x: 12, y: 8 } })
-    },
-  },
-]
-
-/**
- * 数据验证的应用范围框：新建规则，同 US-M5-04 的做法选中范围框里的文字（等范围文字画出、双击、全选）。
- * 只核对撤销（缺陷就在撤销这一步：按拼音的长度多删），不核对重做：SDK 1.0.1 的范围框里，撤销之后焦点回到表格，范围框的文档随即被整份重写一次
- * （doc.command-replace-snapshot），这一次记进撤销栈、清空了重做栈，之后按重做的键到了表格、没有命令；点回范围框再按，重做命令执行了也没有
- * 可重做的。不组字、只键入时一样（M6-P3 S12 的诊断，P3 实施记录 S12，DEF-099）
- */
-const RANGE_BOX: PanelBox = {
-  name: '数据验证的应用范围框',
-  input: DATA_VALIDATION_RANGE_INPUT,
-  open: async (page) => {
-    await openDataValidationRule(page)
-    await selectDataValidationRangeText(page, 'C3')
-  },
-}
-
-/** 选中 C3，新建数据验证的规则，等详情面板出现 */
-async function openDataValidationRule(page: Page): Promise<void> {
-  await selectAddress(page, 'C3')
-  await (await ribbon(page, '数据')).getByRole('button', { name: '数据验证', exact: true }).click()
-  await page.getByRole('menuitem', { name: '新建规则', exact: true }).click()
-  await expect(dataValidationDetail(page)).toBeVisible()
-}
-
-/** 编辑框（unitId）里的文字：经公开的 Docs Facade 按单元 id 取它的文档，去掉结尾的段落与节的标记；取不到时抛错 */
-async function panelText(page: Page, unitId: string): Promise<string> {
-  return page.evaluate((id) => {
-    const stream = window.__nerveEditorProbe?.univerAPI.getDocument(id)?.save().body?.dataStream
-    if (stream === undefined)
-      throw new Error(`取不到编辑框的文档 ${id}`)
-    return stream.replace(/\r\n$/, '')
-  }, unitId)
-}
-
-/** 键盘焦点在面板的编辑框（box）里：交回它的隐藏输入框的 id 与单元 id（`__editor_` 之后的部分） */
-async function focusedPanelBox(page: Page, box: PanelBox): Promise<{ readonly inputId: string, readonly unitId: string }> {
-  const input = page.locator(box.input)
-  await expect(input).toBeFocused()
-  const inputId = await input.getAttribute('id')
-  if (inputId === null)
-    throw new Error(`${box.name}的隐藏输入框没有 id`)
-  return { inputId, unitId: inputId.slice('__editor_'.length) }
-}
+/** 面板里的编辑框（support/panel-editors.ts）：两种公式框与数据验证的应用范围框 */
+const PANEL_BOXES = [CONDITIONAL_FORMULA_BOX, DATA_VALIDATION_FORMULA_BOX, DATA_VALIDATION_RANGE_BOX] as const
 
 /**
  * 新表格进入编辑，打开面板、点进编辑框（box），全选（原有的内容若有就换掉），输入“abcdef”、等它记进编辑框的撤销栈；光标移到开头，组字。
@@ -317,7 +215,7 @@ async function panelComposed(page: Page, box: PanelBox, order: CompositionOrder)
 
 test.describe('DEF-098 面板里的编辑框：组字之后撤销、重做（表格编辑器页的归一认全部 docs-ui 编辑框）', { tag: '@test-build' }, () => {
   for (const order of ORDERS) {
-    for (const box of FORMULA_BOXES) {
+    for (const box of PANEL_BOXES) {
       test(`${ORDER_NAMES[order]}：${box.name}里输入“abcdef”、等它记进撤销栈，开头组字“ni hao”选定“你好”：撤销一次回到“abcdef”，重做一次是“你好abcdef”`, async ({ page }) => {
         const text = await panelComposed(page, box, order)
         await undoOrRedo(page, 'Z')
@@ -326,11 +224,5 @@ test.describe('DEF-098 面板里的编辑框：组字之后撤销、重做（表
         await expect.poll(text, { message: `${ORDER_NAMES[order]}，${box.name}：重做一次之后` }).toBe(COMPOSED)
       })
     }
-
-    test(`${ORDER_NAMES[order]}：${RANGE_BOX.name}里输入“abcdef”、等它记进撤销栈，开头组字“ni hao”选定“你好”：撤销一次回到“abcdef”（重做不核对：SDK 1.0.1 的范围框撤销之后清空重做栈）`, async ({ page }) => {
-      const text = await panelComposed(page, RANGE_BOX, order)
-      await undoOrRedo(page, 'Z')
-      await expect.poll(text, { message: `${ORDER_NAMES[order]}，${RANGE_BOX.name}：撤销一次之后` }).toBe(BASE)
-    })
   }
 })

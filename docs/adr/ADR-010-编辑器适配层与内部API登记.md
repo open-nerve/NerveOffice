@@ -438,3 +438,23 @@ Codex 合并前评审 CX2：文字文档改了“段落设置”的行距之后�
 - **文字文档的接线**：`DocEditor` 的 `settlePanels`、`uncommittedInput`、`onUncommittedInputChange` 不再是固定值，与表格一样接 `watchPanelDebounces`。没有单元格编辑器，所以只会是 `none` 或 `pending`。见 ADR-027 的同日补充。
 - **出口**：`PANEL_DEBOUNCES`、`PANEL_UNCOMMITTED_ATTRIBUTE`、`PANEL_UNCOMMITTED_EVENT` 由表格的出口 `index.ts` 挪到不连带表格的 `common.ts`（`panel-debounces.ts` 只引用同目录的 `dom-markers.ts`，每个符号仍只在一个出口导出），`panel-debounce-watch.ts` 改从那里引用。最初的接线经 `index.ts` 引用，把 `@univerjs/sheets`、`@univerjs/engine-formula` 带进了文字文档编辑器的静态引用，推送前的门禁由 `tools/src/lint/doc-editor-closure.test.ts` 拦下（见 P2 实施记录）。
 - **回归**：单元测试 `panel-debounce-watch.test.ts`（清单与收起、展开）、`doc-editor.test.ts`（接线）；E2E 两条，时间停住时改了之后立即退出编辑，服务器上是改过的：文字文档段落设置的行距、表格图片变换面板的宽度。SDK 改了时长或写法时，这两条先失败。
+
+## M6-P3 S13 的补充：面板编辑框撤销之后焦点留在框里（2026-12-13）
+
+**UR-045 的补丁**（DEF-099，需求方 2026-12-13 选“P3 里修，S4 之前”）：
+
+- 现象：表格面板里的编辑框（数据验证、条件格式的应用范围框与公式框）按撤销、重做之后，键盘焦点到了单元格编辑器的隐藏输入框，接着键入的字写进选中的单元格；范围框另因失去焦点整份重写文档，重做栈被清空。
+- 根因：docs-ui 1.0.1 的 `executeEditorUndoRedoCommand` 为了撤销编辑框自己的栈，先把聚焦的单元切到编辑框的文档，执行完在 `finally` 里切回工作簿。切回时 core 同步把 FOCUSING_SHEET 设回真，sheets-ui 的 `DesktopCellEditRenderController` 随即把 DOM 焦点给单元格编辑器（`_focusCellEditorInput`）。
+- 修正：固定 docs-ui 1.0.1 的 ES/CJS 在切回之前记下 DOM 焦点所在的元素；切回之后焦点若因这一步离开了它、它仍在页面上（不是 body），就还给它（`focus({ preventScroll: true })`）。
+  - 失焦与复焦在同一段同步代码里，编辑框的聚焦状态合并成一次更新、仍为真，范围框不再重写文档。
+  - 单元格编辑器与编辑栏不切换聚焦的单元，不受影响。
+  - 补丁与摘要在 `patches/univer-native-focus.json`（同一个包的补丁另含 UR-039、UR-041、UR-044），上游记录见 `docs/upstream/UR-045-editor-undo-moves-focus-to-cell.md`。
+- 没有选的做法（S13 spec §3.1）：
+  - 切回时暂停表格的自动聚焦（ui 的 `DISABLE_AUTO_FOCUS`）：上下文服务要由调用方传入，公式框在 sheets-formula-ui 里，补丁就要改两个包；
+  - 不切回：功能区、菜单与快捷键会按编辑框的文档走；
+  - 直接撤销编辑框的栈：core 的撤销命令只按聚焦的单元取栈。
+- 测试：
+  - 真实 SDK 的单元测试 `internal-api/editor-undo-redo-focus.test.ts`：替身的实例服务在切回工作簿时照 sheets-ui 挪走焦点。补丁前 3 条失败，补丁后 7 条通过。
+  - E2E：`specs/editor/panel-editor-undo.spec.ts` 两条，与 `ime.spec.ts` 里 DEF-098 范围框补上重做的两条。补丁前在 Chromium 上失败，补丁后三个浏览器通过。面板编辑框的打开与读取挪到 `tests/e2e/support/panel-editors.ts`，两份 spec 共用。
+- 本项目的内部 API 用法不变，登记表不动。
+- 移除条件：上游修复同一处之后，须通过上述单元测试与浏览器用例。
