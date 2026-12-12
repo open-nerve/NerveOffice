@@ -5,14 +5,15 @@ import type { FormulaProgress } from '../change-tracking/formula-settle-tracker.
 import type { OpenCheck } from '../profile/open-check.ts'
 import type { ProbeTarget } from './e2e-probe.ts'
 import { canonicalLink } from '@nerve-office/contracts'
-import { CommandType } from '@univerjs/core'
+import { CommandType, IUniverInstanceService } from '@univerjs/core'
 import { FUniver } from '@univerjs/core/facade'
 import { FormulaDataModel } from '@univerjs/engine-formula'
 import { FRange, FWorksheet } from '@univerjs/sheets/facade'
 import { ContextMenuHostService, IContextMenuHostService } from '@univerjs/ui'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { IShortcutService } from '../internal-api/common-ui.ts'
-import { DOCS_FORMULA_BAR_EDITOR_UNIT_ID_KEY } from '../internal-api/index.ts'
+import { IUndoRedoService } from '../internal-api/common.ts'
+import { DOCS_FORMULA_BAR_EDITOR_UNIT_ID_KEY, IContextService } from '../internal-api/index.ts'
 import { IEditorService } from '../internal-api/ui.ts'
 import { installEditorProbe as install } from './e2e-probe.ts'
 
@@ -50,8 +51,8 @@ function fakeFacade() {
   return { api: api as unknown as FUniver, fire, earlier: subscribe, listenerCount }
 }
 
-function fakeWorkbook(content: () => unknown): Workbook {
-  return { save: content } as unknown as Workbook
+function fakeWorkbook(content: () => unknown, id = 'workbook-1'): Workbook {
+  return { save: content, getId: () => id } as unknown as Workbook
 }
 
 interface FakeServices {
@@ -61,22 +62,30 @@ interface FakeServices {
   formulaBar?: { body?: { dataStream: string } } | null
   /** 右键菜单宿主服务（默认是 SDK 的实现，没有登记任何菜单） */
   contextMenus?: ContextMenuHost
+  /** 撤销取哪个单元：聚焦的单元（null 时没有）与各单元的撤销栈、重做栈的条数（没列出的单元都是 0）；三个上下文键都是假 */
+  undo?: { focused: string | null, stacks: Readonly<Record<string, { undos: number, redos: number }>> }
 }
 
-/** 假的 Univer：注入器只给出快捷键服务、编辑器管理（编辑器按 id 取，只有编辑栏的那个）、右键菜单宿主服务与数组公式的数据模型 */
-function fakeUniver({ shortcuts = [], formulaBar = { body: { dataStream: '\r\n' } }, contextMenus = new ContextMenuHostService() }: FakeServices = {}): Univer {
+/**
+ * 假的 Univer：注入器只给出快捷键服务、编辑器管理（编辑器按 id 取，只有编辑栏的那个）、右键菜单宿主服务、数组公式的数据模型，
+ * 与撤销取哪个单元要读的三项（上下文、聚焦的单元、撤销栈）
+ */
+function fakeUniver({ shortcuts = [], formulaBar = { body: { dataStream: '\r\n' } }, contextMenus = new ContextMenuHostService(), undo = { focused: null, stacks: {} } }: FakeServices = {}): Univer {
   const services = new Map<unknown, unknown>([
     [IShortcutService, { getAllShortcuts: () => [...shortcuts] }],
     [IEditorService, { getEditor: (id: string) => id === DOCS_FORMULA_BAR_EDITOR_UNIT_ID_KEY && formulaBar !== null ? { getDocumentData: () => formulaBar } : null }],
     // 快照与编辑器的捕获相同：要看数组公式锚点（M5R-I-07）；本组样本没有数组结果
     [FormulaDataModel, { getArrayFormulaRange: () => ({}) }],
     [IContextMenuHostService, contextMenus],
+    [IContextService, { getContextValue: () => false }],
+    [IUniverInstanceService, { getFocusedUnit: () => (undo.focused === null ? null : { getUnitId: () => undo.focused }) }],
+    [IUndoRedoService, { getUndoRedoStatus: (unitId: string) => undo.stacks[unitId] ?? { undos: 0, redos: 0 } }],
   ])
   return {
     __getInjector: () => ({
       get: (id: unknown) => {
         if (!services.has(id))
-          throw new Error('探针只取快捷键服务、编辑器管理、右键菜单宿主服务与数组公式的数据模型')
+          throw new Error('探针只取快捷键服务、编辑器管理、右键菜单宿主服务、数组公式的数据模型与撤销要读的三项')
         return services.get(id)
       },
     }),
@@ -309,5 +318,15 @@ describe('探针给出 SDK 挂着的右键菜单（M5-P8 托管 Mac 第 5 轮之
     tab.dispose()
     expect(window.__nerveEditorProbe?.contextMenus()).toEqual([])
     contextMenus.dispose()
+  })
+})
+
+describe('探针给出撤销取哪个单元的撤销栈（M6-P2 S11 的诊断；M6-P3 S11 起可给单元 id）', () => {
+  it('undoFocus：不给单元 id 时读这个工作簿的撤销栈，给了读那个单元的（面板里的公式框等编辑器：E2E 等键入记进它的撤销栈再组字）；聚焦的单元照实读出', () => {
+    const { api } = fakeFacade()
+    installEditorProbe(api, fakeWorkbook(() => ({}), 'workbook-1'), { undo: { focused: 'panel-doc', stacks: { 'workbook-1': { undos: 2, redos: 0 }, 'panel-doc': { undos: 1, redos: 3 } } } })
+    expect(window.__nerveEditorProbe?.undoFocus()).toEqual({ focusedUnit: 'panel-doc', focusingSheet: false, editorActivated: false, fxBarEditor: false, undoUnit: 'panel-doc', history: { undos: 2, redos: 0 } })
+    expect(window.__nerveEditorProbe?.undoFocus('panel-doc').history).toEqual({ undos: 1, redos: 3 })
+    expect(window.__nerveEditorProbe?.undoFocus('other-doc').history).toEqual({ undos: 0, redos: 0 })
   })
 })
