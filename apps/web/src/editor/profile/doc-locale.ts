@@ -19,6 +19,12 @@ export const DOC_READ_ONLY_MESSAGE = `${READ_ONLY_TEXT_PREFIX}不能修改。`
 export const DOC_UNSUPPORTED_MESSAGE = '文字文档暂不支持这项功能。'
 /** 过渡期守卫取消以后的 Phase 开放的功能时的说明：不说"出错" */
 export const DOC_LATER_MESSAGE = '这项功能将在后续版本开放。'
+/** 表格守卫（doc-table-guards.ts，M6-P3 S4 spec §4.3）取消时的说明：光标或插入位置在表格里时建表格 */
+export const DOC_NESTED_TABLE_MESSAGE = '表格里不能再插入表格。'
+/** 同上：光标或插入位置正好在图片之前（SDK 同样不建，原本什么也不说） */
+export const DOC_TABLE_BESIDE_IMAGE_MESSAGE = '光标紧挨在图片前面，这里不能插入表格。'
+/** 同上：图片的锚点挪进表格、单元格里的图片改为内联、把含图片的段落移进单元格 */
+export const DOC_IMAGE_IN_TABLE_MESSAGE = '表格里不能放图片。'
 
 /**
  * SDK 拒绝操作时的提示改成只读的说法（M6-P2 S5 spec §3 第 7 条）。1.0.1 起，整份文档设为只读之后（read-only/doc-read-only.ts），

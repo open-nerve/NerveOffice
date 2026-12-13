@@ -637,6 +637,20 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
     evidence: '1.0.1 core 的 lib/es/index.js：updateAttributeByDelete 改写 renderedPageBreaks、textRuns、paragraphs、sectionBreaks、customBlocks、docxRawCustomBlocks、docxRawBlocks、docxExportExcludedRanges、tables、columnGroups、blockRanges、customRanges、customDecorations 与 dataStream（:16119-16159）；TextX.apply 的删除一步调用它（textXApply → deleteApply，:16400-16438）；M6-P2 S6 spec §2 的探查：M0 样本插入多余分节符再规范，逐字节回到原样',
     regression: '单元测试 internal-api/doc-body.test.ts（字符与条目去掉、之后各类下标前移）、doc-normalize.test.ts（插入多余分节符再规范逐字节回到原样，真实 SDK 建好之后立即捕获与规范的结果相同）；E2E tests/e2e/specs/doc-editor/normalize.spec.ts（S6 第 3 批）',
   },
+  ...['peekDocInsertPosition', 'clearDocInsertPosition'].map(name => ({
+    name,
+    origin: '@univerjs/docs 的 DocContentInsertService（段落菜单设下的插入位置）的窄封装：只看（取走之后原样放回）与清掉（Facade 之外，经不连带表格的出口 common.ts）',
+    // doc-insert-range.ts：取服务；injector.ts：参数与返回值的类型
+    sdk: { '@univerjs/core': ['Injector', 'Univer'], '@univerjs/docs': ['DocContentInsertService'] },
+    purpose: '文字文档的表格守卫（ED/profile/doc-table-guards.ts，M6-P3 S4 spec §4.2、§4.3）：建表格的命令不带位置参数时先取这个位置、没有才用选区，守卫按同一个位置判定（单元格里段落把手的“插入表格”，选区并不在单元格里）；守卫取消建表格时清掉它，否则留给下一条不带选区的段落样式等命令，在那里插入一个空段落（S4 的诊断）。只交出这两样，不把服务交出去；服务不在时不抛出',
+    evidence: [
+      '1.0.1 docs 的 lib/es/index.js：DocContentInsertService 只有 setInsertRange、consumeInsertRange(unitId)（取走即清；位置属于别的文档时交回 null、留着不动）与 clearInsertRange（:3370-3389）；',
+      'docs-ui 的 lib/es/index.js：段落把手的菜单在点项时设下（悬停段落的末尾，“在下方插入”的标题等经 doc.menu.paragraph-t.insert-below.command，:28850-28860；建表格、插入图片与“在下方插入”的各项按 shouldUseInsertBelowRange，:28910、:29167）；',
+      '取走它的命令：水平分割线（:9532）、在下方插入列表（:10368）、段落样式不带 textRanges 时（:10607）、建表格（:10957），docs-drawing 的插入图片（getContentInsertRange，:58、:213）；',
+      'M6-P3 S4 动手之前的诊断（Chromium 真实点击）：单元格里段落把手的“插入表格”静默不建；“在下方插入 → 插入表格”的对话框取消之后，功能区的“标题2”在悬停段落之后插入了一个空的标题段落（P3 实施记录“S4 表格”）',
+    ].join(''),
+    regression: '单元测试 internal-api/doc-insert-range.test.ts（真实的服务：只看之后命令仍取得到同一份、别的文档的不动、清掉之后取不到、服务不在时不抛出）、profile/doc-table-guards.test.ts；E2E tests/e2e/specs/doc-editor/tables.spec.ts（M6-P3 S4，US-M6-04：单元格里段落把手的“插入表格”被拒并说明，之后选“标题2”改的是光标所在的段落）',
+  })),
   ...['docMainSelection', 'docMainViewport'].map(name => ({
     name,
     origin: '平台对文字文档的选区服务（@univerjs/docs 的 DocSelectionManagerService）与主视口（@univerjs/docs-ui 的 VIEWPORT_KEY.VIEW_MAIN，渲染服务 IRenderManagerService 里这份文档的场景）的窄封装（Facade 之外：docs-ui 的 FDocument 只有设选区；经不连带表格的界面出口 common-ui.ts）',

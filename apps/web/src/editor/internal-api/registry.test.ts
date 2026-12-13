@@ -10,6 +10,7 @@ import csvArrayCellsSource from './csv-array-cells.ts?raw'
 import csvSheetCommandSource from './csv-sheet-command.ts?raw'
 import docBodySource from './doc-body.ts?raw'
 import docInputSource from './doc-input.ts?raw'
+import docInsertRangeSource from './doc-insert-range.ts?raw'
 import docSlashMenuSource from './doc-slash-menu.ts?raw'
 import docViewSource from './doc-view.ts?raw'
 import domMarkersSource from './dom-markers.ts?raw'
@@ -95,6 +96,7 @@ const SOURCES: Readonly<Record<string, string>> = {
   'csv-sheet-command.ts': csvSheetCommandSource,
   'doc-body.ts': docBodySource,
   'doc-input.ts': docInputSource,
+  'doc-insert-range.ts': docInsertRangeSource,
   'doc-slash-menu.ts': docSlashMenuSource,
   'doc-view.ts': docViewSource,
   'dom-markers.ts': domMarkersSource,

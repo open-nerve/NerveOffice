@@ -1,7 +1,9 @@
-// 文字文档正文里一个位置的判定（M6-P3 S3 spec §5，P3 设计 §3.6）：是否空段落、是否在表格的单元格里。`/` 菜单（doc-input/slash-input.ts）
-// 按它决定开不开，S4 的表格守卫共用。纯函数，只看 dataStream：
+// 文字文档正文里一个位置的判定（M6-P3 S3 spec §5，P3 设计 §3.6）：是否空段落、是否在表格里。`/` 菜单（doc-input/slash-input.ts）
+// 按它决定开不开，表格守卫（profile/doc-table-guards.ts）共用。纯函数，只看 dataStream：
 // - 表格按 doc@1 的控制符（contracts 的 DOC_TABLE_TOKENS），不用 tables 的区间：控制符是渲染建树的依据，tables 的条目与它是否一致，
 //   SDK 与服务端都不判（contracts 的 doc-sections.ts）；
+// - 在表格里：表格的内部，从头数到偏移，表格开始多于表格结束（S4 spec §4.1）。光标能到的位置都在单元格里，与原来数单元格的结果相同；
+//   命令参数里的偏移可能落在控制符之间（例如行开始与单元格开始之间），也算在表格里，与 SDK 判嵌套用的表格区间（startIndex < 偏移 < endIndex）一致；
 // - 空段落：光标处是段落结尾，而且它前面没有字符，或前面是段落结尾、分节符或任何表格控制符。内联图片（custom block）算内容；
 //   标题、列表里的空段落也算（段落的样式不在 dataStream 里）
 import { DOC_TABLE_TOKENS } from '@nerve-office/contracts'
@@ -15,7 +17,7 @@ const BEFORE_PARAGRAPH = new Set<string>([PARAGRAPH, SECTION_BREAK, ...Object.va
 export interface DocPosition {
   /** 所在段落里只有段落结尾 */
   readonly emptyParagraph: boolean
-  /** 在表格的单元格里 */
+  /** 在表格里（表格的内部，含控制符之间） */
   readonly inTable: boolean
 }
 
@@ -23,14 +25,14 @@ export interface DocPosition {
 export function docPositionAt(dataStream: string, offset: number): DocPosition | undefined {
   if (!Number.isInteger(offset) || offset < 0 || offset > dataStream.length)
     return undefined
-  let openCells = 0
+  let openTables = 0
   for (let index = 0; index < offset; index += 1) {
     const char = dataStream.charAt(index)
-    if (char === DOC_TABLE_TOKENS.cellStart)
-      openCells += 1
-    else if (char === DOC_TABLE_TOKENS.cellEnd)
-      openCells -= 1
+    if (char === DOC_TABLE_TOKENS.tableStart)
+      openTables += 1
+    else if (char === DOC_TABLE_TOKENS.tableEnd)
+      openTables -= 1
   }
   const emptyParagraph = dataStream.charAt(offset) === PARAGRAPH && (offset === 0 || BEFORE_PARAGRAPH.has(dataStream.charAt(offset - 1)))
-  return { emptyParagraph, inTable: openCells > 0 }
+  return { emptyParagraph, inTable: openTables > 0 }
 }

@@ -1,4 +1,4 @@
-// 文字文档正文里一个位置的判定（doc-structure.ts，M6-P3 S3 spec §5）：是否空段落、是否在单元格里，按 doc@1 的控制符
+// 文字文档正文里一个位置的判定（doc-structure.ts，M6-P3 S3 spec §5、S4 spec §4.1）：是否空段落、是否在表格里，按 doc@1 的控制符
 import { DOC_TABLE_TOKENS } from '@nerve-office/contracts'
 import { describe, expect, it } from 'vitest'
 import { docPositionAt } from './doc-structure.ts'
@@ -22,7 +22,7 @@ const BODY = [
   '\r\n',
 ].join('')
 
-describe('文字文档正文里一个位置的判定（S3 spec §5）', () => {
+describe('文字文档正文里一个位置的判定（S3 spec §5、S4 spec §4.1）', () => {
   it('样本的结构如注释所写', () => {
     expect(BODY.length).toBe(25)
     expect([BODY[3], BODY[7], BODY[17], BODY[23], BODY[24]]).toEqual(['\r', '\r', '\r', '\r', '\n'])
@@ -43,6 +43,38 @@ describe('文字文档正文里一个位置的判定（S3 spec §5）', () => {
   it('有字的单元格：行首与行尾都不是空段落，在表格里', () => {
     expect(docPositionAt(BODY, 11)).toEqual({ emptyParagraph: false, inTable: true })
     expect(docPositionAt(BODY, 12)).toEqual({ emptyParagraph: false, inTable: true })
+  })
+
+  // S4 spec §4.1：命令参数里的偏移可能落在控制符之间，按表格的内部算（与 SDK 判嵌套用的表格区间 startIndex < offset < endIndex 一致）
+  it.each([
+    [5, '表格开始之后、行开始之前'],
+    [6, '行开始之后、单元格开始之前'],
+    [9, '单元格的分节符之后、单元格结束之前'],
+    [10, '两个单元格之间'],
+    [15, '最后一个单元格结束之后、行结束之前'],
+    [16, '行结束之后、表格结束之前'],
+  ])('表格的内部、控制符之间也算在表格里：偏移 %i（%s）', (offset) => {
+    expect(docPositionAt(BODY, offset)?.inTable).toBe(true)
+  })
+
+  it.each([
+    [4, '表格开始之前'],
+    [17, '表格结束之后'],
+  ])('表格的边界之外不在表格里：偏移 %i（%s）', (offset) => {
+    expect(docPositionAt(BODY, offset)?.inTable).toBe(false)
+  })
+
+  it('两张相邻的表格之间不在表格里；单元格里嵌套的表格结束之后仍在外层表格里', () => {
+    const cell = (content: string): string => `${cellStart}${content}\r\n${cellEnd}`
+    const table = (content: string): string => `${tableStart}${rowStart}${cell(content)}${rowEnd}${tableEnd}`
+    // 0-8 第一张表格（一格“a”），9-17 第二张表格（一格“b”），18 文末的分节符
+    const twoTables = `${table('a')}${table('b')}\n`
+    expect(twoTables.length).toBe(19)
+    expect([8, 9, 10].map(offset => docPositionAt(twoTables, offset)?.inTable)).toEqual([true, false, true])
+    // 外层一格里先有一张一格的内层表格（3-10），之后是外层这一格自己的段落“c”（11）
+    const nested = `${tableStart}${rowStart}${cellStart}${table('')}c\r\n${cellEnd}${rowEnd}${tableEnd}\n`
+    expect(nested.slice(3, 11)).toBe(table(''))
+    expect(docPositionAt(nested, 11)?.inTable).toBe(true)
   })
 
   it.each([
