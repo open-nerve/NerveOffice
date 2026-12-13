@@ -1,0 +1,359 @@
+{
+  "id": "__UNIT_ID__",
+  "locale": "zhCN",
+  "title": "",
+  "tableSource": {
+    "8nvbMM": {
+      "tableRows": [
+        {
+          "tableCells": [
+            {
+              "margin": {
+                "start": {
+                  "v": 10
+                },
+                "end": {
+                  "v": 10
+                },
+                "top": {
+                  "v": 5
+                },
+                "bottom": {
+                  "v": 5
+                }
+              }
+            },
+            {
+              "margin": {
+                "start": {
+                  "v": 10
+                },
+                "end": {
+                  "v": 10
+                },
+                "top": {
+                  "v": 5
+                },
+                "bottom": {
+                  "v": 5
+                }
+              }
+            }
+          ],
+          "trHeight": {
+            "val": {
+              "v": 30
+            },
+            "hRule": 0
+          }
+        },
+        {
+          "tableCells": [
+            {
+              "margin": {
+                "start": {
+                  "v": 10
+                },
+                "end": {
+                  "v": 10
+                },
+                "top": {
+                  "v": 5
+                },
+                "bottom": {
+                  "v": 5
+                }
+              }
+            },
+            {
+              "margin": {
+                "start": {
+                  "v": 10
+                },
+                "end": {
+                  "v": 10
+                },
+                "top": {
+                  "v": 5
+                },
+                "bottom": {
+                  "v": 5
+                }
+              }
+            }
+          ],
+          "trHeight": {
+            "val": {
+              "v": 30
+            },
+            "hRule": 0
+          }
+        }
+      ],
+      "tableColumns": [
+        {
+          "size": {
+            "type": 1,
+            "width": {
+              "v": 330.1833333333334
+            }
+          }
+        },
+        {
+          "size": {
+            "type": 1,
+            "width": {
+              "v": 330.1833333333334
+            }
+          }
+        }
+      ],
+      "tableId": "8nvbMM",
+      "align": 0,
+      "indent": {
+        "v": 0
+      },
+      "textWrap": 0,
+      "position": {
+        "positionH": {
+          "relativeFrom": 0,
+          "posOffset": 0
+        },
+        "positionV": {
+          "relativeFrom": 0,
+          "posOffset": 0
+        }
+      },
+      "dist": {
+        "distB": 0,
+        "distL": 0,
+        "distR": 0,
+        "distT": 0
+      },
+      "cellMargin": {
+        "start": {
+          "v": 10
+        },
+        "end": {
+          "v": 10
+        },
+        "top": {
+          "v": 5
+        },
+        "bottom": {
+          "v": 5
+        }
+      },
+      "size": {
+        "type": 0,
+        "width": {
+          "v": 660.3666666666668
+        }
+      }
+    }
+  },
+  "drawings": {},
+  "drawingsOrder": [],
+  "headers": {},
+  "footers": {},
+  "notes": {},
+  "noteSettings": {},
+  "body": {
+    "dataStream": "\r\u001a\u001b\u001c中文 abc\r\n\u001d\u001cEnglish 文字\r\n\u001d\u000e\u001b\u001c混排 mixed\r\n\u001d\u001c最后一格\r\n\u001d\u000e\u000f\r\n",
+    "textRuns": [
+      {
+        "st": 1,
+        "ed": 4,
+        "ts": {
+          "cl": {
+            "rgb": "#1B1C1F"
+          }
+        }
+      },
+      {
+        "st": 4,
+        "ed": 6,
+        "ts": {
+          "cl": {
+            "rgb": "#1B1C1F"
+          },
+          "bl": 1
+        }
+      },
+      {
+        "st": 6,
+        "ed": 14,
+        "ts": {
+          "cl": {
+            "rgb": "#1B1C1F"
+          }
+        }
+      },
+      {
+        "st": 14,
+        "ed": 21,
+        "ts": {
+          "cl": {
+            "rgb": "#c81e1e"
+          }
+        }
+      },
+      {
+        "st": 21,
+        "ed": 51,
+        "ts": {
+          "cl": {
+            "rgb": "#1B1C1F"
+          }
+        }
+      }
+    ],
+    "paragraphs": [
+      {
+        "startIndex": 0
+      },
+      {
+        "startIndex": 10,
+        "paragraphId": "para_1a81LM6c9QSj",
+        "paragraphStyle": {
+          "spaceAbove": {
+            "v": 3
+          },
+          "lineSpacing": 2,
+          "spaceBelow": {
+            "v": 0
+          }
+        }
+      },
+      {
+        "startIndex": 24,
+        "paragraphId": "para_Ni_GENZUUQXp",
+        "paragraphStyle": {
+          "spaceAbove": {
+            "v": 3
+          },
+          "lineSpacing": 2,
+          "spaceBelow": {
+            "v": 0
+          }
+        }
+      },
+      {
+        "startIndex": 38,
+        "paragraphId": "para_KPWR0PSi9A6g",
+        "paragraphStyle": {
+          "spaceAbove": {
+            "v": 3
+          },
+          "lineSpacing": 2,
+          "spaceBelow": {
+            "v": 0
+          }
+        }
+      },
+      {
+        "startIndex": 46,
+        "paragraphId": "para_lr5EuIJ6RjSg",
+        "paragraphStyle": {
+          "spaceAbove": {
+            "v": 3
+          },
+          "lineSpacing": 2,
+          "spaceBelow": {
+            "v": 0
+          }
+        }
+      },
+      {
+        "startIndex": 51,
+        "paragraphId": "para_5styPQyTn4Jf"
+      }
+    ],
+    "sectionBreaks": [
+      {
+        "sectionId": "section_x6pKIXNI9udU",
+        "startIndex": 11
+      },
+      {
+        "sectionId": "section_E1BHZs-C6rzw",
+        "startIndex": 25
+      },
+      {
+        "sectionId": "section_fYnvHm1me3vx",
+        "startIndex": 39
+      },
+      {
+        "sectionId": "section_0haXlwhkIQ9S",
+        "startIndex": 47
+      },
+      {
+        "startIndex": 52,
+        "sectionId": "section_-e1NtdnuCAsB"
+      }
+    ],
+    "tables": [
+      {
+        "startIndex": 1,
+        "endIndex": 51,
+        "tableId": "8nvbMM"
+      }
+    ],
+    "customRanges": [],
+    "customDecorations": []
+  },
+  "documentStyle": {
+    "pageSize": {
+      "width": 793.7,
+      "height": 1122.5
+    },
+    "documentFlavor": 2,
+    "marginTop": 50,
+    "marginBottom": 50,
+    "marginRight": 50,
+    "marginLeft": 50,
+    "autoHyphenation": 1,
+    "doNotHyphenateCaps": 0,
+    "consecutiveHyphenLimit": 2,
+    "defaultHeaderId": "",
+    "defaultFooterId": "",
+    "evenPageHeaderId": "",
+    "evenPageFooterId": "",
+    "firstPageHeaderId": "",
+    "firstPageFooterId": "",
+    "evenAndOddHeaders": 0,
+    "useFirstPageHeaderFooter": 0,
+    "marginHeader": 30,
+    "marginFooter": 30,
+    "renderConfig": {
+      "zeroWidthParagraphBreak": 0,
+      "vertexAngle": 0,
+      "centerAngle": 0,
+      "background": {
+        "rgb": "#ccc"
+      }
+    }
+  },
+  "settings": {},
+  "resources": [
+    {
+      "name": "DOC_OBJECT_PERMISSION_PLUGIN",
+      "data": "[]"
+    },
+    {
+      "name": "DOC_WORD_STYLES_PLUGIN",
+      "data": ""
+    },
+    {
+      "name": "DOC_NOTE_PLUGIN",
+      "data": ""
+    },
+    {
+      "name": "DOC_DRAWING_PLUGIN",
+      "data": "{\"data\":{},\"order\":[]}"
+    },
+    {
+      "name": "DOC_HYPER_LINK_PLUGIN",
+      "data": "{\"links\":[]}"
+    }
+  ]
+}

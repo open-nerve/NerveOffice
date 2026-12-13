@@ -725,4 +725,16 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
     ].join(''),
     regression: '单元测试 internal-api/doc-slash-menu.test.ts（数开始之后的请求，订阅时交出的当前值与关上时的 null 不算；退订之后不再数；没有渲染服务、没有这份文档的渲染单元时抛错）、testing/doc-probe.test.ts；E2E tests/e2e/specs/doc-editor/slash.spec.ts（M6-P3 S3、S10，US-M6-09：装了策略的各条用例里 SDK 的请求一次都没有；对照用例里键入、Safari 的序列与四种组字各自让请求增加）',
   },
+  {
+    name: 'docDrawingRect',
+    origin: '文字文档里一张图片画在页面上的位置：渲染服务（@univerjs/engine-render 的 IRenderManagerService）里这份文档的场景按 drawing 的键（@univerjs/drawing 的 getDrawingShapeKeyByDrawingSearch）取图片对象，经主视口（@univerjs/docs-ui 的 VIEWPORT_KEY.VIEW_MAIN）的 getAbsoluteVector 换成画布坐标，再加上画布在页面上的位置（经不连带表格的界面出口 common-ui.ts）',
+    // doc-drawing-rect.ts：取渲染单元、视口与对象，Vector2 做换算；injector.ts：参数与返回值的类型
+    sdk: { '@univerjs/core': ['Injector', 'Univer'], '@univerjs/docs-ui': ['VIEWPORT_KEY'], '@univerjs/drawing': ['getDrawingShapeKeyByDrawingSearch'], '@univerjs/engine-render': ['IRenderManagerService', 'Vector2'] },
+    purpose: '文字文档的 E2E 探针（只在测试构建里，testing/doc-probe.ts 的 drawingRect）读图片对象在页面上的位置：tables.spec.ts 拖动图片时从这里按下，表格守卫取消“图片进单元格”之后核对图片回到了原处（M6-P3 S4 spec §5.2 第 8 条）。看的是画上去的对象，不是图片的数据：拖动时对象跟着鼠标走，数据要等命令执行才变。生产代码不用它',
+    evidence: [
+      '1.0.1 drawing 的 lib/es/index.js：getDrawingShapeKeyByDrawingSearch 按 unitId、subUnitId、drawingId 拼出键（:1275）；drawing-ui 的 renderImages 用同一个键在场景里建或找图片对象，按图片数据的 transform 摆放（:809 起）；',
+      'engine-render 的 Viewport.getAbsoluteVector 减去视口的滚动、乘上场景的变换（:39596）；docs-ui 摆隐藏输入框时同样用主视口的 getAbsoluteVector 加上画布的位置（_updateInputPosition，:3901 起；getCanvasOffsetByEngine，:3031）',
+    ].join(''),
+    regression: '单元测试 internal-api/doc-drawing-rect.test.ts（按键取这份文档的对象，换算减去滚动、加上画布的位置；渲染服务、渲染单元、视口、画布或对象不在时为 undefined）；E2E tests/e2e/specs/doc-editor/tables.spec.ts（M6-P3 S4，US-M6-04：拖动内联图片与浮动图片的起点，取消之后回到原处）',
+  },
 ]

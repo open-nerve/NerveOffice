@@ -36,6 +36,14 @@ export interface DocProbeViewState {
   readonly selection: { readonly start: number, readonly end: number } | undefined
 }
 
+/** 页面上的一个矩形（CSS 像素，相对视口的左上角；与 web 的 internal-api/doc-drawing-rect.ts 的 DocDrawingRect 相同） */
+export interface DocDrawingRect {
+  readonly x: number
+  readonly y: number
+  readonly width: number
+  readonly height: number
+}
+
 /** 探针给出的这份文档：入口清单用到的部分，加上 id 与保存 */
 export interface DocProbeDocument extends DocEntryDocument {
   readonly getId: () => string
@@ -55,6 +63,8 @@ interface DocEditorProbe {
   readonly viewportReady: () => boolean
   /** 装上探针之后这份文档的 SDK 发出的 `/` 菜单请求的次数（M6-P3 S10；数不了时抛错） */
   readonly slashMenuRequests: () => number
+  /** 一张图片现在画在页面上的位置（M6-P3 S4；没有这张图片的对象时为 undefined） */
+  readonly drawingRect: (drawingId: string) => DocDrawingRect | undefined
 }
 
 declare global {
@@ -211,6 +221,12 @@ export async function docViewState(page: Page): Promise<DocProbeViewState | unde
 export async function docViewportReady(page: Page): Promise<boolean> {
   await docProbeIn(page)
   return page.evaluate(() => window.__nerveDocProbe?.viewportReady() === true)
+}
+
+/** 一张图片现在画在页面上的位置（看的是画上去的对象：拖动时跟着鼠标走）；没有这张图片的对象时为 undefined */
+export async function docDrawingRect(page: Page, drawingId: string): Promise<DocDrawingRect | undefined> {
+  await docProbeIn(page)
+  return page.evaluate(id => window.__nerveDocProbe?.drawingRect(id), drawingId)
 }
 
 /** 这个编辑器的打开自检的结果 */

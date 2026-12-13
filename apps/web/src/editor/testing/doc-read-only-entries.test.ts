@@ -64,7 +64,7 @@ describe('文字文档只读入口的共用清单：入口与预期', () => {
     expect(new Set(Object.values(DOC_UI_SPOTS)).size).toBe(5)
   })
 
-  it('能编辑时不改动的恰好是表格与图片：能编辑时被过渡期守卫取消，取消的是守卫清单里的命令；其余的能编辑时执行完', () => {
+  it('能编辑时不改动的恰好是图片：能编辑时被过渡期守卫取消，取消的是守卫清单里的命令；其余的（含 M6-P3 S4 开放的表格）能编辑时执行完', () => {
     const transitional = DOC_TRANSITIONAL_COMMANDS.map(command => command.id)
     for (const entry of DOC_FACADE_ENTRIES) {
       if (entry.unchangedWhenEditable === true) {
@@ -75,7 +75,7 @@ describe('文字文档只读入口的共用清单：入口与预期', () => {
         expect('executed' in entry.edit, entry.name).toBe(true)
       }
     }
-    expect(DOC_FACADE_ENTRIES.filter(entry => entry.unchangedWhenEditable).map(entry => entry.name.split('：')[0])).toEqual(['表格', '图片'])
+    expect(DOC_FACADE_ENTRIES.filter(entry => entry.unchangedWhenEditable).map(entry => entry.name.split('：')[0])).toEqual(['图片'])
     for (const [name, outcome] of Object.entries(DOC_UI_OUTCOMES))
       expect('executed' in outcome.edit, name).toBe(true)
   })

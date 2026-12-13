@@ -47,15 +47,12 @@ describe('文字文档两种打开方式都隐藏的菜单项', () => {
 })
 
 describe('文字文档过渡期隐藏的菜单项（每项写明开放的 Phase）', () => {
-  it('图片与链接到 M6-P4、表格到 M6-P3；父菜单与它的子项、段落菜单里"在下方插入"的那一项都列出（UR-019：父菜单隐藏之后子项仍搜得到）', () => {
+  it('图片与链接到 M6-P4（表格在 M6-P3 S4 开放，已去掉）；父菜单与它的子项、段落菜单里"在下方插入"的那一项都列出（UR-019：父菜单隐藏之后子项仍搜得到）', () => {
     expect(DOC_TRANSITIONAL_MENU_ITEMS.map(item => [item.id, item.opensIn])).toEqual([
       ['doc.menu.image', 'M6-P4'],
       ['doc.command.insert-float-image', 'M6-P4'],
       ['doc.command.insert-float-image.below', 'M6-P4'],
       ['doc.operation.show-hyper-link-edit-popup', 'M6-P4'],
-      ['doc.menu.table', 'M6-P3'],
-      ['doc.operation.create-table', 'M6-P3'],
-      ['doc.operation.create-table.below', 'M6-P3'],
     ])
   })
 })

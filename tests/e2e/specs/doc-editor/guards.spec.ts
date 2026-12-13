@@ -1,10 +1,11 @@
-// 文字文档的守卫（M6-P2 S5 spec §11，P2 设计 §3.6，US-M6-13 的页面部分）：本期不提供的功能与以后的 Phase 才开放的图片、链接、表格，
+// 文字文档的守卫（M6-P2 S5 spec §11，P2 设计 §3.6，US-M6-13 的页面部分）：本期不提供的功能与以后的 Phase 才开放的图片、链接
+// （表格在 M6-P3 S4 开放，按位置的守卫见 tables.spec.ts），
 // 菜单里找不到，命令被取消并说明；粘贴只收纯文本（P2 的过渡期，M6-P4 换成粘贴清洗）。
 // - 菜单：隐藏清单（探针交回页面实际用的那一份，apps/web/src/editor/profile/doc-ui-config.ts）的每一项在菜单登记里都找得到、都已隐藏，
 //   编辑与阅读相同（P2 设计 §3.6：id 必须在运行时真实存在）；能编辑时功能区的每个页签都点开看，看得见的入口里没有它们；
-// - 功能搜索（UR-019：父菜单隐藏之后子项仍搜得到，所以子项一并隐藏）：M0 的 14 个搜索词与过渡期的图片、表格、链接在编辑时都“未找到”。
+// - 功能搜索（UR-019：父菜单隐藏之后子项仍搜得到，所以子项一并隐藏）：M0 的 14 个搜索词与过渡期的图片、链接在编辑时都“未找到”。
 //   每个词之前先搜“分割线”（右键菜单“插入”里的水平分割线，与形状、图片、表格在同一组），等结果刷新出来，“未找到”就不是上一个词留下的；
-// - 命令：本期不提供的 15 个与过渡期的 7 个经 Facade 执行，都在执行前被取消，文档不变，每次各弹出一条说明：能编辑时分别说“暂不支持”
+// - 命令：本期不提供的 15 个与过渡期的 5 个经 Facade 执行，都在执行前被取消，文档不变，每次各弹出一条说明：能编辑时分别说“暂不支持”
 //   与“以后开放”，阅读时一律说只读。没有注册的命令在执行前的监听之前就报“没有注册”，执行前的记录也没有：调用方拿到 false、
 //   日志里有取消的记录，说明它们都已注册。
 //   只读守卫另外取消的两个界面操作在阅读时同样被取消（只读守卫不弹说明，与表格相同）；
@@ -17,6 +18,7 @@
 import type { Page } from '@playwright/test'
 import type { DocProbeMenuItem } from '../../support/doc-probe.ts'
 import { DOC_READ_ONLY_TEXT, DOC_UI_SPOTS } from '../../../../apps/web/src/editor/testing/doc-read-only-entries.ts'
+import { docMessages, recordDocMessages } from '../../support/doc-messages.ts'
 import { docCommandMark, docCommands, docMenus, docPolicy, docSnapshot, executeDocCommand, expectDocUnchanged, focusDoc, setDocSelection, waitForDocCommand } from '../../support/doc-probe.ts'
 import { docScene, dropOntoDoc, pasteIntoDoc, RICH_LINES, richTransfer } from '../../support/doc-read-only.ts'
 import { expect, test } from '../../support/fixtures.ts'
@@ -24,7 +26,6 @@ import { nextFrames, watch } from '../../support/read-only.ts'
 import { startTargetServer } from '../../support/servers.ts'
 import { loginThroughApi } from '../../support/session.ts'
 import { EDITOR_TEST_TIMEOUT, openAndEnterEditing, openReader, saveStatus } from '../../support/sheet.ts'
-import { TOAST } from '../../support/shortcut-sweep.ts'
 
 // 打开编辑器的用例：整份 spec 放宽时限（support/sheet.ts 里有实测数字与理由）
 test.describe.configure({ timeout: EDITOR_TEST_TIMEOUT })
@@ -36,47 +37,18 @@ const LATER_TEXT = '这项功能将在后续版本开放。'
 /** M0 的功能搜索词（spikes/m0/e2e/v13-layout-entries.spec.ts 的 L3：每个隐藏项的标题与目录） */
 const M0_SEARCH_TERMS = ['页面设置', '页眉', '分隔符', '分栏符', '分节', '形状', '矩形', '椭圆', '组合', '置于顶层', '上移一层', '水平分布', '顶部对齐', '目录']
 /** 过渡期隐藏的入口 */
-const TRANSITIONAL_SEARCH_TERMS = ['图片', '表格', '链接']
+const TRANSITIONAL_SEARCH_TERMS = ['图片', '链接']
 /** 搜得到的对照：右键菜单“插入”里的水平分割线（ui 的功能搜索列出“水平分割线 / 右键菜单”） */
 const SEARCH_CONTROL = { term: '分割线', result: '水平分割线' }
 /** 功能搜索没有结果时的说法（ui 1.0.1 的语言包） */
 const NOT_FOUND = '未找到当前可用的功能'
-
-declare global {
-  interface Window {
-    /** 打开之后弹出的消息的文字，按先后（recordMessages） */
-    __docMessages?: string[]
-  }
-}
-
-/** 从现在起记下每条弹出的消息：sonner 每弹出一条，页面里加进一个元素（同一条不会再加一次） */
-async function recordMessages(page: Page): Promise<void> {
-  await page.evaluate((selector) => {
-    const log: string[] = []
-    window.__docMessages = log
-    new MutationObserver((records) => {
-      for (const record of records) {
-        for (const node of record.addedNodes) {
-          if (!(node instanceof Element))
-            continue
-          for (const toast of node.matches(selector) ? [node] : node.querySelectorAll(selector))
-            log.push((toast.textContent ?? '').trim())
-        }
-      }
-    }).observe(document.body, { childList: true, subtree: true })
-  }, TOAST)
-}
-
-async function messages(page: Page): Promise<string[]> {
-  return page.evaluate(() => [...window.__docMessages ?? []])
-}
 
 /**
  * 经 Facade 执行这条命令：在执行前被取消（调用方拿到 false，日志里有取消的记录：已注册），没有执行，文档与 baseline 相同；message 给出时，
  * 之后正好弹出一条这样的说明
  */
 async function expectGuarded(page: Page, id: string, baseline: string, message?: string): Promise<void> {
-  const shown = await messages(page)
+  const shown = await docMessages(page)
   const mark = await docCommandMark(page)
   expect(await executeDocCommand(page, id), `${id}：经 Facade 执行，调用方拿到 false（没有注册的命令报的是“没有注册”）`).toEqual({ result: false })
   const commands = await docCommands(page, mark)
@@ -84,7 +56,7 @@ async function expectGuarded(page: Page, id: string, baseline: string, message?:
   expect(commands.filter(command => command.phase === 'executed' && command.id === id), `${id}：没有执行`).toEqual([])
   await expectDocUnchanged(page, baseline, mark, `${id}：`)
   if (message !== undefined)
-    await expect.poll(async () => messages(page), { message: `${id}：弹出一条说明“${message}”` }).toEqual([...shown, message])
+    await expect.poll(async () => docMessages(page), { message: `${id}：弹出一条说明“${message}”` }).toEqual([...shown, message])
 }
 
 /** 隐藏清单的每一项在菜单登记里都找得到，出现的每一处都已隐藏 */
@@ -167,7 +139,7 @@ async function flush(page: Page): Promise<void> {
 }
 
 test.describe('US-M6-13 文字文档本期不提供与以后才开放的功能：菜单里找不到，命令被取消并说明，粘贴只收纯文本', { tag: '@test-build' }, () => {
-  test('能编辑时：隐藏的菜单项在菜单登记里都找得到、都已隐藏，功能区的各个页签里看不到；功能搜索找不到它们（M0 的 14 个词与图片、表格、链接）', async ({ page }) => {
+  test('能编辑时：隐藏的菜单项在菜单登记里都找得到、都已隐藏，功能区的各个页签里看不到；功能搜索找不到它们（M0 的 14 个词与图片、链接）', async ({ page }) => {
     const s = await docScene('dgd-menus')
     const watched = watch(page, s.documentId)
     await loginThroughApi(page, s.author)
@@ -193,7 +165,7 @@ test.describe('US-M6-13 文字文档本期不提供与以后才开放的功能�
       expect([...seen].filter(id => hiddenMenus.includes(id)), '功能区里看得见的隐藏项').toEqual([])
     })
 
-    await test.step('功能搜索：M0 的 14 个词与图片、表格、链接都“未找到”', async () => {
+    await test.step('功能搜索：M0 的 14 个词与图片、链接都“未找到”', async () => {
       expect(await executeDocCommand(page, 'ui.operation.open-feature-search'), '能编辑时可以打开功能搜索').toEqual({ result: true })
       const search = page.getByRole('dialog', { name: '搜索功能' })
       await expect(search).toBeVisible()
@@ -213,20 +185,20 @@ test.describe('US-M6-13 文字文档本期不提供与以后才开放的功能�
     expect(watched.pageErrors).toEqual([])
   })
 
-  test('能编辑时：本期不提供的 15 个命令与过渡期的 7 个命令经 Facade 执行都在执行前被取消，文档不变，每次各说明一次“暂不支持”或“以后开放”', async ({ page }) => {
+  test('能编辑时：本期不提供的 15 个命令与过渡期的 5 个命令经 Facade 执行都在执行前被取消，文档不变，每次各说明一次“暂不支持”或“以后开放”', async ({ page }) => {
     const s = await docScene('dgd-commands')
     const watched = watch(page, s.documentId)
     await loginThroughApi(page, s.author)
     await openAndEnterEditing(page, s.documentId, 'steady')
-    await recordMessages(page)
+    await recordDocMessages(page)
     const policy = await docPolicy(page)
-    expect([policy.unsupportedCommands.length, policy.transitionalCommands.length], '两张表的条数（M0 的 15 个；图片 2、链接 3、表格 2）').toEqual([15, 7])
+    expect([policy.unsupportedCommands.length, policy.transitionalCommands.length], '两张表的条数（M0 的 15 个；图片 2、链接 3，表格的 2 个在 M6-P3 S4 去掉）').toEqual([15, 5])
     const opened = await docSnapshot(page)
     for (const id of policy.unsupportedCommands)
       await test.step(`不提供：${id}`, async () => expectGuarded(page, id, opened, UNSUPPORTED_TEXT))
     for (const id of policy.transitionalCommands)
       await test.step(`过渡期：${id}`, async () => expectGuarded(page, id, opened, LATER_TEXT))
-    expect(await messages(page), '弹出的说明正好每个命令一条').toEqual([...policy.unsupportedCommands.map(() => UNSUPPORTED_TEXT), ...policy.transitionalCommands.map(() => LATER_TEXT)])
+    expect(await docMessages(page), '弹出的说明正好每个命令一条').toEqual([...policy.unsupportedCommands.map(() => UNSUPPORTED_TEXT), ...policy.transitionalCommands.map(() => LATER_TEXT)])
     expect(watched.pageErrors).toEqual([])
   })
 
@@ -236,7 +208,7 @@ test.describe('US-M6-13 文字文档本期不提供与以后才开放的功能�
     await loginThroughApi(page, s.viewer)
     await openReader(page, s.documentId, 'steady')
     await expect(saveStatus(page)).toHaveText('只能查看')
-    await recordMessages(page)
+    await recordDocMessages(page)
     const policy = await docPolicy(page)
     expectHiddenMenus(await docMenus(page), policy.hiddenMenus, '阅读时')
     const opened = await docSnapshot(page)
@@ -246,7 +218,7 @@ test.describe('US-M6-13 文字文档本期不提供与以后才开放的功能�
     const guarded = [...policy.unsupportedCommands, ...policy.transitionalCommands]
     for (const id of guarded)
       await test.step(`只读：${id}`, async () => expectGuarded(page, id, opened, DOC_READ_ONLY_TEXT))
-    expect(await messages(page), '弹出的说明正好每个命令一条，都是只读的说法').toEqual(guarded.map(() => DOC_READ_ONLY_TEXT))
+    expect(await docMessages(page), '弹出的说明正好每个命令一条，都是只读的说法').toEqual(guarded.map(() => DOC_READ_ONLY_TEXT))
     expect(watched.saves).toEqual([])
     expect(watched.pageErrors).toEqual([])
   })

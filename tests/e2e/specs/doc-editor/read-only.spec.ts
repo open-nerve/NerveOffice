@@ -2,7 +2,7 @@
 // 样本（support/doc-samples.ts）直接写进团队空间，查看者与作者分别打开：
 // - 打开不改动：从就绪到 steady 没有改文档的尝试（被防火墙取消的也没有），没有保存请求；对象权限的资源为空（不配置 objectPermissionTypes，spec §3 第 6 条）；
 // - M0 的 8 个入口（与页面自检共用的清单与预期，editor/testing/doc-read-only-entries.ts；逐项的步骤在 support/doc-read-only.ts）：
-//   查看者与编辑者在阅读时都改不了；进入编辑作对照，能改的确实改了，表格与图片被过渡期守卫取消；退出编辑时保存成功（样本与改动过得了 doc@1 的规则）；
+//   查看者与编辑者在阅读时都改不了；进入编辑作对照，能改的确实改了（表格在 M6-P3 S4 开放，能编辑时插入），图片被过渡期守卫取消；退出编辑时保存成功（样本与改动过得了 doc@1 的规则）；
 // - SDK 拒绝时的提示是只读的说法（平台的语言包，spec §3 第 7 条），不说“保护”；
 // - 查找照常，查找面板里没有“替换 / 高级查找”，打开替换、功能搜索、撤销与重做被只读守卫取消（spec §3 第 3、4 条）；
 // - 粘贴与拖放：网页内容（带格式、链接、图片、表格、标题与列表）、纯文字与图片文件粘贴不进来（SDK 在发出命令之前按权限拒绝），
@@ -139,7 +139,7 @@ test.describe('US-M6-12 查看者与阅读中的编辑者只能看文字文档�
     expect(watched.pageErrors).toEqual([])
   })
 
-  test('对照：进入编辑之后，键入、删除、粘贴、加粗、标题与列表都改了内容，表格与图片被过渡期守卫取消；退出编辑时保存成功，对象权限的资源仍为空', async ({ page, context, browserName }) => {
+  test('对照：进入编辑之后，键入、删除、粘贴、加粗、标题、列表与表格都改了内容，图片被过渡期守卫取消；退出编辑时保存成功，对象权限的资源仍为空', async ({ page, context, browserName }) => {
     await grantClipboard(context, browserName)
     const s = await docScene('dro-edit')
     const watched = watch(page, s.documentId)

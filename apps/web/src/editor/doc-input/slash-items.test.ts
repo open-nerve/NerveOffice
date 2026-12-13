@@ -16,6 +16,7 @@ describe('`/` 菜单的项（S3 spec §4.1）', () => {
       ['无序列表', 'doc.command.bullet-list'],
       ['任务列表', 'doc.command.check-list'],
       ['水平分割线', 'doc.command.horizontal-line'],
+      ['插入表格', 'doc.operation.create-table'],
     ])
   })
 

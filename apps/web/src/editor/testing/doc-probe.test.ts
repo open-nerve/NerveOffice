@@ -162,4 +162,28 @@ describe('文字文档的 E2E 探针（M6-P2 S3 spec §4）', () => {
     expect(window.__nerveDocProbe?.snapshot).toBeTypeOf('function')
     expect(() => window.__nerveDocProbe?.slashMenuRequests()).toThrow('数不了 SDK 的 `/` 菜单请求')
   })
+
+  it('图片画在页面上的位置：按这份文档的 id 与图片的 id 现读（M6-P3 S4；换算由 internal-api/doc-drawing-rect.test.ts 核对）', () => {
+    const asked: string[] = []
+    let left = 200
+    // 假注入器对什么标识都交出这个渲染服务；渲染单元只给 doc-1，按键记下取过的对象
+    const unit = {
+      scene: {
+        getViewport: () => ({ getAbsoluteVector: (coord: { x: number, y: number }) => coord }),
+        getObject: (key: string) => {
+          asked.push(key)
+          return { left, top: 40, width: 10, height: 20 }
+        },
+      },
+      engine: { getCanvasElement: () => ({ getBoundingClientRect: () => ({ left: 0, top: 0 }) }) },
+    }
+    const render = { getRenderUnitById: (unitId: string) => unitId === 'doc-1' ? unit : undefined }
+    const real = { __getInjector: () => ({ has: () => true, get: () => render }) } as unknown as Univer
+    const document = { getId: () => 'doc-1' } as unknown as FDocument
+    installDocProbe({ univer: real, univerAPI: fakeFacade().api, document, changeSeq: () => 0, openCheck: { ok: true }, viewState: () => undefined, viewportReady: () => false })
+    expect(window.__nerveDocProbe?.drawingRect('img-1')).toEqual({ x: 200, y: 40, width: 10, height: 20 })
+    left = 260
+    expect(window.__nerveDocProbe?.drawingRect('img-1')?.x, '每次调用时现读').toBe(260)
+    expect(asked.every(key => key.startsWith('doc-1') && key.endsWith('img-1'))).toBe(true)
+  })
 })

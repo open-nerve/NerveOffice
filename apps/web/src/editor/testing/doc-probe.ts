@@ -15,6 +15,7 @@
 //   随探针在就绪之后加载，已有的文档对象同样拿得到这些方法（同表格的 probe-facades.ts）。
 // M6-P2 S10 另加 SDK 挂着的右键菜单（contextMenus，同表格的探针）：页面自检核对只读时不挂正文的右键菜单、能编辑时挂上。
 // M6-P3 S10 另加 SDK 自己的 `/` 菜单请求（slashMenuRequests）：slash.spec.ts 按请求数判断 SDK 开没开 `/` 菜单，不靠等几帧看菜单在不在。
+// M6-P3 S4 另加图片画在页面上的位置（drawingRect）：tables.spec.ts 从那里拖动图片，表格守卫取消之后核对图片回到了原处。
 // 只引用文字文档与共用的部分，不连带表格的包
 import type { Univer } from '@univerjs/core'
 import type { FUniver } from '@univerjs/core/facade'
@@ -24,7 +25,7 @@ import type { OpenCheck } from '../profile/open-check.ts'
 import type { ProbeCommand } from './command-log.ts'
 import type { ProbeMenuItem } from './menu-registry.ts'
 import type { ProbeShortcut } from './probe-shortcuts.ts'
-import { contextMenuHosts, watchDocSlashMenuRequests } from '../internal-api/common-ui.ts'
+import { contextMenuHosts, docDrawingRect, watchDocSlashMenuRequests } from '../internal-api/common-ui.ts'
 import { DOC_TRANSITIONAL_COMMANDS, DOC_UNSUPPORTED_COMMANDS } from '../profile/doc-entry-guards.ts'
 import { DOC_HIDDEN_MENU_ITEMS } from '../profile/doc-ui-config.ts'
 import { DOC_READ_ONLY_GUARDED_COMMANDS } from '../read-only/doc-read-only.ts'
@@ -82,6 +83,11 @@ export interface DocEditorProbe {
    * 装上时数不了（没有渲染服务或这份文档的渲染单元）就在这里抛出原因，不当作 0
    */
   readonly slashMenuRequests: () => number
+  /**
+   * 这份文档里一张图片现在画在页面上的位置（internal-api 的 docDrawingRect；每次调用时现读）：看的是画上去的对象，拖动时跟着鼠标走，
+   * 不是图片的数据。没有这张图片的对象时为 undefined（M6-P3 S4）
+   */
+  readonly drawingRect: (drawingId: string) => ReturnType<typeof docDrawingRect>
   /** 这一页的隐藏与守卫的清单 */
   readonly policy: DocProbePolicy
   /** 屏幕上现在的视图状态（每次调用时现读；不同于 DocEditor.viewState，恢复完成之前也不交回待恢复的那一份） */
@@ -123,6 +129,7 @@ export function installDocProbe({ univer, univerAPI, document, changeSeq, openCh
     menus: () => registeredMenus(univer),
     contextMenus: () => contextMenuHosts(univer),
     slashMenuRequests: () => slashRequests.count(),
+    drawingRect: drawingId => docDrawingRect(univer, document.getId(), drawingId),
     policy: POLICY,
     viewState,
     viewportReady,
