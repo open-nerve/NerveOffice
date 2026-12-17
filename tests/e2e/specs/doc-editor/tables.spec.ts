@@ -121,6 +121,21 @@ async function expectCanceled(page: Page, mark: number, id: string, shown: reado
   await expect.poll(async () => docMessages(page), { message: `${id}：弹出一条说明“${message}”` }).toEqual([...shown, message])
 }
 
+/** 拖动内联图片的命令：平台取消拖动之后请 SDK 重画图片，用的也是它（只带 needRefreshDrawings，不改文档；doc-table-guards.ts 的 DOC_REDRAW_DRAWINGS_COMMAND） */
+const MOVE_INLINE_DRAWING = 'doc.command.move-inline-drawing'
+
+/**
+ * 等 mark 之后拖动图片的命令 id 在执行前被取消，弹出说明 message（之前已弹出 shown）；之后平台请 SDK 重画图片：拖动图片的两条命令里，
+ * 执行了的只有重画的那一次（文档没变由 expectDocUnchanged 核对）
+ */
+async function expectDragCanceled(page: Page, mark: number, id: string, shown: readonly string[], message: string): Promise<void> {
+  await waitForDocCommand(page, mark, { phase: 'before', id, canceled: true })
+  await waitForDocCommand(page, mark, { phase: 'executed', id: MOVE_INLINE_DRAWING })
+  const moves = (await docCommands(page, mark)).filter(command => command.phase === 'executed' && [MOVE_INLINE_DRAWING, 'doc.command.transform-non-inline-drawing'].includes(command.id))
+  expect(moves.map(command => command.id), `${id}：执行了的只有重画图片的那一次`).toEqual([MOVE_INLINE_DRAWING])
+  await expect.poll(async () => docMessages(page), { message: `${id}：弹出一条说明“${message}”` }).toEqual([...shown, message])
+}
+
 /** 单元格里右键：点开右键菜单，悬停 path[0] 展开子菜单，点 path[1] */
 async function chooseFromContextMenu(page: Page, at: number, path: readonly [string, string]): Promise<void> {
   const point = await caretPointAt(page, at)
@@ -408,7 +423,7 @@ test.describe('US-M6-04 文字文档的表格（M6-P3 S4）@test-build', () => {
     await recordDocMessages(page)
     const shown: string[] = []
     const cases = [
-      { name: '内联图片拖进第一格', drawingId: INLINE_IMAGE, command: 'doc.command.move-inline-drawing', to: (cell: CanvasPoint) => ({ x: cell.x + 2, y: cell.y + LINE_INSET }) },
+      { name: '内联图片拖进第一格', drawingId: INLINE_IMAGE, command: MOVE_INLINE_DRAWING, to: (cell: CanvasPoint) => ({ x: cell.x + 2, y: cell.y + LINE_INSET }) },
       { name: '浮动图片拖到第一格上', drawingId: FLOATING_IMAGE, command: 'doc.command.transform-non-inline-drawing', to: (cell: CanvasPoint, rect: DocDrawingRect) => ({ x: cell.x + rect.width / 2 + 4, y: cell.y + rect.height / 2 + 2 }) },
     ] as const
     for (const item of cases) {
@@ -417,7 +432,7 @@ test.describe('US-M6-04 文字文档的表格（M6-P3 S4）@test-build', () => {
         const rect = await drawingRect(page, item.drawingId)
         const mark = await docCommandMark(page)
         await dragImage(page, rect, item.to(cell, rect))
-        await expectCanceled(page, mark, item.command, shown, IMAGE_IN_TABLE)
+        await expectDragCanceled(page, mark, item.command, shown, IMAGE_IN_TABLE)
         shown.push(IMAGE_IN_TABLE)
         await expectDocUnchanged(page, baseline, mark)
         await expect.poll(async () => sameRect(await docDrawingRect(page, item.drawingId), rect), { message: '图片回到原处' }).toBe(true)

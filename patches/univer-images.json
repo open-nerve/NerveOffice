@@ -27,9 +27,9 @@
       "entry": "lib/es/index.js",
       "originalEsSha256": "aae5d4cce8efd1af748463cf8cb51ca5f786a3d94780153f13c78ee35db7463c",
       "originalCjsSha256": "af5abe75660e28e5447f93fd486438c6b6c390b650c2d14c914d4a74d94af1d1",
-      "patchedEsSha256": "ca9e85fe99016280fea610b2a84bdd06804755c9f2d5ed3b7c59ad134e2bef33",
+      "patchedEsSha256": "815391a747e304d6283c38419f3e833790857dacf7725d7ec771519fcb9147c0",
       "patch": "patches/@univerjs__drawing-ui@1.0.1.patch",
-      "patchSha256": "21bfea002ad7a5f19150266a8207c7d3bbff4412814c4f02f825b199e031a767"
+      "patchSha256": "c930f8d9f6faf94dfb0d1c0a5c34f10ad136617ede098792f50179d20f68897b"
     },
     {
       "package": "@univerjs/engine-render",
