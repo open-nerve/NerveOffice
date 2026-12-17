@@ -23,12 +23,15 @@ import { DOC_IMAGE_IN_TABLE_MESSAGE, DOC_NESTED_TABLE_MESSAGE, DOC_TABLE_BESIDE_
 /** 守卫的命令（出处是 1.0.1 安装包里 lib/es/index.js 的行号） */
 export const DOC_TABLE_GUARDED_COMMANDS: readonly GuardedCommand[] = [
   { id: 'doc.operation.create-table', source: 'docs-ui :11526（打开插入表格的对话框；确定时执行下一条）' },
-  { id: 'doc.command.create-table', source: 'docs-ui :10943（插入表格；段落把手、右键与空段落菜单直接执行）' },
+  { id: 'doc.command.create-table', source: 'docs-ui :10943（插入表格；空段落的段落把手菜单直接执行，默认 3 行 5 列；对话框确定时由上一条执行）' },
   { id: 'doc.command.move-inline-drawing', source: 'docs-drawing-ui :2403（拖动内联图片）' },
   { id: 'doc.command.transform-non-inline-drawing', source: 'docs-drawing-ui :2454（拖动浮动图片，锚点随之挪动）' },
   { id: 'doc.command.update-doc-drawing-wrapping-style', source: 'docs-drawing :529（改环绕方式，图片面板）' },
   { id: 'doc.command.move-block', source: 'docs-ui :9247（段落拖动）' },
 ]
+
+/** 请 SDK 重画这份文档的图片：拖动内联图片的命令只带 unitId 与 needRefreshDrawings 时只刷新图片、不改文档（docs-drawing-ui :2421），守卫放行 */
+export const DOC_REDRAW_DRAWINGS_COMMAND = 'doc.command.move-inline-drawing'
 
 const CREATE_TABLE: ReadonlySet<string> = new Set(['doc.operation.create-table', 'doc.command.create-table'])
 const MOVE_DRAWING: ReadonlySet<string> = new Set(['doc.command.move-inline-drawing', 'doc.command.transform-non-inline-drawing'])

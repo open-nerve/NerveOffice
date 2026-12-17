@@ -1,4 +1,4 @@
-import type { IDocumentData } from '@univerjs/core'
+import type { IDisposable, IDocumentData } from '@univerjs/core'
 import type { MockInstance } from 'vitest'
 // 文字文档编辑器（M6-P2 S3 spec §5）：jsdom 里真实的 Univer core 与 doc@1 的数据插件（Docs、Drawing、DocsDrawing、DocsHyperLink；
 // 界面与查找替换在 jsdom 里起不来），另加渲染引擎：docs 的插入文字命令要取渲染管理服务（不启动界面，也不画）。
@@ -9,7 +9,7 @@ import type { DocProfileContext } from './profile/doc-profile.ts'
 import { canonicalContentText, DOC_TEMPLATE } from '@nerve-office/contracts'
 import { ErrorService, IConfigService, LifecycleStages, LocalUndoRedoService, OBJECT_PERMISSION_CONFIG_KEY, Univer } from '@univerjs/core'
 import { FUniver } from '@univerjs/core/facade'
-import { DocSelectionManagerService } from '@univerjs/docs'
+import { DocContentInsertService, DocSelectionManagerService } from '@univerjs/docs'
 import { FDocument, FDocumentPermission } from '@univerjs/docs/facade'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import M0_DOC_ALL from '../../../../packages/contracts/src/documents/testdata/m0-doc-all.json' with { type: 'json' }
@@ -25,6 +25,7 @@ import { injectorOf } from './internal-api/common.ts'
 import { installDocEntryGuards } from './profile/doc-entry-guards.ts'
 import { DOC_READ_ONLY_MESSAGE, DOC_UNSUPPORTED_MESSAGE } from './profile/doc-locale.ts'
 import { installDocPastePolicy } from './profile/doc-paste-policy.ts'
+import { installDocTableGuards } from './profile/doc-table-guards.ts'
 import { installDocReadOnlyGuard } from './read-only/doc-read-only.ts'
 
 vi.hoisted(() => {
@@ -46,6 +47,11 @@ vi.mock('./profile/doc-profile.ts', async (importOriginal) => {
 vi.mock('./profile/doc-entry-guards.ts', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./profile/doc-entry-guards.ts')>()
   return { ...actual, installDocEntryGuards: vi.fn(actual.installDocEntryGuards) }
+})
+// 表格守卫（M6-P3 S4）同样照常装上、记下调用：核对装的先后与交给它的读法，判定本身在 profile/doc-table-guards.test.ts
+vi.mock('./profile/doc-table-guards.ts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./profile/doc-table-guards.ts')>()
+  return { ...actual, installDocTableGuards: vi.fn(actual.installDocTableGuards) }
 })
 vi.mock('./read-only/doc-read-only.ts', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./read-only/doc-read-only.ts')>()
@@ -157,6 +163,7 @@ afterEach(() => {
   reported.mockClear()
   vi.mocked(installDocEntryGuards).mockClear()
   vi.mocked(installDocReadOnlyGuard).mockClear()
+  vi.mocked(installDocTableGuards).mockClear()
   vi.mocked(installDocPastePolicy).mockClear()
   pastePolicy.dispose.mockClear()
   vi.mocked(installDocInputPolicy).mockClear()
@@ -404,6 +411,59 @@ describe('文字文档编辑器：守卫与粘贴的处理（M6-P2 S5 spec §3�
       await expect(facade.api().executeCommand('doc.command.insert-section-break', { unitId: 'm0-doc-all' })).resolves.toBe(false)
       expect(shown.mock.calls).toEqual([[{ content: DOC_READ_ONLY_MESSAGE }]])
       expect(denied).not.toHaveBeenCalled()
+    }
+    finally {
+      await editor.dispose()
+    }
+  })
+
+  it('编辑时装表格守卫（M6-P3 S4 spec §4.3）：紧接着入口守卫，是第二个执行前订阅者，早于创建文档；销毁时退订', async () => {
+    const createDocument = vi.spyOn(FUniver.prototype, 'createDocument')
+    const { editor, facade } = await open('edit')
+    const api = facade.api()
+    const addEvent = facade.subscriptions()
+    const beforeSubscriptions = addEvent.mock.calls
+      .map((call, index) => ({ name: call[0], order: orderOf(addEvent, index) }))
+      .filter(call => call.name === api.Event.BeforeCommandExecute)
+    const tableGuards = orderOf(vi.mocked(installDocTableGuards))
+    expect(installDocTableGuards).toHaveBeenCalledOnce()
+    expect(vi.mocked(installDocTableGuards).mock.calls[0]?.[0]).toBe(api)
+    expect(beforeSubscriptions[0]?.order).toBeLessThan(tableGuards)
+    expect(beforeSubscriptions[1]?.order).toBeGreaterThan(tableGuards)
+    expect(beforeSubscriptions[1]?.order).toBeLessThan(orderOf(createDocument))
+    const installed = vi.mocked(installDocTableGuards).mock.results[0]?.value as IDisposable
+    const dispose = vi.spyOn(installed, 'dispose')
+    await editor.dispose()
+    expect(dispose).toHaveBeenCalledOnce()
+  })
+
+  it('只读时不装表格守卫', async () => {
+    const { editor } = await open('read')
+    expect(installDocTableGuards).not.toHaveBeenCalled()
+    await editor.dispose()
+  })
+
+  it('表格守卫判定时现读这份文档：正文、正文里的主选区、段落菜单设下的插入位置（只看不取，清掉之后没有）；说明经 Facade 的提示，重画图片的请求不抛出', async () => {
+    const shown = vi.spyOn(FUniver.prototype, 'showMessage').mockImplementation(function (this: FUniver) {
+      return this
+    })
+    const { editor, facade } = await open('edit')
+    try {
+      const options = vi.mocked(installDocTableGuards).mock.calls[0]?.[1]
+      expect(options?.unitId).toBe('m0-doc-all')
+      expect(options?.body()?.dataStream).toBe((JSON.parse(editor.capture()) as IDocumentData).body?.dataStream)
+      vi.spyOn(DocSelectionManagerService.prototype, 'getTextRanges').mockReturnValue([{ startOffset: 4, endOffset: 4, collapsed: true, isActive: true, segmentId: '' }] as never)
+      expect(options?.selectionStart()).toBe(4)
+      injectorOf(facade.univer()).get(DocContentInsertService).setInsertRange({ unitId: 'm0-doc-all', startOffset: 7, endOffset: 7, segmentId: '' })
+      expect(options?.insertPosition.peek()).toEqual({ start: 7, segmentId: '' })
+      expect(options?.insertPosition.peek()).toEqual({ start: 7, segmentId: '' })
+      options?.insertPosition.clear()
+      expect(options?.insertPosition.peek()).toBeUndefined()
+      options?.notify('说明')
+      expect(shown.mock.calls).toEqual([[{ content: '说明' }]])
+      // jsdom 里没有注册 docs-drawing-ui，重画的命令不在：请求失败由调用处吞掉，不抛出、不留未处理的拒绝
+      expect(() => options?.redrawDrawings()).not.toThrow()
+      await new Promise(resolve => setTimeout(resolve, 0))
     }
     finally {
       await editor.dispose()

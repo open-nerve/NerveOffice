@@ -10,6 +10,7 @@
 // 3. 本实例的图片服务（images/platform-image-io.ts：读取用页面交来的许可，没有许可时安全关闭，读取与上传都不进行）；
 //    按 doc@1 档案注册插件（图片服务交给 Drawing；测试构建里经档案故障开关 testing/profile-fault.ts，地址点名的组不注册）；FUniver.newAPI；
 // 4. 创建文档之前装上监听：入口守卫（profile/doc-entry-guards.ts，S5：第一个执行前订阅者，取消时说明）、
+//    编辑时的表格守卫（profile/doc-table-guards.ts，M6-P3 S4：排在入口守卫之后；单元格里不嵌套表格、不放图片，取消时说明）、
 //    只读时的只读守卫（read-only/doc-read-only.ts，S5：防火墙、撤销重做的拦截，与变更计数同一份判定）、
 //    变更计数（change-tracking/change-counter.ts；编辑时规范改动了内容就从 1 起，随第一次捕获保存，阅读时只显示、从 0 起）、
 //    生命周期（不装 IMAGE() 的限制：文字文档不注册公式引擎）、
@@ -58,13 +59,14 @@ import { createEditorUniver, EDITOR_ACCESS_ATTRIBUTE, READY_TIMEOUT_MS } from '.
 import { liveAssetPaths } from './images/live-asset-paths.ts'
 import { createPlatformImageIo } from './images/platform-image-io.ts'
 import { closeImagePreview, docMainSelection, docMainViewport, invalidateImageRendering } from './internal-api/common-ui.ts'
-import { createResourceLoadGuard } from './internal-api/common.ts'
+import { clearDocInsertPosition, createResourceLoadGuard, peekDocInsertPosition } from './internal-api/common.ts'
 import { watchLifecycle } from './lifecycle-watch.ts'
 import { watchPanelDebounces } from './panel-debounce-watch.ts'
 import { installDocEntryGuards } from './profile/doc-entry-guards.ts'
 import { DOC_ZH_CN } from './profile/doc-locale.ts'
 import { installDocPastePolicy } from './profile/doc-paste-policy.ts'
 import { DOC_CHANGE_DETECTION_EXCLUDED_MUTATIONS, DOC_PLUGIN_GROUPS, DOC_PROFILE_ID, docPluginEntries } from './profile/doc-profile.ts'
+import { DOC_REDRAW_DRAWINGS_COMMAND, installDocTableGuards } from './profile/doc-table-guards.ts'
 import { checkCreated, recheckReady } from './profile/open-check.ts'
 import { installDocReadOnlyGuard } from './read-only/doc-read-only.ts'
 // Facade 只引用用到的部分（包体积）：createDocument、FDocument.save 在 docs；docs-ui 给 FDocument 补上 setSelection（E2E 经探针用）；
@@ -214,7 +216,7 @@ async function mount(options: CreateDocEditorOptions, snapshot: DocumentSnapshot
   if (inputPolicy !== undefined)
     cleanup.defer(() => inputPolicy.dispose())
   // 图片刷新只重读文档里仍引用的来源（M5R-M-11）：文档建好之前没有，全部重读；取不到（例如正在销毁）时同样全部重读
-  let liveDocument: Pick<FDocument, 'save'> | undefined
+  let liveDocument: Pick<FDocument, 'save' | 'getBody'> | undefined
   const liveSources = (): ReadonlySet<string> | undefined => {
     try {
       return liveDocument === undefined ? undefined : liveAssetPaths(liveDocument.save(), location.origin)
@@ -241,6 +243,29 @@ async function mount(options: CreateDocEditorOptions, snapshot: DocumentSnapshot
   // 由此排在 SDK 插件就绪时注册的监听之前（同表格 sheet-editor.ts 写明的不变量）。取消之后经 Facade 的提示说明原因
   const guards = installDocEntryGuards(univerAPI, { access, notify: message => univerAPI.showMessage({ content: message }) })
   cleanup.defer(() => guards.dispose())
+  // 表格守卫（profile/doc-table-guards.ts，M6-P3 S4 spec §4.3）：只在编辑时装，紧接着入口守卫订阅（入口守卫已取消的不再判）。判定时现读正文
+  // （文档建好之前为 undefined，放行）、正文里的主选区与段落菜单设下的插入位置（只看不取）；取消之后同样经 Facade 的提示说明；拖动图片被取消时
+  // 请 SDK 重画图片（同一条命令只带 needRefreshDrawings，那一路不改文档；失败不影响取消，不报）
+  if (access === 'edit') {
+    const tableGuards = installDocTableGuards(univerAPI, {
+      unitId: snapshot.unitId,
+      body: () => {
+        try {
+          return liveDocument?.getBody()
+        }
+        catch {
+          return undefined
+        }
+      },
+      selectionStart: () => docMainSelection(univer, snapshot.unitId)?.start,
+      insertPosition: { peek: () => peekDocInsertPosition(univer, snapshot.unitId), clear: () => clearDocInsertPosition(univer) },
+      notify: message => univerAPI.showMessage({ content: message }),
+      redrawDrawings: () => {
+        univerAPI.executeCommand(DOC_REDRAW_DRAWINGS_COMMAND, { unitId: snapshot.unitId, needRefreshDrawings: true }).catch(() => {})
+      },
+    })
+    cleanup.defer(() => tableGuards.dispose())
+  }
   // 变更计数与只读的防火墙用同一份判定的配置：只读时，变更计数会认作修改的一律取消（同表格，M2-P3 设计 §3.3）
   const classifier: ChangeClassifierConfig = { unitId: snapshot.unitId, excludedMutationIds: DOC_CHANGE_DETECTION_EXCLUDED_MUTATIONS }
   // 只读守卫（read-only/doc-read-only.ts）在创建文档之前装上：防火墙与撤销拦截在打开的过程中也生效；Facade 的执行前监听由此排在
