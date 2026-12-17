@@ -1,4 +1,5 @@
-// 文字文档保存重开的回归样本（M6-P2 S9 spec §5，A02）：M0 v03 的 7 份文字文档样本（spikes/m0/e2e/v03-roundtrip.spec.ts 的清单与先后）。
+// 文字文档保存重开的回归样本（M6-P2 S9 spec §5，A02）：M0 v03 的 7 份文字文档样本（spikes/m0/e2e/v03-roundtrip.spec.ts 的清单与先后），
+// 另加 P3 的 1 份（M6-P3 S4 spec §5.3：单元格里有文字与格式的表格，种子由编辑器生成，换上占位存在 doc-roundtrip/p3/）。
 // - 原件另存在 doc-roundtrip/m0/：E2E 按模块边界引用不到 spikes，单元测试与 spikes/m0/fixtures/doc/ 的原件核对（紧凑的写法逐字节相同；
 //   手写的 minimal 原件缩进 4 格，按仓库的 JSON 格式改成了 2 格，只差空白）；
 // - 收敛的形态在 doc-roundtrip/converged.json：每份样本经编辑器页打开、进入编辑、保存，直到上传的与打开的逐字节相同。由更新脚本生成，
@@ -13,6 +14,17 @@ import { readFileSync } from 'node:fs'
 export const DOC_ROUNDTRIP_SAMPLES = ['minimal', 'doc-text', 'doc-list', 'doc-hyperlink', 'doc-table', 'doc-drawing', 'doc-all'] as const
 
 export type DocRoundtripSample = (typeof DOC_ROUNDTRIP_SAMPLES)[number]
+
+/**
+ * P3 加的样本（M6-P3 S4 spec §5.3）：新建文字文档、插入 2 行 2 列的表格、各格键入中英文、“中文”加粗、“English”设颜色，保存；
+ * 换上占位（unitId 只在顶层，没有图片）存在 doc-roundtrip/p3/。只加测试数据，不改档案
+ */
+export const DOC_ROUNDTRIP_P3_SAMPLES = ['doc-table-text'] as const
+
+/** 回归跑的全部样本：M0 的 7 份在前（先后同 v03），之后是 P3 加的 */
+export const DOC_REGRESSION_SAMPLES = [...DOC_ROUNDTRIP_SAMPLES, ...DOC_ROUNDTRIP_P3_SAMPLES] as const
+
+export type DocRegressionSample = (typeof DOC_REGRESSION_SAMPLES)[number]
 
 /** 种子与收敛的形态里的占位 unitId */
 export const ROUNDTRIP_UNIT_PLACEHOLDER = '__UNIT_ID__'
@@ -43,16 +55,30 @@ export function m0Original(name: DocRoundtripSample): string {
   return readFileSync(new URL(`doc-roundtrip/m0/${name}.json`, import.meta.url), 'utf8')
 }
 
-/** 带占位的种子：原件写成紧凑的 JSON（编辑器保存的写法），unitId 的每一处与 M0 的图片地址换成占位 */
-export function seedTemplate(name: DocRoundtripSample): string {
+/** M0 的样本（另有原件），不是 P3 加的 */
+function isM0Sample(name: DocRegressionSample): name is DocRoundtripSample {
+  return (DOC_ROUNDTRIP_SAMPLES as readonly string[]).includes(name)
+}
+
+/** P3 的样本另存的种子（带占位，仓库的 JSON 格式） */
+export function p3Seed(name: (typeof DOC_ROUNDTRIP_P3_SAMPLES)[number]): string {
+  return readFileSync(new URL(`doc-roundtrip/p3/${name}.json`, import.meta.url), 'utf8')
+}
+
+/**
+ * 带占位的种子，写成紧凑的 JSON（编辑器保存的写法）：M0 的由原件换上占位（unitId 的每一处与 M0 的图片地址）；P3 的另存时已带占位
+ */
+export function seedTemplate(name: DocRegressionSample): string {
+  if (!isM0Sample(name))
+    return JSON.stringify(JSON.parse(p3Seed(name)))
   const text = JSON.stringify(JSON.parse(m0Original(name)))
   const { id } = JSON.parse(text) as { id: string }
   return ROUNDTRIP_IMAGES.reduce((result, image) => result.replaceAll(image.m0, image.placeholder), text.replaceAll(id, ROUNDTRIP_UNIT_PLACEHOLDER))
 }
 
 /** 收敛的形态（带占位，紧凑的 JSON：与编辑器保存的写法相同）。converged.json 里没有这一份时报错（更新脚本没跑完） */
-export function convergedTemplate(name: DocRoundtripSample): string {
-  const converged = JSON.parse(readFileSync(new URL('doc-roundtrip/converged.json', import.meta.url), 'utf8')) as Partial<Record<DocRoundtripSample, unknown>>
+export function convergedTemplate(name: DocRegressionSample): string {
+  const converged = JSON.parse(readFileSync(new URL('doc-roundtrip/converged.json', import.meta.url), 'utf8')) as Partial<Record<DocRegressionSample, unknown>>
   const snapshot = converged[name]
   if (snapshot === undefined)
     throw new Error(`收敛的形态里没有 ${name}：执行 pnpm --filter @nerve-office/e2e run update:doc-samples`)
