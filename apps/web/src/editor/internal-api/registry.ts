@@ -645,7 +645,7 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
     purpose: '文字文档的表格守卫（ED/profile/doc-table-guards.ts，M6-P3 S4 spec §4.2、§4.3）：建表格的命令不带位置参数时先取这个位置、没有才用选区，守卫按同一个位置判定（单元格里段落把手的“插入表格”，选区并不在单元格里）；守卫取消建表格时清掉它，否则留给下一条不带选区的段落样式等命令，在那里插入一个空段落（S4 的诊断）。只交出这两样，不把服务交出去；服务不在时不抛出',
     evidence: [
       '1.0.1 docs 的 lib/es/index.js：DocContentInsertService 只有 setInsertRange、consumeInsertRange(unitId)（取走即清；位置属于别的文档时交回 null、留着不动）与 clearInsertRange（:3370-3389）；',
-      'docs-ui 的 lib/es/index.js：段落把手的菜单在点项时设下（悬停段落的末尾，“在下方插入”的标题等经 doc.menu.paragraph-t.insert-below.command，:28850-28860；建表格、插入图片与“在下方插入”的各项按 shouldUseInsertBelowRange，:28910、:29167）；',
+      'docs-ui 的 lib/es/index.js（打上 M6-P3 S4 的补丁之后的安装文件）：段落把手的菜单在点项时设下（悬停段落的末尾，“在下方插入”的标题等经 doc.menu.paragraph-t.insert-below.command，:28871-28881；建表格、插入图片与“在下方插入”的各项按 shouldUseInsertBelowRange，:28931、:29188）；',
       '取走它的命令：水平分割线（:9532）、在下方插入列表（:10368）、段落样式不带 textRanges 时（:10607）、建表格（:10957），docs-drawing 的插入图片（getContentInsertRange，:58、:213）；',
       'M6-P3 S4 动手之前的诊断（Chromium 真实点击）：单元格里段落把手的“插入表格”静默不建；“在下方插入 → 插入表格”的对话框取消之后，功能区的“标题2”在悬停段落之后插入了一个空的标题段落（P3 实施记录“S4 表格”）',
     ].join(''),

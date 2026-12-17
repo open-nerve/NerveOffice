@@ -13,7 +13,10 @@ export interface DocInsertPosition {
   readonly segmentId: string
 }
 
-/** 这份文档的插入位置：没有、属于别的文档或服务不在时为 undefined。只看不取：交回之前原样放回 */
+/**
+ * 这份文档的插入位置：没有、属于别的文档或服务不在时为 undefined。只看不取：交回之前原样放回。
+ * segmentId 缺省按正文：SDK 在这里退回当前选区的 segmentId，页眉页脚没有开放（入口守卫取消），两者一样（M6-P3 S4 独立审查 O-1）
+ */
 export function peekDocInsertPosition(univer: Univer, unitId: string): DocInsertPosition | undefined {
   const injector = injectorOf(univer)
   if (!injector.has(DocContentInsertService))
@@ -26,7 +29,10 @@ export function peekDocInsertPosition(univer: Univer, unitId: string): DocInsert
   return { start: range.startOffset, segmentId: range.segmentId ?? '' }
 }
 
-/** 清掉插入位置（不论属于哪份文档：同一个 Univer 实例里只有这一个位置）；服务不在时什么也不做 */
+/**
+ * 清掉插入位置（不论属于哪份文档：同一个 Univer 实例里只有这一个位置）；服务不在时什么也不做。
+ * peek 只看本文档、这里不分文档：一个页面只有一份文字文档，两者一致（M6-P3 S4 独立审查 O-1）
+ */
 export function clearDocInsertPosition(univer: Univer): void {
   const injector = injectorOf(univer)
   if (injector.has(DocContentInsertService))

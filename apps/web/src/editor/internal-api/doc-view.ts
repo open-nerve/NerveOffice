@@ -39,7 +39,11 @@ export interface DocMainViewport {
   readonly fitContainer: () => void
 }
 
-/** 这份文档正文里的主选区：没有选区、选区服务不在，或者选区在页眉页脚里时为 undefined */
+/**
+ * 这份文档正文里的主选区：没有选区、选区服务不在，或者选区在页眉页脚里时为 undefined。
+ * 取 isActive 的那一个，没有才退回第一个。SDK 的建表格只认 isActive 的（getActiveTextRange），没有时本来就不插入；表格守卫按第一个判定，
+ * 至多多说明一次（M6-P3 S4 独立审查 O-1，记下、不改）
+ */
 export function docMainSelection(univer: Univer, unitId: string): DocTextSelection | undefined {
   const injector = injectorOf(univer)
   if (!injector.has(DocSelectionManagerService))
