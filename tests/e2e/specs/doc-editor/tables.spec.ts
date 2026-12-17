@@ -193,7 +193,7 @@ function wrapOptions(page: Page): Locator {
   return page.locator('[data-radix-popper-content-wrapper]').getByRole('button')
 }
 
-/** 浮动工具栏的下拉现在标着哪一种环绕方式：点开看当前的一项，再点一次关上（不按 Esc：它还会取消选中图片） */
+/** 浮动工具栏的下拉现在标着哪一种环绕方式：点开看当前的一项，再点一次按钮关上 */
 async function toolbarWrapStyle(page: Page): Promise<string> {
   const trigger = imageToolbar(page).locator('button').first()
   await trigger.click()
@@ -204,9 +204,29 @@ async function toolbarWrapStyle(page: Page): Promise<string> {
   return current.join('、')
 }
 
-/** 图片面板（浮动工具栏的“编辑”打开）里的环绕方式单选 */
+/**
+ * 在浮动工具栏的下拉里点 label 那一项：点在这一项左端的图标上。下拉按钮的提示框（design 的 Tooltip，显示当前的环绕方式）放在按钮正下方，
+ * 宽约 56 像素、居中，正好盖住同样居中、宽 128 像素的第一项的中间；它在鼠标移上去时保持显示（提示框自己的 onMouseEnter），点中间点到的是
+ * 提示框。左端的图标不在它下面（临时诊断，P3 实施记录 S4 第 3 批）
+ */
+async function chooseWrapOption(page: Page, label: string): Promise<void> {
+  await imageToolbar(page).locator('button').first().click()
+  const option = wrapOptions(page).filter({ hasText: label })
+  await expect(option, '环绕方式的下拉打开').toBeVisible()
+  await option.click({ position: { x: 12, y: 16 } })
+}
+
+/** 图片面板（浮动工具栏的“编辑”打开）里的环绕方式单选（读选中与否） */
 function panelWrapRadio(page: Page, name: string): Locator {
   return page.getByRole('complementary').getByRole('radio', { name, exact: true })
+}
+
+/**
+ * 图片面板里环绕方式的一项，点它用：design 的 Radio 是一个 label，里面的 input 宽高为 0、透明（看不见，点不了），用户点的是这个 label
+ * （圆点与文字）
+ */
+function panelWrapOption(page: Page, name: string): Locator {
+  return page.getByRole('complementary').locator('label[data-u-comp="radio"]').filter({ has: page.getByText(name, { exact: true }) })
 }
 
 test.describe('US-M6-04 文字文档的表格（M6-P3 S4）@test-build', () => {
@@ -436,7 +456,10 @@ test.describe('US-M6-04 文字文档的表格（M6-P3 S4）@test-build', () => {
         shown.push(IMAGE_IN_TABLE)
         await expectDocUnchanged(page, baseline, mark)
         await expect.poll(async () => sameRect(await docDrawingRect(page, item.drawingId), rect), { message: '图片回到原处' }).toBe(true)
-        await page.keyboard.press('Escape')
+        // 取消之后图片仍是选中的、浮动工具栏还在（与 SDK 拖完的样子一样），工具栏盖着旁边那张图片：点一下正文取消选中。
+        // 文字文档的 Esc 只关页眉页脚（docs-ui 的 CloseHeaderFooterShortcut），不取消选中图片
+        await clickAt(page, paragraphEnd(s, '正文段落'))
+        await expect(imageToolbar(page), '点正文：图片取消选中，浮动工具栏收起').toHaveCount(0)
       })
     }
   })
@@ -457,8 +480,7 @@ test.describe('US-M6-04 文字文档的表格（M6-P3 S4）@test-build', () => {
     await test.step('浮动工具栏的下拉：选“嵌入型”', async () => {
       expect(await toolbarWrapStyle(page), '前提：下拉标着四周型').toBe('四周型')
       const mark = await docCommandMark(page)
-      await imageToolbar(page).locator('button').first().click()
-      await wrapOptions(page).filter({ hasText: '嵌入型' }).click()
+      await chooseWrapOption(page, '嵌入型')
       await expectCanceled(page, mark, 'doc.command.update-doc-drawing-wrapping-style', [], IMAGE_IN_TABLE)
       await expectDocUnchanged(page, baseline, mark)
       expect(await toolbarWrapStyle(page), '取消之后下拉仍标着四周型').toBe('四周型')
@@ -468,7 +490,7 @@ test.describe('US-M6-04 文字文档的表格（M6-P3 S4）@test-build', () => {
       await imageToolbar(page).locator('button').nth(1).click()
       await expect(panelWrapRadio(page, '四周型'), '前提：面板里是四周型').toBeChecked()
       const mark = await docCommandMark(page)
-      await panelWrapRadio(page, '嵌入型').click()
+      await panelWrapOption(page, '嵌入型').click()
       await expectCanceled(page, mark, 'doc.command.update-doc-drawing-wrapping-style', [IMAGE_IN_TABLE], IMAGE_IN_TABLE)
       await expectDocUnchanged(page, baseline, mark)
       await expect(panelWrapRadio(page, '四周型'), '取消之后面板仍是四周型').toBeChecked()

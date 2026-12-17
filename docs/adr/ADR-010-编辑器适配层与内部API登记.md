@@ -458,3 +458,44 @@ Codex 合并前评审 CX2：文字文档改了“段落设置”的行距之后�
   - E2E：`specs/editor/panel-editor-undo.spec.ts` 两条，与 `ime.spec.ts` 里 DEF-098 范围框补上重做的两条。补丁前在 Chromium 上失败，补丁后三个浏览器通过。面板编辑框的打开与读取挪到 `tests/e2e/support/panel-editors.ts`，两份 spec 共用。
 - 本项目的内部 API 用法不变，登记表不动。
 - 移除条件：上游修复同一处之后，须通过上述单元测试与浏览器用例。
+
+## M6-P3 S4 的补充：表格守卫用的插入位置与五处补丁（2026-12-17）
+
+需求方 2026-12-14 定：“表格”按钮的禁用、插入表格的对话框取消之后留下的插入位置，两处都补丁修 SDK。2026-12-17 又定了三处：对话框关上之后的焦点（design、docs-ui）与浮动工具栏的环绕方式（drawing-ui），同样补丁修。登记表（`registry.ts`）与它的测试已同步。
+
+- **新增的内部 API**（都经不连带表格的出口）：
+  - `peekDocInsertPosition`、`clearDocInsertPosition`（`common.ts`，`internal-api/doc-insert-range.ts`）：docs 的 `DocContentInsertService` 的窄封装。这个服务记的是段落菜单设下的插入位置。
+    - 表格守卫（`profile/doc-table-guards.ts`）按建表格的命令会用的同一个位置判定：不带位置参数时先取它，没有才用选区。
+    - 守卫取消建表格时清掉它；否则之后不带选区的段落样式命令会在那里插入一个空段落。
+    - 只交出“看”与“清掉”两样，服务不在时不抛出。
+  - `docDrawingRect`（`common-ui.ts`，`internal-api/doc-drawing-rect.ts`）：只给测试构建。文字文档的探针读图片对象画在页面上的位置，E2E 拖动图片从这里按下，取消之后核对图片回到原处。生产代码不用。
+- **平台的接线**：
+  - `DocEditor` 只在编辑时装表格守卫，排在入口守卫之后、建文档之前，随编辑器销毁摘掉。
+  - 守卫取消拖动图片之后，经 Facade 执行 `doc.command.move-inline-drawing`，只带 `needRefreshDrawings: true`（SDK 自己“锚点没变时只重画”的那一路，不改文档），请 SDK 重画图片，图片回到原处。命令 id 写在 `DOC_REDRAW_DRAWINGS_COMMAND`。
+- **五处补丁**（docs-ui 与 design 的 ES、CJS 对称修改；drawing-ui 照已有补丁只改 ES）：
+  1. **UR-046（docs-ui）**：`getTableDisabledObservable` 订阅时先按选区服务存着的当前选区（`getSelectionInfo()`）算一次，之后照旧跟着 `textSelection$`。判断本身不变。改前功能区切页签时按钮重新订阅，错过已有的选区，单元格里的“表格”按钮可用。
+  2. **UR-047（docs-ui）**：`DocCreateTableOperation` 打开对话框之前取走当前文档的插入位置（`consumeInsertRange`，服务不在时当作没有）。点“确定”时，在执行建表格的命令之前放回去；点“取消”或关掉就丢掉。改前“取消”留下位置，之后功能区的“标题2”在悬停段落之后插入一个空的标题段落。
+  3. **UR-049（docs-ui）**：同一个函数在打开对话框之前，经 `ILayoutService.focus(当前文档)` 把焦点放回这份文档。段落把手的菜单在命令执行之后才收起，对话框打开得快时焦点已在 body；放回之后三条入口打开之前的焦点都在这份文档的隐藏输入框。
+  4. **UR-048（design，新打补丁的包）**：`Dialog` 给 Radix 的 `DialogContent` 加两个回调。
+     - `onOpenAutoFocus` 记下打开时的焦点元素（body 不记）。
+     - `onCloseAutoFocus`：记下的元素还在页面上、而此时焦点在 body（或没有）时，阻止 Radix 的默认处理，把焦点还给它（`preventScroll`）；别的情形照旧交给 Radix。
+     - 改前 Radix 只把焦点还给触发按钮。SDK 的对话框都由服务打开、没有触发按钮，焦点落在 body，接着键入的字哪儿也不去。
+     - 模态、非模态与 `Confirm` 一并生效。
+  5. **UR-050（drawing-ui）**：`DocImageFloatingToolbar` 的 `updateWrappingStyle` 不再先改显示的值。它执行环绕方式的命令，命令结束（执行了、被取消或失败）之后按文档重新读（`finally`，失败照旧传出去）。改前命令被守卫取消之后，下拉仍标着所选的一项。
+  - **说明文件**：
+    - docs-ui 在 `patches/univer-native-focus.json`，同一个包另含 UR-039、UR-041、UR-044、UR-045；
+    - design 在新的 `patches/univer-dialog-focus.json`；
+    - drawing-ui 在 `patches/univer-images.json`，同一个包另含 ADR-022 的浮图加载。
+  - 打补丁的包由 16 个变为 17 个，`pnpm-workspace.yaml` 的 `patchedDependencies` 每项都写明原因。上游记录见 `docs/upstream/UR-046`～`UR-050`。
+- **跨模块**：design 的 `Dialog` 两类编辑器共用，表格编辑器的对话框与确认框关上之后，焦点同样回到打开之前的元素（需求方同意）。
+  - 在单元格里键入被数据验证拒绝时，提示框打开之前焦点在表格的隐藏输入框，关上之后回到它。
+  - 工作表标签的右键菜单是 sheets-ui 自己的，执行命令之前不交回焦点，ADR-022 的 ui 补丁管不到它。所以删除工作表的确认框打开之前，焦点在右键点中的标签上，关上之后回到标签。
+  - 用到 SDK 对话框的表格 E2E 在三个浏览器上串行回归，清单见 P3 实施记录 S4。
+- **测试**：
+  - 真实 SDK 的单元测试，补丁之前有效失败，补丁之后全部通过（共 18 条）：
+    - `internal-api/doc-table-button-disabled.test.ts`：从 `DocsUIMenuSchema` 找到“表格”菜单项的工厂，用真实的选区服务，5 条；
+    - `internal-api/doc-create-table-dialog.test.ts`：真实的 `DocContentInsertService`，替身的确认框、命令与布局服务，7 条；
+    - `internal-api/design-dialog-focus.test.tsx`：真实的 `Dialog` 与 `Confirm` 渲染在测试的 DOM 里，6 条。
+  - 浮动工具栏的组件要 SDK 的依赖注入与弹出层，单元测试搭不出真实的现场，按浏览器用例先失败。
+  - E2E：`specs/doc-editor/tables.spec.ts`（US-M6-04）与 `specs/editor/dialog-focus.spec.ts`。补丁之前，按钮、插入位置、三条入口的焦点、浮动工具栏与删除工作表的确认框在 Chromium 上失败。
+- **移除条件**：上游修复同一处之后，须通过上述单元测试与浏览器用例，再逐项移除补丁。
