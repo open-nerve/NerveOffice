@@ -81,7 +81,7 @@ describe.each(['doc.operation.create-table', 'doc.command.create-table'])('建�
     expect(docTableGuardVerdict(id, undefined, scene({ selection: 7, insert: { start: 3, segmentId: '' } }))).toBeUndefined()
   })
 
-  it('正好在图片的起点（内联图片、浮动图片的锚点）：取消，说光标紧挨在图片前面', () => {
+  it('正好在图片的起点（内联图片、浮动图片的锚点）：取消，说紧挨在图片前面的位置不能插入表格', () => {
     expect(docTableGuardVerdict(id, undefined, scene({ selection: 19 }))).toEqual(BESIDE_IMAGE)
     expect(docTableGuardVerdict(id, undefined, scene({ insert: { start: 21, segmentId: '' } }))).toEqual(BESIDE_IMAGE)
   })

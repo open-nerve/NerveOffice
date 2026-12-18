@@ -444,7 +444,7 @@ Codex 合并前评审 CX2：文字文档改了“段落设置”的行距之后�
 依据 [S2 spec](../v0.1/M6-文字文档/specs/P3-S2-输入法事件归一与按键判定.md)、[S3 spec](../v0.1/M6-文字文档/specs/P3-S3-斜杠不吞字与平台菜单.md)、[S10 spec](../v0.1/M6-文字文档/specs/P3-S10-交互屏障的先后与收尾输入.md)。输入策略（`editor/doc-input/`、`editor/ime/`、`editor/sheet-input-policy.ts`）要认出 docs-ui 给每份文档建的隐藏输入框、照 SDK 的口径读与清它的文字。这些都是 docs-ui 1.0.1 的 DOM 约定或服务字段，不是公开 API，封装在 `internal-api/doc-input.ts`、`doc-slash-menu.ts`，经不连带表格的界面出口 `common-ui.ts` 导出。来源、用途、证据（安装文件的行号）与回归逐项登记在 `registry.ts`：
 
 - `isDocHiddenInput`（S2、S3）：这份文档的隐藏输入框（`data-u-comp="editor"`、id 为 `__editor_<unitId>`）。文字文档的归一只处理它上面的组字事件；`/` 的接管按它认出这份文档的按键；平台的 `/` 菜单锚在它的位置，读屏属性设在它上面。
-- `isAnyDocHiddenInput`（S2 第 5 批起；S12 改为不按单元 id，DEF-097、DEF-098）：页面上任一 docs-ui 编辑器的隐藏输入框，表格编辑器页的归一用它，单元格编辑器、编辑栏与面板里的编辑框都在内。
+- `isAnyDocHiddenInput`（S12 加，DEF-097、DEF-098；取代 S2 第 5 批按 core 的 `SHEET_EDITOR_UNITS` 逐个用 `isDocHiddenInput` 的认法，不按单元 id）：页面上任一 docs-ui 编辑器的隐藏输入框，表格编辑器页的归一用它，单元格编辑器、编辑栏与面板里的编辑框都在内。
 - `docHiddenInputText`、`clearDocHiddenInput`（S3）：照 SDK 的 `_eventHandle` 读输入框里的文字、拦下之后清空，`/` 的判定与 SDK 同一口径。
 - `isDocHiddenInputScroll`（S3）：输入框容器里的滚动（真实组字时浏览器滚动那个 1px 的父元素），不关平台的 `/` 菜单。
 - `watchDocSlashMenuRequests`（S10，只给测试构建）：数段落菜单服务（`DocParagraphMenuService.slashMenuRequest$`）发出的 `/` 菜单请求，E2E 判断“SDK 开没开 `/` 菜单”按请求数，不靠看一次的时间窗。生产代码不用。
