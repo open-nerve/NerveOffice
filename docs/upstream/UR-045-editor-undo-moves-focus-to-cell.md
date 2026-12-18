@@ -27,7 +27,7 @@
 - 失焦与复焦在同一段同步代码里完成，编辑框的聚焦状态（React 的状态）合并成一次更新、仍为真，范围框不再重写文档，重做栈留着。编辑器收到 DOM 焦点时不改聚焦的单元（docs-ui 只在指针按下时切换），切回的结果不变。
 - 单元格编辑器与编辑栏本来不切换聚焦的单元，不受影响。
 
-ES 与 CJS 两份对称修改，补丁与摘要见 `patches/univer-native-focus.json`（docs-ui 1.0.1 的补丁另含 UR-039、UR-041、UR-044）。
+ES 与 CJS 两份对称修改，补丁与摘要见 `patches/univer-native-focus.json`（docs-ui 1.0.1 的这份补丁另含的各处，见其中的 `reason`）。
 
 - 真实 SDK 的单元测试（`apps/web/src/editor/internal-api/editor-undo-redo-focus.test.ts`）：替身的实例服务在切回工作簿时照 sheets-ui 的做法挪走 DOM 焦点。补丁之前撤销、重做与“执行期间焦点到了别处”3 条失败；补丁之后 7 条通过。
 - 浏览器（`tests/e2e/specs/editor/panel-editor-undo.spec.ts`）：数据验证的应用范围框、条件格式的公式框，撤销之后焦点仍在框里、能重做；再撤销之后接着键入，字进框，单元格编辑器的文档仍是空的。补丁之前 Chromium 上两条都失败在“撤销之后键盘焦点仍在框里”；补丁之后 Chromium、Chrome、WebKit 都通过。`tests/e2e/specs/editor/ime.spec.ts` 里组字之后撤销的范围框两条补上重做之后，补丁之前在 Chromium 上失败在重做（没有执行重做命令），补丁之后通过。

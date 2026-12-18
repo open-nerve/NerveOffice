@@ -102,6 +102,8 @@ describe('面板编辑框的撤销、重做之后键盘焦点留在框里（docs
     expect(focus).not.toHaveBeenCalled()
   })
 
+  // 这一条在切回时读到的焦点已是 body（离开页面的元素交出焦点），走的是 body 那一道。补丁里 `!isConnected` 那一道（切回的过程中编辑框被同步拿掉）
+  // 没有单独的用例：离开页面的元素调 focus() 本来取不到焦点，有没有这一道结果相同（S9 独立审查 A 观察 1）
   it('执行期间编辑框离开了页面（例如面板关了）：不还焦点，焦点照表格的做法留在单元格编辑器', async () => {
     const s = scene()
     s.run(UndoCommand.id)

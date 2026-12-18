@@ -28,7 +28,7 @@
 - 段落为空时也一样。表格上方的空行用退格删：退格在空行的段首合并的是上一段的段落结尾，表格之前仍是段落结尾。
 - 只认表格开始。分栏等别的结构是否有同样的问题没有核对（本项目的文档格式造不出来）。
 
-加在已有的 docs-ui 补丁里，ES、CJS 两份对称修改；补丁与摘要见 `patches/univer-native-focus.json`（另含 UR-039、UR-041、UR-044～UR-047、UR-049）。
+加在已有的 docs-ui 补丁里，ES、CJS 两份对称修改；补丁与摘要见 `patches/univer-native-focus.json`（这份补丁另含的各处，见其中的 `reason`）。
 
 - 单元测试（真实的命令，选区、文档、排版与命令服务是替身）：`apps/web/src/editor/internal-api/doc-delete-before-table.test.ts`。表格上面那一段（有字、空行、正文开头的空行）的末尾按 Delete，不执行任何命令、交回 false；两段之间照旧合并、段落中间照旧删字、单元格的段尾照旧交回 false。补丁之前前三条失败（执行了合并）。
 - 浏览器用例：`tests/e2e/specs/doc-editor/tables.spec.ts` 的“表格的四个边界上按删除键”。在一段文字下面插入 2 行 2 列的表格，这一段的末尾按 Delete，文档不变；另外三个边界也不变；表格上方的空行按 Delete 不变、按退格删掉；保存重开一致。补丁之前 Chromium 上失败（这一段的段落结尾被删掉）。
