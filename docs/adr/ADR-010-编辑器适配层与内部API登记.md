@@ -439,6 +439,18 @@ Codex 合并前评审 CX2：文字文档改了“段落设置”的行距之后�
 - **出口**：`PANEL_DEBOUNCES`、`PANEL_UNCOMMITTED_ATTRIBUTE`、`PANEL_UNCOMMITTED_EVENT` 由表格的出口 `index.ts` 挪到不连带表格的 `common.ts`（`panel-debounces.ts` 只引用同目录的 `dom-markers.ts`，每个符号仍只在一个出口导出），`panel-debounce-watch.ts` 改从那里引用。最初的接线经 `index.ts` 引用，把 `@univerjs/sheets`、`@univerjs/engine-formula` 带进了文字文档编辑器的静态引用，推送前的门禁由 `tools/src/lint/doc-editor-closure.test.ts` 拦下（见 P2 实施记录）。
 - **回归**：单元测试 `panel-debounce-watch.test.ts`（清单与收起、展开）、`doc-editor.test.ts`（接线）；E2E 两条，时间停住时改了之后立即退出编辑，服务器上是改过的：文字文档段落设置的行距、表格图片变换面板的宽度。SDK 改了时长或写法时，这两条先失败。
 
+## M6-P3 S2、S3、S10、S12 的补充：输入策略认 docs-ui 的隐藏输入框（2026-12-11～13，S9 补记）
+
+依据 [S2 spec](../v0.1/M6-文字文档/specs/P3-S2-输入法事件归一与按键判定.md)、[S3 spec](../v0.1/M6-文字文档/specs/P3-S3-斜杠不吞字与平台菜单.md)、[S10 spec](../v0.1/M6-文字文档/specs/P3-S10-交互屏障的先后与收尾输入.md)。输入策略（`editor/doc-input/`、`editor/ime/`、`editor/sheet-input-policy.ts`）要认出 docs-ui 给每份文档建的隐藏输入框、照 SDK 的口径读与清它的文字。这些都是 docs-ui 1.0.1 的 DOM 约定或服务字段，不是公开 API，封装在 `internal-api/doc-input.ts`、`doc-slash-menu.ts`，经不连带表格的界面出口 `common-ui.ts` 导出。来源、用途、证据（安装文件的行号）与回归逐项登记在 `registry.ts`：
+
+- `isDocHiddenInput`（S2、S3）：这份文档的隐藏输入框（`data-u-comp="editor"`、id 为 `__editor_<unitId>`）。文字文档的归一只处理它上面的组字事件；`/` 的接管按它认出这份文档的按键；平台的 `/` 菜单锚在它的位置，读屏属性设在它上面。
+- `isAnyDocHiddenInput`（S2 第 5 批起；S12 改为不按单元 id，DEF-097、DEF-098）：页面上任一 docs-ui 编辑器的隐藏输入框，表格编辑器页的归一用它，单元格编辑器、编辑栏与面板里的编辑框都在内。
+- `docHiddenInputText`、`clearDocHiddenInput`（S3）：照 SDK 的 `_eventHandle` 读输入框里的文字、拦下之后清空，`/` 的判定与 SDK 同一口径。
+- `isDocHiddenInputScroll`（S3）：输入框容器里的滚动（真实组字时浏览器滚动那个 1px 的父元素），不关平台的 `/` 菜单。
+- `watchDocSlashMenuRequests`（S10，只给测试构建）：数段落菜单服务（`DocParagraphMenuService.slashMenuRequest$`）发出的 `/` 菜单请求，E2E 判断“SDK 开没开 `/` 菜单”按请求数，不靠看一次的时间窗。生产代码不用。
+
+升级 SDK 时按登记表的回归逐项复核；单元测试按真实 SDK 建出的元素核对，DOM 约定一变就先失败。移除条件：上游修复 UR-011（`/` 被吞）之后，评估去掉 `/` 的接管与平台菜单；修复 UR-012（WebKit 顺序组字之后撤销多删）之后，评估去掉归一。去掉之前须通过 `slash.spec.ts`、`ime.spec.ts`（文字文档与表格）与页面自检的 doc-slash、doc-composition 两步。
+
 ## M6-P3 S13 的补充：面板编辑框撤销之后焦点留在框里（2026-12-13）
 
 **UR-045 的补丁**（DEF-099，需求方 2026-12-13 选“P3 里修，S4 之前”）：
