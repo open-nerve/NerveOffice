@@ -1,11 +1,34 @@
 # UR-012 按 WebKit 的提交顺序结束输入法组合后，撤销多删字、重做插回拼音
 
 > 状态：草稿（提交之前需求方确认）｜上游仓库：dream-num/univer｜提交方式：公开 issue
-> 出处：M0-P5 报告 §3.3 第 1 条、§3.2（中文输入表与"WebKit 顺序、SDK 默认：撤销与重做（示例）"）、§1.2 第 2 条、§6"上游报告"第 2 条；用例 `spikes/m0/e2e/v13-ime.spec.ts`（"V13 输入法：webkit 驱动，default"）与合成驱动 `spikes/m0/e2e/p5-helpers.ts` 的 `imeCompose`，结果 `spikes/m0/e2e/results/v13/ime/*-webkit-default.json`；审查报告 S2（WebKit 提交顺序的源码依据）；DEF-013（真实 Safari 与系统输入法的人工核对，M6 开始前，尚未进行）、DEF-005（Windows 输入法）｜发现版本：1.0.0｜1.0.1 核对：仍然存在（依据：① GitHub 上 v1.0.0…v1.0.1 只改了 README 与版本号；② 已安装的 `@univerjs/docs-ui@1.0.1` 发布包里，`IMEInputCommand` 仍在 `syncExecuteCommand` 之后才 `pushUndoRedoMutationParams`，控制器在 `compositionend` 数据与上一次更新不同时仍以 `isCompositionEnd: true` 执行命令；`@univerjs/docs@1.0.1` 的 mutation 仍同步发出状态变更、拦截器同步取缓存；③ 2026-09-28 用正文里的控制台脚本在 1.0.1 的最小页面上复跑，Chromium、Chrome、WebKit 都复现，Chrome 顺序的对照正确）
+> 出处：M0-P5 报告 §3.3 第 1 条、§3.2（中文输入表与"WebKit 顺序、SDK 默认：撤销与重做（示例）"）、§1.2 第 2 条、§6"上游报告"第 2 条；用例 `spikes/m0/e2e/v13-ime.spec.ts`（"V13 输入法：webkit 驱动，default"）与合成驱动 `spikes/m0/e2e/p5-helpers.ts` 的 `imeCompose`，结果 `spikes/m0/e2e/results/v13/ime/*-webkit-default.json`；审查报告 S2（WebKit 提交顺序的源码依据）；DEF-013（真实 Safari 与系统输入法的人工核对，2026-11-17 已做，见“真实 Safari 的记录与 M6-P3 的复核”）、DEF-005（Windows 输入法）｜发现版本：1.0.0｜1.0.1 核对：仍然存在（依据：① GitHub 上 v1.0.0…v1.0.1 只改了 README 与版本号；② 已安装的 `@univerjs/docs-ui@1.0.1` 发布包里，`IMEInputCommand` 仍在 `syncExecuteCommand` 之后才 `pushUndoRedoMutationParams`，控制器在 `compositionend` 数据与上一次更新不同时仍以 `isCompositionEnd: true` 执行命令；`@univerjs/docs@1.0.1` 的 mutation 仍同步发出状态变更、拦截器同步取缓存；③ 2026-09-28 用正文里的控制台脚本在 1.0.1 的最小页面上复跑，Chromium、Chrome、WebKit 都复现，Chrome 顺序的对照正确）
 
 ## 摘要（中文）
 
-输入法组合按 WebKit 的顺序提交（先删除组合文字、插入确认的文字，再派发 `compositionend`，中间没有携带最终文字的 `compositionupdate`）时，正文本身正确，但这一步的撤销记录是错的：撤销按最后一次组合文字（拼音）的长度删除，会多删掉后面的字，在表格单元格里还会删掉单元格边界的结构符、把两个单元格并成一个；重做插回的是拼音而不是汉字。Chrome 的顺序（最后一次 `compositionupdate` 就携带确认的文字）没有这个问题。这是 SDK 的逻辑缺陷，与浏览器本身无关：同样的合成事件在 Chromium、Chrome、WebKit 上结果一致。WebKit 的提交顺序依据 WebKit 源码（`Editor::setComposition` 的确认分支）与 WebKit 自己的布局测试期望输出；真实 Safari 加 macOS 系统输入法的事件记录还没有核对（DEF-013），正文里写明待补充。影响：Safari 用户用中文、日文等输入法输入后撤销，会误删正文、重做出拼音；协同时错误的撤销也会同步给别人。平台的规避：在捕获阶段拦下"数据与最后一次 `compositionupdate` 不同"的 `compositionend`，先补发一次携带最终文字的 `compositionupdate`，等一个宏任务再派发 `compositionend`（这期间来了键盘、输入、失焦等事件就先同步派发），13 种输入情形全部正确。
+输入法组合按 WebKit 的顺序提交（先删除组合文字、插入确认的文字，再派发 `compositionend`，中间没有携带最终文字的 `compositionupdate`）时，正文本身正确，但这一步的撤销记录是错的：撤销按最后一次组合文字（拼音）的长度删除，会多删掉后面的字，在表格单元格里还会删掉单元格边界的结构符、把两个单元格并成一个；重做插回的是拼音而不是汉字。Chrome 的顺序（最后一次 `compositionupdate` 就携带确认的文字）没有这个问题。这是 SDK 的逻辑缺陷，与浏览器本身无关：同样的合成事件在 Chromium、Chrome、WebKit 上结果一致。WebKit 的提交顺序依据 WebKit 源码（`Editor::setComposition` 的确认分支）与 WebKit 自己的布局测试期望输出；2026-11-17 在真实 Safari 27.0.1 加 macOS 系统简体拼音上核对（DEF-013）：提交正是 WebKit 的顺序，SDK 默认下复现同一缺陷（见下一节）。影响：Safari 用户用中文、日文等输入法输入后撤销，会误删正文、重做出拼音；协同时错误的撤销也会同步给别人。平台的规避：在捕获阶段拦下"数据与最后一次 `compositionupdate` 不同"的 `compositionend`，先补发一次携带最终文字的 `compositionupdate`，等一个宏任务再派发 `compositionend`（这期间来了键盘、输入、失焦等事件就先同步派发），13 种输入情形全部正确。M6-P3 的生产实现沿用这个做法（见下一节）。
+
+## 真实 Safari 的记录与 M6-P3 的复核（1.0.1）
+
+- **真实 Safari**（DEF-013，2026-11-17）：
+  - 需求方在本机用系统的“简体拼音”，在 Safari 27.0.1 与 Chrome 156 里操作；记录在 `spikes/m0/e2e/results/v13/ime-real/`，汇总见 M6 总设计 §2.3。
+  - Safari 是 WebKit 的顺序：先 `deleteCompositionText`，再 `insertFromComposition`；`compositionend` 的文字（“你好”）与最后一次 `compositionupdate`（`ni'hao`）不同。
+  - SDK 默认页（记录 `3z2rqh`）复现这个缺陷：撤销多删了段落结尾（段落数由 1 变 0），重做插回 `ni'hao`，之后的输入跟着错乱。
+  - Chrome 是 Chrome 的顺序，撤销重做正确。平台策略页在两个浏览器上都正确。
+- **1.0.1 里根因的位置**（M6-P3 S2，2026-12-11；按已安装的 `@univerjs/docs-ui@1.0.1`、`@univerjs/docs@1.0.1` 发布包 `lib/es/index.js` 核对，与正文按 v1.0.0 源码写的逐处对应、逻辑相同）：
+  - **记下组字文字**：`DocIMEInputController` 的 `_updateContent` 先 `await` 执行 `doc.command.ime-input`，之后才写 `_previousIMEContent`。
+    - 执行命令的路径只经过微任务：`IMEInputCommand` 的 handler 声明为 async，里面没有 await。所以一次 compositionupdate 的文字，在派发它的那次脚本执行结束之后的微任务检查点里就已记下。
+  - **WebKit 顺序**：compositionend 的文字与 `_previousIMEContent` 不同，就以 `isCompositionEnd: true` 再执行一次 `IMEInputCommand`。
+  - **少记的一步**：
+    - 这一步的 `RichTextEditingMutation` 经 `syncExecuteCommand` 同步执行。
+    - mutation 里同步发出状态变更，`DocStateChangeManagerService` 当场调拦截器，`DocIMEStateChangeInterceptorService` 用 `fetchComposedUndoRedoMutationParams` 把缓存合成一条历史。
+    - 这一步自己的撤销信息要到 mutation 之后才由 `pushUndoRedoMutationParams` 放进缓存，所以历史里少了最后那次替换。
+  - **补丁**：本项目给 docs-ui 打的补丁（UR-044 等）没有碰这几处。
+- **对照用例**：`tests/e2e/specs/doc-editor/ime.spec.ts` 的“SDK 行为的对照”一组，不装平台的输入策略。WebKit 的顺序下撤销按拼音的长度多删、重做插回拼音；Chrome 的顺序正确。上游修好时这一组会报出，届时评估去掉平台的归一。
+- **平台的做法**（M6-P3，US-M6-10）：沿用 M0 原型的思路，在窗口的捕获阶段拦下“文字与最后一次 `compositionupdate` 不同”的 `compositionend`：
+  - 当即补发携带最终文字的 `compositionupdate`；
+  - 一个宏任务之后补发文字相同的 `compositionend`；期间来了按键、输入、指针、失焦等事件，先同步补发再放行；
+  - 出错时原样补发 `compositionend`，退回 SDK 的默认行为。
+  - DEF-013 的五份真实记录按两种节奏回放都正确。表格编辑器页的单元格与面板编辑框也装上同样的归一（DEF-097、DEF-098）。
 
 ## 已有的上游讨论
 
@@ -30,7 +53,7 @@ With the Chromium sequence (a final `compositionupdate` whose data equals the co
 
 Reproduction link: _to be added (StackBlitz)_.
 
-The real-world case is desktop Safari with a macOS IME (e.g. Pinyin: type `nihao`, pick `你好`, press Cmd+Z). We have not recorded that with a real system IME yet and will attach an event log once we have it (_pending_). The steps below reproduce the same event sequence deterministically with synthetic events, in any browser.
+The real-world case is desktop Safari with a macOS IME (e.g. Pinyin: type `nihao`, pick `你好`, press Cmd+Z). We recorded it on 2026-11-17 with desktop Safari 27.0.1 and the macOS Simplified Pinyin IME: the commit sequence is `deleteCompositionText`, `insertFromComposition`, then `compositionend` with `你好` while the last `compositionupdate` carried `ni'hao`. With the default SDK behavior, undo removed the paragraph mark after the text and redo re-inserted `ni'hao`; Chrome 156 (Chromium order) was correct. We can attach the event log. The steps below reproduce the same event sequence deterministically with synthetic events, in any browser.
 
 <details><summary>Minimal setup we used (public 1.0.1 packages only)</summary>
 
@@ -157,7 +180,7 @@ The WebKit sequence: `Source/WebCore/editing/Editor.cpp`, `Editor::setCompositio
 ### Environment
 
 - Univer: 1.0.1 (`@univerjs/*`); first observed on 1.0.0. v1.0.1 and v1.0.2 contain no source changes in these files; `dev` has no later commits to them either (checked 2026-09-28).
-- Browsers: Chromium 153.0.8010.12 (Playwright build), Google Chrome 153.0.8010.53, WebKit 26.6 (Playwright build) — headless via Playwright 1.63.0, synthetic composition events as above. Desktop Safari with a system IME: _pending_.
+- Browsers: Chromium 153.0.8010.12 (Playwright build), Google Chrome 153.0.8010.53, WebKit 26.6 (Playwright build) — headless via Playwright 1.63.0, synthetic composition events as above. Desktop Safari 27.0.1 with the macOS Simplified Pinyin IME (2026-11-17, a harness page with the default SDK behavior): same defect, see "To reproduce".
 - OS: macOS 27.0 (Apple M4 Pro) for the 1.0.1 runs on 2026-09-28; macOS 26.5.1 for the earlier 1.0.0 runs.
 
 ### Suggested fix
