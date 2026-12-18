@@ -505,9 +505,9 @@ Codex 合并前评审 CX2：文字文档改了“段落设置”的行距之后�
 - **移除条件**：上游修复同一处之后，须通过上述单元测试与浏览器用例，再逐项移除补丁。
 - **SDK 源码的行号**（S4 独立审查 M-1）：登记表与代码注释里写的行号，是写下时安装文件（打着当时的补丁）的 `lib/es/index.js` 的。之后的补丁在前面加行，同一文件里靠后的行号就后移：S4 的 docs-ui 补丁在 `DeleteRightCommand` 一带加了 3 行（UR-051，:6288 之后）、`DocCreateTableOperation` 一带加了 17 行、`getTableDisabledObservable` 一带再加 4 行，此前写下的 docs-ui 行号凡在其后的都差这么多。升级或复核时按函数名、命令 id 与菜单 id 找，行号只作参考；本节新增的两项登记与表格守卫（`profile/doc-table-guards.ts`）引的 docs-ui 行号，已按打上 S4 全部补丁（含 UR-051）之后的安装文件改过。
 
-## M6-P3 S5 的补充：功能区按项判断隐藏（2026-12-19）
+## M6-P3 S5 的补充：功能区按项判断隐藏、查找框的焦点判定（2026-12-19）
 
-需求方 2026-12-18 定补丁修 SDK（UR-052）。
+两处都是需求方定的补丁修 SDK：UR-052（2026-12-18）、UR-053（2026-12-19）。
 
 - **问题**：文字文档的功能区没有“查找替换”按钮。docs-find-replace 把它放在“开始 → 其他”，find-replace 给表格把同键（`ui.operation.open-find-dialog`）的一项放在“数据 → 整理”，后者只在表格里显示。ui 的 `DesktopRibbonService._updateRibbon` 先把隐藏的项按键记下，再按键过滤所有页签，“开始”里的那一项被一起拿掉。快捷键照常，所以 P2 没有发现；P3 设计 §2.6 写的“功能区按钮”是读代码得出的。
 - **修正（ui，第七处补丁）**：`_updateRibbon` 记下隐藏的项本身（菜单结构里的节点对象），过滤时按对象判断。拿掉的只是 hidden$ 为真的那一项，别处同键的项照常显示。
@@ -518,3 +518,9 @@ Codex 合并前评审 CX2：文字文档改了“段落设置”的行距之后�
   - 真实 SDK 的单元测试 `internal-api/ui-ribbon-hidden-by-item.test.ts`：真实的菜单管理、功能区与配置服务，5 条。补丁之前 3 条失败（同键的另一处也被拿掉），另 2 条是回归。
   - E2E：`specs/doc-editor/find-replace.spec.ts`（US-M6-07）用功能区按钮打开查找，补丁之前在 Chromium 上失败。表格的查找替换用例照旧回归。
 - **移除条件**：上游修复同一处之后，须通过上述单元测试与浏览器用例，再移除这一处补丁。上游记录见 `docs/upstream/UR-052-ribbon-hides-same-key-items.md`。
+- **问题（UR-053）**：从查找面板点“替换 / 高级查找”展开之后，查找框里按回车不跳到下一处，表格同样。回车的快捷键要求上下文“查找框有焦点”；find-replace 的 `FindReplaceDialog` 在 focusin 时经当前面板交出的 `focusRef` 判断。展开时新面板的查找框带 `autoFocus`，在新面板交出 `focusRef` 之前就取得焦点，这一刻判成没有焦点；之后焦点一直在框里，不再有 focusin。
+- **修正（find-replace，第八处补丁，新打补丁的包）**：focusin 时不经 `focusRef`，直接看焦点所在的元素是不是对话框里的查找框（与 `selectHasFocus` 认的是同一种元素）。
+  - ES、CJS 对称修改；说明文件是新的 `patches/univer-find-replace-focus.json`。打补丁的包由 17 个变为 18 个，`pnpm-workspace.yaml` 写明原因。
+  - 文字文档与表格共用这个对话框，表格的查找替换一并改好（需求方同意）。直接打开的查找、替换面板不变；桌面的界面没有从替换面板收回查找面板的入口（`hideReplace` 只有移动端的设置调用）。
+- **测试（UR-053）**：对话框组件没有导出，只由插件启动时的 `ComponentsController`（也没有导出）登记，单元测试搭不出真实的对话框，按浏览器用例先失败：`specs/doc-editor/find-replace.spec.ts` 的“替换”与“表格里的文字”两条，补丁之前在 Chromium 上失败。表格的查找替换用例照旧回归。
+- **移除条件（UR-053）**：上游修复同一处之后，须通过上述浏览器用例，再移除本补丁。上游记录见 `docs/upstream/UR-053-find-input-focus-after-advanced.md`。

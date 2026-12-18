@@ -1,0 +1,30 @@
+diff --git a/lib/cjs/index.js b/lib/cjs/index.js
+index 77339b1f4cbf9d3288c34ff56c25cef2aed7b46a..e315b2ab6578d350ca4fff1c8f34aaa880a73965 100644
+--- a/lib/cjs/index.js
++++ b/lib/cjs/index.js
+@@ -1813,7 +1813,9 @@ function FindReplaceDialog() {
+ 			var _dialogContainerRef$c;
+ 			if (event.target && ((_dialogContainerRef$c = dialogContainerRef.current) === null || _dialogContainerRef$c === void 0 ? void 0 : _dialogContainerRef$c.contains(event.target))) setDialogContainerFocus(true);
+ 			else setDialogContainerFocus(false);
+-			if (!focusRef.current || !focusRef.current.selectHasFocus()) setDialogInputFocus(false);
++			// When "advanced finding" swaps in the replace panel, its search input takes focus (autoFocus) before the panel hands over
++			// focusRef, so Enter stayed without effect until focus left the input and came back. Judge the focused element itself (UR-053).
++			if (!Array.from(document.querySelectorAll("[data-u-comp=find-replace-dialog] [data-u-comp=search-input]")).some((input) => input === document.activeElement)) setDialogInputFocus(false);
+ 			else setDialogInputFocus(true);
+ 		});
+ 		(_focusRef$current = focusRef.current) === null || _focusRef$current === void 0 || _focusRef$current.focus();
+diff --git a/lib/es/index.js b/lib/es/index.js
+index b261e7b0c7ee4a95bf2c62d380cc08a2ab0101e9..9c8fbf0a4bcf245b1f9b2f607813c3b9f372a4da 100644
+--- a/lib/es/index.js
++++ b/lib/es/index.js
+@@ -1812,7 +1812,9 @@ function FindReplaceDialog() {
+ 			var _dialogContainerRef$c;
+ 			if (event.target && ((_dialogContainerRef$c = dialogContainerRef.current) === null || _dialogContainerRef$c === void 0 ? void 0 : _dialogContainerRef$c.contains(event.target))) setDialogContainerFocus(true);
+ 			else setDialogContainerFocus(false);
+-			if (!focusRef.current || !focusRef.current.selectHasFocus()) setDialogInputFocus(false);
++			// When "advanced finding" swaps in the replace panel, its search input takes focus (autoFocus) before the panel hands over
++			// focusRef, so Enter stayed without effect until focus left the input and came back. Judge the focused element itself (UR-053).
++			if (!Array.from(document.querySelectorAll("[data-u-comp=find-replace-dialog] [data-u-comp=search-input]")).some((input) => input === document.activeElement)) setDialogInputFocus(false);
+ 			else setDialogInputFocus(true);
+ 		});
+ 		(_focusRef$current = focusRef.current) === null || _focusRef$current === void 0 || _focusRef$current.focus();
