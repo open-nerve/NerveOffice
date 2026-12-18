@@ -405,6 +405,28 @@ function calculationStarted(commands: readonly ProbeCommand[]): boolean {
 // 构造要确定：打开时那一轮在渲染完成之后就开始，探针在就绪之后才装上，看不到它的开始；所以阅读时经探针让全部公式重算（与 links.spec.ts 的
 // recalculate 相同，执行选项带 onlyLocal，阅读时同样执行），看到这一轮的开始通知就点"编辑"。本机实测（三个浏览器）开始到旧的编辑器销毁约 0.1 秒，
 // 远在 1 秒之内；重算要 0.9–1.7 秒，销毁时这一轮还没算完——用例核对这一点（旧的编辑器的命令日志里没有结果），不成立时这条用例什么也没测到
+test.describe('US-M3-01 公式计算进行中点"编辑"：销毁的旧编辑器留下的计时器不再抛出异常', { tag: '@test-build' }, () => {
+  test('US-M3-01 阅读时一轮计算刚开始就点"编辑"：旧的编辑器销毁时这一轮还没算完；进入编辑、过了 SDK 的 1 秒计时器之后，页面里没有没接住的异常', async ({ page, pageErrors }) => {
+    const owner = await createUser('switch-calculating')
+    const documentId = await createDocument(owner, '计算中切换', sheetWithHeavyRecalculation)
+    await loginThroughApi(page, owner)
+    await openReader(page, documentId)
+    // 阅读的编辑器的探针：销毁时它退订命令事件，日志停在销毁的那一刻
+    const reading = await page.evaluateHandle(() => window.__nerveEditorProbe)
+    const mark = await commandMark(page)
+    expect(await runFacade(page, async ({ api }) => api.executeCommand('formula.mutation.set-trigger-formula-calculation-start', { forceCalculation: true }, { onlyLocal: true }))).toEqual({})
+    await expect.poll(async () => calculationStarted(await probeCommands(page, mark)), { intervals: [10], message: '这一轮计算开始了（SDK 收到开始的通知就设下 1 秒的计时器）' }).toBe(true)
+
+    // 立即点"编辑"。steady 在新的编辑器画完之后 3 秒：那时旧的编辑器的计时器早已到点
+    await enterEditing(page, 'steady')
+    const executed = await reading.evaluate((probe, after) => probe?.commands(after).filter(command => command.phase === 'executed').map(command => command.id) ?? [], mark)
+    await reading.dispose()
+    expect(executed).toContain(CALCULATION_START)
+    expect(executed, '旧的编辑器销毁时这一轮还没算完（没有结果写回），它的计时器还挂着').not.toContain(CALCULATION_RESULT)
+    expect(pageErrors.list(), '页面里没有没接住的异常（旧的编辑器的计时器调用已销毁的语言服务）').toEqual([])
+  })
+})
+
 test.describe('US-M3-01 退出编辑的过程中编辑器收不到输入（M6-P3 S3 独立审查 I-1）', { tag: '@test-build' }, () => {
   test('US-M3-01 退出编辑的过程中（交互屏障挂着、释放编辑权的请求在途），焦点仍在原处：Delete、退格都不改选中的单元格；以只读重建之后与退出之前一致', async ({ page }) => {
     await loginThroughApi(page, await createUser('exit-keys-sheet', '作者'))
@@ -433,28 +455,6 @@ test.describe('US-M3-01 退出编辑的过程中编辑器收不到输入（M6-P3
     }
     await waitForEditorAccess(page, 'read')
     await expect.poll(async () => shownCell(page, 'A1'), { message: '以只读重建之后与退出之前一致' }).toBe('keep')
-  })
-})
-
-test.describe('US-M3-01 公式计算进行中点"编辑"：销毁的旧编辑器留下的计时器不再抛出异常', { tag: '@test-build' }, () => {
-  test('US-M3-01 阅读时一轮计算刚开始就点"编辑"：旧的编辑器销毁时这一轮还没算完；进入编辑、过了 SDK 的 1 秒计时器之后，页面里没有没接住的异常', async ({ page, pageErrors }) => {
-    const owner = await createUser('switch-calculating')
-    const documentId = await createDocument(owner, '计算中切换', sheetWithHeavyRecalculation)
-    await loginThroughApi(page, owner)
-    await openReader(page, documentId)
-    // 阅读的编辑器的探针：销毁时它退订命令事件，日志停在销毁的那一刻
-    const reading = await page.evaluateHandle(() => window.__nerveEditorProbe)
-    const mark = await commandMark(page)
-    expect(await runFacade(page, async ({ api }) => api.executeCommand('formula.mutation.set-trigger-formula-calculation-start', { forceCalculation: true }, { onlyLocal: true }))).toEqual({})
-    await expect.poll(async () => calculationStarted(await probeCommands(page, mark)), { intervals: [10], message: '这一轮计算开始了（SDK 收到开始的通知就设下 1 秒的计时器）' }).toBe(true)
-
-    // 立即点"编辑"。steady 在新的编辑器画完之后 3 秒：那时旧的编辑器的计时器早已到点
-    await enterEditing(page, 'steady')
-    const executed = await reading.evaluate((probe, after) => probe?.commands(after).filter(command => command.phase === 'executed').map(command => command.id) ?? [], mark)
-    await reading.dispose()
-    expect(executed).toContain(CALCULATION_START)
-    expect(executed, '旧的编辑器销毁时这一轮还没算完（没有结果写回），它的计时器还挂着').not.toContain(CALCULATION_RESULT)
-    expect(pageErrors.list(), '页面里没有没接住的异常（旧的编辑器的计时器调用已销毁的语言服务）').toEqual([])
   })
 })
 
