@@ -182,7 +182,7 @@ catalog:
   tailwind-merge: 3.7.0
   tailwindcss: 4.3.3
   typescript: 6.0.3
-  vite: 8.3.3
+  vite: 8.3.8
   vitest: 4.1.11
   yaml: 2.9.1
   zod: 4.6.6
