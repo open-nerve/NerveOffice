@@ -245,7 +245,8 @@ async function mount(options: CreateDocEditorOptions, snapshot: DocumentSnapshot
   cleanup.defer(() => guards.dispose())
   // 表格守卫（profile/doc-table-guards.ts，M6-P3 S4 spec §4.3）：只在编辑时装，紧接着入口守卫订阅（入口守卫已取消的不再判）。判定时现读正文
   // （文档建好之前为 undefined，放行）、正文里的主选区与段落菜单设下的插入位置（只看不取）；取消之后同样经 Facade 的提示说明；拖动图片被取消时
-  // 请 SDK 重画图片（同一条命令只带 needRefreshDrawings，那一路不改文档；失败不影响取消，不报）
+  // 请 SDK 重画图片（同一条命令只带 needRefreshDrawings，那一路不改文档）。失败不影响取消，但交给 reportError（S9 审查 C Minor-1：例如 SDK
+  // 升级之后这条命令改了名，图片会停在松手的位置）；编辑器销毁之后 SDK 的命令服务不执行、交回 false，不会走到这里
   if (access === 'edit') {
     const tableGuards = installDocTableGuards(univerAPI, {
       unitId: snapshot.unitId,
@@ -261,7 +262,7 @@ async function mount(options: CreateDocEditorOptions, snapshot: DocumentSnapshot
       insertPosition: { peek: () => peekDocInsertPosition(univer, snapshot.unitId), clear: () => clearDocInsertPosition(univer) },
       notify: message => univerAPI.showMessage({ content: message }),
       redrawDrawings: () => {
-        univerAPI.executeCommand(DOC_REDRAW_DRAWINGS_COMMAND, { unitId: snapshot.unitId, needRefreshDrawings: true }).catch(() => {})
+        univerAPI.executeCommand(DOC_REDRAW_DRAWINGS_COMMAND, { unitId: snapshot.unitId, needRefreshDrawings: true }).catch((error: unknown) => reportError(error))
       },
     })
     cleanup.defer(() => tableGuards.dispose())

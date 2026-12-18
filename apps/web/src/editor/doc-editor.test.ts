@@ -7,7 +7,7 @@ import type { MockInstance } from 'vitest'
 // 不合格的快照什么都不建；就绪超时与 dispose 都把已建的销毁干净
 import type { DocProfileContext } from './profile/doc-profile.ts'
 import { canonicalContentText, DOC_TEMPLATE } from '@nerve-office/contracts'
-import { ErrorService, IConfigService, LifecycleStages, LocalUndoRedoService, OBJECT_PERMISSION_CONFIG_KEY, Univer } from '@univerjs/core'
+import { CommandType, ErrorService, ICommandService, IConfigService, LifecycleStages, LocalUndoRedoService, OBJECT_PERMISSION_CONFIG_KEY, Univer } from '@univerjs/core'
 import { FUniver } from '@univerjs/core/facade'
 import { DocContentInsertService, DocSelectionManagerService } from '@univerjs/docs'
 import { FDocument, FDocumentPermission } from '@univerjs/docs/facade'
@@ -25,7 +25,7 @@ import { injectorOf } from './internal-api/common.ts'
 import { installDocEntryGuards } from './profile/doc-entry-guards.ts'
 import { DOC_READ_ONLY_MESSAGE, DOC_UNSUPPORTED_MESSAGE } from './profile/doc-locale.ts'
 import { installDocPastePolicy } from './profile/doc-paste-policy.ts'
-import { installDocTableGuards } from './profile/doc-table-guards.ts'
+import { DOC_REDRAW_DRAWINGS_COMMAND, installDocTableGuards } from './profile/doc-table-guards.ts'
 import { installDocReadOnlyGuard } from './read-only/doc-read-only.ts'
 
 vi.hoisted(() => {
@@ -443,7 +443,7 @@ describe('文字文档编辑器：守卫与粘贴的处理（M6-P2 S5 spec §3�
     await editor.dispose()
   })
 
-  it('表格守卫判定时现读这份文档：正文、正文里的主选区、段落菜单设下的插入位置（只看不取，清掉之后没有）；说明经 Facade 的提示，重画图片的请求不抛出', async () => {
+  it('表格守卫判定时现读这份文档：正文、正文里的主选区、段落菜单设下的插入位置（只看不取，清掉之后没有）；说明经 Facade 的提示', async () => {
     const shown = vi.spyOn(FUniver.prototype, 'showMessage').mockImplementation(function (this: FUniver) {
       return this
     })
@@ -461,9 +461,39 @@ describe('文字文档编辑器：守卫与粘贴的处理（M6-P2 S5 spec §3�
       expect(options?.insertPosition.peek()).toBeUndefined()
       options?.notify('说明')
       expect(shown.mock.calls).toEqual([[{ content: '说明' }]])
-      // jsdom 里没有注册 docs-drawing-ui，重画的命令不在：请求失败由调用处吞掉，不抛出、不留未处理的拒绝
-      expect(() => options?.redrawDrawings()).not.toThrow()
-      await new Promise(resolve => setTimeout(resolve, 0))
+    }
+    finally {
+      await editor.dispose()
+    }
+  })
+
+  it('表格守卫请 SDK 重画图片：执行这份文档的重画命令（只带 needRefreshDrawings），成功时不报；命令失败（命令不在，同 SDK 升级之后改了名）不抛出，交给 reportError（S9 审查 C Minor-1）', async () => {
+    const { editor, facade } = await open('edit')
+    try {
+      const redraw = vi.mocked(installDocTableGuards).mock.calls[0]?.[1].redrawDrawings
+      // jsdom 里没有注册 docs-drawing-ui：重画的命令不在
+      expect(() => redraw?.()).not.toThrow()
+      await vi.waitFor(() => expect(reported).toHaveBeenCalledTimes(1))
+      expect(String(reported.mock.calls[0]?.[0])).toContain(`"${DOC_REDRAW_DRAWINGS_COMMAND}" is not registered`)
+      reported.mockClear()
+      const executed: unknown[] = []
+      const registration = injectorOf(facade.univer()).get(ICommandService).registerCommand({
+        id: DOC_REDRAW_DRAWINGS_COMMAND,
+        type: CommandType.COMMAND,
+        handler: (_accessor, params) => {
+          executed.push(params)
+          return true
+        },
+      })
+      try {
+        redraw?.()
+        await vi.waitFor(() => expect(executed).toEqual([{ unitId: 'm0-doc-all', needRefreshDrawings: true }]))
+        await new Promise(resolve => setTimeout(resolve, 0))
+        expect(reported).not.toHaveBeenCalled()
+      }
+      finally {
+        registration.dispose()
+      }
     }
     finally {
       await editor.dispose()
