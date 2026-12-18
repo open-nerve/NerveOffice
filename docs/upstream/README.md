@@ -72,6 +72,7 @@ M0 各 Phase、M1、M2 与 M3 发现、需要报告给 Univer 上游的问题，
 | [UR-049](UR-049-create-table-dialog-focus-from-paragraph-menu.md) | 从段落把手打开“插入表格”的对话框时焦点可能已离开文档，关上之后无处可还 | M6-P3（S4） | docs-ui 补丁修正（需求方 2026-12-17 决定）：打开对话框之前把焦点放回这份文档；真实 SDK 单元 1 条先失败后通过，浏览器用例补丁前 Chromium 失败 | 公开 issue | 草稿 | — |
 | [UR-050](UR-050-floating-toolbar-wrap-style-before-command.md) | 文字文档图片的浮动工具栏先改显示的环绕方式再执行命令，命令被取消之后仍显示所选的一项 | M6-P3（S4） | drawing-ui 补丁修正（需求方 2026-12-17 决定）：命令结束之后按文档显示；浏览器用例补丁前 Chromium 失败 | 公开 issue | 草稿 | — |
 | [UR-051](UR-051-delete-at-paragraph-end-before-table.md) | 文字文档里表格上面那一段的末尾按 Delete，这一段从画面上消失，数据里还在 | M6-P3（S4） | docs-ui 补丁修正（需求方 2026-12-18 决定）：段落结尾之后紧跟表格开始时什么也不做；单元测试与浏览器用例补丁前失败 | 公开 issue | 草稿 | — |
+| [UR-052](UR-052-ribbon-hides-same-key-items.md) | 文字文档的功能区没有“查找替换”按钮：功能区按键拿掉隐藏的项，表格专用的同键一项隐藏时连带拿掉“开始”里的那一项 | M6-P3（S5） | ui 补丁修正（需求方 2026-12-18 决定）：按项本身判断隐藏；真实 SDK 单元 3 条先失败后通过，浏览器用例补丁前 Chromium 失败 | 公开 issue | 草稿 | — |
 
 ## 提交之前要确认的事
 

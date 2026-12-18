@@ -67,6 +67,7 @@ patchedDependencies:
   # ADR-010、UR-040：表名的延后全选在用户输入、光标操作或会话退役后取消。
   '@univerjs/sheets-ui@1.0.1': patches/@univerjs__sheets-ui@1.0.1.patch
   # ADR-022：桌面右键菜单先恢复当前编辑器焦点，再同步执行命令，保留图片焦点守卫。
+  # ADR-010、UR-052：功能区按项本身判断隐藏，不再按键连带拿掉别处同键的项（表格专用的“查找替换”隐藏时，文字文档“开始”里的那一项照常显示）。
   '@univerjs/ui@1.0.1': patches/@univerjs__ui@1.0.1.patch
 # 依赖的安装脚本逐个决定，新增一项要写原因（规范 §3）
 allowBuilds:

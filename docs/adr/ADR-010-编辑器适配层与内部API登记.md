@@ -504,3 +504,17 @@ Codex 合并前评审 CX2：文字文档改了“段落设置”的行距之后�
   - E2E：`specs/doc-editor/tables.spec.ts`（US-M6-04）与 `specs/editor/dialog-focus.spec.ts`。补丁之前，按钮、插入位置、三条入口的焦点、浮动工具栏、删除工作表的确认框与表格的四个边界在 Chromium 上失败。
 - **移除条件**：上游修复同一处之后，须通过上述单元测试与浏览器用例，再逐项移除补丁。
 - **SDK 源码的行号**（S4 独立审查 M-1）：登记表与代码注释里写的行号，是写下时安装文件（打着当时的补丁）的 `lib/es/index.js` 的。之后的补丁在前面加行，同一文件里靠后的行号就后移：S4 的 docs-ui 补丁在 `DeleteRightCommand` 一带加了 3 行（UR-051，:6288 之后）、`DocCreateTableOperation` 一带加了 17 行、`getTableDisabledObservable` 一带再加 4 行，此前写下的 docs-ui 行号凡在其后的都差这么多。升级或复核时按函数名、命令 id 与菜单 id 找，行号只作参考；本节新增的两项登记与表格守卫（`profile/doc-table-guards.ts`）引的 docs-ui 行号，已按打上 S4 全部补丁（含 UR-051）之后的安装文件改过。
+
+## M6-P3 S5 的补充：功能区按项判断隐藏（2026-12-19）
+
+需求方 2026-12-18 定补丁修 SDK（UR-052）。
+
+- **问题**：文字文档的功能区没有“查找替换”按钮。docs-find-replace 把它放在“开始 → 其他”，find-replace 给表格把同键（`ui.operation.open-find-dialog`）的一项放在“数据 → 整理”，后者只在表格里显示。ui 的 `DesktopRibbonService._updateRibbon` 先把隐藏的项按键记下，再按键过滤所有页签，“开始”里的那一项被一起拿掉。快捷键照常，所以 P2 没有发现；P3 设计 §2.6 写的“功能区按钮”是读代码得出的。
+- **修正（ui，第七处补丁）**：`_updateRibbon` 记下隐藏的项本身（菜单结构里的节点对象），过滤时按对象判断。拿掉的只是 hidden$ 为真的那一项，别处同键的项照常显示。
+  - 只换了比较的依据与两个变量名，行数不变，此前登记的 ui 行号都不受影响。
+  - 照 ui 已有的补丁（ADR-022 的桌面右键菜单）只改 ES。说明文件是 `patches/univer-images.json` 的 ui 一项，CJS 仍是原件。
+  - 影响范围（2026-12-19 用只读脚本逐个核对 1.0.1 各包登记到功能区的菜单结构）：桌面功能区里登记在两处的项只有这一个键。平台自己不往功能区登记菜单项；菜单配置的隐藏按 id 合进 hidden$，同 id 的几项一起隐藏，前后一样。所以表格的功能区不变，“数据”页签的“查找替换”照旧。
+- **测试**：
+  - 真实 SDK 的单元测试 `internal-api/ui-ribbon-hidden-by-item.test.ts`：真实的菜单管理、功能区与配置服务，5 条。补丁之前 3 条失败（同键的另一处也被拿掉），另 2 条是回归。
+  - E2E：`specs/doc-editor/find-replace.spec.ts`（US-M6-07）用功能区按钮打开查找，补丁之前在 Chromium 上失败。表格的查找替换用例照旧回归。
+- **移除条件**：上游修复同一处之后，须通过上述单元测试与浏览器用例，再移除这一处补丁。上游记录见 `docs/upstream/UR-052-ribbon-hides-same-key-items.md`。
