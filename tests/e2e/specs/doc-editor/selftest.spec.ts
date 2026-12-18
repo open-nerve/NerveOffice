@@ -131,7 +131,7 @@ test.describe('文字文档的页面自检（真实 Safari 复核用，M6-P2 S10
     expect(await summaryOf(await runStep(page, step, testInfo), step)).toEqual(passed(step))
   })
 
-  test('US-M6-09 步骤 doc-slash（M6-P3 S7）：空段落里经 keydown 与 Safari 中文标点的序列键入 `/`，各进一次、平台菜单打开，接着打字一个字不丢、菜单关上；Esc 关上；选“标题1”与“插入表格”；单元格与非空段落里只进一次、不开菜单；SDK 的菜单始终不开；点“保存”之后服务器上的内容是这些操作的结果', async ({ page }, testInfo) => {
+  test('US-M6-09 步骤 doc-slash（M6-P3 S7）：空段落里经 keydown 与 Safari 中文标点的序列键入 `/`，各进一次、平台菜单打开，接着打的第一个字就关上菜单、一个字不丢；Esc 关上；选“标题1”与“插入表格”；单元格与非空段落里只进一次、不开菜单；SDK 的菜单始终不开；点“保存”之后服务器上的内容是这些操作的结果', async ({ page }, testInfo) => {
     const step = await stepFor('sd-slash', 'doc-slash')
     expect(await summaryOf(await runStep(page, step, testInfo), step)).toEqual(passed(step))
   })

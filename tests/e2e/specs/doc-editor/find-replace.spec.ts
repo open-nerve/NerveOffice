@@ -374,7 +374,7 @@ test.describe('US-M6-07 文字文档的查找与替换（M6-P3 S5）@test-build'
     expect(await replaceAll(page, count), '全部替换合成一次修改').toBe(1)
     const all = original.replaceAll(word, replacement)
     expect(await stream(page), '单元格里的词都换了').toBe(all)
-    expect(controls(all), '表格的控制符、段落结尾与分节符不变').toBe(controls(original))
+    expect(controls(await stream(page)), '表格的控制符、段落结尾与分节符不变').toBe(controls(original))
     await wait(page, QUIET_MS)
     await undoOrRedo(page, 'univer.command.undo')
     expect(await stream(page), '撤销一次全部恢复').toBe(original)

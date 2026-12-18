@@ -307,7 +307,6 @@ test.describe('附加能力：分割线、符号与表情、段落把手（M6-P3
       const base = await docSnapshot(page)
       const s = bodyOf(base).dataStream
       const after = await insertAt(page, lineEnd(s) + 1, 'doc.menu.insert-emoji', '嘿嘿')
-      expect('😀', '前提：表情是两个码元').toHaveLength(2)
       expect(after, '插在光标处').toBe(inserted(s, lineEnd(s) + 1, '😀'))
       await expectUndoRedo(page, base, await docSnapshot(page), '表情')
     })

@@ -130,11 +130,18 @@ async function slashThenType(session: DocSession, path: 'keydown' | 'beforeinput
   await expectStream(session, insertedAt(base, at, '/'), `“${anchor}”之后的空段落里键入 \`/\``)
   expectMenuOpen(input, first, `空段落里键入 \`/\``)
   expectNoSdkMenu(session, sdkRequests, `空段落里键入 \`/\``)
-  await typeLetters(session, input, at + 1, typed)
-  expectMenuClosed(input, `接着打“${typed}”`)
-  expectNoSdkMenu(session, sdkRequests, `接着打“${typed}”`)
+  // 第一个字就关上菜单：打完第一个字当即核对，再打其余的（S9 审查 D Minor-3：原来打完三个字才看一次，第二、三个字才关也照样通过）
+  const head = typed.slice(0, 1)
+  if (head === '')
+    fail('接着要打的字是空的')
+  await typeLetters(session, input, at + 1, head)
+  expectMenuClosed(input, `接着打第一个字“${head}”`)
+  expectNoSdkMenu(session, sdkRequests, `接着打第一个字“${head}”`)
+  await typeLetters(session, input, at + 1 + head.length, typed.slice(head.length))
+  expectMenuClosed(input, `接着打完“${typed}”`)
+  expectNoSdkMenu(session, sdkRequests, `接着打完“${typed}”`)
   const how = path === 'keydown' ? '按下 `/`（keydown）' : 'Safari 中文标点的序列（insertText 的 beforeinput 被平台取消、插入，之后是 keyCode 229 的按下：菜单仍开着）'
-  return `“${anchor}”之后新起的空段落里${how}：\`/\` 进了一次，平台的菜单打开（在视口里、十项、当前项“${first}”、读屏属性齐全、焦点在隐藏输入框）；接着按键打“${typed}”，一个字不丢，菜单关上；SDK 的菜单没有要开`
+  return `“${anchor}”之后新起的空段落里${how}：\`/\` 进了一次，平台的菜单打开（在视口里、十项、当前项“${first}”、读屏属性齐全、焦点在隐藏输入框）；接着按键打“${typed}”，第一个字“${head}”就关上菜单，一个字不丢；SDK 的菜单没有要开`
 }
 
 /** 非空的地方（单元格、非空段落）键入 `/`：只进一次，两种菜单都不开 */
