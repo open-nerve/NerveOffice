@@ -2,7 +2,7 @@
 // 依次派发时每个事件之后清空微任务、之间不让出宏任务；打字是 beforeinput 与 input（beforeinput 被取消时不插入）；粘贴交回页面有没有处理它；
 // SDK 的消息按弹出的先后记下；功能区的项只在看得见的工具栏里找。
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { compositionCommitEvents, compositionStartEvents, compositionStepEvents, dispatchInputSteps, DOC_KEYS, docInputOf, pasteText, ribbonItem, ribbonSplitMain, typeText, watchToasts } from './doc-selftest-input.ts'
+import { compositionCommitEvents, compositionStartEvents, compositionStepEvents, dispatchInputSteps, DOC_KEYS, docInputOf, letterKey, pasteText, ribbonItem, ribbonSplitMain, safariPunctuation, typeKey, typeText, watchToasts } from './doc-selftest-input.ts'
 
 afterEach(() => {
   document.body.innerHTML = ''
@@ -206,5 +206,61 @@ describe('功能区与输入框', () => {
     expect(DOC_KEYS.bold).toEqual({ key: 'b', code: 'KeyB', keyCode: 66, primary: true })
     expect(DOC_KEYS.backspace).toEqual({ key: 'Backspace', code: 'Backspace', keyCode: 8 })
     expect(DOC_KEYS.arrowRight).toEqual({ key: 'ArrowRight', code: 'ArrowRight', keyCode: 39 })
+  })
+})
+
+describe('`/` 用到的按键（M6-P3 S7 的 doc-slash）', () => {
+  it('`/`、回车、Esc、↑ 的 key、code 与 keyCode（同浏览器的 KeyboardEvent；SDK 与平台的菜单按 key 或 keyCode 认），都不带修饰键', () => {
+    expect([DOC_KEYS.slash, DOC_KEYS.enter, DOC_KEYS.escape, DOC_KEYS.arrowUp]).toEqual([
+      { key: '/', code: 'Slash', keyCode: 191 },
+      { key: 'Enter', code: 'Enter', keyCode: 13 },
+      { key: 'Escape', code: 'Escape', keyCode: 27 },
+      { key: 'ArrowUp', code: 'ArrowUp', keyCode: 38 },
+    ])
+  })
+
+  it('小写字母的键：code 是 Key 加大写字母，keyCode 是大写字母的码；别的字抛错', () => {
+    expect(letterKey('u')).toEqual({ key: 'u', code: 'KeyU', keyCode: 85 })
+    expect(letterKey('a')).toEqual({ key: 'a', code: 'KeyA', keyCode: 65 })
+    expect(() => letterKey('U')).toThrow(/小写字母/)
+    expect(() => letterKey('ab')).toThrow(/小写字母/)
+    expect(() => letterKey('/')).toThrow(/小写字母/)
+  })
+
+  it('按键打一个字母：按下、beforeinput、写进输入框的 input、松开，按这个先后；beforeinput 被取消时没有 input、照样松开', () => {
+    const input = document.createElement('div')
+    const seen: string[] = []
+    for (const type of ['keydown', 'keyup', 'beforeinput', 'input']) {
+      input.addEventListener(type, (event) => {
+        const detail = event instanceof KeyboardEvent ? `${event.key}/${event.keyCode}` : `${(event as InputEvent).inputType}/${(event as InputEvent).data ?? ''}/${input.textContent ?? ''}`
+        seen.push(`${type} ${detail}`)
+      })
+    }
+    expect(typeKey(input, 'u')).toBe(true)
+    expect(seen).toEqual(['keydown u/85', 'beforeinput insertText/u/', 'input insertText/u/u', 'keyup u/85'])
+    seen.length = 0
+    input.textContent = ''
+    input.addEventListener('beforeinput', event => event.preventDefault(), { once: true })
+    expect(typeKey(input, 's')).toBe(false)
+    expect(seen).toEqual(['keydown s/83', 'beforeinput insertText/s/', 'keyup s/83'])
+  })
+
+  it('Safari 中文标点的序列：beforeinput（可取消）与 input 同步派发，让出宏任务之后是 keyCode 229 的按下，再之后松开（keyCode 是这个键的）；交回 beforeinput 有没有被取消', async () => {
+    const input = document.createElement('div')
+    const seen: string[] = []
+    for (const type of ['keydown', 'keyup', 'beforeinput', 'input']) {
+      input.addEventListener(type, (event) => {
+        seen.push(event instanceof KeyboardEvent ? `${type} ${event.key}/${event.keyCode}/${String(event.isComposing)}` : `${type} ${(event as InputEvent).inputType}/${(event as InputEvent).data ?? ''}/${String(event.cancelable)}`)
+      })
+    }
+    const pending = safariPunctuation(input, '/', DOC_KEYS.slash)
+    // 同一个任务里只有 beforeinput 与 input；按下与松开在之后的任务里
+    expect(seen).toEqual(['beforeinput insertText///true', 'input insertText///false'])
+    expect(await pending).toBe(false)
+    expect(seen).toEqual(['beforeinput insertText///true', 'input insertText///false', 'keydown //229/false', 'keyup //191/false'])
+    seen.length = 0
+    input.addEventListener('beforeinput', event => event.preventDefault(), { once: true })
+    expect(await safariPunctuation(input, '/', DOC_KEYS.slash)).toBe(true)
+    expect(seen).toEqual(['beforeinput insertText///true', 'keydown //229/false', 'keyup //191/false'])
   })
 })

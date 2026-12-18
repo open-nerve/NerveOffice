@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { canonicalContentText, checkLinkRange, checkResources, DOC_MODERN_FLAVOR, docSectionBreaksAllowed, isDeepEmpty } from '@nerve-office/contracts'
 import { describe, expect, it } from 'vitest'
 import { DOC_UI_SPOTS } from '../../../apps/web/src/editor/testing/doc-read-only-entries.ts'
-import { DOC_COMPOSITION, DOC_ENTER_EXIT_TYPING, DOC_FORMAT_EDITS, docFormatProblems, uniqueOffset } from '../../../apps/web/src/editor/testing/doc-selftest-edits.ts'
+import { DOC_COMPOSITION, DOC_ENTER_EXIT_TYPING, DOC_FORMAT_EDITS, DOC_SLASH, docFormatProblems, docSlashProblems, docSlashStream, paragraphEndOf, uniqueOffset } from '../../../apps/web/src/editor/testing/doc-selftest-edits.ts'
 import { BAD_LINK_PARAGRAPH, DOC_OUTLINE_HEADINGS, DOC_SAMPLE_TEXT, docBadLinkFor, docBareSectionBreakFor, docExtraSectionBreakFor, docHeaderFooterFor, docLongSampleFor, docOutlineSampleFor, docSampleFor, docTraditionalFor, EXTRA_SECTION_BREAK_AT, LONG_DOC_PARAGRAPHS, LONG_DOC_TARGET_PARAGRAPH, longDocText, outlineBodyText } from './doc-samples.ts'
 
 /** M0 经 SDK 保存的原件（只读，作出处的核对） */
@@ -107,6 +107,24 @@ describe('E2E 的文字文档样本', () => {
 
   it('样本里原来没有五项格式：在样本上五项都不成立（核对不会因为样本本来就是那样而通过）', () => {
     expect(docFormatProblems(sample().body)).toHaveLength(DOC_FORMAT_EDITS.length)
+  })
+
+  it('doc-slash 落笔的地方（M6-P3 S7）：锚点在样本里各只出现一次，所在的段落没有标题样式（回车新起的空段落是正文）；“五级标题”之后是样本最后的空段落；做完之后的正文算得出，样本原样时两条核对都不成立', () => {
+    const { body } = sample()
+    for (const [name, anchor] of [['keydown', DOC_SLASH.keydown.anchor], ['beforeinput', DOC_SLASH.beforeinput.anchor], ['Esc', DOC_SLASH.escape.anchor], ['非空段落', DOC_SLASH.nonEmpty.text]] as const) {
+      expect(uniqueOffset(body.dataStream, anchor), `${name}：“${anchor}”在样本里只出现一次`).toBeDefined()
+      const end = paragraphEndOf(body.dataStream, anchor)
+      const paragraph = body.paragraphs.find(item => item.startIndex === end) as { readonly paragraphStyle?: Readonly<Record<string, unknown>> } | undefined
+      expect(paragraph?.paragraphStyle?.namedStyleType, `${name}：“${anchor}”那一段不是标题`).toBeUndefined()
+    }
+    // 插入表格的锚点是 keydown 那一路留下的那一段，样本里原来没有
+    expect(uniqueOffset(body.dataStream, DOC_SLASH.table.anchor)).toBeUndefined()
+    const heading = paragraphEndOf(body.dataStream, DOC_SLASH.heading.after) + 1
+    expect(body.paragraphs.at(-1)?.startIndex, '“五级标题”之后是样本最后的空段落').toBe(heading)
+    expect(body.dataStream.slice(heading)).toBe('\r\n')
+    const done = docSlashStream(body.dataStream)
+    expect(done.length - body.dataStream.length).toBeGreaterThan(0)
+    expect(docSlashProblems(body, body.dataStream)).toHaveLength(2)
   })
 })
 

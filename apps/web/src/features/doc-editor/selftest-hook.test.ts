@@ -1,5 +1,5 @@
-// 文字文档页面自检的挂接（selftest-hook.ts，M6-P2 S10 spec §2）：认领文字文档的四个场景、不认表格的；页面到 steady 才引入文字文档的自检、
-// 只跑一次；doc-format 与 doc-composition 先进入编辑、到编辑的 steady 再跑，doc-read-only 与 doc-enter-exit 在阅读时开始；交给自检的 host
+// 文字文档页面自检的挂接（selftest-hook.ts，M6-P2 S10 spec §2）：认领文字文档的场景（M6-P3 S7 起五个）、不认表格的；页面到 steady 才引入文字文档的自检、
+// 只跑一次；doc-format、doc-composition 与 doc-slash 先进入编辑、到编辑的 steady 再跑，doc-read-only 与 doc-enter-exit 在阅读时开始；交给自检的 host
 // 带上文档 id、两个挂载点、随页面变化的 view 与从挂上起收集的页面日志；挂载已经取消时什么也不装、不跑。
 // 与类型无关的等待与页面日志在会话层（document-editor/testing/selftest-page.ts），由表格的挂接的用例逐项核对，这里核对文字文档的接线
 import type { SelftestPageHost } from '../../editor/testing/doc-selftest.ts'
@@ -76,7 +76,7 @@ async function hostOfFirstRun(): Promise<SelftestPageHost> {
 }
 
 describe('文字文档的挂接认领的场景（M6-P2 S10 spec §2.1）', () => {
-  it('认领文字文档的四个场景，交回同一个挂接', () => {
+  it('认领文字文档的全部场景，交回同一个挂接', () => {
     for (const scenario of DOC_SELFTEST_SCENARIOS)
       expect(docSelftestWatchOf(scenario), scenario).toBe(watchForDocSelftest)
   })
@@ -86,8 +86,8 @@ describe('文字文档的挂接认领的场景（M6-P2 S10 spec §2.1）', () =>
       expect(docSelftestWatchOf(scenario), scenario).toBeUndefined()
   })
 
-  it('要在编辑时跑的是 doc-format 与 doc-composition', () => {
-    expect([...DOC_EDITING_SCENARIOS].sort()).toEqual(['doc-composition', 'doc-format'])
+  it('要在编辑时跑的是 doc-format、doc-composition 与 doc-slash（M6-P3 S7）', () => {
+    expect([...DOC_EDITING_SCENARIOS].sort()).toEqual(['doc-composition', 'doc-format', 'doc-slash'])
   })
 })
 
@@ -137,7 +137,7 @@ describe('文字文档页面自检的挂接', () => {
     expect(run).toHaveBeenCalledTimes(1)
   })
 
-  it.each(['doc-format', 'doc-composition'])('%s：阅读到 steady 之后先进入编辑（只进一次），到编辑的 steady 再跑，按可编辑打开', async (scenario) => {
+  it.each(['doc-format', 'doc-composition', 'doc-slash'])('%s：阅读到 steady 之后先进入编辑（只进一次），到编辑的 steady 再跑，按可编辑打开', async (scenario) => {
     visit(scenario)
     const { page, set, enterEditing } = fakePage()
     let entered: () => void = () => {}

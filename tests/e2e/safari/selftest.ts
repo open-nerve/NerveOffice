@@ -3,7 +3,7 @@
 // 1. 起 E2E 的后端：与 Playwright 同一个服务脚本（support/serve.ts：本次运行专用的库、迁移、托管测试构建），端口按次挑选，
 //    库名带本进程的进程号（服务脚本停下时删库；本进程被强制结束时，下一次 E2E 或自检启动时按进程号清理）；
 // 2. 写库造场景（support/selftest-plan.ts：查看者、作者，每一步一份文档——只读样本、去掉公式缓存值的样本、模板、公式样本与 5 万行的大表；
-//    文字文档的四步用文字文档的样本，M6-P2 S10）；
+//    文字文档的几步用文字文档的样本，M6-P2 S10，M6-P3 S7 起五步）；
 // 3. 起收集端（本机的另一个端口）：每一步做完，页面整页跳到收集端，结果在查询参数里（页面的 CSP 只许同源连接、E2E 的后端是生产的后端，
 //    没有收结果的接口；顶层跳转不受 CSP 限制）。收集端收下这一步的结果，把页面带到下一步的入口页，最后停在结束页；
 // 4. open -g -a Safari 在后台打开第一步的入口页（M0 的做法），--front 时 open -a Safari 把 Safari 带到前台：不改 Safari 的设置，
@@ -45,9 +45,10 @@
 // （命令先构建后端与测试构建；--steps 只跑这几步，例如 takeover-holder,takeover-taker,refresh-save——B 要与 A 一起选；request-waiter,paused-holder 是
 // 请求编辑的两条路；perf-worker,perf-main,perf-worker-warm,capture-1m,capture-5m,storage,key-transfer,worker-stall,outbox-stall,outbox-pipeline
 // 是 M4-P1 的复核（后两步调用生产的发件箱，含 OPFS 的镜像；隐私浏览的窗口这里开不了，那里有没有 OPFS 要手工看）；
-// doc-read-only,doc-format,doc-enter-exit,doc-composition 是文字文档的四步（M6-P2 S10；doc-enter-exit 要与 doc-format 一起选），只在带 --steps 时可选，
+// doc-read-only,doc-format,doc-enter-exit,doc-composition,doc-slash 是文字文档的五步（M6-P2 S10 的四步，M6-P3 S7 加 doc-slash；doc-enter-exit 要与
+// doc-format 一起选），只在带 --steps 时可选，
 // 不带时仍是表格的 29 步；--idle 是开始之前用户要空闲多久，--idle-wait 是最多等多久；--runs 是复核的运行次数）。
-// 不进原六项 CI；托管 Mac（.github/workflows/mac.yml 的 safari job）先用 safari:probe（./probe.ts）探测，能跑时跑文字文档的四步。
+// 不进原六项 CI；托管 Mac（.github/workflows/mac.yml 的 safari job）先用 safari:probe（./probe.ts）探测，能跑时跑文字文档的全部五步。
 // 与 Playwright 的 E2E 共用 test-results/ 下的服务日志（e2e-server.log）与控制文件：不要与 pnpm test:e2e 在同一个检出里同时跑。
 // 自检的页面要看得见：Safari 不给隐藏的标签页（窗口被挡住、不在前面的标签页、屏幕锁定）动画帧，几秒之后连计时器也停了
 // （2026-10-04 本机 Safari 27.0 实测：Safari 的窗口不在前面时，open -g 打开的标签页一开始就是 hidden，动画帧 0 帧，计时器约 6 秒之后

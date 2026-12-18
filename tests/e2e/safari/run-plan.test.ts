@@ -123,36 +123,39 @@ function definitionsOf(option: string): ReturnType<typeof stepsOf> {
   return stepsOf(picked.definitions, { author: user('author'), viewer: user('viewer') }, picked.definitions.map(definition => `${definition.id}-doc`))
 }
 
-describe('文字文档的四步（M6-P2 S10 spec §5）', () => {
-  it('不带 --steps 仍是表格的 29 步（原来的运行不变）；带了从文字文档的四步、表格的 29 步与 S3 的两步里选，按选择范围里的先后', () => {
+describe('文字文档的五步（M6-P2 S10 spec §5；M6-P3 S7 加 doc-slash）', () => {
+  it('不带 --steps 仍是表格的 29 步（原来的运行不变）；带了从文字文档的五步、表格的 29 步与 S3 的两步里选，按选择范围里的先后', () => {
     expect(runStepsFor(undefined)).toEqual({ definitions: SELFTEST_STEPS })
     expect(SELFTEST_STEPS).toHaveLength(29)
     expect(STEP_CHOICES.map(definition => definition.id).sort()).toEqual([...DOC_SELFTEST_STEPS, ...SELFTEST_STEPS, ...S3_WAITER_STEPS].map(definition => definition.id).sort())
-    expect(definitionsOf('doc-composition,doc-enter-exit,doc-read-only,doc-format').map(step => step.id)).toEqual(['doc-read-only', 'doc-format', 'doc-enter-exit', 'doc-composition'])
+    expect(definitionsOf('doc-slash,doc-composition,doc-enter-exit,doc-read-only,doc-format').map(step => step.id)).toEqual(['doc-read-only', 'doc-format', 'doc-enter-exit', 'doc-composition', 'doc-slash'])
+    expect(definitionsOf('doc-slash').map(step => step.id)).toEqual(['doc-slash'])
     expect(definitionsOf('request-waiter-expired').map(step => step.id)).toEqual(['request-waiter-expired'])
     expect(runStepsFor('doc-enter-exit')).toEqual({ error: '--steps 选了 doc-enter-exit，它与 doc-format 共用文档，要一起选' })
     expect(runStepsFor('doc-nope')).toHaveProperty('error', expect.stringContaining('不认识的步骤：doc-nope'))
   })
 
-  it('四步都由上一步带过去，依次交回之后去结束页；doc-enter-exit 直接打开 doc-format 那份文档的编辑器页（同一个浏览器里已经以作者登录）', () => {
-    const chain = chainOf(definitionsOf('doc-read-only,doc-format,doc-enter-exit,doc-composition'), ORIGIN, COLLECTOR)
+  it('五步都由上一步带过去，依次交回之后去结束页；doc-enter-exit 直接打开 doc-format 那份文档的编辑器页（同一个浏览器里已经以作者登录）', () => {
+    const chain = chainOf(definitionsOf('doc-read-only,doc-format,doc-enter-exit,doc-composition,doc-slash'), ORIGIN, COLLECTOR)
     expect(chain.map(link => [link.step.id, link.opened, link.after])).toEqual([
       ['doc-read-only', false, 'next'],
       ['doc-format', false, 'next'],
       ['doc-enter-exit', false, 'next'],
-      ['doc-composition', false, 'done'],
+      ['doc-composition', false, 'next'],
+      ['doc-slash', false, 'done'],
     ])
-    expect(chain.map(link => link.url.startsWith(`${ORIGIN}/selftest.html#`))).toEqual([true, true, false, true])
+    expect(chain.map(link => link.url.startsWith(`${ORIGIN}/selftest.html#`))).toEqual([true, true, false, true, true])
     const editor = new URL(chain[2]?.url ?? '')
     expect(editor.pathname).toBe('/documents/doc-format-doc')
     expect(editor.searchParams.get('selftest')).toBe('doc-enter-exit')
     expect(nextAfter(chain, 1, COLLECTOR)).toBe(chain[2]?.url)
-    expect(nextAfter(chain, 3, COLLECTOR)).toBe(`${COLLECTOR}${DONE_PATH}`)
+    expect(nextAfter(chain, 3, COLLECTOR)).toBe(chain[4]?.url)
+    expect(nextAfter(chain, 4, COLLECTOR)).toBe(`${COLLECTOR}${DONE_PATH}`)
   })
 
   /**
    * 驱动脚本按这个顺序编排：先等由上一步带过去的几步（前 chained 步）交回，hidden-save 是其中最后一步，之后另开交接与请求编辑的几步。
-   * 文字文档的四步排在选择范围的最前，任何选法（选择范围的子序列）都保持这个顺序；排在表格另开的几步之后时，它们永远等不到
+   * 文字文档的几步排在选择范围的最前，任何选法（选择范围的子序列）都保持这个顺序；排在表格另开的几步之后时，它们永远等不到
    */
   it('选择范围里由上一步带过去的步骤都在另开的步骤之前，hidden-save 是其中最后一步；与表格的步骤一起选时文字文档的排在前面', () => {
     const chain = chainOf(stepsOf(STEP_CHOICES, { author: user('author'), viewer: user('viewer') }, STEP_CHOICES.map(definition => `${definition.id}-doc`)), ORIGIN, COLLECTOR)

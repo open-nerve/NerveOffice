@@ -446,7 +446,7 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # 真实 Safari（M6-P2 S10 spec §6）：先探测托管 Mac 能不能跑真实 Safari 的页面自检（safari:probe），能跑就跑文字文档的四步（safari:selftest）。
+  # 真实 Safari（M6-P2 S10 spec §6）：先探测托管 Mac 能不能跑真实 Safari 的页面自检（safari:probe），能跑就跑文字文档的全部五步（safari:selftest；M6-P3 S7 加 doc-slash）。
   # 两步都经 run.py 按 native 登记（会话保护守着桌面会话），照开发机的方式运行（CI 置空、资源工具是严格本机模式）。不改 Safari 的设置，
   # 不用“允许远程自动化”，只用 open -a。探测为不能跑时以注解说明原因、照常结束：不能跑是托管机的事实，不是失败，由需求方批准之后在本机跑；
   # 探测本身出错、没有交回结论（下面核对的一步）、自检不通过（含准备阶段失败与作废）都让 job 失败，照“未知异常即停止”处理，不重跑。
@@ -536,7 +536,7 @@ jobs:
         timeout-minutes: 45
         env:
           CI: ''
-        run: pnpm --filter @nerve-office/e2e run safari:selftest --front --idle 10 --idle-wait 120 --timeout 1200 --steps doc-read-only,doc-format,doc-enter-exit,doc-composition
+        run: pnpm --filter @nerve-office/e2e run safari:selftest --front --idle 10 --idle-wait 120 --timeout 1200 --steps doc-read-only,doc-format,doc-enter-exit,doc-composition,doc-slash
 
       - name: 记录环境（结束）
         if: always()

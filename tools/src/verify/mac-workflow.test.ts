@@ -4,7 +4,7 @@
 // 生产容器 E2E 不在 Mac 上跑（Linux CI 照旧覆盖，需求方 2026-11-10 裁决接受 Mac 上不跑这部分，DEF-074）。
 // plan.test.ts 只在 plan 层证明两片等价；这里解析工作流本身，与 plan.ts、E2E 的浏览器表、开发库的编排核对，并拦下让检查悄悄少跑的写法
 // （与 ci-workflow.test.ts 用同一套判断，S4 独立审查 I-1）。
-// M6-P2 S10 起另有 safari job：先探测托管 Mac 能不能跑真实 Safari 的页面自检，能跑就跑文字文档的四步（S10 spec §6）。门禁各 job 的断言
+// M6-P2 S10 起另有 safari job：先探测托管 Mac 能不能跑真实 Safari 的页面自检，能跑就跑文字文档的全部几步（S10 spec §6；M6-P3 S7 起五步）。门禁各 job 的断言
 // 只作用于门禁的 job；safari job 的接线另核对（safariJobProblems），起数据库、换 python3、不起 Docker、本机模式、收尾的探测与上传与门禁同样要求。
 // M6-P2 S11 起 WebKit 拆两片（需求方 2026-12-05：托管 Mac 上连续起约一千个 WebKit 浏览器之后各种操作一次停十几秒，#13～#15）：浏览器项目按
 // Playwright 的分片各跑一半，崩溃项目排在两片都通过之后（e2eAssignmentProblems 核对每个浏览器的用例恰好跑一次）；跑 WebKit 的 job 另在后台
@@ -62,7 +62,7 @@ const AFTER_BROWSERS = 'after-browsers'
 const PROCESS_SAMPLES = 'tests/e2e/process-samples'
 const PROCESS_SAMPLING_START = `python3 -B tools/test-resources/ci_mac_processes.py start ${PROCESS_SAMPLES}`
 const PROCESS_SAMPLING_STOP = `python3 -B tools/test-resources/ci_mac_processes.py stop ${PROCESS_SAMPLES}`
-/** 真实 Safari 的 job（M6-P2 S10 spec §6）：先探测，能跑就跑文字文档的四步 */
+/** 真实 Safari 的 job（M6-P2 S10 spec §6）：先探测，能跑就跑文字文档的全部几步（M6-P3 S7 起五步） */
 const SAFARI_JOB = 'safari'
 /** E2E 的包：safari:probe、safari:selftest 两个脚本在它的 package.json 里 */
 const E2E_PACKAGE = 'tests/e2e/package.json'

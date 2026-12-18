@@ -76,13 +76,13 @@ describe('文字文档的页面自检开始时页面已经隐藏', () => {
 })
 
 describe('开始时看得见：照常检查', () => {
-  it('doc-format 要在编辑时跑：页面按阅读打开时第一项不通过、说明原因，余下的不做（不是记为没有做）', async () => {
+  it.each(['doc-format', 'doc-composition', 'doc-slash'])('%s 要在编辑时跑：页面按阅读打开时第一项不通过、说明原因，余下的不做（不是记为没有做）', async (scenario) => {
     vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
     window.__nerveDocProbe = PROBE
-    const report = await runDocSelftest(host(), 'doc-format')
+    const report = await runDocSelftest(host(), scenario)
     expect(report.checks).toEqual([{ id: 'page.editing', pass: false, detail: '页面没有进入编辑（挂接进入编辑没有成功：被别人占用、没有编辑的权限？）', ms: expect.any(Number) as number }])
     expect(report.failure).toBeUndefined()
-    expect(report.scenario).toBe('doc-format')
+    expect(report.scenario).toBe(scenario)
   })
 })
 

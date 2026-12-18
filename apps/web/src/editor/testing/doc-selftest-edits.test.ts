@@ -1,8 +1,9 @@
 // 文字文档页面自检落笔的地方与预期的值（doc-selftest-edits.ts，M6-P2 S10 spec §3.5）：按文字找落笔的地方（只出现一次才算）、
-// 按键的子集核对写进文档的值、五项格式各走一种入口、插入之后的正文。与样本的一致性（只出现一次、互不重叠）在 E2E 的
-// support/doc-samples.test.ts 里核对（样本在那里）
+// 按键的子集核对写进文档的值、五项格式各走一种入口、插入之后的正文；M6-P3 S7 的 doc-slash 做完之后的正文与“标题1”那一段。
+// 与样本的一致性（只出现一次、互不重叠）在 E2E 的 support/doc-samples.test.ts 里核对（样本在那里）
+import { DOC_TABLE_TOKENS } from '@nerve-office/contracts'
 import { describe, expect, it } from 'vitest'
-import { DOC_COMPOSITION, DOC_ENTER_EXIT_TYPING, DOC_FORMAT_EDITS, docFormatProblem, docFormatProblems, insertedBefore, sameValue, uniqueOffset } from './doc-selftest-edits.ts'
+import { DOC_COMPOSITION, DOC_ENTER_EXIT_TYPING, DOC_FORMAT_EDITS, DOC_SLASH, DOC_TABLE_FIRST_CELL, DOC_TABLE_MARKS, docFormatProblem, docFormatProblems, docSlashProblems, docSlashStream, docTableStream, insertedAt, insertedBefore, paragraphEndOf, sameValue, streamDifference, uniqueOffset } from './doc-selftest-edits.ts'
 
 /** 一份小正文：两段（“甲乙丙丁”“戊己庚辛”），段落结尾的 \r 在下标 4、9 */
 function body(overrides: { textRuns?: { st: number, ed: number, ts?: Record<string, unknown> }[], paragraphs?: { startIndex: number, paragraphStyle?: Record<string, unknown>, bullet?: { listType: string } }[] } = {}) {
@@ -136,5 +137,81 @@ describe('插入之后的正文', () => {
     expect(DOC_COMPOSITION.steps).toEqual(['n', 'ni', 'ni h', 'ni ha', 'ni hao'])
     expect(DOC_COMPOSITION.commit).toBe('你好')
     expect(DOC_COMPOSITION.commit).not.toMatch(/[a-z]/)
+  })
+})
+
+describe('正文上的小工具', () => {
+  it('insertedAt：把文字插在偏移 at 处；at 不在正文里时抛错', () => {
+    expect(insertedAt('甲乙\r\n', 1, '/')).toBe('甲/乙\r\n')
+    expect(insertedAt('甲乙\r\n', 0, '你')).toBe('你甲乙\r\n')
+    expect(() => insertedAt('甲乙\r\n', 5, '/')).toThrow(/5/)
+    expect(() => insertedAt('甲乙\r\n', -1, '/')).toThrow(/-1/)
+  })
+
+  it('paragraphEndOf：锚点（只出现一次）所在那一段的段落结尾 \\r 的下标；锚点没有、不止一处时抛错', () => {
+    expect(paragraphEndOf('甲乙丙\r丁戊\r\n', '乙')).toBe(3)
+    expect(paragraphEndOf('甲乙丙\r丁戊\r\n', '丁戊')).toBe(6)
+    expect(() => paragraphEndOf('甲乙\r\n', '丙')).toThrow(/丙/)
+    expect(() => paragraphEndOf('甲甲\r\n', '甲')).toThrow(/甲/)
+  })
+
+  it('streamDifference：说明第一处不同的偏移与那里的几个字（控制字符按 JSON 的转义写出）与两者的长度', () => {
+    expect(streamDifference('甲乙\r/\r\n', '甲乙\r\r\n')).toBe('偏移 3 起是 "/\\r\\n"，应当是 "\\r\\n"（长度 6，应当是 5）')
+    expect(streamDifference('甲\u001A\r\n', '甲\r\n')).toBe('偏移 1 起是 "\\u001a\\r\\n"，应当是 "\\r\\n"（长度 4，应当是 3）')
+  })
+})
+
+describe('doc-slash（M6-P3 S7，P3 设计 §3.9）', () => {
+  /** 含全部锚点的一份小正文：以“检查换行。”结尾的一段、居中段落、右对齐段落、五级标题与最后的空段落 */
+  const SMALL = '正文检查换行。\r居中段落\r右对齐段落\r五级标题\r\r\n'
+
+  it('表格的标记与契约的 DOC_TABLE_TOKENS 相同（这个文件不引用模块，另外写出）；第一格的文字从表格起点往后第 3 个字开始', () => {
+    expect(DOC_TABLE_MARKS).toEqual(DOC_TABLE_TOKENS)
+    expect(DOC_TABLE_FIRST_CELL).toBe(DOC_TABLE_MARKS.tableStart.length + DOC_TABLE_MARKS.rowStart.length + DOC_TABLE_MARKS.cellStart.length)
+  })
+
+  it('表格的 dataStream：每格是这一格的文字、段落结尾与节的结尾（SDK 新建的空表格），按行；第一格的文字可以给', () => {
+    expect(docTableStream(1, 2)).toBe('\u001A\u001B\u001C\r\n\u001D\u001C\r\n\u001D\u000E\u000F')
+    expect(docTableStream(2, 1, '/')).toBe('\u001A\u001B\u001C/\r\n\u001D\u000E\u001B\u001C\r\n\u001D\u000E\u000F')
+    expect(docTableStream(3, 5, '/').charAt(DOC_TABLE_FIRST_CELL)).toBe('/')
+  })
+
+  it('落笔的地方：两条路各接着打几个小写字母；插入表格在 keydown 那一路留下的那一段之后；“标题1”与“插入表格”是菜单里的项', () => {
+    expect(DOC_SLASH.keydown.typed).toMatch(/^[a-z]+$/)
+    expect(DOC_SLASH.beforeinput.typed).toMatch(/^[a-z]+$/)
+    expect(DOC_SLASH.table.anchor).toBe(`/${DOC_SLASH.keydown.typed}`)
+    expect([DOC_SLASH.heading.label, DOC_SLASH.heading.namedStyleType]).toEqual(['标题1', 4])
+    expect([DOC_SLASH.table.label, DOC_SLASH.table.rows, DOC_SLASH.table.cols]).toEqual(['插入表格', 3, 5])
+  })
+
+  it('做完之后的正文：两条路各新起一段（`/` 加接着打的字），Esc 那一段留下 `/`，“标题1”那一段不变（`/` 删去），表格插在 keydown 那一段之后、第一格是 `/`，非空段落里插了一个 `/`', () => {
+    expect(docSlashStream(SMALL)).toBe(`正文检查换行。\r/usr\r${docTableStream(3, 5, '/')}\r\r居中/段落\r/tmp\r右对齐段落\r/\r五级标题\r\r\n`)
+  })
+
+  it('锚点没有或不止一处时抛错（计划写错了）', () => {
+    expect(() => docSlashStream('正文\r\n')).toThrow(/检查换行。/)
+    expect(() => docSlashStream(SMALL.replace('居中段落', '居中段落居中段落'))).toThrow(/居中段落/)
+  })
+
+  it('docSlashProblems：正文对、“五级标题”之后的空段落是标题 1 时没有问题', () => {
+    const dataStream = docSlashStream(SMALL)
+    const heading = dataStream.indexOf('五级标题') + '五级标题'.length + 1
+    expect(dataStream.charAt(heading)).toBe('\r')
+    const paragraphs = [{ startIndex: heading - 1 }, { startIndex: heading, paragraphStyle: { namedStyleType: 4, spaceAbove: { v: 20 } } }]
+    expect(docSlashProblems({ dataStream, paragraphs }, SMALL)).toEqual([])
+  })
+
+  it('docSlashProblems：正文不对时说明第一处不同；那一段不是标题 1 时说明它的样式', () => {
+    const dataStream = docSlashStream(SMALL)
+    const heading = dataStream.indexOf('五级标题') + '五级标题'.length + 1
+    const titled = [{ startIndex: heading, paragraphStyle: { namedStyleType: 4 } }]
+    // `/` 没有删去（“标题1”那一段还有 `/`）
+    const leftover = insertedAt(dataStream, heading, '/')
+    expect(docSlashProblems({ dataStream: leftover, paragraphs: [{ startIndex: heading + 1, paragraphStyle: { namedStyleType: 4 } }] }, SMALL)).toEqual([`正文不是 doc-slash 做完的样子：${streamDifference(leftover, dataStream)}`])
+    expect(docSlashProblems({ dataStream, paragraphs: [{ startIndex: heading }] }, SMALL)).toEqual(['“五级标题”之后的空段落的样式是 {}，应当是标题 1（namedStyleType 4）'])
+    expect(docSlashProblems({ dataStream, paragraphs: [{ startIndex: heading, paragraphStyle: { namedStyleType: 5 } }] }, SMALL)).toEqual(['“五级标题”之后的空段落的样式是 {"namedStyleType":5}，应当是标题 1（namedStyleType 4）'])
+    expect(docSlashProblems({ dataStream, paragraphs: titled }, SMALL)).toEqual([])
+    // 正文里没有“五级标题”：两条都说
+    expect(docSlashProblems({ dataStream: '正文\r\n', paragraphs: [] }, SMALL)).toEqual([`正文不是 doc-slash 做完的样子：${streamDifference('正文\r\n', dataStream)}`, '正文里没有“五级标题”'])
   })
 })

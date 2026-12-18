@@ -172,8 +172,8 @@ describe('页面自检的结果：什么算通过', () => {
     expect(isSelftestScenario('takeover')).toBe(false)
   })
 
-  it('文字文档的场景另有名单（M6-P2 S10 spec §2.1）：四个，与表格的名单不重叠，两份名单各自认领', () => {
-    expect(DOC_SELFTEST_SCENARIOS).toEqual(['doc-read-only', 'doc-format', 'doc-enter-exit', 'doc-composition'])
+  it('文字文档的场景另有名单（M6-P2 S10 spec §2.1）：五个（M6-P3 S7 加 doc-slash），与表格的名单不重叠，两份名单各自认领', () => {
+    expect(DOC_SELFTEST_SCENARIOS).toEqual(['doc-read-only', 'doc-format', 'doc-enter-exit', 'doc-composition', 'doc-slash'])
     expect(DOC_SELFTEST_SCENARIOS.every(isDocSelftestScenario)).toBe(true)
     expect(DOC_SELFTEST_SCENARIOS.some(isSelftestScenario)).toBe(false)
     expect(['read-only', 'enter-exit', 'composition', 'crash-recovery', 'doc', ''].some(isDocSelftestScenario)).toBe(false)
