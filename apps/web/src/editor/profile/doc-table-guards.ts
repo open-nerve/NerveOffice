@@ -2,15 +2,15 @@
 // 与入口守卫一样在执行前取消（Facade 的 BeforeCommandExecute）并说明；只在编辑时装，排在入口守卫之后，事件已被取消时不再判（doc-editor.ts）。
 // 判定是纯函数：按命令的参数、正文（dataStream 与图片等块的位置）、选区与段落菜单设下的插入位置，交回要说的话与取消之后要做的事。
 // 位置按 doc@1 的表格控制符判定（doc-structure.ts 的 docPositionAt），只判主正文（segmentId 为空）：页眉页脚在产品里没有开放（入口守卫取消），
-// 参数指向页眉页脚时放行，交给 SDK。偏移的语义照 SDK 各命令的写法（行号是 1.0.1 安装包 lib/es/index.js 的）：
+// 参数指向页眉页脚时放行，交给 SDK。偏移的语义照 SDK 各命令的写法（行号是 1.0.1 安装包 lib/es/index.js 的；docs-ui 的按打上 M6-P3 S4 全部补丁之后的安装文件）：
 // - 建表格：位置取插入位置（DocContentInsertService，段落把手的菜单设下），没有才取选区的开始；开头的 0 在文档以空段落开头时规范为 1
-//   （docs-ui 的 CreateDocTableCommand，:10943 起；normalizeTableInsertOffset，:10925）。SDK 在表格里、块里与图片的起点都静默不建
-//   （canInsertTableAtOffset，:10928）；块（blockRanges）doc@1 造不出来，不判。取消时清掉插入位置，否则留给下一条不带选区的命令（S4 的诊断）；
+//   （docs-ui 的 CreateDocTableCommand，:10946 起；normalizeTableInsertOffset，:10928）。SDK 在表格里、块里与图片的起点都静默不建
+//   （canInsertTableAtOffset，:10931）；块（blockRanges）doc@1 造不出来，不判。取消时清掉插入位置，否则留给下一条不带选区的命令（S4 的诊断）；
 // - 图片锚点的挪动：偏移夹到 dataStream.length - 2，新的 \b 落在原来这个偏移的字符之前；偏移等于原锚点或原锚点加 1 时锚点不动
 //   （docs-drawing-ui 的 getDeleteAndInsertCustomBlockActions，:2209）。拖动时图片对象已跟着鼠标挪了，取消之后请 SDK 重画（调用处执行
 //   同一条命令、只带 needRefreshDrawings，那一路不改文档）；
 // - 改为内联：只改版式，锚点不动（docs-drawing 的 update-doc-drawing-wrapping-style，:528）；
-// - 段落拖动：范围与目标夹到正文之内，目标落在范围之内时 SDK 什么也不做（docs-ui 的 MoveDocBlockCommand 与 buildMoveDocBlockActions，:9247 起）。
+// - 段落拖动：范围与目标夹到正文之内，目标落在范围之内时 SDK 什么也不做（docs-ui 的 MoveDocBlockCommand 与 buildMoveDocBlockActions，:9250 起）。
 //   界面上的拖动有校验、拖不进单元格，命令这一层不查（S4 spec §4.5）。
 // 插入图片（docImageInsertVerdict）的判定写好、单元测试覆盖；P3 里插入图片仍由过渡期守卫取消，命令的 id 在 P4 按真实入口核对参数之后接上
 import type { IDisposable } from '@univerjs/core'
@@ -22,12 +22,12 @@ import { DOC_IMAGE_IN_TABLE_MESSAGE, DOC_NESTED_TABLE_MESSAGE, DOC_TABLE_BESIDE_
 
 /** 守卫的命令（出处是 1.0.1 安装包里 lib/es/index.js 的行号） */
 export const DOC_TABLE_GUARDED_COMMANDS: readonly GuardedCommand[] = [
-  { id: 'doc.operation.create-table', source: 'docs-ui :11526（打开插入表格的对话框；确定时执行下一条）' },
-  { id: 'doc.command.create-table', source: 'docs-ui :10943（插入表格；空段落的段落把手菜单直接执行，默认 3 行 5 列；对话框确定时由上一条执行）' },
+  { id: 'doc.operation.create-table', source: 'docs-ui :11529（打开插入表格的对话框；确定时执行下一条）' },
+  { id: 'doc.command.create-table', source: 'docs-ui :10946（插入表格；空段落的段落把手菜单直接执行，默认 3 行 5 列；对话框确定时由上一条执行）' },
   { id: 'doc.command.move-inline-drawing', source: 'docs-drawing-ui :2403（拖动内联图片）' },
   { id: 'doc.command.transform-non-inline-drawing', source: 'docs-drawing-ui :2454（拖动浮动图片，锚点随之挪动）' },
   { id: 'doc.command.update-doc-drawing-wrapping-style', source: 'docs-drawing :529（改环绕方式，图片面板）' },
-  { id: 'doc.command.move-block', source: 'docs-ui :9247（段落拖动）' },
+  { id: 'doc.command.move-block', source: 'docs-ui :9250（段落拖动）' },
 ]
 
 /** 请 SDK 重画这份文档的图片：拖动内联图片的命令只带 unitId 与 needRefreshDrawings 时只刷新图片、不改文档（docs-drawing-ui :2421），守卫放行 */

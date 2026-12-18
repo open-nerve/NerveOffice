@@ -460,7 +460,7 @@ overrides:
 patchedDependencies:
   '@univerjs/core@1.0.1': c5e465928adec6c4aa5d50b84d189cef70aa6491e80d8467a83f288c22d95cd1
   '@univerjs/design@1.0.1': 5a61fa838fd8812a166530182fadd0255ccc1c9f437ed676fb685eef32875d82
-  '@univerjs/docs-ui@1.0.1': e9aee6d755299d1a593ebf44307136fe3d46a713e8e80507dbbfda73e9506205
+  '@univerjs/docs-ui@1.0.1': c2dcc3d02aa99230c88730dc04669a28268615c02c1e0de97a8d61f985bc5357
   '@univerjs/drawing-ui@1.0.1': c930f8d9f6faf94dfb0d1c0a5c34f10ad136617ede098792f50179d20f68897b
   '@univerjs/drawing@1.0.1': 744270d7cb9ddd926cde93bff6e243db6455d82848c9275820553dfce701b47e
   '@univerjs/engine-formula@1.0.1': b3127dca1c357c2e1166281cfc0d8c3280fb736bbe44dea0da5981d148ee9571
@@ -642,7 +642,7 @@ importers:
         version: 1.0.1(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)
       '@univerjs/docs-ui':
         specifier: 'catalog:'
-        version: 1.0.1(patch_hash=e9aee6d755299d1a593ebf44307136fe3d46a713e8e80507dbbfda73e9506205)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)
+        version: 1.0.1(patch_hash=c2dcc3d02aa99230c88730dc04669a28268615c02c1e0de97a8d61f985bc5357)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)
       '@univerjs/drawing':
         specifier: 'catalog:'
         version: 1.0.1(patch_hash=744270d7cb9ddd926cde93bff6e243db6455d82848c9275820553dfce701b47e)(react@19.3.0)(rxjs@7.8.2)
@@ -9256,7 +9256,7 @@ snapshots:
       '@univerjs/design': 1.0.1(patch_hash=5a61fa838fd8812a166530182fadd0255ccc1c9f437ed676fb685eef32875d82)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       '@univerjs/docs': 1.0.1(react@19.3.0)(rxjs@7.8.2)
       '@univerjs/docs-drawing': 1.0.1(react@19.3.0)(rxjs@7.8.2)
-      '@univerjs/docs-ui': 1.0.1(patch_hash=e9aee6d755299d1a593ebf44307136fe3d46a713e8e80507dbbfda73e9506205)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)
+      '@univerjs/docs-ui': 1.0.1(patch_hash=c2dcc3d02aa99230c88730dc04669a28268615c02c1e0de97a8d61f985bc5357)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)
       '@univerjs/drawing': 1.0.1(patch_hash=744270d7cb9ddd926cde93bff6e243db6455d82848c9275820553dfce701b47e)(react@19.3.0)(rxjs@7.8.2)
       '@univerjs/drawing-ui': 1.0.1(patch_hash=c930f8d9f6faf94dfb0d1c0a5c34f10ad136617ede098792f50179d20f68897b)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)
       '@univerjs/engine-render': 1.0.1(patch_hash=f9b620aa599945ffb0616fdfba9c4d5b51e0865453b1369c304492a81f615d4a)(react@19.3.0)(rxjs@7.8.2)
@@ -9282,7 +9282,7 @@ snapshots:
     dependencies:
       '@univerjs/core': 1.0.1(patch_hash=c5e465928adec6c4aa5d50b84d189cef70aa6491e80d8467a83f288c22d95cd1)(react@19.3.0)(rxjs@7.8.2)
       '@univerjs/docs': 1.0.1(react@19.3.0)(rxjs@7.8.2)
-      '@univerjs/docs-ui': 1.0.1(patch_hash=e9aee6d755299d1a593ebf44307136fe3d46a713e8e80507dbbfda73e9506205)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)
+      '@univerjs/docs-ui': 1.0.1(patch_hash=c2dcc3d02aa99230c88730dc04669a28268615c02c1e0de97a8d61f985bc5357)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)
       '@univerjs/engine-render': 1.0.1(patch_hash=f9b620aa599945ffb0616fdfba9c4d5b51e0865453b1369c304492a81f615d4a)(react@19.3.0)(rxjs@7.8.2)
       '@univerjs/find-replace': 1.0.1(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)
       '@univerjs/ui': 1.0.1(patch_hash=cc5c84a2621751fbda2a47a14a8ea26959b8e59413fe624e0b85d02d46c83a07)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)
@@ -9299,7 +9299,7 @@ snapshots:
       '@univerjs/design': 1.0.1(patch_hash=5a61fa838fd8812a166530182fadd0255ccc1c9f437ed676fb685eef32875d82)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       '@univerjs/docs': 1.0.1(react@19.3.0)(rxjs@7.8.2)
       '@univerjs/docs-hyper-link': 1.0.1(react@19.3.0)(rxjs@7.8.2)
-      '@univerjs/docs-ui': 1.0.1(patch_hash=e9aee6d755299d1a593ebf44307136fe3d46a713e8e80507dbbfda73e9506205)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)
+      '@univerjs/docs-ui': 1.0.1(patch_hash=c2dcc3d02aa99230c88730dc04669a28268615c02c1e0de97a8d61f985bc5357)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)
       '@univerjs/engine-render': 1.0.1(patch_hash=f9b620aa599945ffb0616fdfba9c4d5b51e0865453b1369c304492a81f615d4a)(react@19.3.0)(rxjs@7.8.2)
       '@univerjs/icons': 1.43.0(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       '@univerjs/protocol': 1.0.1
@@ -9318,7 +9318,7 @@ snapshots:
       - react
       - rxjs
 
-  '@univerjs/docs-ui@1.0.1(patch_hash=e9aee6d755299d1a593ebf44307136fe3d46a713e8e80507dbbfda73e9506205)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)':
+  '@univerjs/docs-ui@1.0.1(patch_hash=c2dcc3d02aa99230c88730dc04669a28268615c02c1e0de97a8d61f985bc5357)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)':
     dependencies:
       '@univerjs/core': 1.0.1(patch_hash=c5e465928adec6c4aa5d50b84d189cef70aa6491e80d8467a83f288c22d95cd1)(react@19.3.0)(rxjs@7.8.2)
       '@univerjs/design': 1.0.1(patch_hash=5a61fa838fd8812a166530182fadd0255ccc1c9f437ed676fb685eef32875d82)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
@@ -9486,7 +9486,7 @@ snapshots:
       '@univerjs/design': 1.0.1(patch_hash=5a61fa838fd8812a166530182fadd0255ccc1c9f437ed676fb685eef32875d82)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       '@univerjs/docs': 1.0.1(react@19.3.0)(rxjs@7.8.2)
       '@univerjs/docs-drawing': 1.0.1(react@19.3.0)(rxjs@7.8.2)
-      '@univerjs/docs-ui': 1.0.1(patch_hash=e9aee6d755299d1a593ebf44307136fe3d46a713e8e80507dbbfda73e9506205)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)
+      '@univerjs/docs-ui': 1.0.1(patch_hash=c2dcc3d02aa99230c88730dc04669a28268615c02c1e0de97a8d61f985bc5357)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)
       '@univerjs/drawing': 1.0.1(patch_hash=744270d7cb9ddd926cde93bff6e243db6455d82848c9275820553dfce701b47e)(react@19.3.0)(rxjs@7.8.2)
       '@univerjs/drawing-ui': 1.0.1(patch_hash=c930f8d9f6faf94dfb0d1c0a5c34f10ad136617ede098792f50179d20f68897b)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)
       '@univerjs/engine-render': 1.0.1(patch_hash=f9b620aa599945ffb0616fdfba9c4d5b51e0865453b1369c304492a81f615d4a)(react@19.3.0)(rxjs@7.8.2)
@@ -9559,7 +9559,7 @@ snapshots:
       '@univerjs/core': 1.0.1(patch_hash=c5e465928adec6c4aa5d50b84d189cef70aa6491e80d8467a83f288c22d95cd1)(react@19.3.0)(rxjs@7.8.2)
       '@univerjs/design': 1.0.1(patch_hash=5a61fa838fd8812a166530182fadd0255ccc1c9f437ed676fb685eef32875d82)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       '@univerjs/docs': 1.0.1(react@19.3.0)(rxjs@7.8.2)
-      '@univerjs/docs-ui': 1.0.1(patch_hash=e9aee6d755299d1a593ebf44307136fe3d46a713e8e80507dbbfda73e9506205)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)
+      '@univerjs/docs-ui': 1.0.1(patch_hash=c2dcc3d02aa99230c88730dc04669a28268615c02c1e0de97a8d61f985bc5357)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)
       '@univerjs/engine-formula': 1.0.1(patch_hash=b3127dca1c357c2e1166281cfc0d8c3280fb736bbe44dea0da5981d148ee9571)(react@19.3.0)(rxjs@7.8.2)
       '@univerjs/engine-render': 1.0.1(patch_hash=f9b620aa599945ffb0616fdfba9c4d5b51e0865453b1369c304492a81f615d4a)(react@19.3.0)(rxjs@7.8.2)
       '@univerjs/icons': 1.43.0(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
@@ -9590,7 +9590,7 @@ snapshots:
       '@univerjs/core': 1.0.1(patch_hash=c5e465928adec6c4aa5d50b84d189cef70aa6491e80d8467a83f288c22d95cd1)(react@19.3.0)(rxjs@7.8.2)
       '@univerjs/design': 1.0.1(patch_hash=5a61fa838fd8812a166530182fadd0255ccc1c9f437ed676fb685eef32875d82)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       '@univerjs/docs': 1.0.1(react@19.3.0)(rxjs@7.8.2)
-      '@univerjs/docs-ui': 1.0.1(patch_hash=e9aee6d755299d1a593ebf44307136fe3d46a713e8e80507dbbfda73e9506205)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)
+      '@univerjs/docs-ui': 1.0.1(patch_hash=c2dcc3d02aa99230c88730dc04669a28268615c02c1e0de97a8d61f985bc5357)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)
       '@univerjs/engine-formula': 1.0.1(patch_hash=b3127dca1c357c2e1166281cfc0d8c3280fb736bbe44dea0da5981d148ee9571)(react@19.3.0)(rxjs@7.8.2)
       '@univerjs/engine-render': 1.0.1(patch_hash=f9b620aa599945ffb0616fdfba9c4d5b51e0865453b1369c304492a81f615d4a)(react@19.3.0)(rxjs@7.8.2)
       '@univerjs/icons': 1.43.0(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
@@ -9700,7 +9700,7 @@ snapshots:
       '@univerjs/core': 1.0.1(patch_hash=c5e465928adec6c4aa5d50b84d189cef70aa6491e80d8467a83f288c22d95cd1)(react@19.3.0)(rxjs@7.8.2)
       '@univerjs/design': 1.0.1(patch_hash=5a61fa838fd8812a166530182fadd0255ccc1c9f437ed676fb685eef32875d82)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       '@univerjs/docs': 1.0.1(react@19.3.0)(rxjs@7.8.2)
-      '@univerjs/docs-ui': 1.0.1(patch_hash=e9aee6d755299d1a593ebf44307136fe3d46a713e8e80507dbbfda73e9506205)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)
+      '@univerjs/docs-ui': 1.0.1(patch_hash=c2dcc3d02aa99230c88730dc04669a28268615c02c1e0de97a8d61f985bc5357)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)
       '@univerjs/engine-formula': 1.0.1(patch_hash=b3127dca1c357c2e1166281cfc0d8c3280fb736bbe44dea0da5981d148ee9571)(react@19.3.0)(rxjs@7.8.2)
       '@univerjs/engine-render': 1.0.1(patch_hash=f9b620aa599945ffb0616fdfba9c4d5b51e0865453b1369c304492a81f615d4a)(react@19.3.0)(rxjs@7.8.2)
       '@univerjs/icons': 1.43.0(react-dom@19.3.0(react@19.3.0))(react@19.3.0)

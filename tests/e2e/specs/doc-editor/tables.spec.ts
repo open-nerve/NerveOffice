@@ -4,6 +4,7 @@
 // - 补丁（S4 spec §3）：“表格”按钮在单元格里禁用（UR-046）；对话框取消之后不留插入位置（UR-047）；对话框关上之后焦点回到正文
 //   （UR-048 design、UR-049 docs-ui）；浮动工具栏的环绕方式被取消之后显示原来的（UR-050 drawing-ui）；
 // - 守卫（S4 spec §4.3）：嵌套表格、图片前面插入表格、图片进单元格（拖动内联与浮动图片、改为内联）、段落拖动的命令，都被取消并说明，文档不变。
+// - 边界（S4 spec §5.2 第 12 条）：表格上面那一段的末尾按 Delete 文档不变（补丁 UR-051），另外三个边界按删除键也不变，表格上方的空行用退格删。
 // - 文档：回归样本 doc-all 的收敛形态（正文、标题、内联图片 H2Qtn4 与四周型的浮动图片 psivdm、3 行 3 列的空表格，表格之后两个空段落）；
 //   第 8 条的后两步用锚点在单元格里的浮动图片的样本（support/doc-tables/floating-image-in-cell.json，改前由 SDK 自己拖进去、保存下来）。
 // - 视口 1280×1400：样本从标题到表格之后的空段落都在视口里（图片约在 960、第一格约在 1070），拖动与点击不用滚动。
@@ -540,6 +541,52 @@ test.describe('US-M6-04 文字文档的表格（M6-P3 S4）@test-build', () => {
       expect(at > after.lastIndexOf(TABLE_START) && at < after.lastIndexOf(TABLE_END), '“正文段落”挪进了样本表格').toBe(true)
       expect(await docMessages(page), '没有多弹说明').toEqual([NESTED, IMAGE_IN_TABLE])
     })
+  })
+
+  test('US-M6-04 表格的四个边界上按删除键：表格上面那一段的末尾按 Delete 文档不变（UR-051）；那里的空行按 Delete 不变、按退格删掉；另外三个边界也不变；保存重开一致', async ({ page }) => {
+    const documentId = await openDoc(page, 'tables-edges')
+    const opened = await stream(page)
+    const end = paragraphEnd(opened, '正文段落')
+    await chooseFromParagraphMenu(page, opened.indexOf('正文段落') + 1, ['在下方插入', '插入表格'])
+    await confirmTableDialog(page, { rows: 2, cols: 2 })
+    const base = inserted(opened, end + 1, `${emptyTableStream(2, 2)}\r`)
+    await expect.poll(async () => stream(page), { message: '前提：2 行 2 列的表格插在“正文段落”的下面' }).toBe(base)
+    await wait(page, QUIET_MS)
+
+    /** 光标点在 at，按一次 key：SDK 执行了这条删除命令，文档不变 */
+    async function expectKeyChangesNothing(at: number, key: 'Delete' | 'Backspace', message: string): Promise<void> {
+      await clickAt(page, at)
+      const baseline = await docSnapshot(page)
+      const mark = await docCommandMark(page)
+      await page.keyboard.press(key)
+      await waitForDocCommand(page, mark, { phase: 'executed', id: key === 'Delete' ? 'doc.command.delete-right' : 'doc.command.delete-left' })
+      await expectDocUnchanged(page, baseline, mark, message)
+    }
+
+    const endMark = base.indexOf(TABLE_END, end)
+
+    await test.step('表格上面那一段（“正文段落”）的末尾按 Delete：文档不变，这一段不会接到表格里去（UR-051；改前这一段的段落结尾被删掉，整段画不出来）', async () => {
+      await expectKeyChangesNothing(end, 'Delete', '表格上面那一段的末尾按 Delete：')
+    })
+
+    await test.step('另外三个边界：第一格的段首按退格、最后一格的段尾按 Delete、表格后一段的段首按退格，文档都不变', async () => {
+      await expectKeyChangesNothing(end + 1 + 3, 'Backspace', '第一格的段首按退格：')
+      await expectKeyChangesNothing(endMark - 4, 'Delete', '最后一格的段尾按 Delete：')
+      await expectKeyChangesNothing(endMark + 1, 'Backspace', '表格后一段的段首按退格：')
+    })
+
+    await test.step('表格上方的空行：按 Delete 文档不变；按退格空行删掉，表格之前仍是“正文段落”的段落结尾', async () => {
+      await clickAt(page, end)
+      await page.keyboard.press('Enter')
+      await expect.poll(async () => stream(page), { message: '“正文段落”的末尾回车：表格上方多出一个空行' }).toBe(inserted(base, end, '\r'))
+      await wait(page, QUIET_MS)
+      await expectKeyChangesNothing(end + 1, 'Delete', '表格上方的空行里按 Delete：')
+      await clickAt(page, end + 1)
+      await page.keyboard.press('Backspace')
+      await expect.poll(async () => stream(page), { message: '空行里按退格：空行删掉' }).toBe(base)
+    })
+
+    await expectSavedAndReopened(page, documentId)
   })
 })
 

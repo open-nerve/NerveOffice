@@ -1,5 +1,5 @@
 diff --git a/lib/cjs/index.js b/lib/cjs/index.js
-index 71c91a2f47aa6a7c5bb8702dbaed8835c7a0a138..629bf0898e94b55b40a2b38c60c230c112d170b9 100644
+index 71c91a2f47aa6a7c5bb8702dbaed8835c7a0a138..e8ab7c339f272c6c0514cc85455b41ac10d4d6f3 100644
 --- a/lib/cjs/index.js
 +++ b/lib/cjs/index.js
 @@ -3483,6 +3483,17 @@ let DocSelectionRenderService = class DocSelectionRenderService extends _univerj
@@ -20,7 +20,17 @@ index 71c91a2f47aa6a7c5bb8702dbaed8835c7a0a138..629bf0898e94b55b40a2b38c60c230c1
  	}
  	blur() {
  		this._input.blur();
-@@ -11547,6 +11558,20 @@ const DocCreateTableOperation = {
+@@ -6303,6 +6314,9 @@ const DeleteRightCommand = {
+ 			const needDeleteGlyph = skeleton.findNodeByCharIndex(startOffset, segmentId, segmentPage);
+ 			const nextGlyph = skeleton.findNodeByCharIndex(startOffset + 1);
+ 			if (needDeleteGlyph.streamType === _univerjs_core.DataStreamTreeTokenType.PARAGRAPH && (nextGlyph === null || nextGlyph === void 0 ? void 0 : nextGlyph.streamType) === _univerjs_core.DataStreamTreeTokenType.SECTION_BREAK) return false;
++			// Merging the paragraph mark into a table start leaves the paragraph's content right before the table, where layout drops it:
++			// the paragraph disappeared from view while it stayed in the data. Stop here, as at the end of a cell (UR-051).
++			if (body.dataStream[startOffset] === _univerjs_core.DataStreamTreeTokenType.PARAGRAPH && body.dataStream[startOffset + 1] === _univerjs_core.DataStreamTreeTokenType.TABLE_START) return false;
+ 			if (needDeleteGlyph.content === "\r") result = await commandService.executeCommand(MergeTwoParagraphCommand.id, {
+ 				direction: _univerjs_core.DeleteDirection.RIGHT,
+ 				range: activeRange
+@@ -11547,6 +11561,20 @@ const DocCreateTableOperation = {
  		const localeService = accessor.get(_univerjs_core.LocaleService);
  		const confirmService = accessor.get(_univerjs_core.IConfirmService);
  		const commandService = accessor.get(_univerjs_core.ICommandService);
@@ -41,7 +51,7 @@ index 71c91a2f47aa6a7c5bb8702dbaed8835c7a0a138..629bf0898e94b55b40a2b38c60c230c1
  		const tableCreateParams = {
  			rowCount: 3,
  			colCount: 5
-@@ -11567,10 +11592,13 @@ const DocCreateTableOperation = {
+@@ -11567,10 +11595,13 @@ const DocCreateTableOperation = {
  			width: "auto",
  			title: { title: localeService.t("docs-ui.toolbar.table.insert") },
  			onConfirm: () => {
@@ -55,7 +65,7 @@ index 71c91a2f47aa6a7c5bb8702dbaed8835c7a0a138..629bf0898e94b55b40a2b38c60c230c1
  				confirmService.close(COMPONENT_DOC_CREATE_TABLE_CONFIRM_ID);
  			}
  		});
-@@ -15013,6 +15041,16 @@ function getTableHorizontalViewportGeometry(tableLeft, tableWidth, viewport) {
+@@ -15013,6 +15044,16 @@ function getTableHorizontalViewportGeometry(tableLeft, tableWidth, viewport) {
  function hasHorizontalTableViewport(viewport) {
  	return viewport != null && (viewport.leadingInsetLeft ?? 0) + viewport.contentWidth + (viewport.trailingInsetRight ?? 0) > viewport.viewportWidth;
  }
@@ -72,7 +82,7 @@ index 71c91a2f47aa6a7c5bb8702dbaed8835c7a0a138..629bf0898e94b55b40a2b38c60c230c1
  let DocEventManagerService = class DocEventManagerService extends _univerjs_core.Disposable {
  	get hoverParagraph() {
  		return this._hoverParagraph$.value;
-@@ -15031,7 +15069,7 @@ let DocEventManagerService = class DocEventManagerService extends _univerjs_core
+@@ -15031,7 +15072,7 @@ let DocEventManagerService = class DocEventManagerService extends _univerjs_core
  		this._context = _context;
  		this._docSkeletonManagerService = _docSkeletonManagerService;
  		_defineProperty(this, "_hoverCustomRanges$", new rxjs.BehaviorSubject([]));
@@ -81,7 +91,7 @@ index 71c91a2f47aa6a7c5bb8702dbaed8835c7a0a138..629bf0898e94b55b40a2b38c60c230c1
  		_defineProperty(this, "_clickCustomRanges$", new rxjs.Subject());
  		_defineProperty(this, "clickCustomRanges$", this._clickCustomRanges$.asObservable());
  		_defineProperty(this, "_pointerDownCustomRanges$", new rxjs.Subject());
-@@ -15085,11 +15123,13 @@ let DocEventManagerService = class DocEventManagerService extends _univerjs_core
+@@ -15085,11 +15126,13 @@ let DocEventManagerService = class DocEventManagerService extends _univerjs_core
  	}
  	_initPointer() {
  		let preCursor = _univerjs_engine_render.CURSOR_TYPE.TEXT;
@@ -97,7 +107,7 @@ index 71c91a2f47aa6a7c5bb8702dbaed8835c7a0a138..629bf0898e94b55b40a2b38c60c230c1
  		}));
  	}
  	_initResetDirty() {
-@@ -16624,7 +16664,7 @@ function getTableDisabledObservable(accessor) {
+@@ -16624,7 +16667,7 @@ function getTableDisabledObservable(accessor) {
  	const docSelectionManagerService = accessor.get(_univerjs_docs.DocSelectionManagerService);
  	const univerInstanceService = accessor.get(_univerjs_core.IUniverInstanceService);
  	return new rxjs.Observable((subscriber) => {
@@ -106,7 +116,7 @@ index 71c91a2f47aa6a7c5bb8702dbaed8835c7a0a138..629bf0898e94b55b40a2b38c60c230c1
  			if (selection == null) {
  				subscriber.next(true);
  				return;
-@@ -16661,7 +16701,11 @@ function getTableDisabledObservable(accessor) {
+@@ -16661,7 +16704,11 @@ function getTableDisabledObservable(accessor) {
  				}
  			}
  			subscriber.next(false);
@@ -119,7 +129,7 @@ index 71c91a2f47aa6a7c5bb8702dbaed8835c7a0a138..629bf0898e94b55b40a2b38c60c230c1
  		return () => subscription.unsubscribe();
  	});
  }
-@@ -25430,6 +25474,9 @@ let DocResizeRenderController = class DocResizeRenderController extends _univerj
+@@ -25430,6 +25477,9 @@ let DocResizeRenderController = class DocResizeRenderController extends _univerj
  	_initResize() {
  		this.disposeWithMe((0, _univerjs_core.fromEventSubject)(this._context.engine.onTransformChange$).pipe((0, rxjs.throttleTime)(0, rxjs.animationFrameScheduler)).subscribe(() => this._refreshLayoutAndSelection()));
  		this.disposeWithMe(this._sidebarService.sidebarOptions$.pipe((0, rxjs.observeOn)(rxjs.animationFrameScheduler)).subscribe(() => this._refreshLayoutAndSelection()));
@@ -129,7 +139,7 @@ index 71c91a2f47aa6a7c5bb8702dbaed8835c7a0a138..629bf0898e94b55b40a2b38c60c230c1
  	}
  	_refreshLayoutAndSelection() {
  		if (this._disposed) return;
-@@ -30471,6 +30518,15 @@ function isSheetFormulaEditor(editorUnitId, univerInstanceService) {
+@@ -30471,6 +30521,15 @@ function isSheetFormulaEditor(editorUnitId, univerInstanceService) {
  	const documentModel = univerInstanceService.getUnit(editorUnitId, _univerjs_core.UniverInstanceType.UNIVER_DOC);
  	return (documentModel === null || documentModel === void 0 || (_documentModel$getBod = documentModel.getBody()) === null || _documentModel$getBod === void 0 || (_documentModel$getBod = _documentModel$getBod.dataStream) === null || _documentModel$getBod === void 0 ? void 0 : _documentModel$getBod.startsWith("=")) ?? false;
  }
@@ -145,7 +155,7 @@ index 71c91a2f47aa6a7c5bb8702dbaed8835c7a0a138..629bf0898e94b55b40a2b38c60c230c1
  function executeEditorUndoRedoCommand(options) {
  	var _univerInstanceServic;
  	const { commandId, commandService, editorUnitId, univerInstanceService } = options;
-@@ -30480,7 +30536,7 @@ function executeEditorUndoRedoCommand(options) {
+@@ -30480,7 +30539,7 @@ function executeEditorUndoRedoCommand(options) {
  	const shouldRestoreFocus = !shouldUseSheetEditorContext && previousFocusedUnitId !== null && previousFocusedUnitId !== editorUnitId;
  	if (!shouldUseSheetEditorContext && previousFocusedUnitId !== editorUnitId) univerInstanceService.focusUnit(editorUnitId);
  	commandService.executeCommand(commandId).finally(() => {
@@ -155,7 +165,7 @@ index 71c91a2f47aa6a7c5bb8702dbaed8835c7a0a138..629bf0898e94b55b40a2b38c60c230c1
  }
  function createEditorUndoRedoKeyboardConfig(options) {
 diff --git a/lib/es/index.js b/lib/es/index.js
-index 2f6b43020902d1c3ea8b8e5bd41cdc07e04b3e51..98a6d86f10f7123a0dc184e7352f581bf6cba9bb 100644
+index 2f6b43020902d1c3ea8b8e5bd41cdc07e04b3e51..eee93b7331ec54f2df7d630cba2032be18bd6665 100644
 --- a/lib/es/index.js
 +++ b/lib/es/index.js
 @@ -3455,6 +3455,17 @@ let DocSelectionRenderService = class DocSelectionRenderService extends RxDispos
@@ -176,7 +186,17 @@ index 2f6b43020902d1c3ea8b8e5bd41cdc07e04b3e51..98a6d86f10f7123a0dc184e7352f581b
  	}
  	blur() {
  		this._input.blur();
-@@ -11519,6 +11530,20 @@ const DocCreateTableOperation = {
+@@ -6275,6 +6286,9 @@ const DeleteRightCommand = {
+ 			const needDeleteGlyph = skeleton.findNodeByCharIndex(startOffset, segmentId, segmentPage);
+ 			const nextGlyph = skeleton.findNodeByCharIndex(startOffset + 1);
+ 			if (needDeleteGlyph.streamType === DataStreamTreeTokenType.PARAGRAPH && (nextGlyph === null || nextGlyph === void 0 ? void 0 : nextGlyph.streamType) === DataStreamTreeTokenType.SECTION_BREAK) return false;
++			// Merging the paragraph mark into a table start leaves the paragraph's content right before the table, where layout drops it:
++			// the paragraph disappeared from view while it stayed in the data. Stop here, as at the end of a cell (UR-051).
++			if (body.dataStream[startOffset] === DataStreamTreeTokenType.PARAGRAPH && body.dataStream[startOffset + 1] === DataStreamTreeTokenType.TABLE_START) return false;
+ 			if (needDeleteGlyph.content === "\r") result = await commandService.executeCommand(MergeTwoParagraphCommand.id, {
+ 				direction: DeleteDirection.RIGHT,
+ 				range: activeRange
+@@ -11519,6 +11533,20 @@ const DocCreateTableOperation = {
  		const localeService = accessor.get(LocaleService);
  		const confirmService = accessor.get(IConfirmService);
  		const commandService = accessor.get(ICommandService);
@@ -197,7 +217,7 @@ index 2f6b43020902d1c3ea8b8e5bd41cdc07e04b3e51..98a6d86f10f7123a0dc184e7352f581b
  		const tableCreateParams = {
  			rowCount: 3,
  			colCount: 5
-@@ -11539,10 +11564,13 @@ const DocCreateTableOperation = {
+@@ -11539,10 +11567,13 @@ const DocCreateTableOperation = {
  			width: "auto",
  			title: { title: localeService.t("docs-ui.toolbar.table.insert") },
  			onConfirm: () => {
@@ -211,7 +231,7 @@ index 2f6b43020902d1c3ea8b8e5bd41cdc07e04b3e51..98a6d86f10f7123a0dc184e7352f581b
  				confirmService.close(COMPONENT_DOC_CREATE_TABLE_CONFIRM_ID);
  			}
  		});
-@@ -14985,6 +15013,16 @@ function getTableHorizontalViewportGeometry(tableLeft, tableWidth, viewport) {
+@@ -14985,6 +15016,16 @@ function getTableHorizontalViewportGeometry(tableLeft, tableWidth, viewport) {
  function hasHorizontalTableViewport(viewport) {
  	return viewport != null && (viewport.leadingInsetLeft ?? 0) + viewport.contentWidth + (viewport.trailingInsetRight ?? 0) > viewport.viewportWidth;
  }
@@ -228,7 +248,7 @@ index 2f6b43020902d1c3ea8b8e5bd41cdc07e04b3e51..98a6d86f10f7123a0dc184e7352f581b
  let DocEventManagerService = class DocEventManagerService extends Disposable {
  	get hoverParagraph() {
  		return this._hoverParagraph$.value;
-@@ -15003,7 +15041,7 @@ let DocEventManagerService = class DocEventManagerService extends Disposable {
+@@ -15003,7 +15044,7 @@ let DocEventManagerService = class DocEventManagerService extends Disposable {
  		this._context = _context;
  		this._docSkeletonManagerService = _docSkeletonManagerService;
  		_defineProperty(this, "_hoverCustomRanges$", new BehaviorSubject([]));
@@ -237,7 +257,7 @@ index 2f6b43020902d1c3ea8b8e5bd41cdc07e04b3e51..98a6d86f10f7123a0dc184e7352f581b
  		_defineProperty(this, "_clickCustomRanges$", new Subject());
  		_defineProperty(this, "clickCustomRanges$", this._clickCustomRanges$.asObservable());
  		_defineProperty(this, "_pointerDownCustomRanges$", new Subject());
-@@ -15057,11 +15095,13 @@ let DocEventManagerService = class DocEventManagerService extends Disposable {
+@@ -15057,11 +15098,13 @@ let DocEventManagerService = class DocEventManagerService extends Disposable {
  	}
  	_initPointer() {
  		let preCursor = CURSOR_TYPE.TEXT;
@@ -253,7 +273,7 @@ index 2f6b43020902d1c3ea8b8e5bd41cdc07e04b3e51..98a6d86f10f7123a0dc184e7352f581b
  		}));
  	}
  	_initResetDirty() {
-@@ -16596,7 +16636,7 @@ function getTableDisabledObservable(accessor) {
+@@ -16596,7 +16639,7 @@ function getTableDisabledObservable(accessor) {
  	const docSelectionManagerService = accessor.get(DocSelectionManagerService);
  	const univerInstanceService = accessor.get(IUniverInstanceService);
  	return new Observable((subscriber) => {
@@ -262,7 +282,7 @@ index 2f6b43020902d1c3ea8b8e5bd41cdc07e04b3e51..98a6d86f10f7123a0dc184e7352f581b
  			if (selection == null) {
  				subscriber.next(true);
  				return;
-@@ -16633,7 +16673,11 @@ function getTableDisabledObservable(accessor) {
+@@ -16633,7 +16676,11 @@ function getTableDisabledObservable(accessor) {
  				}
  			}
  			subscriber.next(false);
@@ -275,7 +295,7 @@ index 2f6b43020902d1c3ea8b8e5bd41cdc07e04b3e51..98a6d86f10f7123a0dc184e7352f581b
  		return () => subscription.unsubscribe();
  	});
  }
-@@ -25402,6 +25446,9 @@ let DocResizeRenderController = class DocResizeRenderController extends Disposab
+@@ -25402,6 +25449,9 @@ let DocResizeRenderController = class DocResizeRenderController extends Disposab
  	_initResize() {
  		this.disposeWithMe(fromEventSubject(this._context.engine.onTransformChange$).pipe(throttleTime(0, animationFrameScheduler)).subscribe(() => this._refreshLayoutAndSelection()));
  		this.disposeWithMe(this._sidebarService.sidebarOptions$.pipe(observeOn(animationFrameScheduler)).subscribe(() => this._refreshLayoutAndSelection()));
@@ -285,7 +305,7 @@ index 2f6b43020902d1c3ea8b8e5bd41cdc07e04b3e51..98a6d86f10f7123a0dc184e7352f581b
  	}
  	_refreshLayoutAndSelection() {
  		if (this._disposed) return;
-@@ -30443,6 +30490,15 @@ function isSheetFormulaEditor(editorUnitId, univerInstanceService) {
+@@ -30443,6 +30493,15 @@ function isSheetFormulaEditor(editorUnitId, univerInstanceService) {
  	const documentModel = univerInstanceService.getUnit(editorUnitId, UniverInstanceType.UNIVER_DOC);
  	return (documentModel === null || documentModel === void 0 || (_documentModel$getBod = documentModel.getBody()) === null || _documentModel$getBod === void 0 || (_documentModel$getBod = _documentModel$getBod.dataStream) === null || _documentModel$getBod === void 0 ? void 0 : _documentModel$getBod.startsWith("=")) ?? false;
  }
@@ -301,7 +321,7 @@ index 2f6b43020902d1c3ea8b8e5bd41cdc07e04b3e51..98a6d86f10f7123a0dc184e7352f581b
  function executeEditorUndoRedoCommand(options) {
  	var _univerInstanceServic;
  	const { commandId, commandService, editorUnitId, univerInstanceService } = options;
-@@ -30452,7 +30508,7 @@ function executeEditorUndoRedoCommand(options) {
+@@ -30452,7 +30511,7 @@ function executeEditorUndoRedoCommand(options) {
  	const shouldRestoreFocus = !shouldUseSheetEditorContext && previousFocusedUnitId !== null && previousFocusedUnitId !== editorUnitId;
  	if (!shouldUseSheetEditorContext && previousFocusedUnitId !== editorUnitId) univerInstanceService.focusUnit(editorUnitId);
  	commandService.executeCommand(commandId).finally(() => {
