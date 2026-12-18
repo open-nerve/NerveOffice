@@ -26,8 +26,8 @@ function bodyOf(dataStream: string): IDocumentBody {
   const ends = at(tableEnd)
   return {
     dataStream,
-    paragraphs: at('\r').map(startIndex => ({ startIndex })),
-    sectionBreaks: at('\n').map(startIndex => ({ startIndex })),
+    paragraphs: at('\r').map((startIndex, index) => ({ startIndex, paragraphId: `p${index}` })),
+    sectionBreaks: at('\n').map((startIndex, index) => ({ startIndex, sectionId: `s${index}` })),
     tables: starts.map((startIndex, index) => ({ startIndex, endIndex: (ends[index] ?? startIndex) + 1, tableId: `t${index}` })),
   }
 }
