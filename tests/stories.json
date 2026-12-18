@@ -86,7 +86,7 @@
     "US-M6-04": { "phase": "P4", "status": "planned", "verification": ["e2e"] },
     "US-M6-05": { "phase": "P4", "status": "planned", "verification": ["e2e"] },
     "US-M6-06": { "phase": "P4", "status": "planned", "verification": ["e2e"] },
-    "US-M6-07": { "phase": "P3", "status": "planned", "verification": ["e2e"] },
+    "US-M6-07": { "phase": "P3", "status": "active", "verification": ["e2e"] },
     "US-M6-08": { "phase": "P2", "status": "active", "verification": ["e2e"] },
     "US-M6-09": { "phase": "P3", "status": "active", "verification": ["e2e"] },
     "US-M6-10": { "phase": "P3", "status": "planned", "verification": ["e2e"] },
