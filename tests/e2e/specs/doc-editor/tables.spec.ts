@@ -37,7 +37,7 @@ const QUIET_MS = 400
 
 /** 守卫的说明（apps/web/src/editor/profile/doc-locale.ts 的 DOC_NESTED_TABLE_MESSAGE、DOC_TABLE_BESIDE_IMAGE_MESSAGE、DOC_IMAGE_IN_TABLE_MESSAGE） */
 const NESTED = '表格里不能再插入表格。'
-const BESIDE_IMAGE = '光标紧挨在图片前面，这里不能插入表格。'
+const BESIDE_IMAGE = '紧挨在图片前面的位置不能插入表格。'
 const IMAGE_IN_TABLE = '表格里不能放图片。'
 
 /** 样本里的两张图片：内联的与四周型的浮动图片 */
