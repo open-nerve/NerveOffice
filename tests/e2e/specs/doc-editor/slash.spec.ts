@@ -599,8 +599,10 @@ async function typedAfterHeading(page: Page, bold: boolean, route: HeadingRoute)
 }
 
 /**
- * 新起的空段落里先键入 ch，再组字“ni hao”、按 order 的顺序提交“你好”：交回上屏之后、逐次撤销直到回到键入之前（最多 5 次）、
- * 再逐次重做的样子——这一段的文字（键入的字换成 X）| 正文长度的变化
+ * 新起的空段落里先键入 ch，静候 QUIET_MS，再组字“ni hao”、按 order 的顺序提交“你好”：交回上屏之后、逐次撤销直到回到键入之前（最多 5 次）、
+ * 再逐次重做的样子——这一段的文字（键入的字换成 X）| 正文长度的变化。
+ * 键入与组字之间的静候：键入的字是防抖的改动，300 毫秒之内组字就与组字合成一步，否则各成一步。不等时这个间隔取决于机器的快慢，
+ * 两边一步、两步不定（分支 CI #126 的 Linux WebKit，两次运行互换；P3 实施记录 S9）；等过之后两边都是两步
  */
 async function typeThenComposeTrace(page: Page, ch: string, order: CompositionOrder): Promise<string[]> {
   const at = await emptyParagraphAfter(page, '正文段落')
@@ -611,6 +613,7 @@ async function typeThenComposeTrace(page: Page, ch: string, order: CompositionOr
     return `${paragraphText(text, at).split(ch).join('X')}|${text.length - base.length}`
   }
   await page.keyboard.type(ch)
+  await wait(page, QUIET_MS)
   await dispatchImeGroups(page, [...composingGroups(['n', 'ni', 'ni h', 'ni ha', 'ni hao']), commitGroup(order, '你好')])
   await wait(page, 10)
   await expect.poll(async () => stream(page), { message: `${order}/${ch}：上屏` }).toBe(inserted(base, at, `${ch}你好`))
