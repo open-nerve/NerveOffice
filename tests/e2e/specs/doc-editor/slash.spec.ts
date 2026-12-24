@@ -25,6 +25,7 @@ import { createRoundtripDocument, uploadRoundtripImages } from '../../support/do
 import { convergedTemplate } from '../../support/doc-roundtrip.ts'
 import { confirmTableDialog, emptyTableStream, tableDialog } from '../../support/doc-tables.ts'
 import { expect, test } from '../../support/fixtures.ts'
+import { pressUniverShortcut } from '../../support/keyboard.ts'
 import { nextFrames } from '../../support/read-only.ts'
 import { loginThroughApi } from '../../support/session.ts'
 import { EDITOR_TEST_TIMEOUT, editorSurface, enterEditButton, enterEditing, holdLeaseRelease, openAndEnterEditing, saveStatus, startExitInPlace, waitForEditorAccess } from '../../support/sheet.ts'
@@ -326,7 +327,7 @@ async function contentWithoutParagraphIds(page: Page): Promise<unknown> {
 async function selectWholeDocument(page: Page): Promise<void> {
   await caretAt(page, '正文段落', 0)
   for (let press = 0; press < 4; press += 1) {
-    await page.keyboard.press('ControlOrMeta+a')
+    await pressUniverShortcut(page, 'A')
     await wait(page, 150)
   }
 }
