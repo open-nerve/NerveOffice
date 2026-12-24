@@ -74,6 +74,7 @@ M0 各 Phase、M1、M2 与 M3 发现、需要报告给 Univer 上游的问题，
 | [UR-051](UR-051-delete-at-paragraph-end-before-table.md) | 文字文档里表格上面那一段的末尾按 Delete，这一段从画面上消失，数据里还在 | M6-P3（S4） | docs-ui 补丁修正（需求方 2026-12-18 决定）：段落结尾之后紧跟表格开始时什么也不做；单元测试与浏览器用例补丁前失败 | 公开 issue | 草稿 | — |
 | [UR-052](UR-052-ribbon-hides-same-key-items.md) | 文字文档的功能区没有“查找替换”按钮：功能区按键拿掉隐藏的项，表格专用的同键一项隐藏时连带拿掉“开始”里的那一项 | M6-P3（S5） | ui 补丁修正（需求方 2026-12-18 决定）：按项本身判断隐藏；真实 SDK 单元 3 条先失败后通过，浏览器用例补丁前 Chromium 失败 | 公开 issue | 草稿 | — |
 | [UR-053](UR-053-find-input-focus-after-advanced.md) | 查找面板展开“替换 / 高级查找”之后，查找框里按回车不跳到下一处：新查找框自动取得焦点的那一刻，对话框判断不出它有焦点 | M6-P3（S5） | find-replace 补丁修正（需求方 2026-12-19 决定）：按焦点所在的元素本身判断；浏览器用例补丁前 Chromium 失败 | 公开 issue | 草稿 | — |
+| [UR-054](UR-054-webkit-failed-modulepreload-stuck.md) | WebKit：预加载（`modulepreload`）失败的模块一直留在内存缓存里，同一个标签页里之后再也加载不出来 | M6-P3（S9，分支 CI #126） | 首次打开时网络闪断，平台页、编辑器页整页空白，刷新也没用；平台的构建不产生预加载（需求方 2026-12-24 决定），恢复的条件见 DEF-101 | 不提交：WebKit 已有报告（bug 270357）并已修复，正式版 Safari 还没有 | 上游已修复，等正式版 | [bug 270357](https://bugs.webkit.org/show_bug.cgi?id=270357) |
 
 ## 提交之前要确认的事
 
