@@ -5,6 +5,7 @@ import hashlib
 import io
 import os
 from pathlib import Path
+import resource
 import shutil
 import signal
 import socket
@@ -641,6 +642,70 @@ class HandleDiagnosticTests(unittest.TestCase):
             with self.subTest(name=name), self.configured_query({}, platform="darwin", answer=answer):
                 with self.assertRaises(RuntimeError):
                     open_paths(self.repo)
+
+    def test_actual_mac_wide_descriptor_is_an_open_file(self):
+        # Darwin's lsof has four columns for a descriptor number: from 10000 on it writes "*" and the last three
+        # digits, so 10005 and 11005 are both "*005". Seen from Docker Desktop's virtual machine with 27,896 open
+        # descriptors (M6-P3 S9); test_actual_lsof_spelling_of_wide_descriptors reproduces it.
+        output = ("p438\nf9999\ntREG\nn/other/a\nf*000\ntREG\nn/other/b\n"
+                  "f*005\ntDIR\nn/other/c\nf*005\ntPIPE\nn->0x1f2e3d4c5b6a7980\nf*005\ntunix\nns.sock\n")
+        answer = subprocess.CompletedProcess(["lsof"], 0, output.encode(), b"")
+        with self.configured_query({}, platform="darwin", answer=answer):
+            self.assertEqual(lsof_incomplete_records(output), (0, []))
+            self.assertEqual(open_paths(self.repo), [])
+
+    def test_mac_wide_descriptors_inside_owned_root_still_count_as_open(self):
+        # Different descriptors share one spelling; none of them may hide another.
+        names = [str(self.repo / name) for name in ("first.txt", "second.txt")]
+        output = "p438\n" + "".join(f"f*005\ntREG\nn{name}\n" for name in ["/other/a", *names, "/other/b"])
+        answer = subprocess.CompletedProcess(["lsof"], 0, output.encode(), b"")
+        with self.configured_query({}, platform="darwin", answer=answer):
+            self.assertEqual(open_paths(self.repo), names)
+
+    def test_wide_descriptor_spelling_is_exact_and_darwin_only(self):
+        cases = [("linux", "*005"), ("freebsd", "*005")] + [("darwin", value) for value in (
+            "*", "*05", "*0005", "**05", "*00a", "*005 ", " *005", "*005r", "005*", "+005", "*\u0660\u0660\u0665")]
+        for platform, value in cases:
+            answer = subprocess.CompletedProcess(["lsof"], 0, f"p438\nf{value}\ntREG\nn/other/state.db\n".encode(), b"")
+            with self.subTest(platform=platform, value=value), self.configured_query({}, platform=platform, answer=answer):
+                with self.assertRaises(RuntimeError):
+                    open_paths(self.repo)
+
+    def test_mac_wide_descriptor_records_are_validated_like_other_files(self):
+        records = ["tREG\nn", "tREG\nn/other/state.db (stat: Permission denied)", "tREG\nncan't identify protocol", "tREG"]
+        for record in records:
+            answer = subprocess.CompletedProcess(["lsof"], 0, f"p438\nf*005\n{record}\n".encode(), b"")
+            with self.subTest(record=record), self.configured_query({}, platform="darwin", answer=answer):
+                with self.assertRaises(RuntimeError):
+                    open_paths(self.repo)
+
+    @unittest.skipUnless(sys.platform == "darwin", "only Darwin's lsof is known to write this spelling")
+    def test_actual_lsof_spelling_of_wide_descriptors(self):
+        # The real tool on this process alone: one file duplicated to numbers on both sides of 10000.
+        limits = resource.getrlimit(resource.RLIMIT_NOFILE)
+        if limits[0] != resource.RLIM_INFINITY and limits[0] < 11100:
+            self.addCleanup(resource.setrlimit, resource.RLIMIT_NOFILE, limits)
+            resource.setrlimit(resource.RLIMIT_NOFILE, (11100, limits[1]))
+        held = {number: self.repo / f"held-{number}" for number in (9999, 10000, 10005, 11005)}
+        for number, path in held.items():
+            descriptor = os.open(path, os.O_CREAT | os.O_RDWR)
+            try:
+                os.dup2(descriptor, number)
+            finally:
+                os.close(descriptor)
+            self.addCleanup(os.close, number)
+        result = subprocess.run(["/usr/sbin/lsof", "-nP", "-F", "pfnt", "-p", str(os.getpid())], capture_output=True, timeout=30,
+                                env=dict(os.environ, LC_ALL="C"))
+        self.assertEqual((result.returncode, result.stderr), (0, b""))
+        output = os.fsdecode(result.stdout)
+        spelling, seen = None, {}
+        for line in output.splitlines():
+            if line.startswith("f"):
+                spelling = line[1:]
+            elif line.startswith("n"):
+                seen[line[1:]] = spelling
+        self.assertEqual([seen.get(str(path)) for path in held.values()], ["9999", "*000", "*005", "*005"])
+        self.assertEqual(lsof_incomplete_records(output), (0, []))
 
     @contextlib.contextmanager
     def configured_query(self, environment, platform="linux", release=None, answer=None):

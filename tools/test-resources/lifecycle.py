@@ -204,6 +204,13 @@ def lsof_query_command():
 # inside the inspected root, and other names are not compared, as for any descriptor. Off Darwin it stays rejected.
 DARWIN_FILEPORT_FD = "fp."
 
+# Darwin's lsof has four columns for a descriptor number: from 10000 on it writes only "*" and the last three digits, so
+# 10005 and 11005 are both "*005". Observed from Docker Desktop's virtual machine with 27,896 open descriptors (M6-P3
+# S9) and reproduced by duplicating a file to those numbers. The number was never an identity here: every record keeps
+# its own type and name, validated like any other descriptor, and an absolute path still counts as open inside the
+# inspected root. Off Darwin it stays rejected.
+DARWIN_WIDE_FD = re.compile(r"\*[0-9]{3}")
+
 # lsof(8) writes FD "err" for an "FD information error (see NAME column)": it could not read that process's
 # descriptors (macOS names it "FD info error: ...", "FILEPORT info error: ..." and so on), so the process was not
 # inspected. On any platform and whatever the type or name, this is an inspection error (M6-P2 S11); like NOFD it is
@@ -267,8 +274,8 @@ def lsof_incomplete_records(output, service_pids=(), *, allow_unresolved=False):
         if descriptor is None and descriptor_field is not None:
             raw_fd = os.fsencode(descriptor_field)
             # Diagnostic only: none of these spellings becomes an accepted FD.
-            # Keep numeric/punctuation candidates and the fixed Darwin spelling
-            # (rejected off Darwin, see DARWIN_FILEPORT_FD);
+            # Keep numeric/punctuation candidates and the two Darwin spellings
+            # (rejected off Darwin, see DARWIN_FILEPORT_FD and DARWIN_WIDE_FD);
             # arbitrary text/paths are represented only by their length and hash.
             safe_fd = descriptor_field == DARWIN_FILEPORT_FD or re.fullmatch(r'[0-9*?. +_-]*', descriptor_field) is not None
             sample.update(fdRaw=os.fsdecode(raw_fd[:64]) if safe_fd else '<redacted-fd>',
@@ -324,8 +331,8 @@ def lsof_incomplete_records(output, service_pids=(), *, allow_unresolved=False):
         elif field == "f":
             finish_file()
             descriptor_field = value
-            fileport = sys.platform == "darwin" and value == DARWIN_FILEPORT_FD
-            descriptor = value if fileport or re.fullmatch(r"(?:[0-9]{1,10}|[A-Za-z][A-Za-z0-9_-]{0,31})", value) else None
+            darwin_spelling = sys.platform == "darwin" and (value == DARWIN_FILEPORT_FD or DARWIN_WIDE_FD.fullmatch(value) is not None)
+            descriptor = value if darwin_spelling or re.fullmatch(r"(?:[0-9]{1,10}|[A-Za-z][A-Za-z0-9_-]{0,31})", value) else None
             name = file_type = None
             process_has_file = True
             if pid is None or descriptor is None:
