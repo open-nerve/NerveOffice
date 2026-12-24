@@ -416,8 +416,8 @@ function createCrashTool(environment: LaunchEnvironment, collectors: Pick<CrashT
       const closed = await Promise.race([launch.context.close().then(() => true, () => true), sleep(CLOSE_TIMEOUT_MS).then(() => false)])
       if (!closed) {
         // 关不上（例如停住的浏览器）：整组结束，再按进程表认一遍；上面的附件已经写出去了，这一次另记一个
-        const problems: string[] = []
-        const { processes } = identifyInstance(readProcessTable(launch.spec.platform), launch.spec, new Set())
+        const { processes, problems: unclear } = identifyInstance(readProcessTable(launch.spec.platform), launch.spec, new Set())
+        const problems = [...unclear]
         send(-launch.spec.rootPid, 'SIGKILL', problems)
         for (const item of processes)
           send(item.pid, 'SIGKILL', problems)
