@@ -45,7 +45,7 @@ import {
   stillRunning,
   webkitNetworkingCandidates,
 } from './browser-processes.ts'
-import { clonesOfLaunch, installedChromeClones } from './chrome-clones.ts'
+import { installedChromeClones, removeClonesOf } from './chrome-clones.ts'
 import { chooseAutosave, cspViolationCollector, defaultAutosaveMode, pageErrorCollector } from './fixtures.ts'
 import { indexedDbDirName, indexedDbLogStates, tearIndexedDbLog } from './leveldb-log.ts'
 import { profileDirFor } from './persistent-profile.ts'
@@ -165,6 +165,11 @@ function describeProcess(item: InstanceProcess): string {
   return `${item.pid} ${item.role}（${item.via}）${item.command.slice(0, 120)}`
 }
 
+/** 结束之后还活着的进程的简短说明 */
+function describeSurvivor(row: ProcessRow): string {
+  return `${row.pid} ${row.command.slice(0, 120)}`
+}
+
 /** macOS 的 WebKit：机器上另有 Playwright WebKit 实例时认不准 XPC，不起、不结束（报错说明，不静默跳过） */
 function assertWebkitAlone(environment: LaunchEnvironment, spec?: InstanceSpec): void {
   if (environment.platform !== 'darwin' || environment.family !== 'webkit')
@@ -264,12 +269,8 @@ async function verifyExited(spec: InstanceSpec, killed: readonly InstanceProcess
 }
 
 /** 强制结束、全部退出之后，删掉这次启动留下的 Chrome 程序克隆；交回没删的说明 */
-function removeClonesOf(clones: ChromeClones | undefined, launch: PersistentLaunch): string[] {
-  if (clones === undefined)
-    return []
-  const { rootPid, launchedAt, platform } = launch.spec
-  const { remove, note } = clonesOfLaunch({ before: launch.clonesBefore, launchedAt, rootPid }, clones.list(), readProcessTable(platform))
-  return [...(note === undefined ? [] : [note]), ...(remove.length === 0 ? [] : clones.remove(remove))]
+function removeOwnClones(clones: ChromeClones | undefined, launch: PersistentLaunch): string[] {
+  return removeClonesOf(clones, { ...launch.spec, before: launch.clonesBefore }, () => readProcessTable(launch.spec.platform))
 }
 
 async function crashNow(clones: ChromeClones | undefined, launch: PersistentLaunch, planned: readonly InstanceProcess[], holders: ReadonlySet<number>, cookies: readonly Cookie[], realProfileDir: string): Promise<CrashReport> {
@@ -283,7 +284,7 @@ async function crashNow(clones: ChromeClones | undefined, launch: PersistentLaun
   if (fileHolders.size > 0)
     notes.push(`结束之后还打开着资料目录里文件的进程（只记录）：${[...fileHolders].join('、')}`)
   if (survivors.length === 0)
-    notes.push(...removeClonesOf(clones, launch))
+    notes.push(...removeOwnClones(clones, launch))
   return {
     spec,
     frozenAt,
@@ -315,7 +316,7 @@ function crashRecord(report: CrashReport, generation: number): Record<string, un
     frozenAt: report.frozenAt,
     killed: report.killed.map(describeProcess),
     late: report.late.map(describeProcess),
-    survivors: report.survivors.map(row => `${row.pid} ${row.command.slice(0, 120)}`),
+    survivors: report.survivors.map(describeSurvivor),
     missingRoles: report.missingRoles,
     problems: report.problems,
     notes: report.notes,
@@ -414,14 +415,16 @@ function createCrashTool(environment: LaunchEnvironment, collectors: Pick<CrashT
         return
       const closed = await Promise.race([launch.context.close().then(() => true, () => true), sleep(CLOSE_TIMEOUT_MS).then(() => false)])
       if (!closed) {
-        // 关不上（例如停住的浏览器）：整组结束，再按进程表认一遍
+        // 关不上（例如停住的浏览器）：整组结束，再按进程表认一遍；上面的附件已经写出去了，这一次另记一个
         const problems: string[] = []
         const { processes } = identifyInstance(readProcessTable(launch.spec.platform), launch.spec, new Set())
         send(-launch.spec.rootPid, 'SIGKILL', problems)
         for (const item of processes)
           send(item.pid, 'SIGKILL', problems)
-        if ((await verifyExited(launch.spec, processes, problems)).length === 0)
-          removeClonesOf(environment.clones, launch)
+        const survivors = await verifyExited(launch.spec, processes, problems)
+        const notes = survivors.length === 0 ? removeOwnClones(environment.clones, launch) : []
+        const record = { kind: 'forced-close', generation: launch.generation, killed: processes.map(describeProcess), survivors: survivors.map(describeSurvivor), problems, notes }
+        await environment.testInfo.attach('crash-tool-forced-close.json', { body: JSON.stringify(record, null, 2), contentType: 'application/json' })
       }
     },
   }
@@ -444,7 +447,7 @@ export function indexedDbLogOf(report: CrashReport, origin: string | undefined):
 export function expectCrashed(report: CrashReport): void {
   expect(report.problems, '结束的过程里认不准或动错了进程').toEqual([])
   expect(report.missingRoles, `要求结束的角色没有都在结束的进程里（结束的：${report.killed.map(describeProcess).join('；')}）`).toEqual([])
-  expect(report.survivors.map(row => `${row.pid} ${row.command.slice(0, 120)}`), '结束之后还活着的进程').toEqual([])
+  expect(report.survivors.map(describeSurvivor), '结束之后还活着的进程').toEqual([])
 }
 
 /** 崩溃用例的 test：不经共用夹具的 context（见文件开头），持久上下文由 crashTool 起 */

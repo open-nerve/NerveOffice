@@ -681,12 +681,13 @@ class HandleDiagnosticTests(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform == "darwin", "only Darwin's lsof is known to write this spelling")
     def test_actual_lsof_spelling_of_wide_descriptors(self):
-        # The real tool on this process alone: one file duplicated to numbers on both sides of 10000.
+        # The real tool on this process alone: files held at numbers on both sides of 10000. Numbers stay below 10240,
+        # the per-process ceiling (kern.maxfilesperproc) of a Mac with little memory, whatever the soft limit says.
         limits = resource.getrlimit(resource.RLIMIT_NOFILE)
-        if limits[0] != resource.RLIM_INFINITY and limits[0] < 11100:
+        if limits[0] != resource.RLIM_INFINITY and limits[0] < 10240:
             self.addCleanup(resource.setrlimit, resource.RLIMIT_NOFILE, limits)
-            resource.setrlimit(resource.RLIMIT_NOFILE, (11100, limits[1]))
-        held = {number: self.repo / f"held-{number}" for number in (9999, 10000, 10005, 11005)}
+            resource.setrlimit(resource.RLIMIT_NOFILE, (10240, limits[1]))
+        held = {number: self.repo / f"held-{number}" for number in (9999, 10000, 10005)}
         for number, path in held.items():
             descriptor = os.open(path, os.O_CREAT | os.O_RDWR)
             try:
@@ -704,7 +705,7 @@ class HandleDiagnosticTests(unittest.TestCase):
                 spelling = line[1:]
             elif line.startswith("n"):
                 seen[line[1:]] = spelling
-        self.assertEqual([seen.get(str(path)) for path in held.values()], ["9999", "*000", "*005", "*005"])
+        self.assertEqual([seen.get(str(path)) for path in held.values()], ["9999", "*000", "*005"])
         self.assertEqual(lsof_incomplete_records(output), (0, []))
 
     @contextlib.contextmanager

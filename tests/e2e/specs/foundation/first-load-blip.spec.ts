@@ -81,7 +81,8 @@ test.describe('首次打开时网络闪断，恢复之后能打开', { tag: '@te
     page.on('requestfailed', request => failed.push(new URL(request.url()).pathname))
     relay.blip(path => shared.has(path))
     await page.goto('/')
-    await expect.poll(() => failed.filter(path => shared.has(path)), { message: '平台页的后台检查没有加载编辑器页也要的脚本，这条用例的前提不在了' }).not.toHaveLength(0)
+    // 要走完会话确认与后台检查的前两段，再等浏览器自己重试到失败：机器慢时不止默认的 5 秒
+    await expect.poll(() => failed.filter(path => shared.has(path)), { message: '平台页的后台检查没有加载编辑器页也要的脚本，这条用例的前提不在了', timeout: 30_000 }).not.toHaveLength(0)
     const link = page.getByRole('list', { name: '文档列表' }).getByRole('link', { name: '闪断之后打开的表' })
     await expect(link).toBeVisible()
     relay.recover()
