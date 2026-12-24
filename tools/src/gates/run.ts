@@ -160,7 +160,8 @@ function deps(run: CommandRunner): GateOutcome {
 
 function licenses(run: CommandRunner): GateOutcome {
   const graph = productionDependencyGraph(run)
-  const report = licenseReportSchema.parse(run('pnpm', ['licenses', 'list', '--json']))
+  // 列全部工作区项目：pnpm 12.7 起不带 --recursive 时只列当前目录的那一个
+  const report = licenseReportSchema.parse(run('pnpm', ['licenses', 'list', '--json', '--recursive']))
   const all = flattenLicenseReport(report)
   const notInstalled = graph.installed.filter(item => !existsSync(item.path)).length
   // 服务端的许可清单随镜像生成（P5 设计 §3.2.1）：这里提前核对依赖图完整、每个包都有许可正文，不必等到构建镜像才失败（审查 A10）

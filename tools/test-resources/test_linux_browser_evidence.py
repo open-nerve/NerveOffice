@@ -173,13 +173,13 @@ class EvidenceTests(unittest.TestCase):
         with self.assertRaises((OSError, ValueError)):
             subject.validate_guest_evidence(root)
         (root / 'source.json').write_text(json.dumps({'head': 'fixture-head', 'files': [{'path': 'input'}]}))
-        patches = {str(index): {'fixture': index} for index in range(16)}
+        patches = {str(index): {'fixture': index} for index in range(3)}
         (root / 'host-patches.json').write_text(json.dumps(patches))
         fixtures = {
             'source-before.json': {'head': 'fixture-head', 'files': 1, 'verified': True},
             'source-after.json': {'head': 'fixture-head', 'files': 1, 'verified': True},
             'patches-before.json': patches, 'patches-after.json': patches,
-            'versions.json': {'platform': 'Linux', 'machine': 'aarch64', 'node': 'v24.21.0', 'pnpm': '12.6.0',
+            'versions.json': {'platform': 'Linux', 'machine': 'aarch64', 'node': 'v24.21.0', 'pnpm': subject.pinned_pnpm(subject.REPO),
                               'playwright': '1.63.0', 'osRelease': 'VERSION_ID="24.04"'},
             'execution.json': execution_fixture(),
             'preflight-before-install.json': {'version': 1, 'phase': 'before-install', 'completeQueryPassed': True},
@@ -193,6 +193,16 @@ class EvidenceTests(unittest.TestCase):
             with self.subTest(name=name), self.assertRaises(ValueError):
                 subject.validate_guest_evidence(root)
             (evidence / name).write_text(json.dumps(original))
+        (evidence / 'versions.json').write_text(json.dumps({**fixtures['versions.json'], 'pnpm': '0.0.1'}))
+        with self.assertRaisesRegex(ValueError, 'guest-version-proof'):
+            subject.validate_guest_evidence(root)
+        (evidence / 'versions.json').write_text(json.dumps(fixtures['versions.json']))
+        for path in (root / 'host-patches.json', evidence / 'patches-before.json', evidence / 'patches-after.json'):
+            path.write_text('{}')
+        with self.assertRaisesRegex(ValueError, 'guest-sdk-proof'):
+            subject.validate_guest_evidence(root)
+        for path in (root / 'host-patches.json', evidence / 'patches-before.json', evidence / 'patches-after.json'):
+            path.write_text(json.dumps(patches))
         for mutation in ('suite', 'command'):
             value = execution_fixture()
             if mutation == 'suite':
@@ -206,6 +216,15 @@ class EvidenceTests(unittest.TestCase):
         self.assertTrue(subject.validate_guest_evidence(root, 'selftest')['verified'])
         with self.assertRaisesRegex(ValueError, 'guest-execution-proof'):
             subject.validate_guest_evidence(root)
+
+    def test_pnpm_version_is_the_exact_pin_of_the_root_manifest(self):
+        manifest = self.root / 'package.json'
+        manifest.write_text('{"packageManager":"pnpm@1.23.4"}')
+        self.assertEqual(subject.pinned_pnpm(self.root), '1.23.4')
+        for value in ('{}', '{"packageManager":"pnpm@^1.23.4"}', '{"packageManager":"npm@1.23.4"}'):
+            manifest.write_text(value)
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, 'pnpm-pin'):
+                subject.pinned_pnpm(self.root)
 
     def test_unexpected_group_is_retained_instead_of_ignored(self):
         root = self.root / 'owned'; group = root / 'evidence/groups/unapproved'

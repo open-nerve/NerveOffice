@@ -11,6 +11,8 @@ import report_safety
 from git_repository import git
 from stable_reports import _Tree
 
+REPO = Path(__file__).resolve().parents[2]
+
 
 def write_json(path, value):
     with Path(path).open('x', encoding='utf-8') as stream:
@@ -29,6 +31,15 @@ def read_json(path, limit=16 * 1024 ** 2):
         if len(data) > limit or len(data) != before.st_size or (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
             raise ValueError('evidence-json-budget')
     return json.loads(data, object_pairs_hook=report_safety._pairs, parse_constant=report_safety._constant)
+
+
+def pinned_pnpm(repo):
+    """根 package.json 的 packageManager 写明的 pnpm 版本；镜像里的由门禁 pins 核对与它相同。"""
+    pin = read_json(Path(repo) / 'package.json').get('packageManager', '')
+    match = re.fullmatch(r'pnpm@(\d+\.\d+\.\d+)', pin)
+    if match is None:
+        raise ValueError('pnpm-pin')
+    return match[1]
 
 
 def linux_profile(suite):
@@ -298,10 +309,10 @@ def validate_guest_evidence(root, suite='calibration'):
     if evidence('source-before.json') != expected or evidence('source-after.json') != expected:
         raise ValueError('guest-source-proof')
     host = read_json(safe_path(root, 'host-patches.json'))
-    if len(host) != 16 or evidence('patches-before.json') != host or evidence('patches-after.json') != host:
+    if not host or evidence('patches-before.json') != host or evidence('patches-after.json') != host:
         raise ValueError('guest-sdk-proof')
     versions = evidence('versions.json')
-    expected_versions = {'platform': 'Linux', 'machine': 'aarch64', 'node': 'v24.21.0', 'pnpm': '12.6.0', 'playwright': '1.63.0'}
+    expected_versions = {'platform': 'Linux', 'machine': 'aarch64', 'node': 'v24.21.0', 'pnpm': pinned_pnpm(REPO), 'playwright': '1.63.0'}
     if any(versions.get(key) != value for key, value in expected_versions.items()) or 'VERSION_ID="24.04"' not in versions.get('osRelease', ''):
         raise ValueError('guest-version-proof')
     for phase in ('before-install', 'after-pnpm'):

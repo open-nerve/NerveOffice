@@ -10,7 +10,7 @@ ARG NODE_IMAGE=node:24.21.0-bookworm-slim@sha256:0e0ff40c39bc087845bfb27465a0df4
 FROM ${NODE_IMAGE} AS base
 # pnpm 12 用 npm 全局安装，corepack 运行不了它（ADR-002）。要执行 pnpm 自己的安装脚本：它把本平台的原生二进制放到位，
 # 否则留下的是没有 shebang 的占位文件，只有经过 shell 才能运行；工作区开了 shellEmulator，脚本里的 pnpm 由它直接启动，会得到 Exec format error
-RUN npm install --global pnpm@12.6.0
+RUN npm install --global pnpm@12.10.1
 WORKDIR /app
 
 # 复制完整的依赖安装输入；补丁变化也必须使 build 与 prod-deps 的安装缓存失效。
