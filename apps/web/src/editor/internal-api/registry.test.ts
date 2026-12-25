@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import arrayFormulaAnchorsSource from './array-formula-anchors.ts?raw'
 import cellLinksSource from './cell-links.ts?raw'
+import commandsSource from './commands.ts?raw'
 import * as commonUiApi from './common-ui.ts'
 import commonUiSource from './common-ui.ts?raw'
 import * as commonApi from './common.ts'
@@ -13,6 +14,8 @@ import docBodySource from './doc-body.ts?raw'
 import docDrawingRectSource from './doc-drawing-rect.ts?raw'
 import docInputSource from './doc-input.ts?raw'
 import docInsertRangeSource from './doc-insert-range.ts?raw'
+import docLinkEditSource from './doc-link-edit.ts?raw'
+import docMenuSource from './doc-menu.ts?raw'
 import docSlashMenuSource from './doc-slash-menu.ts?raw'
 import docViewSource from './doc-view.ts?raw'
 import domMarkersSource from './dom-markers.ts?raw'
@@ -93,6 +96,7 @@ const SOURCES: Readonly<Record<string, string>> = {
   'common-ui.ts': commonUiSource,
   'array-formula-anchors.ts': arrayFormulaAnchorsSource,
   'cell-links.ts': cellLinksSource,
+  'commands.ts': commandsSource,
   'context-menu.ts': contextMenuSource,
   'csv-array-cells.ts': csvArrayCellsSource,
   'csv-sheet-command.ts': csvSheetCommandSource,
@@ -101,6 +105,8 @@ const SOURCES: Readonly<Record<string, string>> = {
   'doc-drawing-rect.ts': docDrawingRectSource,
   'doc-input.ts': docInputSource,
   'doc-insert-range.ts': docInsertRangeSource,
+  'doc-link-edit.ts': docLinkEditSource,
+  'doc-menu.ts': docMenuSource,
   'doc-slash-menu.ts': docSlashMenuSource,
   'doc-view.ts': docViewSource,
   'dom-markers.ts': domMarkersSource,

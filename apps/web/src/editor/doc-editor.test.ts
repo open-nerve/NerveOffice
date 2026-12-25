@@ -17,6 +17,7 @@ import { DocEditorLoadError } from './doc-editor-error.ts'
 import { createDocEditor } from './doc-editor.ts'
 import { installDocInputPolicy } from './doc-input/input-policy.ts'
 import { replaceSelectionParams } from './doc-input/replace-selection.ts'
+import { installDocLinks } from './doc-links/link-policy.ts'
 import { linksOf, withBodyLink, withExtraSectionBreak, withHeaderFooter, withHeaderLink, withTraditionalFlavor } from './doc-normalize.test-support.ts'
 import { normalizeDocSnapshot } from './doc-normalize.ts'
 import { readDocViewState, restoreDocViewStateWhenReady } from './doc-view-state.ts'
@@ -68,6 +69,12 @@ const pastePolicy = vi.hoisted(() => ({ dispose: vi.fn() }))
 vi.mock('./profile/doc-paste-policy.ts', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./profile/doc-paste-policy.ts')>()
   return { ...actual, installDocPastePolicy: vi.fn(() => ({ dispose: pastePolicy.dispose })) }
+})
+// 链接的接管（M6-P4 S3）要 docs-hyper-link-ui 登记的命令与菜单，jsdom 里没有：这里只核对编排与交给它的读法，接管本身在 link-policy.test.ts
+const docLinks = vi.hoisted(() => ({ uninstall: vi.fn() }))
+vi.mock('./doc-links/link-policy.ts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./doc-links/link-policy.ts')>()
+  return { ...actual, installDocLinks: vi.fn(() => docLinks.uninstall) }
 })
 // 输入策略（doc-input/input-policy.ts，M6-P3 S2、S3）认的隐藏输入框随文档的渲染单元建立，jsdom 里没有界面插件：这里只核对编排（何时装、装给哪份文档
 // 与哪个窗口、何时接上文档、何时摘）与接上的接口，装配本身在 input-policy.test.ts，归一在 ime-normalize.test.ts，接管在 slash-input.test.ts
@@ -166,6 +173,8 @@ afterEach(() => {
   vi.mocked(installDocTableGuards).mockClear()
   vi.mocked(installDocPastePolicy).mockClear()
   pastePolicy.dispose.mockClear()
+  vi.mocked(installDocLinks).mockClear()
+  docLinks.uninstall.mockClear()
   vi.mocked(installDocInputPolicy).mockClear()
   inputPolicy.dispose.mockClear()
   inputPolicy.connect.mockClear()
@@ -383,6 +392,28 @@ describe('文字文档编辑器：守卫与粘贴的处理（M6-P2 S5 spec §3�
     finally {
       await editor.dispose()
     }
+  })
+
+  it.each(['edit', 'read'] as const)('超链接（M6-P4 S3 spec §2）：创建文档之后接管 SDK 的链接命令，交给它打开方式、正文与光标处的文字样式；随编辑器销毁（%s）', async (access) => {
+    const createDocument = vi.spyOn(FUniver.prototype, 'createDocument')
+    const { editor, facade } = await open(access)
+    try {
+      expect(installDocLinks).toHaveBeenCalledOnce()
+      expect(orderOf(vi.mocked(installDocLinks))).toBeGreaterThan(orderOf(createDocument))
+      const [univer, api, options] = vi.mocked(installDocLinks).mock.calls[0] ?? []
+      expect(univer).toBe(facade.univer())
+      expect(api).toBe(facade.api())
+      expect(options).toMatchObject({ unitId: 'm0-doc-all', access })
+      const body = facade.api().getDocument('m0-doc-all')?.getBody()
+      expect(options?.body()).toBe(body)
+      // 样本里“加粗”两个字是粗体：在它们中间键入的字也是，另带 SDK 的默认颜色
+      expect(options?.typingStyle((body?.dataStream.indexOf('加粗') ?? 0) + 1)).toMatchObject({ bl: 1, cl: { rgb: expect.any(String) as string } })
+      expect(docLinks.uninstall).not.toHaveBeenCalled()
+    }
+    finally {
+      await editor.dispose()
+    }
+    expect(docLinks.uninstall).toHaveBeenCalledOnce()
   })
 
   it('能编辑：守卫的命令在执行前取消，经 Facade 的提示说明不支持；内容与序号不变', async () => {

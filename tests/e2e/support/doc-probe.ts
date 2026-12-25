@@ -27,6 +27,7 @@ export interface DocProbePolicy {
   readonly hiddenMenus: readonly string[]
   readonly unsupportedCommands: readonly string[]
   readonly transitionalCommands: readonly string[]
+  readonly editOnlyCommands: readonly string[]
   readonly readOnlyCommands: readonly string[]
 }
 

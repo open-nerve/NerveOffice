@@ -1,6 +1,7 @@
 import type { FUniver } from '@univerjs/core/facade'
 import { describe, expect, it, vi } from 'vitest'
-import { installLinkInputPolicy, linkUiConfig, normalizeLinkInput } from './link-input-policy.ts'
+import { normalizeLinkInput } from '../link-address.ts'
+import { installLinkInputPolicy, linkUiConfig } from './link-input-policy.ts'
 
 interface InputEvent { id: string, params?: unknown, cancel?: boolean }
 

@@ -15,7 +15,7 @@ import type { Locator, Page } from '@playwright/test'
 import type { CanvasPoint } from '../../support/doc-format.ts'
 import type { DocDrawingRect } from '../../support/doc-probe.ts'
 import { DOC_TABLE_TOKENS } from '@nerve-office/contracts'
-import { cellAt, clickAt, expectCaret, inserted, openDoc, paragraphEnd, QUIET_MS, stream, wait } from '../../support/doc-editing.ts'
+import { cellAt, centerOf, clickAt, drawingRect, expectCaret, inserted, openDoc, paragraphEnd, QUIET_MS, stream, wait } from '../../support/doc-editing.ts'
 import { bodyOf, chooseFromRibbon, expectSavedAndReopened, LINE_INSET, paragraphOf } from '../../support/doc-format.ts'
 import { composeInDoc, redoByShortcut, undoByShortcut } from '../../support/doc-ime.ts'
 import { docMessages, recordDocMessages } from '../../support/doc-messages.ts'
@@ -89,25 +89,12 @@ async function chooseFromContextMenu(page: Page, at: number, path: readonly [str
   await page.locator('[data-u-context-menu-submenu]').getByText(path[1], { exact: true }).click()
 }
 
-/** 页面上图片 drawingId 的矩形（画布坐标换成页面坐标）；没有这张图片时报错 */
-async function drawingRect(page: Page, drawingId: string): Promise<DocDrawingRect> {
-  const rect = await docDrawingRect(page, drawingId)
-  if (rect === undefined)
-    throw new Error(`页面上没有图片 ${drawingId}`)
-  return rect
-}
-
 /** 光标的偏移（选区是一个点）；不是时报错 */
 async function caretOffset(page: Page): Promise<number> {
   const selection = (await docViewState(page))?.selection
   if (selection === undefined || selection.start !== selection.end)
     throw new Error(`选区不是一个光标：${JSON.stringify(selection)}`)
   return selection.start
-}
-
-/** 图片的中心 */
-function centerOf(rect: DocDrawingRect): CanvasPoint {
-  return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }
 }
 
 /** 两个矩形在半个像素之内相同 */

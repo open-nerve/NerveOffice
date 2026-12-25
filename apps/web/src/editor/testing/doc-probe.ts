@@ -26,7 +26,7 @@ import type { ProbeCommand } from './command-log.ts'
 import type { ProbeMenuItem } from './menu-registry.ts'
 import type { ProbeShortcut } from './probe-shortcuts.ts'
 import { contextMenuHosts, docDrawingRect, watchDocSlashMenuRequests } from '../internal-api/common-ui.ts'
-import { DOC_TRANSITIONAL_COMMANDS, DOC_UNSUPPORTED_COMMANDS } from '../profile/doc-entry-guards.ts'
+import { DOC_EDIT_ONLY_COMMANDS, DOC_TRANSITIONAL_COMMANDS, DOC_UNSUPPORTED_COMMANDS } from '../profile/doc-entry-guards.ts'
 import { DOC_HIDDEN_MENU_ITEMS } from '../profile/doc-ui-config.ts'
 import { DOC_READ_ONLY_GUARDED_COMMANDS } from '../read-only/doc-read-only.ts'
 import { startCommandLog } from './command-log.ts'
@@ -42,6 +42,8 @@ export interface DocProbePolicy {
   readonly unsupportedCommands: readonly string[]
   /** 过渡期守卫的命令（同上） */
   readonly transitionalCommands: readonly string[]
+  /** 只在编辑时有意义、只读时取消并说明的命令（同上，M6-P4 S3） */
+  readonly editOnlyCommands: readonly string[]
   /** 只读时另外取消的命令（read-only/doc-read-only.ts） */
   readonly readOnlyCommands: readonly string[]
 }
@@ -51,6 +53,7 @@ const POLICY: DocProbePolicy = {
   hiddenMenus: DOC_HIDDEN_MENU_ITEMS.map(item => item.id),
   unsupportedCommands: DOC_UNSUPPORTED_COMMANDS.map(command => command.id),
   transitionalCommands: DOC_TRANSITIONAL_COMMANDS.map(command => command.id),
+  editOnlyCommands: DOC_EDIT_ONLY_COMMANDS.map(command => command.id),
   readOnlyCommands: DOC_READ_ONLY_GUARDED_COMMANDS.map(command => command.id),
 }
 

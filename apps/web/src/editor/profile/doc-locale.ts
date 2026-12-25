@@ -26,6 +26,26 @@ export const DOC_TABLE_BESIDE_IMAGE_MESSAGE = '紧挨在图片前面的位置不
 /** 同上：图片的锚点挪进表格、单元格里的图片改为内联、把含图片的段落移进单元格 */
 export const DOC_IMAGE_IN_TABLE_MESSAGE = '表格里不能放图片。'
 
+/** 插入与编辑链接的对话框与说明（doc-links/，M6-P4 S3 spec §3） */
+export const DOC_LINK_TEXTS = {
+  insertTitle: '插入链接',
+  editTitle: '编辑链接',
+  text: '文字',
+  textPlaceholder: '不填时显示链接地址',
+  address: '链接地址',
+  addressPlaceholder: 'https://',
+  remove: '去掉链接',
+  cancel: '取消',
+  confirm: '确定',
+  addressMissing: '请输入链接地址。',
+  /** 不猜协议（与表格一致）：example.com 不收 */
+  addressInvalid: '这个地址不能使用。请写完整的地址，例如 https://example.com 或 mailto:name@example.com。',
+  /** 选中的是几个单元格、图片或空段落 */
+  nothingSelected: '请先选中文字，或者把光标放到要插入链接的地方。',
+  /** 命令没有执行成功：对话框留着，输入不丢 */
+  failed: '链接没有写进文档，请关上后重试。',
+} as const
+
 /**
  * SDK 拒绝操作时的提示改成只读的说法（M6-P2 S5 spec §3 第 7 条）。1.0.1 起，整份文档设为只读之后（read-only/doc-read-only.ts），
  * docs 的 DocPermissionController 在执行前拒绝编辑类命令，经 ErrorService 报出；ui 的 ErrorController 弹出这条提示，同一目标

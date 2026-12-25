@@ -47,7 +47,7 @@ function bodyTextActions(actions: unknown): readonly Values[] | undefined {
   const branches = actions as readonly unknown[]
   const branch = branches[0] === 'body' ? branches : branches.find(item => Array.isArray(item) && item[0] === 'body') as readonly unknown[] | undefined
   const edit = branch?.map(record).find(item => item?.et === TextX.name)?.e
-  return Array.isArray(edit) ? (edit as readonly unknown[]).flatMap(item => record(item) ?? []) : undefined
+  return Array.isArray(edit) ? (edit as readonly unknown[]).flatMap<Values>(item => record(item) ?? []) : undefined
 }
 
 /** 结果里的一截：从 start 起 length 个字符；origin 是它们原来的开头，插入的没有 */

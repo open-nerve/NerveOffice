@@ -1,12 +1,14 @@
 // 文字文档编辑用例共用的小助手（原在 specs/doc-editor/tables.spec.ts，M6-P4 S2 挪出来，表格边界、图片与粘贴的用例一起用）：
-// 建一份样本文档并进入编辑、读正文的 dataStream、把光标点到某个偏移、等合并历史的间隔过去。
+// 建一份样本文档并进入编辑、读正文的 dataStream、把光标点到某个偏移、等合并历史的间隔过去、图片在页面上的位置。
 // 视口 1280×1400：样本从标题到表格之后的空段落都在视口里，点击与拖动不用滚动。
 // 用到探针（只在测试构建里）：调用方的用例打上 @test-build
 import type { Page } from '@playwright/test'
+import type { CanvasPoint } from './doc-format.ts'
+import type { DocDrawingRect } from './doc-probe.ts'
 import { DOC_TABLE_TOKENS } from '@nerve-office/contracts'
 import { createUser } from './database.ts'
 import { bodyOf, LINE_INSET } from './doc-format.ts'
-import { docSnapshot, docViewState, focusDoc } from './doc-probe.ts'
+import { docDrawingRect, docSnapshot, docViewState, focusDoc } from './doc-probe.ts'
 import { createRoundtripDocument, uploadRoundtripImages } from './doc-roundtrip-documents.ts'
 import { convergedTemplate } from './doc-roundtrip.ts'
 import { caretPointAt, focusInDocInput } from './doc-tables.ts'
@@ -70,6 +72,19 @@ export async function clickAt(page: Page, at: number): Promise<void> {
 /** 选区：光标在 at */
 export async function expectCaret(page: Page, at: number, message: string): Promise<void> {
   await expect.poll(async () => (await docViewState(page))?.selection, { message }).toEqual({ start: at, end: at })
+}
+
+/** 页面上图片 drawingId 的矩形（画布坐标换成页面坐标）；没有这张图片时报错 */
+export async function drawingRect(page: Page, drawingId: string): Promise<DocDrawingRect> {
+  const rect = await docDrawingRect(page, drawingId)
+  if (rect === undefined)
+    throw new Error(`页面上没有图片 ${drawingId}`)
+  return rect
+}
+
+/** 图片的中心 */
+export function centerOf(rect: DocDrawingRect): CanvasPoint {
+  return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }
 }
 
 /** 带下标的正文条目：起点（段落、分节符、图片等块）、起止（区间与表格，表格的 endIndex 是结束标记之后）、st 与 ed（文字样式） */

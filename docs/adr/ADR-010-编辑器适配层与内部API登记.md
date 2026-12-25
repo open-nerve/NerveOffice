@@ -551,3 +551,19 @@ Codex 合并前评审 CX2：文字文档改了“段落设置”的行距之后�
 - **不打补丁**：UR-051 保留，段末按 Delete 什么也不做；没有它，守卫也不会丢内容，只是会多出一次等于没做的修改。
 - **测试**：`internal-api/doc-body-edit.test.ts` 用随机的变更核对预览与真实的 `JSONX.apply` 逐次相同；`profile/doc-table-paragraph-guard.test.ts` 用真实的 SDK 执行、撤销；E2E `specs/doc-editor/table-edges.spec.ts`。
 - **移除条件**：上游排版时不再丢掉表格之前的文字，或者编辑命令自己保证表格前后有段落；届时 E2E 的几条在去掉守卫之后仍通过，再移除。
+
+## M6-P4 S3 的补充：接管文字文档的链接命令（2026-12-26）
+
+- **问题**：SDK 的链接表单与平台的地址规则不一致，写坏 `mailto:`，没写成时丢掉输入；修改时重写文字；取消时只去掉第一截（UR-055）。要改它得给 docs-hyper-link-ui 新打补丁，而命令都按 id 执行，换掉处理函数就够（[S3 spec](../v0.1/M6-文字文档/specs/P4-S3-超链接.md) §2）。
+- **新增登记**：
+  - `replaceCommand`（`common.ts`，`internal-api/commands.ts`）：撤掉 SDK 登记的一条命令，用同一个 id 登记平台的。插件启动之后才能调用；SDK 里没有这条命令时抛错，升级之后改了名当场就知道。表格接管插入图片的两条命令（`image-input.ts`）用的是同一种做法，那里另有自己的登记。
+  - `replaceDocMenuButton`（`common-ui.ts`，`internal-api/doc-menu.ts`）：按键换掉一个菜单按钮的工厂，先后与宫格位置不变。SDK 的工厂自己决定禁用，菜单配置只能给固定值，去不掉。
+  - `linkDocText`、`replaceWithDocLink`（`common.ts`，`internal-api/doc-link-edit.ts`）：用 core 公开的 TextX、JSONX 拼出链接的变更。
+  - `docTextSelections`、`focusDoc`（`common-ui.ts`，`internal-api/doc-view.ts`）：读正文里的全部文字选区；把键盘焦点放回这份文档（`ILayoutService.focus`，与 UR-049 的补丁同一个入口）。
+- **依赖的 SDK 行为**：
+  - 处理函数里执行的 mutation 带上这条命令的 id 作 `trigger`（core 的 `_attachMutationTrigger`），撤销栈与选区靠它，所以变更必须在 COMMAND 里执行；
+  - 保留动作带 `customRanges` 时，SDK 先在两端把区间拆开，再把落在里面的整个换掉，给空的就是去掉；
+  - `mergeContinuousRanges` 去掉 id 里 `$` 起的部分，合并相邻且地址相同的几截，再重新编号。contracts 的 `checkDocLinkRange` 据此放宽 id 的写法。
+- **不打补丁**。`@univerjs/design` 的 `Button`、`Input` 加进公开值的白名单（`eslint.config.ts`），平台的对话框用它们画。
+- **测试**：`internal-api/` 下 `commands`、`doc-menu`（用 docs-hyper-link-ui 真实的菜单表）、`doc-link-edit`（真实的 JSONX 执行与撤销）、`doc-view` 各一份，`doc-links/link-policy.test.ts` 用真实的 docs 插件走完整流程；E2E `specs/doc-editor/links.spec.ts`。
+- **移除条件**：上游的表单改用可以由宿主给出的地址规则、写不成时留着输入，并修复 UR-055 之后，再评估退回 SDK 的表单。

@@ -29,6 +29,16 @@ export interface InternalApiEntry {
   readonly regression: string
 }
 
+/** doc-view.ts 的几项都列出这个文件用到的全部符号：doc-view.ts 取服务、视口与布局服务，injector.ts 是参数与返回值的类型 */
+const DOC_VIEW_SDK = {
+  '@univerjs/core': ['Injector', 'Univer'],
+  '@univerjs/docs': ['DocSelectionManagerService'],
+  '@univerjs/docs-ui': ['DocBackScrollRenderController', 'VIEWPORT_KEY'],
+  '@univerjs/engine-render': ['IRenderManagerService'],
+  '@univerjs/ui': ['ILayoutService'],
+} as const
+/** 文字文档的超链接（M6-P4 S3）：几项共用的回归 */
+const DOC_LINK_REGRESSION = 'doc-links/link-policy.test.ts（真实的 SDK 执行变更与撤销）；E2E tests/e2e/specs/doc-editor/links.spec.ts（US-M6-06，本机三个浏览器）'
 const FORMULA_SETTLE_REGRESSION = '单元测试 change-tracking/formula-settle-tracker.test.ts（P4 探针录制的命令序列）、calculation-trigger.test.ts；E2E tests/e2e/specs/editor/save.spec.ts"改了公式的依赖立即保存""跨表引用""计算进行中又改了一处"：服务器上的缓存值与按定义算出的一致'
 const IMAGE_POLICY_REGRESSION = '单元测试 image-function/restricted-image-function.test.ts、install-image-policy.test.ts；E2E（S4）"外链的 IMAGE() 显示 #VALUE!、没有 CSP 违规"，以及编辑器能就绪（主线程与 Worker 都装上才就绪）'
 /** 查看者的只读加固（M2-P3）：只读守卫与授权服务共用的回归 */
@@ -666,8 +676,7 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
   ...['docMainSelection', 'docMainViewport'].map(name => ({
     name,
     origin: '平台对文字文档的选区服务（@univerjs/docs 的 DocSelectionManagerService）与主视口（@univerjs/docs-ui 的 VIEWPORT_KEY.VIEW_MAIN，渲染服务 IRenderManagerService 里这份文档的场景）的窄封装（Facade 之外：docs-ui 的 FDocument 只有设选区；经不连带表格的界面出口 common-ui.ts）',
-    // doc-view.ts：取服务与视口；injector.ts：参数与返回值的类型
-    sdk: { '@univerjs/core': ['Injector', 'Univer'], '@univerjs/docs': ['DocSelectionManagerService'], '@univerjs/docs-ui': ['DocBackScrollRenderController', 'VIEWPORT_KEY'], '@univerjs/engine-render': ['IRenderManagerService'] },
+    sdk: DOC_VIEW_SDK,
     purpose: '文字文档的视图状态（M6-P2 S5 spec §10，doc-view-state.ts）：阅读与编辑之间重建编辑器时，重建之前读出正文里的主选区（标为当前的一个，没有时取第一个；页眉页脚里的不算）与主视口的滚动位置（内容坐标），等主视口排好（isViewportReady）之后经 Facade 设选区、经主视口的 scrollToViewportPos 滚回原处（越界时视口自己夹住）；被暂时的视口夹住时（页面接上编辑器之后改页头、容器变了尺寸），经渲染单元引擎的 resize 让画布现在就跟上容器、再滚到目标（不等引擎自己的空闲回调）。只交出这两样的读写，不把服务交出去；服务、渲染单元或视口不在时交回 undefined',
     evidence: [
       '1.0.1 docs 的 lib/es/index.js：DocSelectionManagerService.getTextRanges(params) 按 unitId 与 subUnitId 取这份文档的选区（:82-145，选区项带 isActive 与 segmentId）；',
@@ -675,6 +684,38 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
       'docs-ui 的 lib/es/facade.js：FDocument.setSelection 设选区并把它滚进视口（:36-79）；engine-render 的 Viewport.scrollToViewportPos 按内容坐标滚动（lib/es/index.js:39307）；Engine.resize 读容器的尺寸、没变时直接返回，变了就调整画布并发出尺寸通知（:34942 起），引擎自己经 ResizeObserver 与不带超时的 requestIdleCallback 调用它（Engine.mount，:34907 起）',
     ].join(''),
     regression: '单元测试 internal-api/doc-view.test.ts（按文档取主选区、页眉页脚里的不算，主视口的读写，画布跟上容器，服务与视口不在时为 undefined）、doc-view-state.test.ts（含等版面稳定）、doc-editor.test.ts（重建时恢复、取出）；E2E tests/e2e/specs/doc-editor/read-only.spec.ts"进入再退出编辑"（交互屏障一撤掉正文就已排好，滚动位置与选区恢复，本机三个浏览器）',
+  })),
+  ...['docTextSelections', 'focusDoc'].map(name => ({
+    name,
+    origin: '平台对文字文档的选区服务（@univerjs/docs 的 DocSelectionManagerService）与布局服务（@univerjs/ui 的 ILayoutService）的窄封装（经不连带表格的界面出口 common-ui.ts）',
+    sdk: DOC_VIEW_SDK,
+    purpose: '文字文档的超链接（M6-P4 S3 spec §3，doc-links/link-policy.ts）：打开对话框之前读出正文里的全部文字选区（当前的在前；选中几个单元格时没有），判断是插入、给选中的文字加链接还是改已有的链接；先把键盘焦点放回这份文档，对话框关上时才有地方还（同 UR-049）。只交出这两样，服务不在时交回空的、什么也不做',
+    evidence: '1.0.1 docs 的 lib/es/index.js：DocSelectionManagerService.getTextRanges 只交回文字选区，选中单元格的矩形选区另由 getRectRanges 取（:82-145）；ui 的 ILayoutService.focus(unitId) 调用 docs-ui 给这份文档登记的聚焦处理（docs-ui 的补丁 UR-049 用的同一个入口）',
+    regression: `单元测试 internal-api/doc-view.test.ts、${DOC_LINK_REGRESSION}`,
+  })),
+  {
+    name: 'replaceCommand',
+    origin: '平台对命令服务（@univerjs/core 的 ICommandService）的窄封装：撤掉 SDK 登记的一条命令，用同一个 id 登记平台的（经不连带表格的出口 common.ts）',
+    sdk: { '@univerjs/core': ['CommandType', 'ICommandService', 'IDisposable', 'Injector', 'Univer'] },
+    purpose: '接管文字文档的链接命令（M6-P4 S3 spec §2）：功能区、浮动工具栏、右键、快捷键与悬停弹窗都按命令的 id 执行，换掉处理函数就都走平台的流程。做法同表格接管插入图片的两条命令（image-input.ts）。SDK 里没有这条命令时抛错：多半是升级之后改了名，不能悄悄登记成没人执行的命令',
+    evidence: '1.0.1 core 的 lib/es/index.js：CommandService 有 hasCommand、registerCommand、unregisterCommand；docs-hyper-link-ui 的插件在 onStarting 时登记这几条命令（DocHyperLinkUIController._initCommands），文字文档的插件在创建文档时启动，所以创建文档之后接管',
+    regression: `单元测试 internal-api/commands.test.ts、${DOC_LINK_REGRESSION}`,
+  },
+  {
+    name: 'replaceDocMenuButton',
+    origin: '平台对菜单服务（@univerjs/ui 的 IMenuManagerService）的窄封装：按键换掉一个菜单按钮的工厂（经不连带表格的界面出口 common-ui.ts）',
+    sdk: { '@univerjs/core': ['Injector', 'Univer', 'UniverInstanceType'], '@univerjs/ui': ['getMenuHiddenObservable', 'IMenuButtonItem', 'IMenuManagerService', 'MenuItemType'] },
+    purpose: '文字文档的“链接”按钮（M6-P4 S3 spec §2.2）：SDK 的工厂在没有选中文字时禁用它，而且只在选区变化时才算；平台没有选中文字时也能插入，换成一直可用的，不能做时由命令说明。菜单配置只能给固定值（mergeMenuConfigs），去不掉工厂自己给的禁用',
+    evidence: '1.0.1 ui 的 lib/es/index.js：MenuManagerService.mergeMenu 找遍整棵菜单，把同一个键的每一处都合并成新的节点，工厂被换掉、先后与宫格布局留着（mergeMenuSchemaNode）；docs-hyper-link-ui 在功能区、浮动工具栏、右键与段落菜单都用命令的 id 作键',
+    regression: `单元测试 internal-api/doc-menu.test.ts、${DOC_LINK_REGRESSION}`,
+  },
+  ...['linkDocText', 'replaceWithDocLink'].map(name => ({
+    name,
+    origin: '@univerjs/core 公开导出的 TextX、JSONX 的窄封装：拼出链接的变更（Facade 之外，经不连带表格的出口 common.ts）',
+    sdk: { '@univerjs/core': ['CustomRangeType', 'generateRandomId', 'ITextStyle', 'JSONX', 'JSONXActions', 'TextXAction', 'TextXActionType', 'UpdateDocsAttributeType'] },
+    purpose: '文字文档的超链接（M6-P4 S3 spec §3.3）：给几段文字写上或去掉链接而不动文字与样式（linkDocText），或者换成带链接的新文字（replaceWithDocLink），交给 doc.mutation.rich-text-editing 执行。不用 SDK 的三条写入命令：添加时把碰到的旧链接整条换掉，修改时重写文字、只留第一种样式，取消时只去掉第一截',
+    evidence: '1.0.1 core 的 lib/es/index.js：TextX 的保留动作带 customRanges 时，updateCustomRanges 先在两端把区间拆开、再把落在里面的整个换掉；mergeContinuousRanges 去掉 id 里 $ 起的部分、合并相邻且地址相同的几截，再按先后编号；docs-hyper-link-ui 的 AddDocHyperLinkCommand、UpdateDocHyperLinkCommand、DeleteDocHyperLinkCommand（:15-90）',
+    regression: `单元测试 internal-api/doc-link-edit.test.ts、${DOC_LINK_REGRESSION}`,
   })),
   {
     name: 'isDocHiddenInput',

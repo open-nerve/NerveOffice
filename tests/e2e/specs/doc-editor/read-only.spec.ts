@@ -434,8 +434,8 @@ test.describe('US-M6-12 查看者打开文字文档，逐个按遍快捷键也�
     const platform = await univerPlatform(page)
     const shortcuts = await docShortcuts(page)
     const policy = await docPolicy(page)
-    // 守卫取消的命令：只读守卫另外取消的（打开替换、功能搜索）、撤销与重做，以及入口守卫的两张表（只读时都取消）
-    const guarded = [...policy.readOnlyCommands, 'univer.command.undo', 'univer.command.redo', ...policy.unsupportedCommands, ...policy.transitionalCommands]
+    // 守卫取消的命令：只读守卫另外取消的（打开替换、功能搜索）、撤销与重做，以及入口守卫的三张表（只读时都取消）
+    const guarded = [...policy.readOnlyCommands, 'univer.command.undo', 'univer.command.redo', ...policy.unsupportedCommands, ...policy.transitionalCommands, ...policy.editOnlyCommands]
     // 探针取到的是 SDK 的真实清单：只读守卫取消的、撤销与重做都绑着快捷键（SDK 改名或去掉它们时这里先失败，回头核对只读守卫的清单）
     expect(shortcuts.map(item => item.id)).toEqual(expect.arrayContaining([...policy.readOnlyCommands, 'univer.command.undo', 'univer.command.redo']))
     const { combos, skipped, unknown } = combosOf(shortcuts, platform, guarded)

@@ -3,7 +3,7 @@
 // - 结构之后、资源之前（checkDocContent，按这个先后，第一条不满足的就是结果）：版式只收 MODERN；页眉页脚、脚注尾注为空；
 //   表格控制符的结构对、单元格之外只有文末一个分节符（判定在 contracts 的 doc-sections.ts，与客户端加载时的规范共用，M6-P2 S6、S9）；
 //   没有目录块的区间；
-// - 链接（checkDocLinks）：正文的 customRanges 逐个区间按 contracts 的 checkLinkRange，位置是区间起点所在的段落。页眉页脚与脚注尾注
+// - 链接（checkDocLinks）：正文的 customRanges 逐个区间按 contracts 的 checkDocLinkRange，位置是区间起点所在的段落。页眉页脚与脚注尾注
 //   已要求为空，只看正文；
 // - 资源与正文的交叉核对（checkDocResources，规则 resource-mismatch）：SDK 加载时链接资源覆盖正文的地址、图片资源覆盖正文的图片，
 //   不核对的话，伪造的资源能绕过正文的检查。
@@ -11,7 +11,7 @@
 import type { CellLinkRule, RuleCheck, SnapshotLinkLocation } from '@nerve-office/contracts'
 import type { CheckedStructure, EmbeddedJson, ProfileContentRule } from './snapshot-checks.ts'
 import type { SnapshotLinkCheck } from './snapshot-link-check.ts'
-import { checkLinkRange, DOC_MODERN_FLAVOR, docSectionBreaksAllowed, HYPERLINK_RANGE_TYPE, isDeepEmpty, SNAPSHOT_LINK_LOCATION_LIMIT } from '@nerve-office/contracts'
+import { checkDocLinkRange, DOC_MODERN_FLAVOR, docSectionBreaksAllowed, HYPERLINK_RANGE_TYPE, isDeepEmpty, SNAPSHOT_LINK_LOCATION_LIMIT } from '@nerve-office/contracts'
 
 /** Univer 的 CustomRangeType.FIELD */
 const FIELD_RANGE_TYPE = 1
@@ -133,7 +133,7 @@ function paragraphLocation(ends: readonly number[], start: unknown): SnapshotLin
 }
 
 /**
- * 正文里的链接：逐个区间按 checkLinkRange，第一条不满足的规则是结果；额外收集同一规则的至多五个位置（去重），别的规则的区间不收
+ * 正文里的链接：逐个区间按 checkDocLinkRange，第一条不满足的规则是结果；额外收集同一规则的至多五个位置（去重），别的规则的区间不收
  * （与表格的 checkWorkbookLinks 同一个口径）
  */
 export function checkDocLinks(checked: CheckedStructure): SnapshotLinkCheck {
@@ -143,7 +143,7 @@ export function checkDocLinks(checked: CheckedStructure): SnapshotLinkCheck {
   const linkLocations: SnapshotLinkLocation[] = []
   const seen = new Set<string>()
   for (const range of listOf(body, 'customRanges')) {
-    const check = checkLinkRange(range)
+    const check = checkDocLinkRange(range)
     if (check.ok)
       continue
     rule ??= check.rule

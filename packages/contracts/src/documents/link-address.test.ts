@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { LINK_ADDRESS_CASES, LINK_RANDOM_PIECES, LINK_SCAN_INPUTS, randomLinkAddresses } from './link-address.test-support.ts'
-import { canonicalLink, checkCellLinks, checkLinkRange, HYPERLINK_RANGE_TYPE, LINK_ADDRESS_INVALID_REASONS, LINK_ADDRESS_MAX_LENGTH, normalizeCellLinks } from './link-address.ts'
+import { canonicalLink, checkCellLinks, checkDocLinkRange, HYPERLINK_RANGE_TYPE, LINK_ADDRESS_INVALID_REASONS, LINK_ADDRESS_MAX_LENGTH, normalizeCellLinks } from './link-address.ts'
 
 /** 规范写法里不能有的字符：复制单元格时 SDK 把地址原样拼进 href="…"，它们能改写剪贴板 HTML 的结构（00 号计划书 §11.3） */
 const CLIPBOARD_UNSAFE = /[\s"<>`]/
@@ -233,7 +233,7 @@ describe('服务端的核对（checkCellLinks）：只判定、不改写', () =>
   })
 })
 
-describe('单个区间的核对（checkLinkRange）：checkCellLinks 逐项用的同一个判定（M6-P1 S4：文字文档按区间给出段落位置）', () => {
+describe('文字文档的单个区间（checkDocLinkRange）：与 checkCellLinks 同一个判定，只有 rangeId 的写法宽一些（M6-P1 S4，M6-P4 S3）', () => {
   it('与只含这一项的 checkCellLinks 结果相同：合法、地址不规范、rangeId 不合写法、不是对象、没有地址、别的种类', () => {
     const ranges: readonly unknown[] = [
       link('https://example.com/'),
@@ -249,6 +249,17 @@ describe('单个区间的核对（checkLinkRange）：checkCellLinks 逐项用�
       { startIndex: 0, endIndex: 0, rangeId: '!!', rangeType: 2, properties: { url: 'javascript:x' } },
     ]
     for (const range of ranges)
-      expect(checkLinkRange(range), JSON.stringify(range)).toEqual(checkCellLinks(cell('abcd', [range])))
+      expect(checkDocLinkRange(range), JSON.stringify(range)).toEqual(checkCellLinks(cell('abcd', [range])))
+  })
+
+  it('在链接中间按回车之后，SDK 把后一截写成 原 id$1：文字文档收下，单元格富文本照旧不收', () => {
+    for (const rangeId of ['Yx_4-b$1', `${'A'.repeat(64)}$12`, 'a$123456789']) {
+      expect(checkDocLinkRange(link('https://example.com/', { rangeId })), rangeId).toEqual({ ok: true })
+      expect(checkCellLinks(cell('abcd', [link('https://example.com/', { rangeId })])), rangeId).toEqual({ ok: false, rule: 'link-range-id' })
+    }
+  })
+
+  it.each(['$1', 'a$', 'a$1$2', 'a$b', 'a$ 1', 'a$1"', 'a$1234567890', `${'A'.repeat(65)}$1`])('别的带 $ 的写法照旧不收：%j', (rangeId) => {
+    expect(checkDocLinkRange(link('https://example.com/', { rangeId }))).toEqual({ ok: false, rule: 'link-range-id' })
   })
 })

@@ -1,5 +1,5 @@
-// 文字文档的视图状态要读写的两处（M6-P2 S5 spec §10；ED/doc-view-state.ts 用）：Facade 没有读选区、读写滚动的方法（docs-ui 的
-// FDocument 只有设选区）。只交出视图状态用到的窄接口，不把服务交出去：
+// 文字文档的视图状态要读写的两处（M6-P2 S5 spec §10；ED/doc-view-state.ts 用），M6-P4 S3 起另有全部文字选区与键盘焦点（doc-links/ 用）：
+// Facade 没有读选区、读写滚动的方法（docs-ui 的 FDocument 只有设选区）。只交出用到的窄接口，不把服务交出去：
 // - 正文里的主选区：docs 的选区服务（DocSelectionManagerService）按这份文档取（unitId 与 subUnitId 都是文档的 id），取标为当前的一个，没有时取第一个；
 //   在页眉页脚里的不算（segmentId 不为空；平台的 MODERN 版式没有页眉页脚）；
 // - 主视口（docs-ui 的 VIEWPORT_KEY.VIEW_MAIN）：这份文档的渲染单元的场景里取，读 viewportScrollX/Y（内容坐标），写 scrollToViewportPos
@@ -8,12 +8,14 @@
 //   Facade 设选区用的是同一个判断：“渲染完成”时画布刚挂到页面上，视口还没排好（M6-P2 S5 第 4 批实测）。
 //   让画布跟上容器：渲染单元的引擎按容器调整一次尺寸（engine-render 的 Engine.resize：读容器的尺寸，没变时什么也不做）。
 //   引擎自己跟容器要经 ResizeObserver 与不带超时的 requestIdleCallback，页面忙时晚约 1 秒；恢复视图状态时页面正改页头，等不起
-//   （doc-view-state.ts 的“等版面稳定”）。
+//   （doc-view-state.ts 的“等版面稳定”）；
+// - 键盘焦点：ui 的 ILayoutService.focus 按文档调用 docs-ui 登记的处理，聚焦这份文档的隐藏输入框（UR-049 的补丁用的同一个入口）。
 // 都不抛出预期之内的“没有”：服务、渲染单元或视口不在时交回 undefined
 import type { Univer } from '@univerjs/core'
 import { DocSelectionManagerService } from '@univerjs/docs'
 import { DocBackScrollRenderController, VIEWPORT_KEY } from '@univerjs/docs-ui'
 import { IRenderManagerService } from '@univerjs/engine-render'
+import { ILayoutService } from '@univerjs/ui'
 import { injectorOf } from './injector.ts'
 
 /** 正文里的一个选区：开始与结束的偏移（按 UTF-16 计，光标时两端相同） */
@@ -53,6 +55,28 @@ export function docMainSelection(univer: Univer, unitId: string): DocTextSelecti
   if (range === undefined || (range.segmentId ?? '') !== '')
     return undefined
   return { start: range.startOffset, end: range.endOffset }
+}
+
+/**
+ * 这份文档正文里的全部文字选区，当前的（isActive）排在最前；页眉页脚里的不算。没有选区、选区服务不在，或者选中的是几个单元格
+ * （矩形选区，不是文字选区）时是空的
+ */
+export function docTextSelections(univer: Univer, unitId: string): DocTextSelection[] {
+  const injector = injectorOf(univer)
+  if (!injector.has(DocSelectionManagerService))
+    return []
+  const ranges = injector.get(DocSelectionManagerService).getTextRanges({ unitId, subUnitId: unitId }) ?? []
+  return ranges
+    .filter(range => (range.segmentId ?? '') === '')
+    .toSorted((a, b) => Number(b.isActive ?? false) - Number(a.isActive ?? false))
+    .map(range => ({ start: range.startOffset, end: range.endOffset }))
+}
+
+/** 把键盘焦点放回这份文档的隐藏输入框（打开对话框之前用，关上时才有地方还）；界面插件不在时什么也不做 */
+export function focusDoc(univer: Univer, unitId: string): void {
+  const injector = injectorOf(univer)
+  if (injector.has(ILayoutService))
+    injector.get(ILayoutService).focus(unitId)
 }
 
 /** 这份文档的主视口：渲染服务、渲染单元或主视口不在时为 undefined */

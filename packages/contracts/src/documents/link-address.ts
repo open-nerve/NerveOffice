@@ -1,5 +1,6 @@
 // 链接地址的判定（00 号计划书 §11.3 的细化，M3-P3 设计 §3.2）：前后端共用、纯函数、不依赖 Univer。
-// - 服务端：快照里每个单元格的链接，地址合法并且等于它的规范写法、rangeId 合写法（checkCellLinks）；
+// - 服务端：快照里每个单元格的链接，地址合法并且等于它的规范写法、rangeId 合写法（checkCellLinks）；文字文档的正文逐项用
+//   checkDocLinkRange，只有 rangeId 的写法宽一些；
 // - 页面：写入之前把 SDK 自动识别出的链接改成规范写法，不合法的去掉链接、保留文字（normalizeCellLinks，DEF-021）。
 // 表格的链接只在单元格富文本里：cell.p.body.customRanges 里 rangeType 为 0（CustomRangeType.HYPERLINK）的区间，地址在 properties.url。
 //
@@ -31,6 +32,13 @@ export const HYPERLINK_RANGE_TYPE = 0
  * 粘贴带 data-rangeid 的 HTML 能把任意的写法带进来
  */
 const RANGE_ID = /^[\w-]{1,64}$/
+
+/**
+ * 文字文档的链接区间另外允许在后面跟 $ 与数字（M6-P4 S3）：一条链接在中间断开时（在链接里按回车、插一张图片），SDK 把后面几截写成
+ * 原 id$1、原 id$2……，撤掉回车时按 $ 之前的部分把相邻、地址相同的几截合回一条（core 的 mergeContinuousRanges：先去掉 $ 起的部分，
+ * 再按先后重新编号，所以至多一段）。平台不改名，合得回来。表格不放宽：它的链接在写入之前由 normalizeCellLinks 换成合写法的
+ */
+const DOC_RANGE_ID = /^[\w-]{1,64}(?:\$\d{1,9})?$/
 
 /** C0 控制字符与 DEL：浏览器解析地址时会删掉其中的制表符与换行，含义随之改变（/\t/evil.example 成了协议相对的地址），见到就拒绝 */
 // eslint-disable-next-line no-control-regex -- 要匹配的正是控制字符
@@ -197,8 +205,8 @@ function bodyOf(p: unknown): Record<string, unknown> | undefined {
   return isJsonObject(body) ? body : undefined
 }
 
-function isRangeId(value: unknown): boolean {
-  return typeof value === 'string' && RANGE_ID.test(value)
+function isRangeId(value: unknown, pattern: RegExp): boolean {
+  return typeof value === 'string' && pattern.test(value)
 }
 
 /** 链接区间的地址：properties.url 是字符串时给出它 */
@@ -285,7 +293,7 @@ export function normalizeCellLinks(p: unknown): boolean {
     let next = range
     if (href !== urlOf(range))
       next = { ...next, properties: { ...(range.properties as Record<string, unknown>), url: href } }
-    if (!isRangeId(range.rangeId))
+    if (!isRangeId(range.rangeId, RANGE_ID))
       next = { ...next, rangeId: freshRangeId(index, used) }
     changed ||= next !== range
     kept.push(next)
@@ -301,13 +309,13 @@ export type CellLinkRule = Extract<SnapshotRule, 'link-structure' | 'link-addres
 const PASS: RuleCheck<CellLinkRule> = { ok: true }
 
 /**
- * 核对 customRanges 里的一项（checkCellLinks 逐项用它；文字文档的正文逐项用它，好按区间给出段落位置，M6-P1 S4）：
+ * 核对 customRanges 里的一项：
  * - link-structure：这一项不是对象，或者是链接却没有字符串的地址（properties.url）；
  * - link-address：地址不合法，或者不等于它的规范写法（canonicalLink）；
- * - link-range-id：rangeId 不合写法。
+ * - link-range-id：rangeId 不合写法（rangeIds，表格与文字文档不同）。
  * 别的种类的区间不看，通过。任何输入都不抛出
  */
-export function checkLinkRange(range: unknown): RuleCheck<CellLinkRule> {
+function checkRange(range: unknown, rangeIds: RegExp): RuleCheck<CellLinkRule> {
   if (!isJsonObject(range))
     return { ok: false, rule: 'link-structure' }
   if (range.rangeType !== HYPERLINK_RANGE_TYPE)
@@ -318,14 +326,22 @@ export function checkLinkRange(range: unknown): RuleCheck<CellLinkRule> {
   const link = canonicalLink(url)
   if (!link.ok || link.href !== url)
     return { ok: false, rule: 'link-address' }
-  if (!isRangeId(range.rangeId))
+  if (!isRangeId(range.rangeId, rangeIds))
     return { ok: false, rule: 'link-range-id' }
   return PASS
 }
 
 /**
+ * 服务端核对文字文档正文的 customRanges 里的一项（逐项用它，好按区间给出段落位置，M6-P1 S4）。与单元格富文本的 checkCellLinks 是同一个判定，
+ * 只有 rangeId 另外允许 $ 加数字的后缀（DOC_RANGE_ID）。任何输入都不抛出
+ */
+export function checkDocLinkRange(range: unknown): RuleCheck<CellLinkRule> {
+  return checkRange(range, DOC_RANGE_ID)
+}
+
+/**
  * 服务端核对一个单元格富文本（cell.p）里的链接，只判定、不改写（M3-P3 设计 §3.3 的链接一条）。customRanges 不是数组时是 link-structure
- * （null 与没有一样：没有链接）；否则逐个区间按 checkLinkRange，第一条不满足的就是结果。
+ * （null 与没有一样：没有链接）；否则逐个区间按 checkRange，第一条不满足的就是结果。
  * p 不是对象、没有正文时没有链接，通过。任何输入都不抛出
  */
 export function checkCellLinks(p: unknown): RuleCheck<CellLinkRule> {
@@ -335,7 +351,7 @@ export function checkCellLinks(p: unknown): RuleCheck<CellLinkRule> {
   if (!Array.isArray(ranges))
     return { ok: false, rule: 'link-structure' }
   for (const range of ranges as readonly unknown[]) {
-    const check = checkLinkRange(range)
+    const check = checkRange(range, RANGE_ID)
     if (!check.ok)
       return check
   }

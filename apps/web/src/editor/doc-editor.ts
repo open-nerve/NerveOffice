@@ -19,7 +19,7 @@
 //    组合输入（页面自己的界面里的不算），加载过程中的命令也看得到；
 // 5. 取出快照里的资源（打开自检的"之前"一侧：SDK 会改动交给它的对象）；createDocument，核对 unitId；
 // 6. 刚建好时第一次打开自检（profile/open-check.ts）；挂上粘贴只收纯文本的钩子（profile/doc-paste-policy.ts，S5）；
-//    输入策略接上文档（读正文与选区、按命令的 id 执行，S3 spec §6.2）；只读时整份文档设为只读（没设成报 read-only-failed）；等渲染完成
+//    接管 SDK 的链接命令（doc-links/link-policy.ts，M6-P4 S3：平台自己的对话框与地址规则，阅读时只接管点击）；输入策略接上文档（读正文与选区、按命令的 id 执行，S3 spec §6.2）；只读时整份文档设为只读（没设成报 read-only-failed）；等渲染完成
 //    （READY_TIMEOUT_MS），只读时清空本文档的撤销栈；就绪之后再核对一次 hook 集合与加载问题；
 // 7. 测试构建：装上探针（testing/doc-probe.ts，window.__nerveDocProbe）。探针、档案故障开关与输入策略开关都只能动态引入（lint），生产构建里这些分支与分块都被去掉。
 // 任何一步失败都按相反的顺序销毁已经创建的一切并抛出（加载的各个阶段抛 DocEditorLoadError，带原因；其余意外的错误原样抛出），
@@ -53,7 +53,8 @@ import { createCleanupStack } from './cleanup-stack.ts'
 import { watchComposition } from './composition-watch.ts'
 import { DocEditorLoadError } from './doc-editor-error.ts'
 import { installDocInputPolicy } from './doc-input/input-policy.ts'
-import { REPLACE_SELECTION_COMMAND, replaceSelectionParams, typingDefaultColor } from './doc-input/replace-selection.ts'
+import { REPLACE_SELECTION_COMMAND, replaceSelectionParams, typingDefaultColor, typingStyleAt } from './doc-input/replace-selection.ts'
+import { installDocLinks } from './doc-links/link-policy.ts'
 import { normalizeDocSnapshot } from './doc-normalize.ts'
 import { readDocViewState, restoreDocViewStateWhenReady } from './doc-view-state.ts'
 import { parseDocumentSnapshot } from './document-snapshot.ts'
@@ -243,6 +244,16 @@ async function mount(options: CreateDocEditorOptions, snapshot: DocumentSnapshot
     entry.register(univer)
   const univerAPI = FUniver.newAPI(univer)
 
+  /** 现在的正文（Facade 的 getBody 交回正文本身，不拷贝）：文档还没建好、正在销毁时为 undefined */
+  const body = (): ReturnType<FDocument['getBody']> | undefined => {
+    try {
+      return liveDocument?.getBody()
+    }
+    catch {
+      return undefined
+    }
+  }
+
   // 入口守卫（profile/doc-entry-guards.ts）最先订阅、销毁时才退订：Facade 在第一个执行前订阅者出现时才向命令服务注册它的监听，
   // 由此排在 SDK 插件就绪时注册的监听之前（同表格 sheet-editor.ts 写明的不变量）。取消之后经 Facade 的提示说明原因
   const guards = installDocEntryGuards(univerAPI, { access, notify: message => univerAPI.showMessage({ content: message }) })
@@ -252,14 +263,6 @@ async function mount(options: CreateDocEditorOptions, snapshot: DocumentSnapshot
   // 请 SDK 重画图片（同一条命令只带 needRefreshDrawings，那一路不改文档）。失败不影响取消，但交给 reportError（S9 审查 C Minor-1：例如 SDK
   // 升级之后这条命令改了名，图片会停在松手的位置）；编辑器销毁之后 SDK 的命令服务不执行、交回 false，不会走到这里
   if (access === 'edit') {
-    const body = (): ReturnType<FDocument['getBody']> | undefined => {
-      try {
-        return liveDocument?.getBody()
-      }
-      catch {
-        return undefined
-      }
-    }
     const tableGuards = installDocTableGuards(univerAPI, {
       unitId: snapshot.unitId,
       body,
@@ -318,26 +321,27 @@ async function mount(options: CreateDocEditorOptions, snapshot: DocumentSnapshot
   // 粘贴只收纯文本（profile/doc-paste-policy.ts）：剪贴板服务由 docs-ui 在文档插件启动时提供，所以在创建文档之后挂上
   const paste = installDocPastePolicy(univer)
   cleanup.defer(() => paste.dispose())
-  // 输入策略接上文档（S3 spec §6.2）：`/` 的接管现读正文（Facade 的 getBody 交回正文本身，不拷贝）与正文里的主选区，经 Facade 按命令的 id 执行
+  /** SDK 键入时给文字的默认颜色（replace-selection.ts）：照文档样式与主题现算 */
+  const defaultColor = (): object | undefined => typingDefaultColor(fDocument.getDocumentDataModel().getDocumentStyle().textStyle, univerAPI.getCurrentTheme().gray[900])
+  // 超链接（doc-links/link-policy.ts，M6-P4 S3）：接管 SDK 的链接命令与按钮，命令同样在文档插件启动时登记；阅读时只接管点击
+  cleanup.defer(installDocLinks(univer, univerAPI, {
+    unitId: snapshot.unitId,
+    access,
+    body,
+    typingStyle: offset => typingStyleAt(fDocument.getBody(), offset, defaultColor()),
+  }))
+  // 输入策略接上文档（S3 spec §6.2）：`/` 的接管现读正文与正文里的主选区，经 Facade 按命令的 id 执行
   // （入口守卫与只读防火墙照常看得到）。选区不折叠时照键入换掉整个选区（S3 独立审查 M-1）：参数按现读的正文、主选区、文档样式与主题算
   // （replace-selection.ts），同样经 Facade 执行
   inputPolicy?.connect({
-    dataStream: () => {
-      try {
-        return fDocument.getBody().dataStream
-      }
-      catch {
-        return undefined
-      }
-    },
+    dataStream: () => body()?.dataStream,
     selection: () => docMainSelection(univer, snapshot.unitId),
     execute: async (id, params) => univerAPI.executeCommand(id, params),
     replaceSelection: async (text) => {
       const selection = docMainSelection(univer, snapshot.unitId)
       if (selection === undefined)
         return false
-      const defaultColor = typingDefaultColor(fDocument.getDocumentDataModel().getDocumentStyle().textStyle, univerAPI.getCurrentTheme().gray[900])
-      return univerAPI.executeCommand(REPLACE_SELECTION_COMMAND, replaceSelectionParams({ unitId: snapshot.unitId, body: fDocument.getBody(), selection, text, defaultColor }))
+      return univerAPI.executeCommand(REPLACE_SELECTION_COMMAND, replaceSelectionParams({ unitId: snapshot.unitId, body: fDocument.getBody(), selection, text, defaultColor: defaultColor() }))
     },
   })
   // 整份文档设为只读：只改本地权限点、不写资源，放在资源比较之后（比较的仍是刚创建时的样子）

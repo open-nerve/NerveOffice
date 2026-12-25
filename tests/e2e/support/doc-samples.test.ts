@@ -1,6 +1,6 @@
 // E2E 的文字文档样本（doc-samples.ts，M6-P2 S5 spec §2）：与 M0 经 SDK 保存的原件相同，资源过得了 doc@1 的检查，正文有只读入口要找的几段
 import { readFileSync } from 'node:fs'
-import { canonicalContentText, checkLinkRange, checkResources, DOC_MODERN_FLAVOR, docSectionBreaksAllowed, isDeepEmpty } from '@nerve-office/contracts'
+import { canonicalContentText, checkDocLinkRange, checkResources, DOC_MODERN_FLAVOR, docSectionBreaksAllowed, isDeepEmpty } from '@nerve-office/contracts'
 import { describe, expect, it } from 'vitest'
 import { DOC_UI_SPOTS } from '../../../apps/web/src/editor/testing/doc-read-only-entries.ts'
 import { DOC_COMPOSITION, DOC_ENTER_EXIT_TYPING, DOC_FORMAT_EDITS, DOC_SLASH, docFormatProblems, docSlashProblems, docSlashStream, paragraphEndOf, uniqueOffset } from '../../../apps/web/src/editor/testing/doc-selftest-edits.ts'
@@ -177,7 +177,7 @@ describe('加载时规范与拒收的样本（M6-P2 S6 spec §6）：各在一�
     const [link] = snapshot.body.customRanges as { startIndex: number, endIndex: number, properties: { url: string } }[]
     const paragraphEnds = snapshot.body.paragraphs.map(paragraph => paragraph.startIndex)
     expect(paragraphEnds.findIndex(end => end >= (link?.startIndex ?? Number.NaN))).toBe(BAD_LINK_PARAGRAPH)
-    expect(checkLinkRange(link)).toEqual({ ok: false, rule: 'link-address' })
+    expect(checkDocLinkRange(link)).toEqual({ ok: false, rule: 'link-address' })
   })
 })
 

@@ -1,10 +1,11 @@
-// 文字文档视图状态的两处内部 API（doc-view.ts，M6-P2 S5 spec §10）：正文里的主选区与主视口的滚动
+// 文字文档视图状态的两处内部 API（doc-view.ts，M6-P2 S5 spec §10）：正文里的主选区与主视口的滚动；全部文字选区与键盘焦点（M6-P4 S3）
 import { Univer } from '@univerjs/core'
 import { DocSelectionManagerService } from '@univerjs/docs'
 import { DocBackScrollRenderController } from '@univerjs/docs-ui'
 import { IRenderManagerService } from '@univerjs/engine-render'
+import { ILayoutService } from '@univerjs/ui'
 import { describe, expect, it, vi } from 'vitest'
-import { docMainSelection, docMainViewport } from './doc-view.ts'
+import { docMainSelection, docMainViewport, docTextSelections, focusDoc } from './doc-view.ts'
 
 const UNIT = 'doc-1'
 
@@ -38,6 +39,34 @@ describe('正文里的主选区', () => {
     expect(docMainSelection(univerWith(new Map([[DocSelectionManagerService, inHeader]])), UNIT)).toBeUndefined()
     expect(docMainSelection(univerWith(new Map([[DocSelectionManagerService, selectionService({ [UNIT]: [] })]])), UNIT)).toBeUndefined()
     expect(docMainSelection(univerWith(new Map([[DocSelectionManagerService, selectionService({})]])), UNIT)).toBeUndefined()
+  })
+})
+
+describe('正文里的全部文字选区', () => {
+  it('当前的排在最前，其余照原来的先后；页眉页脚里的不算', () => {
+    const service = selectionService({
+      [UNIT]: [
+        { startOffset: 0, endOffset: 2, isActive: false, segmentId: '' },
+        { startOffset: 9, endOffset: 9, isActive: true, segmentId: 'header-1' },
+        { startOffset: 5, endOffset: 9, isActive: false },
+        { startOffset: 12, endOffset: 14, isActive: true, segmentId: '' },
+      ],
+    })
+    expect(docTextSelections(univerWith(new Map([[DocSelectionManagerService, service]])), UNIT)).toEqual([{ start: 12, end: 14 }, { start: 0, end: 2 }, { start: 5, end: 9 }])
+  })
+
+  it('没有选区（选中的是几个单元格时，文字选区也没有）、服务不在时是空的', () => {
+    expect(docTextSelections(univerWith(new Map([[DocSelectionManagerService, selectionService({})]])), UNIT)).toEqual([])
+    expect(docTextSelections(univerWith(new Map()), UNIT)).toEqual([])
+  })
+})
+
+describe('把键盘焦点放回文档', () => {
+  it('经布局服务按这份文档聚焦；服务不在时什么也不做', () => {
+    const focus = vi.fn()
+    focusDoc(univerWith(new Map([[ILayoutService, { focus }]])), UNIT)
+    expect(focus).toHaveBeenCalledExactlyOnceWith(UNIT)
+    expect(() => focusDoc(univerWith(new Map()), UNIT)).not.toThrow()
   })
 })
 

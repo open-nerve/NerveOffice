@@ -31,7 +31,7 @@ export const DOC_UNSUPPORTED_COMMANDS: readonly GuardedCommand[] = [
   { id: 'doc.command.insert-float-shape.ellipse', source: 'docs-drawing-ui :933（插入椭圆：写入 SVG 的 data URL）' },
 ]
 
-/** 过渡期守卫的命令：在写明的 Phase 由正式的入口代替（图片输入与链接地址规范在 M6-P4），到时从这张表里去掉（表格的 2 个在 M6-P3 S4 去掉，位置由表格守卫判定） */
+/** 过渡期守卫的命令：在写明的 Phase 由正式的入口代替，到时从这张表里去掉（表格的 2 个在 M6-P3 S4 去掉，位置由表格守卫判定；链接的 3 个在 M6-P4 S3 去掉，平台接管了这些命令，doc-links/） */
 export interface TransitionalCommand extends GuardedCommand {
   readonly opensIn: 'M6-P4'
 }
@@ -39,24 +39,32 @@ export interface TransitionalCommand extends GuardedCommand {
 export const DOC_TRANSITIONAL_COMMANDS: readonly TransitionalCommand[] = [
   { id: 'doc.command.insert-float-image', source: 'docs-drawing-ui :879（插入图片：选择文件、粘贴与拖入的图片文件都经过它）', opensIn: 'M6-P4' },
   { id: 'doc.command.insert-doc-image', source: 'docs-drawing :10（底层的插入图片，上面之外的调用方也经过它）', opensIn: 'M6-P4' },
-  { id: 'doc.operation.show-hyper-link-edit-popup', source: 'docs-hyper-link-ui :643（打开链接的编辑框：插入链接、Ctrl/Cmd+K、已有链接的"编辑"）', opensIn: 'M6-P4' },
-  { id: 'docs.command.add-hyper-link', source: 'docs-hyper-link :238（写入链接；地址规范在 M6-P4）', opensIn: 'M6-P4' },
-  { id: 'docs.command.update-hyper-link', source: 'docs-hyper-link :239（改链接）', opensIn: 'M6-P4' },
+]
+
+/**
+ * 只在编辑时有意义的界面操作：能编辑时照常执行，只读时取消并说明。它们自己不改文档，SDK 的文档权限与只读防火墙管不着；
+ * 改文档的命令不用列，那两处会拦（并说同样的话）
+ */
+export const DOC_EDIT_ONLY_COMMANDS: readonly GuardedCommand[] = [
+  { id: 'doc.operation.show-hyper-link-edit-popup', source: 'docs-hyper-link-ui :641（打开链接的对话框：平台接管之后在 doc-links/link-policy.ts。只读时功能区与右键菜单都没有，快捷键 Ctrl/Cmd+K 还在）' },
 ]
 
 const UNSUPPORTED_IDS: ReadonlySet<string> = new Set(DOC_UNSUPPORTED_COMMANDS.map(guarded => guarded.id))
 const TRANSITIONAL_IDS: ReadonlySet<string> = new Set(DOC_TRANSITIONAL_COMMANDS.map(guarded => guarded.id))
+const EDIT_ONLY_IDS: ReadonlySet<string> = new Set(DOC_EDIT_ONLY_COMMANDS.map(guarded => guarded.id))
 
 /**
  * 这条命令要不要取消，取消时说什么：不守卫的交回 undefined。只读时一律说只读（与 SDK 拒绝时的提示相同，doc-locale.ts）：
  * 查看者即使功能开放了也不能改，不说"以后开放"
  */
 export function docGuardMessage(commandId: string, access: EditorAccess): string | undefined {
-  if (!UNSUPPORTED_IDS.has(commandId) && !TRANSITIONAL_IDS.has(commandId))
-    return undefined
+  const later = TRANSITIONAL_IDS.has(commandId)
+  const unavailable = UNSUPPORTED_IDS.has(commandId) || later
   if (access === 'read')
-    return DOC_READ_ONLY_MESSAGE
-  return UNSUPPORTED_IDS.has(commandId) ? DOC_UNSUPPORTED_MESSAGE : DOC_LATER_MESSAGE
+    return unavailable || EDIT_ONLY_IDS.has(commandId) ? DOC_READ_ONLY_MESSAGE : undefined
+  if (!unavailable)
+    return undefined
+  return later ? DOC_LATER_MESSAGE : DOC_UNSUPPORTED_MESSAGE
 }
 
 export interface DocEntryGuardOptions {
