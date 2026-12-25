@@ -1,6 +1,7 @@
-// 文字文档图片用例的小助手（specs/doc-editor/images.spec.ts，M6-P4 S4；环绕方式的几个原在 tables.spec.ts）：选文件、页头的一行提示、
-// 正文里的图片、画出来的像素，选中图片之后的浮动工具栏与图片面板
+// 文字文档图片用例的小助手（specs/doc-editor/images.spec.ts，M6-P4 S4；image-transfer.spec.ts，S5；环绕方式的几个原在 tables.spec.ts）：
+// 选文件、粘贴与拖放文件、上传的个数、页头的一行提示、正文里的图片、画出来的像素，选中图片之后的浮动工具栏与图片面板
 import type { Locator, Page } from '@playwright/test'
+import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import sharp from 'sharp'
 import { docDrawingRect } from './doc-probe.ts'
@@ -18,6 +19,72 @@ export async function chooseImages(page: Page, open: () => Promise<void>, names:
   const picker = page.waitForEvent('filechooser', { timeout: 10_000 })
   await open()
   await (await picker).setFiles(names.map(sampleImage))
+}
+
+/** 剪贴板或拖进来的一个文件：样本图片按名字取；别的给名字与类型，内容是一小段文字（空文件另有说法） */
+export type TransferFile = SampleImage | { readonly name: string, readonly type: string }
+
+const IMAGE_TYPES: Readonly<Record<string, string>> = { png: 'image/png', webp: 'image/webp', jpg: 'image/jpeg', gif: 'image/gif' }
+
+/** 交给页面的文件：内容是 base64 */
+async function transferred(files: readonly TransferFile[]): Promise<{ readonly name: string, readonly type: string, readonly bytes: string }[]> {
+  return Promise.all(files.map(async file => typeof file === 'string'
+    ? { name: file, type: IMAGE_TYPES[file.split('.').at(-1) ?? ''] ?? '', bytes: (await readFile(sampleImage(file))).toString('base64') }
+    : { ...file, bytes: btoa('not an image') }))
+}
+
+/** 在拿到焦点的元素（SDK 的隐藏输入框，先把光标放好）上派发一次合成的粘贴，剪贴板里有这些文件；交回浏览器自己的粘贴取消了没有 */
+export async function pasteFiles(page: Page, files: readonly TransferFile[], rest: { readonly html?: string, readonly text?: string } = {}): Promise<boolean> {
+  return page.evaluate(({ files, html, text }) => {
+    const data = new DataTransfer()
+    if (html !== undefined)
+      data.setData('text/html', html)
+    if (text !== undefined)
+      data.setData('text/plain', text)
+    for (const { name, type, bytes } of files)
+      data.items.add(new File([Uint8Array.from(atob(bytes), char => char.charCodeAt(0))], name, { type }))
+    const event = new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })
+    document.activeElement?.dispatchEvent(event)
+    return event.defaultPrevented
+  }, { files: await transferred(files), ...rest })
+}
+
+/** 把文件拖到页面上的这一点松手：在那里的元素上派发合成的 dragenter、dragover、drop；交回后两个的默认动作（打开文件）都取消了没有 */
+export async function dropFiles(page: Page, files: readonly TransferFile[], point: { readonly x: number, readonly y: number }): Promise<boolean> {
+  return page.evaluate(({ files, point: { x, y } }) => {
+    const data = new DataTransfer()
+    for (const { name, type, bytes } of files)
+      data.items.add(new File([Uint8Array.from(atob(bytes), char => char.charCodeAt(0))], name, { type }))
+    const target = document.elementFromPoint(x, y)
+    if (target === null)
+      throw new Error(`页面上的 (${x}, ${y}) 没有元素`)
+    const events = ['dragenter', 'dragover', 'drop'].map(type => new DragEvent(type, { dataTransfer: data, bubbles: true, cancelable: true, clientX: x, clientY: y }))
+    for (const event of events)
+      target.dispatchEvent(event)
+    return events.slice(1).every(event => event.defaultPrevented)
+  }, { files: await transferred(files), point: { x: point.x, y: point.y } })
+}
+
+/** 之后的上传：发了几个、同时最多几个 */
+export function watchUploads(page: Page): { readonly count: () => number, readonly most: () => number } {
+  let count = 0
+  let active = 0
+  let most = 0
+  const upload = (request: { method: () => string, url: () => string }): boolean => request.method() === 'POST' && new URL(request.url()).pathname === '/api/assets'
+  const settled = (request: { method: () => string, url: () => string }): void => {
+    if (upload(request))
+      active -= 1
+  }
+  page.on('request', (request) => {
+    if (!upload(request))
+      return
+    count += 1
+    active += 1
+    most = Math.max(most, active)
+  })
+  page.on('requestfinished', settled)
+  page.on('requestfailed', settled)
+  return { count: () => count, most: () => most }
 }
 
 /** 功能区“插入”页签上的“图片”按钮 */

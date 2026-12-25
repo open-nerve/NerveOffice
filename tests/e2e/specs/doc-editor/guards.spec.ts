@@ -10,9 +10,8 @@
 //   没有注册的命令在执行前的监听之前就报“没有注册”，执行前的记录也没有：调用方拿到 false、日志里有取消的记录，说明它们都已注册。
 //   只读守卫另外取消的两个界面操作在阅读时同样被取消（只读守卫不弹说明，与表格相同）；
 // - 粘贴：带格式、链接、图片、表格、标题与列表的网页内容粘贴进来只剩文字与分段；粘贴之后的“粘贴选项”切换三种方式（SDK 撤销之后重新粘贴，
-//   经过同一个剪贴板钩子，docs-ui 的 _paste）也一样；图片文件粘贴不进来；拖进来的不改文档；不向第三方发请求，没有上传。
-//   过渡期的已知限制：只粘贴图片文件时，1.0.1 仍插入一个空段落（docs-ui 的 _createImagePasteHtml 在图片都被拒之后仍转出一份空文档），
-//   M6-P4 的图片输入接手，这里只核对没有图片进来。
+//   经过同一个剪贴板钩子，docs-ui 的 _paste）也一样；拖进来的网页内容不改文档；不向第三方发请求，没有上传。
+//   图片文件的粘贴与拖放在 M6-P4 S5 开放，见 image-transfer.spec.ts。
 // 说明是 ui 的消息（sonner 的 toast），每条一个元素：从打开之后记下每条弹出的消息，按先后核对每个命令都各说明了一次。
 // 用到探针（只在测试构建里）：标签 @test-build，外部模式测生产镜像时按标签排除（playwright.config.ts）
 import type { Page } from '@playwright/test'
@@ -219,7 +218,7 @@ test.describe('US-M6-13 文字文档本期不提供的功能：菜单里找不�
     expect(watched.pageErrors).toEqual([])
   })
 
-  test('粘贴只收纯文本：带格式、链接、图片、表格、标题与列表的网页内容只剩文字与分段，切换粘贴选项也一样；图片文件粘贴不进来，拖进来的不改文档；不向第三方发请求，没有上传', async ({ page }) => {
+  test('粘贴只收纯文本：带格式、链接、图片、表格、标题与列表的网页内容只剩文字与分段，切换粘贴选项也一样；拖进来的不改文档；不向第三方发请求，没有上传', async ({ page }) => {
     const target = await startTargetServer()
     const uploads: string[] = []
     page.on('request', (request) => {
@@ -261,33 +260,15 @@ test.describe('US-M6-13 文字文档本期不提供的功能：菜单里找不�
         expect(await switchPasteMode(page, '保留源格式', before, at), '分段与网页内容相同').toEqual(RICH_LINES)
       })
 
-      await test.step('图片文件：粘贴不进来（没有图片；1.0.1 只插入一个空段落，过渡期的已知限制）', async () => {
-        await focusDoc(page)
-        await setDocSelection(page, DOC_UI_SPOTS.delete, 0)
-        const beforeImage = partsOf(await docSnapshot(page))
-        const atImage = beforeImage.body.dataStream.indexOf(DOC_UI_SPOTS.delete)
-        const mark = await docCommandMark(page)
-        await pasteIntoDoc(page, { imageFile: true })
-        // 1.0.1 仍发出粘贴（剪贴板钩子不收图片之后只剩一份空文档），等它执行完再核对
-        await waitForDocCommand(page, mark, { phase: 'executed', id: 'doc.command.inner-paste' })
-        const afterImage = partsOf(await docSnapshot(page))
-        expect([afterImage.body.customBlocks ?? [], afterImage.drawings, afterImage.drawingsOrder], '没有图片').toEqual([beforeImage.body.customBlocks ?? [], beforeImage.drawings, beforeImage.drawingsOrder])
-        expect(insertedAt(beforeImage, afterImage, atImage).replaceAll('\r', ''), '没有粘贴进文字').toBe('')
-        const attempted = (await docCommands(page, mark)).map(command => command.id)
-        expect(attempted.filter(id => id === 'doc.command.insert-doc-image' || id === 'doc.command.insert-float-image'), '没有尝试插入图片').toEqual([])
-      })
-
       for (const where of ['canvas', 'input'] as const) {
-        for (const [name, transfer] of [['网页内容', rich], ['图片文件', { imageFile: true as const }]] as const) {
-          await test.step(`拖进${name}（${where === 'canvas' ? '画布' : '输入框'}）：不改文档`, async () => {
-            await focusDoc(page)
-            const baseline = await docSnapshot(page)
-            const mark = await docCommandMark(page)
-            await dropOntoDoc(page, where, transfer)
-            await flush(page)
-            await expectDocUnchanged(page, baseline, mark, `拖进${name}：`)
-          })
-        }
+        await test.step(`拖进网页内容（${where === 'canvas' ? '画布' : '输入框'}）：不改文档`, async () => {
+          await focusDoc(page)
+          const baseline = await docSnapshot(page)
+          const mark = await docCommandMark(page)
+          await dropOntoDoc(page, where, rich)
+          await flush(page)
+          await expectDocUnchanged(page, baseline, mark, '拖进网页内容：')
+        })
       }
       expect(target.requests(), '没有发往第三方的请求').toEqual([])
       expect(uploads, '没有上传').toEqual([])

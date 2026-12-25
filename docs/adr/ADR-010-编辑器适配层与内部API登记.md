@@ -589,3 +589,13 @@ Codex 合并前评审 CX2：文字文档改了“段落设置”的行距之后�
   - SDK 在插件就绪时登记换环绕方式的执行前监听，创建文档之后装上的排在它后面。
 - **测试**：`internal-api/` 下 `doc-image-edit`（与 SDK 自己的写法逐项对照）、`doc-offsets`、`doc-image-keys`、`doc-image-wrap`、`drawing-panel`、`image-size` 各一份，`doc-images/image-policy.test.ts` 用真实的 docs 插件走完整流程；E2E `specs/doc-editor/images.spec.ts`。
 - **移除条件**：上游逐张上传、按上传的响应定尺寸、插入那一刻再定位置，并且会用、会清段落把手的位置之后，再评估退回 SDK 的流程。
+
+## M6-P4 S5 的补充：文字文档粘贴的入口与拖放的位置（2026-12-26）
+
+- **问题**：粘贴图片文件时，SDK 不收图片却仍插入一个空段落；拖文件进来，浏览器会打开它、离开当前页面（[S5 spec](../v0.1/M6-文字文档/specs/P4-S5-图片的粘贴与拖放.md) §1）。
+- **新增登记**（`common-ui.ts`）：
+  - `interceptDocPaste`（`internal-api/doc-clipboard.ts`）：在剪贴板服务的实例上包一层 `legacyPaste`。键盘、右键、段落把手与“粘贴选项”最后都到这一个方法；服务自己的钩子要等内容转成正文之后才看得到，也不能取消；
+  - `placeDocCaretAt`（`internal-api/doc-view.ts`）：把光标放到页面上的一点。用 docs-ui 在触屏上点一下正文时的同一个调用（`DocSelectionRenderService.setCursorManually`），选中的图片先取消选中。
+- **依赖的 SDK 行为**：`legacyPaste` 经 `this` 调用，“下一次按纯文本”的标记在它里面同步取走，所以要交给 SDK 的当即就交；SDK 的键盘粘贴只收四种图片（没有 GIF），所以键盘的分流在页面的捕获阶段做，不等到这里。
+- **测试**：`internal-api/doc-clipboard.test.ts`、`doc-view.test.ts`，`doc-paste/`、`doc-images/image-transfer.test.ts`，接线在 `doc-content.test.ts`；E2E `specs/doc-editor/image-transfer.spec.ts`。
+- **移除条件**：SDK 的剪贴板服务给出能在转换之前取消的钩子。

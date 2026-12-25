@@ -12,9 +12,10 @@ import type { ImageInputState } from '../images/image-input-state.ts'
 import type { EditorImageAccess, PlatformImageIo } from '../images/platform-image-io.ts'
 import type { DocImageFlow, UploadedDocImage } from './image-flow.ts'
 import type { DocImagePlace, DocImagePlaceProblem, DocImageSpot } from './image-place.ts'
+import type { ClientPoint } from './image-transfer.ts'
 import { createCleanupStack } from '../cleanup-stack.ts'
 import { pickFiles } from '../images/pick-files.ts'
-import { docMainSelection, docTextSelections, focusDoc, hideDrawingArrange, installDocImageKeys, keepImageLeftOnWrap, replaceDocMenuButton } from '../internal-api/common-ui.ts'
+import { docMainSelection, docTextSelections, focusDoc, hideDrawingArrange, installDocImageKeys, keepImageLeftOnWrap, placeDocCaretAt, replaceDocMenuButton } from '../internal-api/common-ui.ts'
 import { clearDocInsertPosition, docCellsSelected, docRangesAfter, fitImageSize, flushDocHistory, insertDocImage, onDocSelectionChange, peekDocInsertPosition, platformImage, replaceCommand } from '../internal-api/common.ts'
 import { focusDocBeforeClick } from './image-click-focus.ts'
 import { createDocImageFlow } from './image-flow.ts'
@@ -54,6 +55,11 @@ export interface DocImagesOptions {
 }
 
 export interface DocImages {
+  /**
+   * 插入已经拿到的图片文件：粘贴的插在光标处；拖进来的（point 是松手的地方）先把光标放到那里，不在正文的画布上时用现在的光标。
+   * 不能插时说明原因
+   */
+  readonly insertFiles: (operation: 'paste' | 'insert', files: readonly File[], point?: ClientPoint) => void
   /** 取消还没做完的插入；已经插进去的保留 */
   readonly cancel: () => void
   readonly dispose: () => void
@@ -203,5 +209,16 @@ export function installDocImages(univer: Univer, univerAPI: FUniver, options: Do
     cleanup.defer(() => redrawn.dispose())
   }
 
-  return { cancel: flow.cancel, dispose: cleanup.run }
+  return {
+    insertFiles(operation, files, point) {
+      flow.insertFiles(operation, files, () => {
+        // 松手的地方由画布换成光标，键盘焦点也回到正文；不在画布上时只要焦点回来
+        if (point === undefined || !placeDocCaretAt(univer, unitId, point))
+          focusDoc(univer, unitId)
+        return placeAt(undefined)
+      })
+    },
+    cancel: flow.cancel,
+    dispose: cleanup.run,
+  }
 }

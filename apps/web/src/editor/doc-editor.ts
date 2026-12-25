@@ -18,11 +18,9 @@
 //    生命周期（不装 IMAGE() 的限制：文字文档不注册公式引擎）、
 //    组合输入（页面自己的界面里的不算），加载过程中的命令也看得到；
 // 5. 取出快照里的资源（打开自检的"之前"一侧：SDK 会改动交给它的对象）；createDocument，核对 unitId；
-// 6. 刚建好时第一次打开自检（profile/open-check.ts）；挂上粘贴只收纯文本的钩子（profile/doc-paste-policy.ts，S5）；
-//    接管 SDK 的链接命令（doc-links/link-policy.ts，M6-P4 S3：平台自己的对话框与地址规则，阅读时只接管点击）；编辑时接管插入图片的两条命令
-//    （doc-images/image-policy.ts，M6-P4 S4：逐张上传、位置跟着正文走，连同按钮、选中图片之后的按键与侧栏的“层级”）。这两处所属的插件
-//    没有注册时不接管（A17：由打开自检报出，页面以只读打开）；输入策略接上文档（读正文与选区、按命令的 id 执行，S3 spec §6.2）；只读时整份文档设为只读（没设成报 read-only-failed）；等渲染完成
-//    （READY_TIMEOUT_MS），只读时清空本文档的撤销栈；就绪之后再核对一次 hook 集合与加载问题；
+// 6. 刚建好时第一次打开自检（profile/open-check.ts）；装上内容进来的几条路（doc-content.ts，M6-P4：粘贴、链接、图片、拖放；所属的插件
+//    没有注册时不接管，A17）；输入策略接上文档（读正文与选区、按命令的 id 执行，S3 spec §6.2）；只读时整份文档设为只读（没设成报
+//    read-only-failed）；等渲染完成（READY_TIMEOUT_MS），只读时清空本文档的撤销栈；就绪之后再核对一次 hook 集合与加载问题；
 // 7. 测试构建：装上探针（testing/doc-probe.ts，window.__nerveDocProbe）。探针、档案故障开关与输入策略开关都只能动态引入（lint），生产构建里这些分支与分块都被去掉。
 // 任何一步失败都按相反的顺序销毁已经创建的一切并抛出（加载的各个阶段抛 DocEditorLoadError，带原因；其余意外的错误原样抛出），
 // 页面显示"编辑器加载失败"。打开自检的失败不是加载失败：编辑器照常返回，结果在 openCheck 上，能不能编辑由编辑器页决定。
@@ -32,14 +30,13 @@
 // 视图状态（S5 spec §10）：阅读与编辑之间重建时，重建之前取出（viewState）、重建之后恢复正文里的主选区与主视口的滚动位置；
 // 选区与滚动经内部 API 的窄封装读（internal-api 的 doc-view.ts），设选区经 Facade。
 // 这个文件与它静态引用到的都不连带表格与公式的包（tools/src/lint/doc-editor-closure.test.ts 核对；S4 再按构建产物核对）
-import type { ProfileResourceName } from '@nerve-office/contracts'
 import type { Univer } from '@univerjs/core'
 import type { FDocument } from '@univerjs/docs/facade'
 import type { ChangeClassifierConfig } from './change-tracking/change-classifier.ts'
 import type { ChangeCounter } from './change-tracking/change-counter.ts'
 import type { CleanupStack } from './cleanup-stack.ts'
 import type { CompositionWatch } from './composition-watch.ts'
-import type { DocImages } from './doc-images/image-policy.ts'
+import type { DocContent } from './doc-content.ts'
 import type { DocInputPolicy } from './doc-input/input-policy.ts'
 import type { DocViewAccess, DocViewState } from './doc-view-state.ts'
 import type { DocumentSnapshot } from './document-snapshot.ts'
@@ -56,11 +53,10 @@ import { withDeadline } from './async-tools.ts'
 import { createChangeCounter } from './change-tracking/change-counter.ts'
 import { createCleanupStack } from './cleanup-stack.ts'
 import { watchComposition } from './composition-watch.ts'
+import { installDocContent } from './doc-content.ts'
 import { DocEditorLoadError } from './doc-editor-error.ts'
-import { installDocImages } from './doc-images/image-policy.ts'
 import { installDocInputPolicy } from './doc-input/input-policy.ts'
 import { REPLACE_SELECTION_COMMAND, replaceSelectionParams, typingDefaultColor, typingStyleAt } from './doc-input/replace-selection.ts'
-import { installDocLinks } from './doc-links/link-policy.ts'
 import { normalizeDocSnapshot } from './doc-normalize.ts'
 import { readDocViewState, restoreDocViewStateWhenReady } from './doc-view-state.ts'
 import { parseDocumentSnapshot } from './document-snapshot.ts'
@@ -74,7 +70,6 @@ import { watchPanelDebounces } from './panel-debounce-watch.ts'
 import { installDocAnchorDelete } from './profile/doc-anchor-delete.ts'
 import { installDocEntryGuards } from './profile/doc-entry-guards.ts'
 import { DOC_ZH_CN } from './profile/doc-locale.ts'
-import { installDocPastePolicy } from './profile/doc-paste-policy.ts'
 import { DOC_CHANGE_DETECTION_EXCLUDED_MUTATIONS, DOC_PLUGIN_GROUPS, DOC_PROFILE_ID, docPluginEntries } from './profile/doc-profile.ts'
 import { DOC_REDRAW_DRAWINGS_COMMAND, installDocTableGuards } from './profile/doc-table-guards.ts'
 import { installDocTableParagraphGuard } from './profile/doc-table-paragraph-guard.ts'
@@ -166,9 +161,9 @@ interface MountedDocEditor {
   readonly composition: CompositionWatch
   readonly panels: PanelDebounceWatch
   readonly openCheck: OpenCheck
-  /** 输入策略与插入图片（都只在编辑时装）：收尾输入用 */
+  /** 输入策略（只在编辑时装）与内容进来的几条路：收尾输入用 */
   readonly inputPolicy: Pick<DocInputPolicy, 'settle'> | undefined
-  readonly docImages: Pick<DocImages, 'cancel'> | undefined
+  readonly content: Pick<DocContent, 'cancel'>
 }
 
 function createDocument(univerAPI: FUniver, snapshot: DocumentSnapshot): FDocument {
@@ -347,44 +342,29 @@ async function mount(options: CreateDocEditorOptions, snapshot: DocumentSnapshot
     resourcesBefore,
     captured: resourceGuard.captureResources(snapshot.unitId),
   })
-  // 粘贴只收纯文本（profile/doc-paste-policy.ts）：剪贴板服务由 docs-ui 在文档插件启动时提供，所以在创建文档之后挂上
-  const paste = installDocPastePolicy(univer)
-  cleanup.defer(() => paste.dispose())
-  /**
-   * 这项资源所属的插件注册了没有（打开自检核对的同一份 hook 名）。没有注册就没有要接管的命令与菜单，接管会抛错、文档打不开；
-   * 不接管，由打开自检报出，页面以只读打开并说明（A17）。插件在、命令却不在（SDK 升级改了名）仍然抛错
-   */
-  const registered = (resource: ProfileResourceName<typeof DOC_PROFILE_ID>): boolean => resourceGuard.hookNames().includes(resource)
   /** SDK 键入时给文字的默认颜色（replace-selection.ts）：照文档样式与主题现算 */
   const defaultColor = (): object | undefined => typingDefaultColor(fDocument.getDocumentDataModel().getDocumentStyle().textStyle, univerAPI.getCurrentTheme().gray[900])
-  // 超链接（doc-links/link-policy.ts，M6-P4 S3）：接管 SDK 的链接命令与按钮，命令同样在文档插件启动时登记；阅读时只接管点击
-  if (registered('DOC_HYPER_LINK_PLUGIN')) {
-    cleanup.defer(installDocLinks(univer, univerAPI, {
-      unitId: snapshot.unitId,
-      access,
-      body,
-      typingStyle: offset => typingStyleAt(fDocument.getBody(), offset, defaultColor()),
-    }))
-  }
-  // 插入图片（doc-images/image-policy.ts，M6-P4 S4）：只在编辑时接管；图片服务与页面的许可是上面那一份，进展与结果交给页面说明。
-  // 登记在图片服务与 Univer 之后，销毁时先取消还没做完的
-  const docImages = access === 'edit' && registered('DOC_DRAWING_PLUGIN')
-    ? installDocImages(univer, univerAPI, {
-        unitId: snapshot.unitId,
-        container,
-        origin: location.origin,
-        snapshot: liveSnapshot,
-        placeCaret,
-        redraw: redrawDrawings,
-        identity,
-        io: images,
-        composition,
-        changed: options.onImageOperation ?? (() => {}),
-        failed: options.onImageOperationFailure ?? (() => {}),
-      })
-    : undefined
-  if (docImages !== undefined)
-    cleanup.defer(docImages.dispose)
+  // 内容进来的几条路（doc-content.ts）：图片服务与页面的许可是上面那一份，插入图片的进展与结果交给页面说明。登记在图片服务与 Univer 之后，
+  // 销毁时先取消还没做完的
+  const content = installDocContent(univer, univerAPI, {
+    unitId: snapshot.unitId,
+    access,
+    container,
+    origin: location.origin,
+    registered: resource => resourceGuard.hookNames().includes(resource),
+    body,
+    snapshot: liveSnapshot,
+    typingStyle: offset => typingStyleAt(fDocument.getBody(), offset, defaultColor()),
+    placeCaret,
+    redraw: redrawDrawings,
+    identity,
+    io: images,
+    composition,
+    changed: options.onImageOperation ?? (() => {}),
+    failed: options.onImageOperationFailure ?? (() => {}),
+    notify: message => univerAPI.showMessage({ content: message }),
+  })
+  cleanup.defer(content.dispose)
   // 输入策略接上文档（S3 spec §6.2）：`/` 的接管现读正文与正文里的主选区，经 Facade 按命令的 id 执行
   // （入口守卫与只读防火墙照常看得到）。选区不折叠时照键入换掉整个选区（S3 独立审查 M-1）：参数按现读的正文、主选区、文档样式与主题算
   // （replace-selection.ts），同样经 Facade 执行
@@ -413,7 +393,7 @@ async function mount(options: CreateDocEditorOptions, snapshot: DocumentSnapshot
   readOnly?.clearUndoStack()
   // 就绪之后再核对一次 hook 集合与这之前记下的加载问题：防 SDK 把注册挪到更晚
   const openCheck = recheckReady(created, { profile: DOC_PROFILE_ID, hookNames: resourceGuard.hookNames(), loadFailures: resourceGuard.loadFailures() })
-  return { univer, univerAPI, fDocument, changes, lifecycle, composition, panels, openCheck, inputPolicy, docImages }
+  return { univer, univerAPI, fDocument, changes, lifecycle, composition, panels, openCheck, inputPolicy, content }
 }
 
 /**
@@ -462,7 +442,7 @@ export async function createDocEditor(options: CreateDocEditorOptions): Promise<
     cleanup.run()
     throw error
   }
-  const { fDocument, changes, lifecycle, composition, panels, openCheck, inputPolicy, docImages } = mounted
+  const { fDocument, changes, lifecycle, composition, panels, openCheck, inputPolicy, content } = mounted
 
   let disposed = false
   /** 这一次销毁（第一次调用 dispose 时完成）：重复调用交回的都是它 */
@@ -507,7 +487,7 @@ export async function createDocEditor(options: CreateDocEditorOptions): Promise<
       if (disposed)
         return
       inputPolicy?.settle()
-      docImages?.cancel()
+      content.cancel()
     },
     capture() {
       if (disposed)

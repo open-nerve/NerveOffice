@@ -10,7 +10,7 @@ import type { DocImage, SampleImage } from '../../support/doc-images.ts'
 import { createUser, grantDocument } from '../../support/database.ts'
 import { cellAt, centerOf, clickAt, DOC_VIEWPORT, drawingRect, expectCaret, expectDrawingAt, expectTypingAt, inserted, openDoc, paragraphEnd, QUIET_MS, reenterEditing, stream, wait } from '../../support/doc-editing.ts'
 import { bodyOf, chooseFromRibbon, expectSavedAndReopened, LINE_INSET, paragraphOf } from '../../support/doc-format.ts'
-import { chooseImages, chooseWrapOption, docImages, expectImagePainted, imageOperation, imagePanel, imageToolbar, ribbonImageButton, toolbarWrapStyle } from '../../support/doc-images.ts'
+import { chooseImages, chooseWrapOption, docImages, expectImagePainted, imageOperation, imagePanel, imageToolbar, ribbonImageButton, toolbarWrapStyle, watchUploads } from '../../support/doc-images.ts'
 import { commitGroup, composingGroups, dispatchImeGroups, redoByShortcut, undoByShortcut } from '../../support/doc-ime.ts'
 import { docContentOf, docSnapshot, docViewState, executeDocCommand, focusDoc, setDocSelection } from '../../support/doc-probe.ts'
 import { caretPointAt, chooseFromParagraphMenu, focusInDocInput, ribbonTab } from '../../support/doc-tables.ts'
@@ -69,28 +69,6 @@ async function holdUploads(page: Page): Promise<{ readonly held: () => number, r
     await route.continue()
   })
   return { held: () => held, release: () => release() }
-}
-
-/** 之后的上传：发了几个、同时最多几个 */
-function watchUploads(page: Page): { readonly count: () => number, readonly most: () => number } {
-  let count = 0
-  let active = 0
-  let most = 0
-  const upload = (request: { method: () => string, url: () => string }): boolean => request.method() === 'POST' && new URL(request.url()).pathname === '/api/assets'
-  const settled = (request: { method: () => string, url: () => string }): void => {
-    if (upload(request))
-      active -= 1
-  }
-  page.on('request', (request) => {
-    if (!upload(request))
-      return
-    count += 1
-    active += 1
-    most = Math.max(most, active)
-  })
-  page.on('requestfinished', settled)
-  page.on('requestfailed', settled)
-  return { count: () => count, most: () => most }
 }
 
 /** 点图片的中间选中它，等浮动工具栏出来 */

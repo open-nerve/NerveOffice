@@ -14,12 +14,11 @@ import { DocContentInsertService, DocSelectionManagerService } from '@univerjs/d
 import { FDocument, FDocumentPermission } from '@univerjs/docs/facade'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import M0_DOC_ALL from '../../../../packages/contracts/src/documents/testdata/m0-doc-all.json' with { type: 'json' }
+import { installDocContent } from './doc-content.ts'
 import { DocEditorLoadError } from './doc-editor-error.ts'
 import { createDocEditor } from './doc-editor.ts'
-import { installDocImages } from './doc-images/image-policy.ts'
 import { installDocInputPolicy } from './doc-input/input-policy.ts'
 import { replaceSelectionParams } from './doc-input/replace-selection.ts'
-import { installDocLinks } from './doc-links/link-policy.ts'
 import { linksOf, withBodyLink, withExtraSectionBreak, withHeaderFooter, withHeaderLink, withTraditionalFlavor } from './doc-normalize.test-support.ts'
 import { normalizeDocSnapshot } from './doc-normalize.ts'
 import { readDocViewState, restoreDocViewStateWhenReady } from './doc-view-state.ts'
@@ -27,7 +26,6 @@ import { createEditorUniver, EDITOR_ACCESS_ATTRIBUTE, READY_TIMEOUT_MS } from '.
 import { injectorOf } from './internal-api/common.ts'
 import { installDocEntryGuards } from './profile/doc-entry-guards.ts'
 import { DOC_READ_ONLY_MESSAGE, DOC_UNSUPPORTED_MESSAGE } from './profile/doc-locale.ts'
-import { installDocPastePolicy } from './profile/doc-paste-policy.ts'
 import { docPluginEntries } from './profile/doc-profile.ts'
 import { DOC_REDRAW_DRAWINGS_COMMAND, installDocTableGuards } from './profile/doc-table-guards.ts'
 import { failuresOf } from './profile/open-check.ts'
@@ -68,23 +66,12 @@ vi.mock('./doc-view-state.ts', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./doc-view-state.ts')>()
   return { ...actual, readDocViewState: vi.fn(actual.readDocViewState), restoreDocViewStateWhenReady: vi.fn(async () => 'restored' as const) }
 })
-// 粘贴的处理挂在 docs-ui 的剪贴板服务上，jsdom 里没有注册界面插件：这里只核对编排（何时装、何时摘），钩子本身在 doc-paste-policy.test.ts
-const pastePolicy = vi.hoisted(() => ({ dispose: vi.fn() }))
-vi.mock('./profile/doc-paste-policy.ts', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('./profile/doc-paste-policy.ts')>()
-  return { ...actual, installDocPastePolicy: vi.fn(() => ({ dispose: pastePolicy.dispose })) }
-})
-// 链接的接管（M6-P4 S3）要 docs-hyper-link-ui 登记的命令与菜单，jsdom 里没有：这里只核对编排与交给它的读法，接管本身在 link-policy.test.ts
-const docLinks = vi.hoisted(() => ({ uninstall: vi.fn() }))
-vi.mock('./doc-links/link-policy.ts', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('./doc-links/link-policy.ts')>()
-  return { ...actual, installDocLinks: vi.fn(() => docLinks.uninstall) }
-})
-// 插入图片的接管（M6-P4 S4）同样：命令、菜单与快捷键由界面插件登记，jsdom 里没有。接管本身在 image-policy.test.ts
-const docImages = vi.hoisted(() => ({ cancel: vi.fn(), dispose: vi.fn() }))
-vi.mock('./doc-images/image-policy.ts', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('./doc-images/image-policy.ts')>()
-  return { ...actual, installDocImages: vi.fn(() => ({ cancel: docImages.cancel, dispose: docImages.dispose })) }
+// 内容进来的几条路（doc-content.ts，M6-P4：粘贴、链接、图片、拖放）接在界面插件登记的命令、菜单与剪贴板服务上，jsdom 里没有：
+// 这里只核对编排（何时装、何时取消与摘掉）与交给它的读法，接线本身在 doc-content.test.ts
+const docContent = vi.hoisted(() => ({ cancel: vi.fn(), dispose: vi.fn() }))
+vi.mock('./doc-content.ts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./doc-content.ts')>()
+  return { ...actual, installDocContent: vi.fn(() => ({ cancel: docContent.cancel, dispose: docContent.dispose })) }
 })
 // 输入策略（doc-input/input-policy.ts，M6-P3 S2、S3）认的隐藏输入框随文档的渲染单元建立，jsdom 里没有界面插件：这里只核对编排（何时装、装给哪份文档
 // 与哪个窗口、何时接上文档、何时摘）与接上的接口，装配本身在 input-policy.test.ts，归一在 ime-normalize.test.ts，接管在 slash-input.test.ts
@@ -181,13 +168,9 @@ afterEach(() => {
   vi.mocked(installDocEntryGuards).mockClear()
   vi.mocked(installDocReadOnlyGuard).mockClear()
   vi.mocked(installDocTableGuards).mockClear()
-  vi.mocked(installDocPastePolicy).mockClear()
-  pastePolicy.dispose.mockClear()
-  vi.mocked(installDocLinks).mockClear()
-  docLinks.uninstall.mockClear()
-  vi.mocked(installDocImages).mockClear()
-  docImages.cancel.mockClear()
-  docImages.dispose.mockClear()
+  vi.mocked(installDocContent).mockClear()
+  docContent.cancel.mockClear()
+  docContent.dispose.mockClear()
   vi.mocked(installDocInputPolicy).mockClear()
   inputPolicy.dispose.mockClear()
   inputPolicy.connect.mockClear()
@@ -377,7 +360,7 @@ describe('文字文档编辑器：jsdom 里真实的 Univer 与 doc@1 的数据�
 })
 
 describe('文字文档编辑器：守卫与粘贴的处理（M6-P2 S5 spec §3、§5、§6）', () => {
-  it.each(['edit', 'read'] as const)('装的先后（access = %s）：入口守卫是创建文档之前的第一个执行前订阅者，只读守卫在它之后，粘贴的处理在创建文档之后', async (access) => {
+  it.each(['edit', 'read'] as const)('装的先后（access = %s）：入口守卫是创建文档之前的第一个执行前订阅者，只读守卫在它之后，内容进来的几条路在创建文档之后', async (access) => {
     const createDocument = vi.spyOn(FUniver.prototype, 'createDocument')
     const { editor, facade } = await open(access)
     try {
@@ -398,8 +381,8 @@ describe('文字文档编辑器：守卫与粘贴的处理（M6-P2 S5 spec §3�
       else {
         expect(installDocReadOnlyGuard).not.toHaveBeenCalled()
       }
-      expect(installDocPastePolicy).toHaveBeenCalledExactlyOnceWith(facade.univer())
-      expect(orderOf(vi.mocked(installDocPastePolicy))).toBeGreaterThan(created)
+      expect(installDocContent).toHaveBeenCalledOnce()
+      expect(orderOf(vi.mocked(installDocContent))).toBeGreaterThan(created)
       expect(vi.mocked(installDocEntryGuards).mock.calls[0]?.[1].access).toBe(access)
     }
     finally {
@@ -407,80 +390,53 @@ describe('文字文档编辑器：守卫与粘贴的处理（M6-P2 S5 spec §3�
     }
   })
 
-  it.each(['edit', 'read'] as const)('超链接（M6-P4 S3 spec §2）：创建文档之后接管 SDK 的链接命令，交给它打开方式、正文与光标处的文字样式；随编辑器销毁（%s）', async (access) => {
-    const createDocument = vi.spyOn(FUniver.prototype, 'createDocument')
-    const { editor, facade } = await open(access)
-    try {
-      expect(installDocLinks).toHaveBeenCalledOnce()
-      expect(orderOf(vi.mocked(installDocLinks))).toBeGreaterThan(orderOf(createDocument))
-      const [univer, api, options] = vi.mocked(installDocLinks).mock.calls[0] ?? []
-      expect(univer).toBe(facade.univer())
-      expect(api).toBe(facade.api())
-      expect(options).toMatchObject({ unitId: 'm0-doc-all', access })
-      const body = facade.api().getDocument('m0-doc-all')?.getBody()
-      expect(options?.body()).toBe(body)
-      // 样本里“加粗”两个字是粗体：在它们中间键入的字也是，另带 SDK 的默认颜色
-      expect(options?.typingStyle((body?.dataStream.indexOf('加粗') ?? 0) + 1)).toMatchObject({ bl: 1, cl: { rgb: expect.any(String) as string } })
-      expect(docLinks.uninstall).not.toHaveBeenCalled()
-    }
-    finally {
-      await editor.dispose()
-    }
-    expect(docLinks.uninstall).toHaveBeenCalledOnce()
-  })
-
-  it('插入图片（M6-P4 S4 spec §2）：编辑时在创建文档之后接管，交给它容器、页面的许可与两个回调、现读的快照；销毁先于 Univer', async () => {
-    const createDocument = vi.spyOn(FUniver.prototype, 'createDocument')
+  it.each(['edit', 'read'] as const)('内容进来的几条路（M6-P4）：交给它打开方式、容器、现读的正文与快照、页面的许可与两个回调；销毁先于 Univer（%s）', async (access) => {
     const imageAccess = { current: () => undefined, subscribe: () => () => {} }
     const onImageOperation = vi.fn()
     const onImageOperationFailure = vi.fn()
-    const { editor, container, facade } = await open('edit', SAMPLE, { imageAccess, onImageOperation, onImageOperationFailure })
+    const { editor, container, facade } = await open(access, SAMPLE, { imageAccess, onImageOperation, onImageOperationFailure })
     const univerDispose = vi.spyOn(Univer.prototype, 'dispose')
+    const shown = vi.spyOn(FUniver.prototype, 'showMessage').mockReturnThis()
     try {
-      expect(installDocImages).toHaveBeenCalledOnce()
-      expect(orderOf(vi.mocked(installDocImages))).toBeGreaterThan(orderOf(createDocument))
-      const [univer, api, options] = vi.mocked(installDocImages).mock.calls[0] ?? []
+      const [univer, api, options] = vi.mocked(installDocContent).mock.calls[0] ?? []
       expect(univer).toBe(facade.univer())
       expect(api).toBe(facade.api())
-      expect(options).toMatchObject({ unitId: 'm0-doc-all', container, origin: location.origin, identity: imageAccess, changed: onImageOperation, failed: onImageOperationFailure })
+      expect(options).toMatchObject({ unitId: 'm0-doc-all', access, container, origin: location.origin, identity: imageAccess, changed: onImageOperation, failed: onImageOperationFailure })
+      const document = facade.api().getDocument('m0-doc-all')
+      const body = document?.getBody()
+      expect(options?.body()).toBe(body)
+      expect(options?.snapshot()).toBe(document?.getDocumentDataModel().getSnapshot())
+      // 样本里“加粗”两个字是粗体：在它们中间键入的字也是，另带 SDK 的默认颜色
+      expect(options?.typingStyle((body?.dataStream.indexOf('加粗') ?? 0) + 1)).toMatchObject({ bl: 1, cl: { rgb: expect.any(String) as string } })
       expect(options?.io.upload).toBeTypeOf('function')
       expect(options?.composition.composing()).toBe(false)
-      const model = facade.api().getDocument('m0-doc-all')?.getDocumentDataModel()
-      expect(options?.snapshot()).toBe(model?.getSnapshot())
       const select = vi.spyOn(FDocument.prototype, 'setSelection').mockReturnThis()
       options?.placeCaret(3)
       expect(select).toHaveBeenCalledExactlyOnceWith(3, 3)
-      expect(docImages.dispose).not.toHaveBeenCalled()
+      options?.notify('说明')
+      expect(shown.mock.calls).toEqual([[{ content: '说明' }]])
+      expect(docContent.dispose).not.toHaveBeenCalled()
     }
     finally {
       await editor.dispose()
     }
-    expect(docImages.dispose).toHaveBeenCalledOnce()
-    expect(orderOf(docImages.dispose)).toBeLessThan(orderOf(univerDispose))
+    expect(docContent.dispose).toHaveBeenCalledOnce()
+    expect(orderOf(docContent.dispose)).toBeLessThan(orderOf(univerDispose))
   })
 
   // 接管要改 SDK 登记的命令与菜单，插件不在就没有，接管会抛错：文档打不开，用户看不到“没有完整载入、已阻止编辑”的说明（A17，open-check.spec.ts）
-  it.each([
-    { missing: 'DOC_HYPER_LINK_PLUGIN', links: 0, images: 1 },
-    { missing: 'DOC_DRAWING_PLUGIN', links: 1, images: 0 },
-  ])('缺了插件时照常打开、由打开自检报出，不接管它的命令（$missing）', async ({ missing, links, images }) => {
+  it.each(['DOC_HYPER_LINK_PLUGIN', 'DOC_DRAWING_PLUGIN'] as const)('缺了插件时照常打开、由打开自检报出；内容进来的几条路知道它没有注册（%s）', async (missing) => {
     const entries = vi.mocked(docPluginEntries).getMockImplementation()
     vi.mocked(docPluginEntries).mockImplementationOnce(context => (entries?.(context) ?? []).filter(entry => entry.plugin.pluginName !== missing))
     const { editor } = await open('edit')
     try {
       expect(failuresOf(editor.openCheck)).toContainEqual({ kind: 'profile-missing-hook', resource: missing })
-      expect(installDocLinks).toHaveBeenCalledTimes(links)
-      expect(installDocImages).toHaveBeenCalledTimes(images)
+      const registered = vi.mocked(installDocContent).mock.calls[0]?.[2].registered
+      expect((['DOC_HYPER_LINK_PLUGIN', 'DOC_DRAWING_PLUGIN'] as const).filter(resource => registered?.(resource) === false)).toEqual([missing])
     }
     finally {
       await editor.dispose()
     }
-  })
-
-  it('只读时不接管插入图片（两条命令由入口守卫取消）', async () => {
-    const { editor } = await open('read')
-    await editor.dispose()
-    expect(installDocImages).not.toHaveBeenCalled()
   })
 
   it('能编辑：守卫的命令在执行前取消，经 Facade 的提示说明不支持；内容与序号不变', async () => {
@@ -625,7 +581,7 @@ describe('文字文档编辑器：守卫与粘贴的处理（M6-P2 S5 spec §3�
     const { editor, facade } = await open('edit')
     try {
       const redraw = vi.mocked(installDocTableGuards).mock.calls[0]?.[1].redrawDrawings
-      expect(vi.mocked(installDocImages).mock.calls[0]?.[2].redraw).toBe(redraw)
+      expect(vi.mocked(installDocContent).mock.calls[0]?.[2].redraw).toBe(redraw)
       // jsdom 里没有注册 docs-drawing-ui：重画的命令不在
       expect(() => redraw?.()).not.toThrow()
       await vi.waitFor(() => expect(reported).toHaveBeenCalledTimes(1))
@@ -655,21 +611,21 @@ describe('文字文档编辑器：守卫与粘贴的处理（M6-P2 S5 spec §3�
     }
   })
 
-  it('销毁时摘掉粘贴的处理', async () => {
+  it('销毁时摘掉内容进来的几条路', async () => {
     const { editor } = await open('edit')
-    expect(pastePolicy.dispose).not.toHaveBeenCalled()
+    expect(docContent.dispose).not.toHaveBeenCalled()
     await editor.dispose()
-    expect(pastePolicy.dispose).toHaveBeenCalledOnce()
+    expect(docContent.dispose).toHaveBeenCalledOnce()
   })
 
-  it('加载失败（到时限还没渲染完成）时同样摘掉粘贴的处理', async () => {
+  it('加载失败（到时限还没渲染完成）时同样摘掉内容进来的几条路', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const facade = steppedLifecycle()
     const creating = createDocEditor({ container: document.createElement('div'), snapshot: SAMPLE, access: 'edit' }).catch((reason: unknown) => reason)
     facade.reach(LifecycleStages.Ready)
     await vi.advanceTimersByTimeAsync(READY_TIMEOUT_MS)
     expect(await creating).toBeInstanceOf(DocEditorLoadError)
-    expect(pastePolicy.dispose).toHaveBeenCalledOnce()
+    expect(docContent.dispose).toHaveBeenCalledOnce()
   })
 })
 
@@ -683,7 +639,7 @@ describe('文字文档编辑器：输入策略（M6-P3 S2 spec §2、§5.1，S3 
   async function openInTestBuild(access: 'edit' | 'read'): Promise<Awaited<ReturnType<typeof createDocEditor>>> {
     const facade = steppedLifecycle()
     const creating = createDocEditor({ container: document.createElement('div'), snapshot: SAMPLE, access })
-    await vi.waitFor(() => expect(installDocPastePolicy).toHaveBeenCalledOnce())
+    await vi.waitFor(() => expect(installDocContent).toHaveBeenCalledOnce())
     facade.reach(LifecycleStages.Ready)
     facade.reach(LifecycleStages.Rendered)
     return creating
@@ -795,14 +751,14 @@ describe('文字文档编辑器：输入策略（M6-P3 S2 spec §2、§5.1，S3 
     try {
       editor.settleInput()
       expect(inputPolicy.settle).toHaveBeenCalledOnce()
-      expect(docImages.cancel).toHaveBeenCalledOnce()
+      expect(docContent.cancel).toHaveBeenCalledOnce()
     }
     finally {
       await editor.dispose()
     }
     editor.settleInput()
     expect(inputPolicy.settle).toHaveBeenCalledOnce()
-    expect(docImages.cancel).toHaveBeenCalledOnce()
+    expect(docContent.cancel).toHaveBeenCalledOnce()
   })
 
   it('阅读时收尾输入什么也不做（没有输入策略）', async () => {

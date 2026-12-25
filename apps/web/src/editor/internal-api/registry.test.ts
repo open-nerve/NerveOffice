@@ -11,6 +11,7 @@ import csvArrayCellsSource from './csv-array-cells.ts?raw'
 import csvSheetCommandSource from './csv-sheet-command.ts?raw'
 import docBodyEditSource from './doc-body-edit.ts?raw'
 import docBodySource from './doc-body.ts?raw'
+import docClipboardSource from './doc-clipboard.ts?raw'
 import docDrawingRectSource from './doc-drawing-rect.ts?raw'
 import docImageEditSource from './doc-image-edit.ts?raw'
 import docImageKeysSource from './doc-image-keys.ts?raw'
@@ -108,6 +109,7 @@ const SOURCES: Readonly<Record<string, string>> = {
   'csv-sheet-command.ts': csvSheetCommandSource,
   'doc-body.ts': docBodySource,
   'doc-body-edit.ts': docBodyEditSource,
+  'doc-clipboard.ts': docClipboardSource,
   'doc-drawing-rect.ts': docDrawingRectSource,
   'doc-image-edit.ts': docImageEditSource,
   'doc-image-keys.ts': docImageKeysSource,

@@ -1,11 +1,12 @@
-// 文字文档视图状态的两处内部 API（doc-view.ts，M6-P2 S5 spec §10）：正文里的主选区与主视口的滚动；全部文字选区与键盘焦点（M6-P4 S3）
+// 文字文档视图状态的两处内部 API（doc-view.ts，M6-P2 S5 spec §10）：正文里的主选区与主视口的滚动；全部文字选区与键盘焦点（M6-P4 S3）；
+// 把光标放到页面上的一点（M6-P4 S5）
 import { Univer } from '@univerjs/core'
 import { DocSelectionManagerService } from '@univerjs/docs'
-import { DocBackScrollRenderController } from '@univerjs/docs-ui'
+import { DocBackScrollRenderController, DocSelectionRenderService } from '@univerjs/docs-ui'
 import { IRenderManagerService } from '@univerjs/engine-render'
 import { ILayoutService } from '@univerjs/ui'
 import { describe, expect, it, vi } from 'vitest'
-import { docMainSelection, docMainViewport, docTextSelections, focusDoc } from './doc-view.ts'
+import { docMainSelection, docMainViewport, docTextSelections, focusDoc, placeDocCaretAt } from './doc-view.ts'
 
 const UNIT = 'doc-1'
 
@@ -67,6 +68,40 @@ describe('把键盘焦点放回文档', () => {
     focusDoc(univerWith(new Map([[ILayoutService, { focus }]])), UNIT)
     expect(focus).toHaveBeenCalledExactlyOnceWith(UNIT)
     expect(() => focusDoc(univerWith(new Map()), UNIT)).not.toThrow()
+  })
+})
+
+describe('把光标放到页面上的一点', () => {
+  /** 假的渲染服务：画布在页面的 (100, 50)，宽 200、高 80 */
+  function canvasAt(): { readonly univer: Univer, readonly calls: unknown[] } {
+    const calls: unknown[] = []
+    const canvas = { getBoundingClientRect: () => ({ left: 100, top: 50, right: 300, bottom: 130 }) }
+    const unit = {
+      engine: { getCanvasElement: () => canvas },
+      scene: { getTransformer: () => ({ clearSelectedObjects: () => calls.push('取消选中') }) },
+      with: (token: unknown) => {
+        expect(token).toBe(DocSelectionRenderService)
+        return { setCursorManually: (...args: unknown[]) => calls.push(args) }
+      },
+    }
+    return { calls, univer: univerWith(new Map([[IRenderManagerService, { getRenderUnitById: (unitId: string) => unitId === UNIT ? unit : null }]])) }
+  }
+
+  it('换成画布上的坐标交给选区渲染服务（不在文字上时取最近的一行）；选中的图片先取消选中', () => {
+    const { univer, calls } = canvasAt()
+    expect(placeDocCaretAt(univer, UNIT, { clientX: 130, clientY: 60 })).toBe(true)
+    expect(calls).toEqual(['取消选中', [30, 10, true, true, { strict: false }]])
+  })
+
+  it.each([[99, 60], [300, 60], [130, 49], [130, 130]])('不在画布上（%d, %d）：什么也不做', (clientX, clientY) => {
+    const { univer, calls } = canvasAt()
+    expect(placeDocCaretAt(univer, UNIT, { clientX, clientY })).toBe(false)
+    expect(calls).toEqual([])
+  })
+
+  it('没有渲染单元、渲染服务不在：什么也不做', () => {
+    expect(placeDocCaretAt(canvasAt().univer, 'other', { clientX: 130, clientY: 60 })).toBe(false)
+    expect(placeDocCaretAt(univerWith(new Map()), UNIT, { clientX: 130, clientY: 60 })).toBe(false)
   })
 })
 

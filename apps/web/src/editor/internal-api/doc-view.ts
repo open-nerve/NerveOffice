@@ -9,11 +9,13 @@
 //   让画布跟上容器：渲染单元的引擎按容器调整一次尺寸（engine-render 的 Engine.resize：读容器的尺寸，没变时什么也不做）。
 //   引擎自己跟容器要经 ResizeObserver 与不带超时的 requestIdleCallback，页面忙时晚约 1 秒；恢复视图状态时页面正改页头，等不起
 //   （doc-view-state.ts 的“等版面稳定”）；
-// - 键盘焦点：ui 的 ILayoutService.focus 按文档调用 docs-ui 登记的处理，聚焦这份文档的隐藏输入框（UR-049 的补丁用的同一个入口）。
+// - 键盘焦点：ui 的 ILayoutService.focus 按文档调用 docs-ui 登记的处理，聚焦这份文档的隐藏输入框（UR-049 的补丁用的同一个入口）；
+// - 把光标放到页面上的一点（M6-P4 S5，拖放图片用）：docs-ui 的选区渲染服务按画布上的坐标放（SDK 自己在触屏上点一下正文时用的同一个调用），
+//   换算、取最近的一行都由它做；选中的图片一并取消选中，也同它的做法。
 // 都不抛出预期之内的“没有”：服务、渲染单元或视口不在时交回 undefined
 import type { Univer } from '@univerjs/core'
 import { DocSelectionManagerService } from '@univerjs/docs'
-import { DocBackScrollRenderController, VIEWPORT_KEY } from '@univerjs/docs-ui'
+import { DocBackScrollRenderController, DocSelectionRenderService, VIEWPORT_KEY } from '@univerjs/docs-ui'
 import { IRenderManagerService } from '@univerjs/engine-render'
 import { ILayoutService } from '@univerjs/ui'
 import { injectorOf } from './injector.ts'
@@ -77,6 +79,23 @@ export function focusDoc(univer: Univer, unitId: string): void {
   const injector = injectorOf(univer)
   if (injector.has(ILayoutService))
     injector.get(ILayoutService).focus(unitId)
+}
+
+/**
+ * 把光标放到页面上的这一点（指针与拖放事件的 clientX、clientY），键盘焦点也回到这份文档，当即生效；不在文字上时取最近的一行，选中的图片取消选中。
+ * 这一点不在正文的画布上、或者没有渲染单元时什么也不做，交回 false
+ */
+export function placeDocCaretAt(univer: Univer, unitId: string, { clientX, clientY }: { readonly clientX: number, readonly clientY: number }): boolean {
+  const injector = injectorOf(univer)
+  const render = injector.has(IRenderManagerService) ? injector.get(IRenderManagerService).getRenderUnitById(unitId) : undefined
+  if (render === undefined || render === null)
+    return false
+  const { left, top, right, bottom } = render.engine.getCanvasElement().getBoundingClientRect()
+  if (clientX < left || clientX >= right || clientY < top || clientY >= bottom)
+    return false
+  render.scene.getTransformer()?.clearSelectedObjects()
+  render.with(DocSelectionRenderService).setCursorManually(clientX - left, clientY - top, true, true, { strict: false })
+  return true
 }
 
 /** 这份文档的主视口：渲染服务、渲染单元或主视口不在时为 undefined */

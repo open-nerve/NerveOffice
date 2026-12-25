@@ -33,12 +33,14 @@ export interface InternalApiEntry {
 const DOC_VIEW_SDK = {
   '@univerjs/core': ['Injector', 'Univer'],
   '@univerjs/docs': ['DocSelectionManagerService'],
-  '@univerjs/docs-ui': ['DocBackScrollRenderController', 'VIEWPORT_KEY'],
+  '@univerjs/docs-ui': ['DocBackScrollRenderController', 'DocSelectionRenderService', 'VIEWPORT_KEY'],
   '@univerjs/engine-render': ['IRenderManagerService'],
   '@univerjs/ui': ['ILayoutService'],
 } as const
 /** 文字文档的超链接（M6-P4 S3）：几项共用的回归 */
 const DOC_LINK_REGRESSION = 'doc-links/link-policy.test.ts（真实的 SDK 执行变更与撤销）；E2E tests/e2e/specs/doc-editor/links.spec.ts（US-M6-06，本机三个浏览器）'
+/** 文字文档粘贴与拖放图片（M6-P4 S5）：几项共用的回归 */
+const DOC_TRANSFER_REGRESSION = 'E2E tests/e2e/specs/doc-editor/image-transfer.spec.ts（US-M6-05，本机三个浏览器）'
 /** 文字文档插入图片（M6-P4 S4）：几项共用的回归 */
 const DOC_IMAGE_REGRESSION = 'doc-images/image-policy.test.ts（真实的 SDK 执行变更与撤销）；E2E tests/e2e/specs/doc-editor/images.spec.ts（US-M6-05，本机三个浏览器）'
 const FORMULA_SETTLE_REGRESSION = '单元测试 change-tracking/formula-settle-tracker.test.ts（P4 探针录制的命令序列）、calculation-trigger.test.ts；E2E tests/e2e/specs/editor/save.spec.ts"改了公式的依赖立即保存""跨表引用""计算进行中又改了一处"：服务器上的缓存值与按定义算出的一致'
@@ -695,6 +697,22 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
     evidence: '1.0.1 docs 的 lib/es/index.js：DocSelectionManagerService.getTextRanges 只交回文字选区，选中单元格的矩形选区另由 getRectRanges 取（:82-145）；ui 的 ILayoutService.focus(unitId) 调用 docs-ui 给这份文档登记的聚焦处理（docs-ui 的补丁 UR-049 用的同一个入口）',
     regression: `单元测试 internal-api/doc-view.test.ts、${DOC_LINK_REGRESSION}`,
   })),
+  {
+    name: 'placeDocCaretAt',
+    origin: '平台对文字文档的选区渲染服务（@univerjs/docs-ui 的 DocSelectionRenderService，经渲染服务取这份文档的渲染单元）的窄封装（经不连带表格的界面出口 common-ui.ts）',
+    sdk: DOC_VIEW_SDK,
+    purpose: '拖放图片（M6-P4 S5 spec §4，doc-images/image-policy.ts）：先把光标放到松手的地方，再按光标插入。Facade 的 setSelection 要的是正文的偏移，由页面上的一点换成偏移只有渲染这一边会算。不在文字上时取最近的一行；选中的图片先取消选中，否则插入会当成“选中了图片”',
+    evidence: '1.0.1 docs-ui 的 lib/es/index.js：DocSelectionRenderController 在触屏上点一下正文时，先 getTransformer().clearSelectedObjects()，再 setCursorManually(offsetX, offsetY, true, true, { strict: false })，坐标以画布的左上角为准；它当即写进选区服务、键盘焦点回到隐藏输入框',
+    regression: `单元测试 internal-api/doc-view.test.ts、doc-images/image-policy.test.ts；${DOC_TRANSFER_REGRESSION}`,
+  },
+  {
+    name: 'interceptDocPaste',
+    origin: '平台对文字文档的剪贴板服务（@univerjs/docs-ui 的 IDocClipboardService）的窄封装：在服务实例上包一层 legacyPaste（经不连带表格的界面出口 common-ui.ts）',
+    sdk: { '@univerjs/core': ['IDisposable', 'Injector', 'toDisposable', 'Univer'], '@univerjs/docs-ui': ['IDocClipboardService'] },
+    purpose: '粘贴的分流（M6-P4 S5 spec §3，doc-paste/）：只有图片文件的交给平台的图片流程，其余交给 SDK。键盘、右键、段落把手与功能区的“粘贴选项”最后都到这一个方法；服务的钩子要等内容转成正文之后才看得到，也不能取消',
+    evidence: '1.0.1 docs-ui 的 lib/es/index.js：DocClipboardController 收到 paste 事件之后、DocClipboardService.pasteFromClipboard 读完剪贴板之后，都经 this 调用 legacyPaste({ html, text, internalJson, files, unitId, mode })；“下一次按纯文本”的标记在它里面同步取走，所以要交给 SDK 的当即就交',
+    regression: `单元测试 internal-api/doc-clipboard.test.ts、doc-paste/paste-entry.test.ts；${DOC_TRANSFER_REGRESSION}`,
+  },
   {
     name: 'replaceCommand',
     origin: '平台对命令服务（@univerjs/core 的 ICommandService）的窄封装：撤掉 SDK 登记的一条命令，用同一个 id 登记平台的（经不连带表格的出口 common.ts）',

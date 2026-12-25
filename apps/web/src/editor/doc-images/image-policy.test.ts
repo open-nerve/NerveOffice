@@ -17,6 +17,7 @@ import { UniverRenderEnginePlugin } from '@univerjs/engine-render'
 import { ComponentManager, ILayoutService, IMenuManagerService, IShortcutService } from '@univerjs/ui'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { deferred } from '../async-tools.ts'
+import { placeDocCaretAt } from '../internal-api/common-ui.ts'
 import { injectorOf, IUndoRedoService } from '../internal-api/common.ts'
 import { DOC_IMAGE_COMMANDS, installDocImages } from './image-policy.ts'
 import '@univerjs/docs/facade'
@@ -24,6 +25,12 @@ import '@univerjs/docs/facade'
 vi.hoisted(() => {
   // jsdom 没有 Path2D：界面包在模块求值时可能创建它。这里不渲染
   globalThis.Path2D ??= class {} as unknown as typeof Path2D
+})
+
+// 页面上的一点换成光标要靠渲染，这里不渲染：用替身，默认是不在画布上（换算在 internal-api/doc-view.test.ts）
+vi.mock('../internal-api/common-ui.ts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../internal-api/common-ui.ts')>()
+  return { ...actual, placeDocCaretAt: vi.fn(() => false) }
 })
 
 type Uploaded = Awaited<ReturnType<PlatformImageIo['upload']>>
@@ -57,6 +64,7 @@ afterEach(() => {
     cleanup()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
+  vi.mocked(placeDocCaretAt).mockClear()
 })
 
 function open(dataStream = '甲乙丙\r\n', count = 1) {
@@ -291,6 +299,49 @@ describe('从光标处插入', () => {
     h.select(3)
     await h.done()
     expect(h.text()).toBe('甲\b你好乙丙\r\n')
+  })
+})
+
+describe('粘贴与拖放进来的文件（M6-P4 S5）', () => {
+  const files = () => [new File([new Uint8Array(1)], 'a.png', { type: 'image/png' })]
+
+  it('粘贴的插在光标处，不开文件框；键盘焦点先回到正文', async () => {
+    const h = open()
+    h.select(1)
+    h.images.insertFiles('paste', files())
+    expect(h.steps).toEqual([`focus ${UNIT}`])
+    await h.done()
+    expect(h.clicked).not.toHaveBeenCalled()
+    expect(h.text()).toBe('甲\b乙丙\r\n')
+    expect(h.last()).toEqual({ kind: 'complete', operation: 'paste', completed: 1, total: 1 })
+  })
+
+  it('拖进来的先把光标放到松手的地方，再从那里插；不在画布上时用现在的光标', async () => {
+    const h = open()
+    h.select(1)
+    const point = { clientX: 40, clientY: 60 }
+    vi.mocked(placeDocCaretAt).mockImplementationOnce(() => {
+      h.select(3)
+      return true
+    })
+    h.images.insertFiles('insert', files(), point)
+    await h.done()
+    expect(placeDocCaretAt).toHaveBeenCalledExactlyOnceWith(expect.anything(), UNIT, point)
+    expect(h.text()).toBe('甲乙丙\b\r\n')
+    expect(h.steps, '放光标时焦点已经回到正文').toEqual([])
+    h.select(0)
+    h.images.insertFiles('insert', files(), point)
+    await h.done()
+    expect(h.text()).toBe('\b甲乙丙\b\r\n')
+    expect(h.steps).toEqual([`focus ${UNIT}`])
+  })
+
+  it('离线时拖进来：说明，光标不动', () => {
+    const h = open()
+    setOnline(false)
+    h.images.insertFiles('insert', files(), { clientX: 40, clientY: 60 })
+    expect(h.last()).toMatchObject({ kind: 'failed', reason: 'offline' })
+    expect(placeDocCaretAt).not.toHaveBeenCalled()
   })
 })
 

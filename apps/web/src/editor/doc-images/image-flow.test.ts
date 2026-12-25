@@ -258,6 +258,52 @@ describe('选文件并插入', () => {
   })
 })
 
+describe('插入已经拿到的文件（粘贴、拖放，M6-P4 S5）', () => {
+  it('不开文件框，其余与选文件相同；提示按操作的名字', async () => {
+    const h = setup()
+    expect(h.flow.insertFiles('paste', [file('one.png'), file('two.gif', 'image/gif')], () => PLACE)).toBe(true)
+    await h.done()
+    expect(h.pick).not.toHaveBeenCalled()
+    expect(h.upload.mock.calls.map(([chosen]) => chosen.name)).toEqual(['one.png', 'two.gif'])
+    expect(h.text()).toBe('甲\b\b乙\r\n')
+    expect(h.last()).toEqual({ kind: 'complete', operation: 'paste', completed: 2, total: 2 })
+  })
+
+  it('离线、没有许可、上一次还没做完：先说明，不去取位置（拖放会挪光标）', async () => {
+    const h = setup()
+    const place = vi.fn(() => PLACE)
+    for (const reason of ['offline', 'permission'] as const) {
+      h.block(reason)
+      expect(h.flow.insertFiles('insert', [file('one.png')], place)).toBe(false)
+      expect(h.last()).toEqual({ kind: 'failed', operation: 'insert', reason, completed: 0, total: 0 })
+    }
+    h.block(undefined)
+    const uploading = deferred<Uploaded>()
+    h.upload.mockReturnValueOnce(uploading.promise)
+    h.flow.choose(PLACE)
+    expect(h.flow.insertFiles('paste', [file('two.png')], place)).toBe(false)
+    expect(h.states).toContainEqual(expect.objectContaining({ kind: 'failed', operation: 'paste', reason: 'busy' }))
+    expect(place).not.toHaveBeenCalled()
+    uploading.resolve(uploaded('one.png'))
+    await h.done()
+  })
+
+  it('位置不能插（表格里）：说明，不上传', () => {
+    const h = setup()
+    expect(h.flow.insertFiles('paste', [file('one.png')], () => 'in-table')).toBe(false)
+    expect(h.last()).toEqual({ kind: 'failed', operation: 'paste', reason: 'in-table', completed: 0, total: 0 })
+    expect(h.upload).not.toHaveBeenCalled()
+  })
+
+  it('文件不合规：说明原因，一张也不传', async () => {
+    const h = setup()
+    h.flow.insertFiles('paste', [file('one.png'), file('报告.pdf', 'application/pdf')], () => PLACE)
+    await h.done()
+    expect(h.last()).toMatchObject({ kind: 'failed', operation: 'paste', reason: 'type', completed: 0 })
+    expect(h.upload).not.toHaveBeenCalled()
+  })
+})
+
 describe('取消', () => {
   it.each([
     ['编辑模式开始切换', (h: ReturnType<typeof setup>) => h.flow.cancel()],
