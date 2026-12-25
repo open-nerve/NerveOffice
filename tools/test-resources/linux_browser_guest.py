@@ -1,14 +1,54 @@
 """Linux 隔离环境里的执行入口：固定的小清单，或者一个浏览器的全套。"""
+import os
 from pathlib import Path
 import platform
 import resource
+import signal
 import subprocess
 import sys
 import time
 
-from lifecycle import Store, open_paths
+from lifecycle import Store, group_alive, open_paths
 from linux_browser_evidence import SUITES, group_command, installed_patches, linux_profile, pinned_pnpm, read_json, validate_group, verify_source, write_json
 from report_safety import MAX_JSON_BYTES
+
+
+def signal_group(pgid, signum):
+    try:
+        os.killpg(pgid, signum)
+    except ProcessLookupError:
+        pass  # 整组都已退出
+
+
+def run_step(args, cwd, grace=90):
+    """跑一步，返回它的退出码。中途收到停止信号（超时、资源超限、人按了 Ctrl+C）时转给这一步的整组，
+    等它们自己收尾：内层运行器要关掉浏览器、发布报告、登记清理，之后外层才导得出证据、关得成环境。
+    组长（pnpm）往往先退出，所以等的是整组；超过 grace 秒仍不退出才强制结束。"""
+    stopped = []
+    child = None
+    def stop(signum, unused):
+        stopped.append(signum)
+        if child is not None and len(stopped) == 1:
+            signal_group(child.pid, signum)
+    original = {signum: signal.signal(signum, stop) for signum in (signal.SIGINT, signal.SIGTERM)}
+    try:
+        child = subprocess.Popen(args, cwd=cwd, start_new_session=True)
+        if stopped:  # 起这一步的当口就收到了
+            signal_group(child.pid, stopped[0])
+        while child.poll() is None and not stopped:
+            time.sleep(.1)
+        if not stopped:
+            return child.returncode
+        deadline = time.monotonic() + grace
+        while (child.poll() is None or group_alive(child.pid)) and time.monotonic() < deadline:
+            time.sleep(.1)
+        if child.poll() is None or group_alive(child.pid):
+            signal_group(child.pid, signal.SIGKILL)
+            child.wait()
+        return 128 + int(stopped[0])
+    finally:
+        for signum, handler in original.items():
+            signal.signal(signum, handler)
 
 
 def run_groups(repo, root, execute, suite='calibration'):
@@ -77,7 +117,7 @@ def main(suite='calibration'):
     def execute(args):
         started = time.time()
         print('Linux ' + suite + ' 步骤：' + ' '.join(args), flush=True)
-        status = subprocess.call(args, cwd=repo)
+        status = run_step(args, repo)
         steps.append({'command': args, 'status': status, 'seconds': time.time() - started,
                       'maxChildRssKiB': resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss})
         return status

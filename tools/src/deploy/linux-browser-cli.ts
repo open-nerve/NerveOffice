@@ -13,7 +13,7 @@ import { createInterruption, runTracked } from './container-e2e-process.ts'
 import { ContainerRunResources } from './container-e2e-resources.ts'
 import { createSettings, memoryBytes } from './container-e2e.ts'
 import { assertNoOutstandingImageCache, LinuxBrowserCache } from './linux-browser-cache.ts'
-import { measurementCommand as bounded, recordMeasurementFailure } from './linux-browser-measurement.ts'
+import { measurementCommand as bounded, recordMeasurementFailure, volumeUsage } from './linux-browser-measurement.ts'
 import { browserPlan, budgetProblem, DATABASE_IMAGE, GIB, guestExitStatus, linuxEnvironmentFile, linuxSuite, NODE_IMAGE, overTime, PLAYWRIGHT_IMAGE, stopWithMeter, withLinuxCleanup } from './linux-browser.ts'
 
 const environment = z.object({
@@ -93,6 +93,8 @@ let guestStartIntent = false
 let guestStartedAt: number | undefined
 let reserved = false
 let stopReason: string | undefined
+/** 采样失败或超限之后置起，导出不再往下走；停稳、重新采样正常之后清掉（见 collect），导出途中再出问题照样停 */
+let exportBlocked = false
 let measurementFailureAttempted = false
 let measurementFailureSaved = false
 const created = new Map<string, string>()
@@ -104,7 +106,7 @@ async function owned(command: string, args: readonly string[], recovering = fals
   const control = recovering ? createInterruption() : interruption
   if (recovering)
     recoveryInterruption = control
-  if (control.interrupted() || (recovering && stopReason !== undefined))
+  if (control.interrupted() || (recovering && exportBlocked))
     return 130
   resources.producerIntent()
   let pid: number | undefined
@@ -158,10 +160,10 @@ async function measure(): Promise<void> {
     stage = 'scratch-size'
     const scratchBytes = size(await bounded('du', ['-sk', scratch]))
     stage = 'volume-size'
-    const volumeSizes = frozenVolumes ?? (meterStarted ? (await bounded('docker', ['exec', `${settings.project}-meter`, 'du', '-sk', '/owned', '/database'])).split('\n').map(size) : [0, 0])
-    if (volumeSizes.length !== 2)
-      throw new Error('linux-volume-measurement')
-    lastVolumes = volumeSizes as [number, number]
+    const volumes = frozenVolumes === undefined && meterStarted
+      ? await volumeUsage('docker', ['exec', `${settings.project}-meter`, 'du', '-sk', '/owned', '/database'])
+      : { bytes: frozenVolumes ?? [0, 0] as [number, number], vanished: 0 }
+    lastVolumes = volumes.bytes
     const [workspace, database] = lastVolumes
     stage = 'filesystem'
     const filesystem = statfsSync(scratch)
@@ -179,7 +181,7 @@ async function measure(): Promise<void> {
               throw new Error('linux-stats-format')
             return { ...info, memoryBytes: bytes }
           })
-    const record = { at: new Date().toISOString(), tookMs: Date.now() - started, ...sample, containers, stats }
+    const record = { at: new Date().toISOString(), tookMs: Date.now() - started, ...sample, vanished: volumes.vanished, containers, stats }
     // 记录合计不超过 4 MiB（采样的间隔按范围给）；不读 Config.Env 与凭据
     stage = 'sample-log'
     const log = join(logDirectory, 'measurements.jsonl')
@@ -193,6 +195,7 @@ async function measure(): Promise<void> {
   }
   catch (error) {
     stopReason ??= error instanceof Error && ['container-oom', 'environment-budget', 'disk-reserve', 'time-budget'].includes(error.message) ? error.message : 'resource-measurement-failed'
+    exportBlocked = true
     const stop = () => {
       interruption.receive()
       recoveryInterruption?.receive()
@@ -358,6 +361,8 @@ async function main(): Promise<void> {
       if (!guestStartIntent)
         return { safeToRelease: true, passed: false }
       assertStoppedContainers()
+      // 走到这里，写入者都已停下，停下之后的那次采样成功、没有超限（quiesceContainers）：先前为什么停下已经不影响导出
+      exportBlocked = false
       stopMonitor = false
       monitor = monitoring()
       const exported = join(scratch, 'exported')

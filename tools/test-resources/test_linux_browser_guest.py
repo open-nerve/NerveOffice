@@ -1,8 +1,12 @@
 import json
 import os
 from pathlib import Path
+import signal
 import subprocess
+import sys
 import tempfile
+import threading
+import time
 import unittest
 from unittest.mock import patch
 
@@ -135,6 +139,56 @@ class GuestTests(unittest.TestCase):
             self.assertEqual(len(calls), 2)
             self.assertIn('editor/paste-images.spec.ts', calls[1])
             self.assertTrue(all('--workers=1' in args for args in calls))
+
+    def interrupt_when_ready(self, root, signum):
+        # 等这一步真的跑起来再发信号；一直没跑起来就不发，免得信号落到测试进程自己头上
+        def interrupt():
+            deadline = time.monotonic() + 10
+            while not (root / 'ready').exists():
+                if time.monotonic() > deadline:
+                    return
+                time.sleep(.02)
+            os.kill(os.getpid(), signum)
+        thread = threading.Thread(target=interrupt, daemon=True); thread.start()
+        return thread
+
+    def test_stop_signal_waits_for_the_step_to_finish_its_own_cleanup(self):
+        # 这一步的组长（像 pnpm）收到信号立刻退出，组里真正干活的（像 run.py）要一会儿才收尾完
+        worker = ("import pathlib, signal, sys, time\n"
+                  "root = pathlib.Path(sys.argv[1])\n"
+                  "def stop(*unused):\n"
+                  "    time.sleep(.6); (root / 'cleaned').write_text('yes'); sys.exit(0)\n"
+                  "signal.signal(signal.SIGINT, stop)\n"
+                  "(root / 'ready').write_text('yes')\n"
+                  "time.sleep(30)\n")
+        leader = ("import subprocess, sys, time\n"
+                  "subprocess.Popen([sys.executable, '-c', sys.argv[2], sys.argv[1]])\n"
+                  "time.sleep(30)\n")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            before = signal.getsignal(signal.SIGINT)
+            thread = self.interrupt_when_ready(root, signal.SIGINT)
+            status = subject.run_step([sys.executable, '-c', leader, str(root), worker], root)
+            thread.join()
+            self.assertEqual(status, 130)
+            self.assertTrue((root / 'cleaned').exists())
+            self.assertIs(signal.getsignal(signal.SIGINT), before)
+
+    def test_step_that_ignores_the_stop_is_killed_after_the_grace_period(self):
+        stubborn = ("import pathlib, signal, sys, time\n"
+                    "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+                    "(pathlib.Path(sys.argv[1]) / 'ready').write_text('yes')\n"
+                    "time.sleep(30)\n")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            thread = self.interrupt_when_ready(root, signal.SIGTERM)
+            started = time.monotonic()
+            self.assertEqual(subject.run_step([sys.executable, '-c', stubborn, str(root)], root, grace=.5), 143)
+            thread.join()
+            self.assertLess(time.monotonic() - started, 10)
+
+    def test_step_without_a_signal_returns_its_own_exit_code(self):
+        self.assertEqual(subject.run_step([sys.executable, '-c', 'raise SystemExit(7)'], Path('/')), 7)
 
     def test_zero_exit_without_inner_cleanup_is_not_success(self):
         with tempfile.TemporaryDirectory(prefix='nerve-linux-guest-') as directory:

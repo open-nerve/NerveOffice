@@ -10,7 +10,6 @@ const reasons = new Set([
   'linux-daemon-changed',
   'linux-container-replaced',
   'linux-du-format',
-  'linux-volume-measurement',
   'linux-stats-format',
   'linux-measurement-log-budget',
   'container-oom',
@@ -29,6 +28,29 @@ export async function measurementCommand(command: string, args: readonly string[
   if (result.stderr.trim())
     throw Object.assign(new Error('linux-measurement-stderr'), { code: 0, stdout: result.stdout, stderr: result.stderr })
   return result.stdout.trim()
+}
+
+/** du 走到一半、那个文件或目录刚被删掉时的提示（GNU coreutils）；只认两个卷里面的路径，卷本身不在不算 */
+const VANISHED = /^du: cannot (?:access|read directory) '\/(?:owned|database)\/.+': No such file or directory$/
+
+/**
+ * 两个内部卷各占多少（在计量容器里执行 du）。用例在跑时，浏览器的临时文件不停地建了又删，du 边走边数，数到刚删掉的就说一声、以 1 退出，
+ * 合计照样打印，差的只是那几个已经不在的文件。只认这一种；别的提示、别的退出码、合计不完整，一律照旧算采样失败
+ */
+export async function volumeUsage(command: string, args: readonly string[]): Promise<{ bytes: [number, number], vanished: number }> {
+  let vanished = 0
+  const stdout = await measurementCommand(command, args).catch((error: unknown) => {
+    const { code, killed, stdout, stderr } = error as { code?: unknown, killed?: unknown, stdout?: unknown, stderr?: unknown }
+    const lines = typeof stderr === 'string' ? stderr.split('\n').filter(Boolean) : []
+    if (code !== 1 || killed === true || typeof stdout !== 'string' || lines.length === 0 || !lines.every(line => VANISHED.test(line)))
+      throw error
+    vanished = lines.length
+    return stdout.trim()
+  })
+  const totals = /^(\d+)\t\/owned\n(\d+)\t\/database$/.exec(stdout)
+  if (totals === null)
+    throw new Error('linux-du-format')
+  return { bytes: [Number(totals[1]) * 1024, Number(totals[2]) * 1024], vanished }
 }
 
 function streamSummary(value: unknown) {
