@@ -11,6 +11,8 @@
 //    按 doc@1 档案注册插件（图片服务交给 Drawing；测试构建里经档案故障开关 testing/profile-fault.ts，地址点名的组不注册）；FUniver.newAPI；
 // 4. 创建文档之前装上监听：入口守卫（profile/doc-entry-guards.ts，S5：第一个执行前订阅者，取消时说明）、
 //    编辑时的表格守卫（profile/doc-table-guards.ts，M6-P3 S4：排在入口守卫之后；单元格里不嵌套表格、不放图片，取消时说明）、
+//    表格前后的段落（profile/doc-table-paragraph-guard.ts，M6-P4 S2：正文的变更执行之前补上缺的段落，内容不从画面上消失）与浮动图片
+//    旁边的删除键（profile/doc-anchor-delete.ts，同一步：先把光标挪过零宽的锚点），都只在编辑时、都不取消命令、
 //    只读时的只读守卫（read-only/doc-read-only.ts，S5：防火墙、撤销重做的拦截，与变更计数同一份判定）、
 //    变更计数（change-tracking/change-counter.ts；编辑时规范改动了内容就从 1 起，随第一次捕获保存，阅读时只显示、从 0 起）、
 //    生命周期（不装 IMAGE() 的限制：文字文档不注册公式引擎）、
@@ -62,11 +64,13 @@ import { closeImagePreview, docMainSelection, docMainViewport, invalidateImageRe
 import { clearDocInsertPosition, createResourceLoadGuard, peekDocInsertPosition } from './internal-api/common.ts'
 import { watchLifecycle } from './lifecycle-watch.ts'
 import { watchPanelDebounces } from './panel-debounce-watch.ts'
+import { installDocAnchorDelete } from './profile/doc-anchor-delete.ts'
 import { installDocEntryGuards } from './profile/doc-entry-guards.ts'
 import { DOC_ZH_CN } from './profile/doc-locale.ts'
 import { installDocPastePolicy } from './profile/doc-paste-policy.ts'
 import { DOC_CHANGE_DETECTION_EXCLUDED_MUTATIONS, DOC_PLUGIN_GROUPS, DOC_PROFILE_ID, docPluginEntries } from './profile/doc-profile.ts'
 import { DOC_REDRAW_DRAWINGS_COMMAND, installDocTableGuards } from './profile/doc-table-guards.ts'
+import { installDocTableParagraphGuard } from './profile/doc-table-paragraph-guard.ts'
 import { checkCreated, recheckReady } from './profile/open-check.ts'
 import { installDocReadOnlyGuard } from './read-only/doc-read-only.ts'
 // Facade 只引用用到的部分（包体积）：createDocument、FDocument.save 在 docs；docs-ui 给 FDocument 补上 setSelection（E2E 经探针用）；
@@ -216,7 +220,7 @@ async function mount(options: CreateDocEditorOptions, snapshot: DocumentSnapshot
   if (inputPolicy !== undefined)
     cleanup.defer(() => inputPolicy.dispose())
   // 图片刷新只重读文档里仍引用的来源（M5R-M-11）：文档建好之前没有，全部重读；取不到（例如正在销毁）时同样全部重读
-  let liveDocument: Pick<FDocument, 'save' | 'getBody'> | undefined
+  let liveDocument: FDocument | undefined
   const liveSources = (): ReadonlySet<string> | undefined => {
     try {
       return liveDocument === undefined ? undefined : liveAssetPaths(liveDocument.save(), location.origin)
@@ -248,16 +252,17 @@ async function mount(options: CreateDocEditorOptions, snapshot: DocumentSnapshot
   // 请 SDK 重画图片（同一条命令只带 needRefreshDrawings，那一路不改文档）。失败不影响取消，但交给 reportError（S9 审查 C Minor-1：例如 SDK
   // 升级之后这条命令改了名，图片会停在松手的位置）；编辑器销毁之后 SDK 的命令服务不执行、交回 false，不会走到这里
   if (access === 'edit') {
+    const body = (): ReturnType<FDocument['getBody']> | undefined => {
+      try {
+        return liveDocument?.getBody()
+      }
+      catch {
+        return undefined
+      }
+    }
     const tableGuards = installDocTableGuards(univerAPI, {
       unitId: snapshot.unitId,
-      body: () => {
-        try {
-          return liveDocument?.getBody()
-        }
-        catch {
-          return undefined
-        }
-      },
+      body,
       selectionStart: () => docMainSelection(univer, snapshot.unitId)?.start,
       insertPosition: { peek: () => peekDocInsertPosition(univer, snapshot.unitId), clear: () => clearDocInsertPosition(univer) },
       notify: message => univerAPI.showMessage({ content: message }),
@@ -266,6 +271,18 @@ async function mount(options: CreateDocEditorOptions, snapshot: DocumentSnapshot
       },
     })
     cleanup.defer(() => tableGuards.dispose())
+    // 表格前后的段落与浮动图片旁边的删除键（M6-P4 S2）：都在命令执行之前改它要用的参数或光标，不取消。设光标经 Facade，当即生效
+    const tableParagraphs = installDocTableParagraphGuard(univerAPI, { unitId: snapshot.unitId, body })
+    cleanup.defer(() => tableParagraphs.dispose())
+    const anchorDelete = installDocAnchorDelete(univerAPI, {
+      body,
+      drawings: () => liveDocument?.getDocumentDataModel().getSnapshot().drawings,
+      selection: () => docMainSelection(univer, snapshot.unitId),
+      placeCaret: (offset) => {
+        liveDocument?.setSelection(offset, offset)
+      },
+    })
+    cleanup.defer(() => anchorDelete.dispose())
   }
   // 变更计数与只读的防火墙用同一份判定的配置：只读时，变更计数会认作修改的一律取消（同表格，M2-P3 设计 §3.3）
   const classifier: ChangeClassifierConfig = { unitId: snapshot.unitId, excludedMutationIds: DOC_CHANGE_DETECTION_EXCLUDED_MUTATIONS }

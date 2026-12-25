@@ -1,10 +1,10 @@
-// 文字文档加载时的规范（doc-normalize.ts，M6-P2 S6 spec §3、S9 spec §3.2）：版式改为 MODERN，去掉页眉页脚，去掉单元格之外多余的分节符；
+// 文字文档加载时的规范（doc-normalize.ts，M6-P2 S6 spec §3、S9 spec §3.2、M6-P4 S2 spec §6）：版式改为 MODERN，去掉页眉页脚，去掉单元格之外多余的分节符；
 // 规范之后的快照通过服务端的三条规则（判定与服务端共用 contracts 的 doc-sections.ts）
 import type { IDocumentData } from '@univerjs/core'
 import { analyzeDocSectionBreaks, DOC_MODERN_FLAVOR, DOC_TABLE_TOKENS, docSectionBreaksAllowed, isDeepEmpty } from '@nerve-office/contracts'
 import { describe, expect, it } from 'vitest'
 import M0_DOC_ALL from '../../../../packages/contracts/src/documents/testdata/m0-doc-all.json' with { type: 'json' }
-import { LINKS_RESOURCE, linksOf, withBodyLink, withExtraSectionBreak, withHeaderFooter, withHeaderLink, withInserted } from './doc-normalize.test-support.ts'
+import { LINKS_RESOURCE, linksOf, withBodyLink, withExtraSectionBreak, withHeaderFooter, withHeaderLink, withInserted, withoutChars } from './doc-normalize.test-support.ts'
 import { normalizeDocSnapshot } from './doc-normalize.ts'
 
 type Snapshot = Partial<IDocumentData>
@@ -159,7 +159,7 @@ describe('文字文档加载时的规范：分节符', () => {
     input.documentStyle = { ...input.documentStyle, documentFlavor: 1 }
     expect(analyzeDocSectionBreaks(input.body).tablesWellFormed).toBe(false)
     const result = normalizeDocSnapshot(input)
-    expect(result.details).toEqual({ flavor: true, headerFooter: false, removedSectionBreaks: 0, droppedSectionEntries: 0, removedLinks: 0 })
+    expect(result.details).toEqual({ flavor: true, headerFooter: false, removedSectionBreaks: 0, droppedSectionEntries: 0, removedLinks: 0, insertedParagraphs: 0, removedDrawings: 0 })
     expect(result.data.body).toEqual(input.body)
     expect(docSectionBreaksAllowed(result.data.body)).toBe(false)
   })
@@ -247,13 +247,103 @@ describe('文字文档加载时的规范：链接资源随规范删掉的链接�
   })
 })
 
+describe('文字文档加载时的规范：表格前后缺的段落（M6-P4 S2 spec §6）', () => {
+  const { tableStart, tableEnd } = DOC_TABLE_TOKENS
+
+  it('表格之前那一段没有段落结尾：补上，文字重新成为一段；别的不变，规范两次与一次相同', () => {
+    const at = sample().body!.dataStream.indexOf(tableStart)
+    const input = withoutChars(sample(), at - 1, 1)
+    expect(input.body!.paragraphs, '前提：段落结尾连同它的条目都没有了').toHaveLength(sample().body!.paragraphs!.length - 1)
+    const result = normalizeDocSnapshot(input)
+    expect(result.changed).toBe(true)
+    expect(result.details).toMatchObject({ insertedParagraphs: 1, removedDrawings: 0 })
+    expect(result.data.body!.dataStream).toBe(sample().body!.dataStream)
+    const added = result.data.body!.paragraphs!.find(paragraph => paragraph.startIndex === at - 1)
+    expect(added).toEqual({ startIndex: at - 1, paragraphId: added?.paragraphId })
+    // 紧接着的一段（表格的第一格里的）换了 id：SDK 把补上的看作从它里面断开的一段（core 的 insertParagraphs），内容与样式不变
+    const others = (snapshot: Snapshot) => snapshot.body!.paragraphs!.filter(paragraph => paragraph.startIndex !== at - 1)
+    const [next, ...later] = others(result.data).filter(paragraph => paragraph.startIndex > at)
+    expect(later).toEqual(others(sample()).filter(paragraph => paragraph.startIndex > at).slice(1))
+    const rest = (snapshot: Snapshot) => ({ ...snapshot.body, paragraphs: others(snapshot).map(paragraph => paragraph.startIndex === next!.startIndex ? { ...paragraph, paragraphId: '' } : paragraph) })
+    expect(rest(result.data)).toEqual(rest(sample()))
+    expect(normalizeDocSnapshot(result.data).changed).toBe(false)
+  })
+
+  it('两张表格之间只有一个多余的分节符：分节符删去，补上一个段落', () => {
+    const table = '\x1A\x1B\x1C\r\n\x1D\x0E\x0F'
+    const dataStream = `甲\r${table}\n${table}\r\n`
+    const at = (token: string) => [...dataStream].flatMap((char, index) => char === token ? [index] : [])
+    const input: Snapshot = {
+      id: 'x',
+      documentStyle: { documentFlavor: DOC_MODERN_FLAVOR },
+      body: {
+        dataStream,
+        paragraphs: at('\r').map((startIndex, index) => ({ startIndex, paragraphId: `p${index}` })),
+        sectionBreaks: at('\n').map((startIndex, index) => ({ startIndex, sectionId: `s${index}` })),
+        tables: at(tableStart).map((startIndex, index) => ({ startIndex, endIndex: at(tableEnd)[index]! + 1, tableId: `t${index}` })),
+      },
+    }
+    const result = normalizeDocSnapshot(input)
+    expect(result.details).toMatchObject({ removedSectionBreaks: 1, insertedParagraphs: 1 })
+    expect(result.data.body!.dataStream).toBe(`甲\r${table}\r${table}\r\n`)
+    expect(docSectionBreaksAllowed(result.data.body)).toBe(true)
+  })
+
+  it('表格控制符的结构不对：不补', () => {
+    const at = sample().body!.dataStream.indexOf(tableStart)
+    const input = withInserted(withoutChars(sample(), at - 1, 1), at, DOC_TABLE_TOKENS.rowStart)
+    expect(analyzeDocSectionBreaks(input.body).tablesWellFormed).toBe(false)
+    expect(normalizeDocSnapshot(input).details.insertedParagraphs).toBe(0)
+  })
+})
+
+describe('文字文档加载时的规范：没有引用的图片数据（M6-P4 S2 spec §6）', () => {
+  const DRAWINGS = 'DOC_DRAWING_PLUGIN'
+  const image = (id: string, extra: Record<string, unknown> = {}) => ({ drawingId: id, unitId: 'x', subUnitId: 'x', drawingType: 0, source: '/api/assets/x', ...extra })
+
+  /** 正文里有占位的图片 blocks；drawings 里另有别的 */
+  function withDrawings(blocks: readonly string[], drawings: Record<string, unknown>, resource?: string): Snapshot {
+    return {
+      id: 'x',
+      documentStyle: { documentFlavor: DOC_MODERN_FLAVOR },
+      drawings,
+      drawingsOrder: Object.keys(drawings),
+      body: { dataStream: `${'\b'.repeat(blocks.length)}\r\n`, customBlocks: blocks.map((blockId, startIndex) => ({ startIndex, blockId })), paragraphs: [{ startIndex: blocks.length, paragraphId: 'p1' }] },
+      resources: [{ name: DRAWINGS, data: resource ?? JSON.stringify({ data: drawings, order: Object.keys(drawings) }) }, { name: 'OTHER', data: '{"data":{"b":1},"order":["b"]}' }],
+    } as unknown as Snapshot
+  }
+
+  it('占位已经没有的图片：从 drawings、drawingsOrder 与图片资源里去掉，别的资源不动', () => {
+    const input = withDrawings(['a'], { a: image('a'), b: image('b') })
+    const result = normalizeDocSnapshot(input)
+    expect(result.changed).toBe(true)
+    expect(result.details.removedDrawings).toBe(1)
+    expect(result.data).toEqual({ ...withDrawings(['a'], { a: image('a') }) })
+  })
+
+  it('分组的成员随它的组留着；都有引用时没有改动', () => {
+    const grouped = withDrawings(['group'], { group: image('group'), member: image('member', { groupId: 'group' }), inner: image('inner', { groupId: 'member' }) })
+    expect(normalizeDocSnapshot(grouped).changed).toBe(false)
+    expect(normalizeDocSnapshot(withDrawings(['a', 'b'], { a: image('a'), b: image('b') })).changed).toBe(false)
+  })
+
+  it('图片资源是空串或解析不了：资源原样交回，drawings 照常去掉', () => {
+    for (const resource of ['', '{"data":']) {
+      const result = normalizeDocSnapshot(withDrawings([], { b: image('b') }, resource))
+      expect(result.data.drawings).toEqual({})
+      expect(result.data.drawingsOrder).toEqual([])
+      expect(result.data.resources?.[0]?.data).toBe(resource)
+    }
+  })
+})
+
 describe('文字文档加载时的规范：三样都有', () => {
   it('旧版式、页眉页脚、多余的分节符一起：规范之后通过三条规则，逐字节回到原样本', () => {
     const input = withExtraSectionBreak(sample(), 1)
     input.documentStyle = { ...input.documentStyle, documentFlavor: 1, defaultHeaderId: 'h1' }
     input.headers = { h1: { headerId: 'h1', body: { dataStream: '页眉\r\n' } } }
     const result = normalizeDocSnapshot(input)
-    expect(result.details).toEqual({ flavor: true, headerFooter: true, removedSectionBreaks: 1, droppedSectionEntries: 0, removedLinks: 0 })
+    expect(result.details).toEqual({ flavor: true, headerFooter: true, removedSectionBreaks: 1, droppedSectionEntries: 0, removedLinks: 0, insertedParagraphs: 0, removedDrawings: 0 })
     expectNormal(result.data)
     expect(result.data).toEqual(sample())
   })

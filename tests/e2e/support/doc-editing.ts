@@ -1,0 +1,99 @@
+// 文字文档编辑用例共用的小助手（原在 specs/doc-editor/tables.spec.ts，M6-P4 S2 挪出来，表格边界、图片与粘贴的用例一起用）：
+// 建一份样本文档并进入编辑、读正文的 dataStream、把光标点到某个偏移、等合并历史的间隔过去。
+// 视口 1280×1400：样本从标题到表格之后的空段落都在视口里，点击与拖动不用滚动。
+// 用到探针（只在测试构建里）：调用方的用例打上 @test-build
+import type { Page } from '@playwright/test'
+import { DOC_TABLE_TOKENS } from '@nerve-office/contracts'
+import { createUser } from './database.ts'
+import { bodyOf, LINE_INSET } from './doc-format.ts'
+import { docSnapshot, docViewState, focusDoc } from './doc-probe.ts'
+import { createRoundtripDocument, uploadRoundtripImages } from './doc-roundtrip-documents.ts'
+import { convergedTemplate } from './doc-roundtrip.ts'
+import { caretPointAt, focusInDocInput } from './doc-tables.ts'
+import { expect } from './fixtures.ts'
+import { loginThroughApi } from './session.ts'
+import { openAndEnterEditing, saveStatus } from './sheet.ts'
+
+const VIEWPORT = { width: 1280, height: 1400 }
+
+/** SDK 合并历史的间隔是 300 毫秒：等过它，之前的编辑就各自进了历史 */
+export const QUIET_MS = 400
+
+const { tableStart: TABLE_START, cellStart: CELL_START } = DOC_TABLE_TOKENS
+
+/** 作者经接口新建一份文字文档（模板默认 doc-all 的收敛形态），打开、进入编辑，键盘焦点在正文里。交回文档 id */
+export async function openDoc(page: Page, prefix: string, template = convergedTemplate('doc-all')): Promise<string> {
+  await page.setViewportSize(VIEWPORT)
+  await loginThroughApi(page, await createUser(prefix, '作者'))
+  const { documentId } = await createRoundtripDocument(page, template, await uploadRoundtripImages(page))
+  await openAndEnterEditing(page, documentId, 'steady')
+  await expect(saveStatus(page), '打开不算修改').toHaveText('已保存到云端')
+  await focusDoc(page)
+  return documentId
+}
+
+/** 内存里正文的 dataStream */
+export async function stream(page: Page): Promise<string> {
+  return bodyOf(await docSnapshot(page)).dataStream
+}
+
+/** s 的 at 处插入 text */
+export function inserted(s: string, at: number, text: string): string {
+  return `${s.slice(0, at)}${text}${s.slice(at)}`
+}
+
+export async function wait(page: Page, ms: number): Promise<void> {
+  await page.evaluate(async ms => new Promise(resolve => setTimeout(resolve, ms)), ms)
+}
+
+/** 第一张表格里第 index 个单元格（从 0 起）的段落开头 */
+export function cellAt(s: string, index: number): number {
+  let at = s.indexOf(TABLE_START)
+  for (let i = 0; i <= index; i++)
+    at = s.indexOf(CELL_START, at + 1)
+  return at + 1
+}
+
+/** text 所在段落的结尾（\r 的偏移） */
+export function paragraphEnd(s: string, text: string): number {
+  return s.indexOf('\r', s.indexOf(text))
+}
+
+/** 点在偏移 at 处（画布上光标的位置往下 LINE_INSET），光标与键盘焦点随之到那里 */
+export async function clickAt(page: Page, at: number): Promise<void> {
+  const point = await caretPointAt(page, at)
+  await page.mouse.click(point.x + 1, point.y + LINE_INSET)
+  await expect.poll(async () => focusInDocInput(page), { message: `点在偏移 ${at}：焦点在隐藏输入框里` }).toBe(true)
+  await expect.poll(async () => (await docViewState(page))?.selection, { message: `点在偏移 ${at}：光标在那里` }).toEqual({ start: at, end: at })
+}
+
+/** 选区：光标在 at */
+export async function expectCaret(page: Page, at: number, message: string): Promise<void> {
+  await expect.poll(async () => (await docViewState(page))?.selection, { message }).toEqual({ start: at, end: at })
+}
+
+/** 带下标的正文条目：起点（段落、分节符、图片等块）、起止（区间与表格，表格的 endIndex 是结束标记之后）、st 与 ed（文字样式） */
+interface IndexedBody {
+  dataStream: string
+  readonly [list: string]: unknown
+}
+
+/**
+ * 从带占位的快照里删去正文的一个字符（不经编辑器：造出它自己造不出来的样子），之后的各类下标前移，指着这个字符的段落、分节符与块一并去掉。
+ * 删的字符不在任何区间与文字样式的中间（调用方挑段落结尾）
+ */
+export function withoutChar(template: string, at: number): string {
+  const snapshot = JSON.parse(template) as { body: IndexedBody }
+  const { body } = snapshot
+  const shift = (index: number): number => index > at ? index - 1 : index
+  for (const [name, list] of Object.entries(body)) {
+    if (!Array.isArray(list))
+      continue
+    const entries = (list as Record<string, unknown>[])
+      .filter(entry => !(entry.startIndex === at && entry.endIndex === undefined))
+      .map(entry => Object.fromEntries(Object.entries(entry).map(([key, value]) => [key, typeof value === 'number' && ['startIndex', 'endIndex', 'st', 'ed'].includes(key) ? shift(value) : value])))
+    Object.assign(body, { [name]: entries })
+  }
+  body.dataStream = `${body.dataStream.slice(0, at)}${body.dataStream.slice(at + 1)}`
+  return JSON.stringify(snapshot)
+}

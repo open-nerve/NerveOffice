@@ -637,6 +637,18 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
     evidence: '1.0.1 core 的 lib/es/index.js：updateAttributeByDelete 改写 renderedPageBreaks、textRuns、paragraphs、sectionBreaks、customBlocks、docxRawCustomBlocks、docxRawBlocks、docxExportExcludedRanges、tables、columnGroups、blockRanges、customRanges、customDecorations 与 dataStream（:16119-16159）；TextX.apply 的删除一步调用它（textXApply → deleteApply，:16400-16438）；M6-P2 S6 spec §2 的探查：M0 样本插入多余分节符再规范，逐字节回到原样',
     regression: '单元测试 internal-api/doc-body.test.ts（字符与条目去掉、之后各类下标前移）、doc-normalize.test.ts（插入多余分节符再规范逐字节回到原样，真实 SDK 建好之后立即捕获与规范的结果相同）；E2E tests/e2e/specs/doc-editor/normalize.spec.ts（S6 第 3 批）',
   },
+  ...['previewDocBodyEdit', 'withDocParagraphs', 'insertDocParagraphs'].map(name => ({
+    name,
+    origin: '@univerjs/core 公开导出的 TextX、JSONX（正文变更的内部写法）的窄封装（Facade 之外，经不连带表格的出口 common.ts）',
+    sdk: { '@univerjs/core': ['IDocumentBody', 'IParagraph', 'JSONXActions', 'createParagraphId', 'generateRandomId', 'JSONX', 'TextX', 'TextXActionType'] },
+    purpose: '表格前后保证有段落（M6-P4 S2 spec §3、§6）：编辑时的守卫（ED/profile/doc-table-paragraph-guard.ts）在 doc.mutation.rich-text-editing 执行之前看出执行之后的 dataStream（previewDocBodyEdit），缺段落结尾时接进同一次变更、换算光标的偏移（withDocParagraphs），撤销随之是一步；加载时的规范（ED/doc-normalize.ts）直接在正文里补（insertDocParagraphs）。变更的内部写法（json1 的数组、TextX 的三种动作）只在这里认，认不出的交回 undefined、照原样放行',
+    evidence: [
+      '1.0.1 core 的 lib/es/index.js：JSONX.compose、invertWithDoc、apply 与 transformPosition 是对 json1 的封装（:17070-17116），TextX.apply 就地改写正文、transformPosition 的第三个参数为真时正好在插入处的偏移不动（:16848-16862）；段落 id 用 createParagraphId；',
+      '执行前的监听拿到的 params 与命令自己拿到的是同一个对象（syncExecuteCommand，:2215 起；Facade 的 BeforeCommandExecute 原样转交，facade.js:1268-1280；撤销与重做执行变更时，_attachMutationTrigger 已先把 params.trigger 设成它们的 id），docs 的 RichTextEditingMutation 从 params.actions 算撤销、把它交给历史（docs 的 lib/es/index.js:1385 起）；SDK 自己也在执行时往同一次变更里接内容（includeFootnoteCleanup，:1307）；',
+      '丢内容的机理：engine-render 的 parseDataStreamToTree（lib/es/index.js:13276）遇到表格开始时丢掉还没有段落结尾的文字，表格挂在它后面的段落上',
+    ].join(''),
+    regression: '单元测试 internal-api/doc-body-edit.test.ts（预览与真实的 JSONX.apply 逐次相同、含随机的变更；接上段落之后按真实的撤销还原）、profile/doc-table-paragraph-guard.test.ts、doc-normalize.test.ts、doc-editor.test.ts（真实的 SDK 执行变更与撤销）；E2E tests/e2e/specs/doc-editor/table-edges.spec.ts（US-M6-04、05）',
+  })),
   ...['peekDocInsertPosition', 'clearDocInsertPosition'].map(name => ({
     name,
     origin: '@univerjs/docs 的 DocContentInsertService（段落菜单设下的插入位置）的窄封装：只看（取走之后原样放回）与清掉（Facade 之外，经不连带表格的出口 common.ts）',

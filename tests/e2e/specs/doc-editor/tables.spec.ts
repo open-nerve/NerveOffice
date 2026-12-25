@@ -7,33 +7,25 @@
 // - 边界（S4 spec §5.2 第 12 条）：表格上面那一段的末尾按 Delete 文档不变（补丁 UR-051），另外三个边界按删除键也不变，表格上方的空行用退格删。
 // - 文档：回归样本 doc-all 的收敛形态（正文、标题、内联图片 H2Qtn4 与四周型的浮动图片 psivdm、3 行 3 列的空表格，表格之后两个空段落）；
 //   第 8 条的后两步用锚点在单元格里的浮动图片的样本（support/doc-tables/floating-image-in-cell.json，改前由 SDK 自己拖进去、保存下来）。
-// - 视口 1280×1400：样本从标题到表格之后的空段落都在视口里（图片约在 960、第一格约在 1070），拖动与点击不用滚动。
-// - 撤销：SDK 把 300 毫秒之内的编辑合成一步（docs 的 DEBOUNCE_DELAY），要分开的两步之间等 QUIET_MS。
+// - 视口 1280×1400（support/doc-editing.ts）：样本从标题到表格之后的空段落都在视口里（图片约在 960、第一格约在 1070），拖动与点击不用滚动。
+// - 撤销：SDK 把 300 毫秒之内的编辑合成一步（docs 的 DEBOUNCE_DELAY），要分开的两步之间等 QUIET_MS（support/doc-editing.ts）。
 // - 页面错误由夹具在每条用例结束时核对一条也没有。
 // 用到探针与测试构建：标签 @test-build
 import type { Locator, Page } from '@playwright/test'
 import type { CanvasPoint } from '../../support/doc-format.ts'
 import type { DocDrawingRect } from '../../support/doc-probe.ts'
 import { DOC_TABLE_TOKENS } from '@nerve-office/contracts'
-import { createUser } from '../../support/database.ts'
+import { cellAt, clickAt, expectCaret, inserted, openDoc, paragraphEnd, QUIET_MS, stream, wait } from '../../support/doc-editing.ts'
 import { bodyOf, chooseFromRibbon, expectSavedAndReopened, LINE_INSET, paragraphOf } from '../../support/doc-format.ts'
 import { composeInDoc, redoByShortcut, undoByShortcut } from '../../support/doc-ime.ts'
 import { docMessages, recordDocMessages } from '../../support/doc-messages.ts'
-import { docCommandMark, docCommands, docDrawingRect, docSnapshot, docUnitIdOf, docViewState, executeDocCommand, expectDocUnchanged, focusDoc, waitForDocCommand } from '../../support/doc-probe.ts'
-import { createRoundtripDocument, uploadRoundtripImages } from '../../support/doc-roundtrip-documents.ts'
-import { convergedTemplate } from '../../support/doc-roundtrip.ts'
+import { docCommandMark, docCommands, docDrawingRect, docSnapshot, docUnitIdOf, docViewState, executeDocCommand, expectDocUnchanged, waitForDocCommand } from '../../support/doc-probe.ts'
 import { cancelTableDialog, caretPointAt, chooseFromParagraphMenu, confirmTableDialog, emptyTableStream, floatingImageInCellTemplate, focusInDocInput, insertTableFromRibbon, ribbonTab, ribbonTableButton, tableDialog, tableStreamOf } from '../../support/doc-tables.ts'
 import { expect, test } from '../../support/fixtures.ts'
-import { loginThroughApi } from '../../support/session.ts'
-import { EDITOR_TEST_TIMEOUT, openAndEnterEditing, saveStatus } from '../../support/sheet.ts'
+import { EDITOR_TEST_TIMEOUT } from '../../support/sheet.ts'
 
 // 打开编辑器的用例：整份 spec 放宽时限（support/sheet.ts 里有实测数字与理由）
 test.describe.configure({ timeout: EDITOR_TEST_TIMEOUT })
-
-const VIEWPORT = { width: 1280, height: 1400 }
-
-/** SDK 合并历史的间隔是 300 毫秒：等过它，之前的编辑就各自进了历史 */
-const QUIET_MS = 400
 
 /** 守卫的说明（apps/web/src/editor/profile/doc-locale.ts 的 DOC_NESTED_TABLE_MESSAGE、DOC_TABLE_BESIDE_IMAGE_MESSAGE、DOC_IMAGE_IN_TABLE_MESSAGE） */
 const NESTED = '表格里不能再插入表格。'
@@ -49,55 +41,9 @@ const HEADING_2 = 5
 
 const { tableStart: TABLE_START, tableEnd: TABLE_END, cellStart: CELL_START } = DOC_TABLE_TOKENS
 
-/** 作者经接口新建一份文字文档（模板默认 doc-all 的收敛形态），打开、进入编辑，键盘焦点在正文里。交回文档 id */
-async function openDoc(page: Page, prefix: string, template = convergedTemplate('doc-all')): Promise<string> {
-  await page.setViewportSize(VIEWPORT)
-  await loginThroughApi(page, await createUser(prefix, '作者'))
-  const { documentId } = await createRoundtripDocument(page, template, await uploadRoundtripImages(page))
-  await openAndEnterEditing(page, documentId, 'steady')
-  await expect(saveStatus(page), '打开不算修改').toHaveText('已保存到云端')
-  await focusDoc(page)
-  return documentId
-}
-
-/** 内存里正文的 dataStream */
-async function stream(page: Page): Promise<string> {
-  return bodyOf(await docSnapshot(page)).dataStream
-}
-
-/** s 的 at 处插入 text */
-function inserted(s: string, at: number, text: string): string {
-  return `${s.slice(0, at)}${text}${s.slice(at)}`
-}
-
-async function wait(page: Page, ms: number): Promise<void> {
-  await page.evaluate(async ms => new Promise(resolve => setTimeout(resolve, ms)), ms)
-}
-
 /** 样本里第一张表格的开始与结束（结束标记之后的偏移） */
 function tableRange(s: string): { readonly start: number, readonly end: number } {
   return { start: s.indexOf(TABLE_START), end: s.indexOf(TABLE_END) + 1 }
-}
-
-/** 第一张表格里第 index 个单元格（从 0 起）的段落开头 */
-function cellAt(s: string, index: number): number {
-  let at = s.indexOf(TABLE_START)
-  for (let i = 0; i <= index; i++)
-    at = s.indexOf(CELL_START, at + 1)
-  return at + 1
-}
-
-/** text 所在段落的结尾（\r 的偏移） */
-function paragraphEnd(s: string, text: string): number {
-  return s.indexOf('\r', s.indexOf(text))
-}
-
-/** 点在偏移 at 处（画布上光标的位置往下 LINE_INSET），光标与键盘焦点随之到那里 */
-async function clickAt(page: Page, at: number): Promise<void> {
-  const point = await caretPointAt(page, at)
-  await page.mouse.click(point.x + 1, point.y + LINE_INSET)
-  await expect.poll(async () => focusInDocInput(page), { message: `点在偏移 ${at}：焦点在隐藏输入框里` }).toBe(true)
-  await expect.poll(async () => (await docViewState(page))?.selection, { message: `点在偏移 ${at}：光标在那里` }).toEqual({ start: at, end: at })
 }
 
 /** 在“正文段落”那一段的末尾按回车新起一个空段落，交回它的偏移（光标在那里） */
@@ -108,11 +54,6 @@ async function newEmptyParagraph(page: Page): Promise<number> {
   await expect.poll(async () => (await docViewState(page))?.selection, { message: '回车之后光标在新的空段落里' }).toEqual({ start: at + 1, end: at + 1 })
   await wait(page, QUIET_MS)
   return at + 1
-}
-
-/** 选区：光标在 at */
-async function expectCaret(page: Page, at: number, message: string): Promise<void> {
-  await expect.poll(async () => (await docViewState(page))?.selection, { message }).toEqual({ start: at, end: at })
 }
 
 /** 等 mark 之后 id 在执行前被取消，并且弹出说明 message（之前已弹出 shown） */

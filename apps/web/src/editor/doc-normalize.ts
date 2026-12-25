@@ -8,15 +8,23 @@
 //   重复的、写法不对的（不指向 \n）条目只去掉条目，正文的字符一个也不删。结构不对或文末不是分节符时分节符原样交回，保存时由服务端拒收、
 //   页面说明原因（同下一段）：控制符不在这里修。归类按原始下标做（与服务端共用 contracts 的 analyzeDocSectionBreaks），删字从后往前，
 //   前面的下标不受影响。
-// 上面两条删掉的链接区间（页眉页脚里的、只落在多余分节符上的）在链接资源里的条目一并去掉（Codex 合并前评审 CX3）：docs-hyper-link 加载时
-// 按区间的 rangeId 认条目、保存时按区间重写，留着的话 SDK 加载之后的链接资源比交给它的少——打开自检把变空的判为资源被清空（文档不能编辑），
-// 保存时服务端按 resource-mismatch 拒收。只去掉规范之前有区间、规范之后哪里都没有了的 id，别的条目与先后不动。
-// 脚注尾注、目录块、别的链接与资源不在这里规范：保存时由服务端拒收、页面说明原因（spec §3.6）；规范之前就对不上的链接资源照旧由打开自检
+// 服务端照收、画面上却看不见的两样（M6-P4 S2 spec §6）也在这里规范：
+// - 表格前后缺的段落结尾（规则见 doc-table-paragraphs.ts，编辑时的守卫共用）：表格控制符的结构对时补上，表格之前那段看不见的文字重新
+//   出现。原来的段落结尾已经没有，补的是普通段落；
+// - 没有引用的图片数据：图片在正文里的占位（customBlocks）已经没有、drawings 里还留着的（组字与粘贴盖住选中的图片时 SDK 只删占位）。
+//   看不见也选不中，却占着体积与图片的引用。连同 drawingsOrder 与图片资源里的条目一起去掉；分组的成员随它的组留着
+// 去掉页眉页脚与分节符时删掉的链接区间（页眉页脚里的、只落在多余分节符上的）在链接资源里的条目一并去掉（Codex 合并前评审 CX3）：
+// docs-hyper-link 加载时按区间的 rangeId 认条目、保存时按区间重写，留着的话 SDK 加载之后的链接资源比交给它的少——打开自检把变空的判为
+// 资源被清空（文档不能编辑），保存时服务端按 resource-mismatch 拒收。只去掉规范之前有区间、规范之后哪里都没有了的 id，别的条目与先后不动。
+// 脚注尾注、目录块、别的链接与别的资源不在这里规范：保存时由服务端拒收、页面说明原因（spec §3.6）；规范之前就对不上的链接资源照旧由打开自检
 // 与服务端判。正常流程里不规范的数据只可能来自缺陷或绕过客户端的请求
 import type { IDocumentBody, IDocumentData, ISectionBreak } from '@univerjs/core'
 import { analyzeDocSectionBreaks, DOC_MODERN_FLAVOR, HYPERLINK_RANGE_TYPE, isDeepEmpty } from '@nerve-office/contracts'
-import { deleteFromDocBody } from './internal-api/common.ts'
+import { missingTableParagraphs } from './doc-table-paragraphs.ts'
+import { deleteFromDocBody, insertDocParagraphs } from './internal-api/common.ts'
 
+/** 图片资源：docs-drawing 的 toJson 写 {"data": 快照的 drawings, "order": 快照的 drawingsOrder}，加载时反过来盖住快照的两项 */
+const DRAWINGS_RESOURCE = 'DOC_DRAWING_PLUGIN'
 /** 链接资源（插件档案 v1 §3）：docs-hyper-link 的 toJson 写 {"links":[{ id: 区间的 rangeId, payload: 地址 }]} */
 const LINKS_RESOURCE = 'DOC_HYPER_LINK_PLUGIN'
 
@@ -37,6 +45,10 @@ export interface DocNormalizationDetails {
   readonly droppedSectionEntries: number
   /** 链接资源里去掉的条目（上面删掉了它在页眉页脚与正文里的全部区间） */
   readonly removedLinks: number
+  /** 表格前后补上的段落结尾 */
+  readonly insertedParagraphs: number
+  /** 去掉的、正文里没有占位的图片数据 */
+  readonly removedDrawings: number
 }
 
 export interface DocNormalization {
@@ -124,6 +136,65 @@ function linkRangeIds(data: Snapshot): Set<string> {
   return ids
 }
 
+/** 表格前后缺的段落结尾（见文件头）：表格控制符的结构对时补上；交回补了几个 */
+function normalizeTableParagraphs(body: IDocumentBody | undefined): number {
+  if (body === undefined || typeof body.dataStream !== 'string' || !analyzeDocSectionBreaks(body).tablesWellFormed)
+    return 0
+  const missing = missingTableParagraphs(body.dataStream)
+  if (missing.length > 0)
+    insertDocParagraphs(body, missing.map(({ at }) => ({ at })))
+  return missing.length
+}
+
+/** 正文里有占位的图片 id，连同它们所在的组里的成员 */
+function referencedDrawings(body: unknown, drawings: Readonly<Record<string, unknown>>): Set<string> {
+  const blocks: unknown = isRecord(body) ? body.customBlocks : undefined
+  const ids = new Set((Array.isArray(blocks) ? blocks as readonly unknown[] : []).flatMap(block => isRecord(block) && typeof block.blockId === 'string' ? block.blockId : []))
+  for (let size = -1; size !== ids.size;) {
+    size = ids.size
+    for (const [id, drawing] of Object.entries(drawings)) {
+      if (isRecord(drawing) && typeof drawing.groupId === 'string' && ids.has(drawing.groupId))
+        ids.add(id)
+    }
+  }
+  return ids
+}
+
+/** 图片资源去掉 orphans 里的条目之后的 data；不是图片资源、空串、解析不了、不是 {"data":{},"order":[]} 的写法时为 undefined */
+function withoutDrawings(resource: unknown, orphans: ReadonlySet<string>): string | undefined {
+  if (!isRecord(resource) || resource.name !== DRAWINGS_RESOURCE || typeof resource.data !== 'string' || resource.data === '')
+    return undefined
+  let value: unknown
+  try {
+    value = JSON.parse(resource.data)
+  }
+  catch {
+    return undefined
+  }
+  if (!isRecord(value) || !isRecord(value.data) || !Array.isArray(value.order))
+    return undefined
+  const data = Object.fromEntries(Object.entries(value.data).filter(([id]) => !orphans.has(id)))
+  const order = (value.order as readonly unknown[]).filter(id => !(typeof id === 'string' && orphans.has(id)))
+  return JSON.stringify({ ...value, data, order })
+}
+
+/** 没有引用的图片数据（见文件头）：从 drawings、drawingsOrder 与图片资源里去掉；交回去掉了几张 */
+function pruneOrphanDrawings(data: Snapshot): number {
+  const { drawings, drawingsOrder } = data
+  if (!isRecord(drawings) || !isRecord(data.body))
+    return 0
+  const referenced = referencedDrawings(data.body, drawings)
+  const orphans = new Set(Object.keys(drawings).filter(id => !referenced.has(id)))
+  if (orphans.size === 0)
+    return 0
+  data.drawings = Object.fromEntries(Object.entries(drawings).filter(([id]) => !orphans.has(id)))
+  if (Array.isArray(drawingsOrder))
+    data.drawingsOrder = drawingsOrder.filter(id => !orphans.has(id))
+  for (const resource of Array.isArray(data.resources) ? data.resources : [])
+    resource.data = withoutDrawings(resource, orphans) ?? resource.data
+  return orphans.size
+}
+
 /** 一份链接资源去掉 removed 里的条目之后的 data 与去掉的条数；不是链接资源、空串、解析不了、不是 {"links":[...]}、没有要去掉的时为 undefined */
 function withoutLinks(resource: unknown, removed: ReadonlySet<string>): { readonly data: string, readonly count: number } | undefined {
   if (!isRecord(resource) || resource.name !== LINKS_RESOURCE || typeof resource.data !== 'string' || resource.data === '')
@@ -170,6 +241,10 @@ export function normalizeDocSnapshot(input: Snapshot): DocNormalization {
   const headerFooter = normalizeHeaderFooter(data)
   const { removed, dropped } = normalizeSectionBreaks(data.body)
   const removedLinks = pruneRemovedLinks(data, linksBefore)
-  const details: DocNormalizationDetails = { flavor, headerFooter, removedSectionBreaks: removed, droppedSectionEntries: dropped, removedLinks }
-  return { data, changed: flavor || headerFooter || removed > 0 || dropped > 0 || removedLinks > 0, details }
+  // 排在分节符之后：删去两张表格之间多余的分节符，会露出缺的段落
+  const insertedParagraphs = normalizeTableParagraphs(data.body)
+  const removedDrawings = pruneOrphanDrawings(data)
+  const details: DocNormalizationDetails = { flavor, headerFooter, removedSectionBreaks: removed, droppedSectionEntries: dropped, removedLinks, insertedParagraphs, removedDrawings }
+  const counts = [removed, dropped, removedLinks, insertedParagraphs, removedDrawings]
+  return { data, changed: flavor || headerFooter || counts.some(count => count > 0), details }
 }

@@ -6,8 +6,8 @@ import type { MockInstance } from 'vitest'
 // 核对：M0 样本以编辑、只读建出，打开自检、捕获与修改序号；表格专属的成员按固定值回答；损坏的资源给出打开自检的失败；
 // 不合格的快照什么都不建；就绪超时与 dispose 都把已建的销毁干净
 import type { DocProfileContext } from './profile/doc-profile.ts'
-import { canonicalContentText, DOC_TEMPLATE } from '@nerve-office/contracts'
-import { CommandType, ErrorService, ICommandService, IConfigService, LifecycleStages, LocalUndoRedoService, OBJECT_PERMISSION_CONFIG_KEY, Univer } from '@univerjs/core'
+import { canonicalContentText, DOC_TABLE_TOKENS, DOC_TEMPLATE } from '@nerve-office/contracts'
+import { BuildTextUtils, CommandType, ErrorService, ICommandService, IConfigService, JSONX, LifecycleStages, LocalUndoRedoService, OBJECT_PERMISSION_CONFIG_KEY, TextX, Univer } from '@univerjs/core'
 import { FUniver } from '@univerjs/core/facade'
 import { DocContentInsertService, DocSelectionManagerService } from '@univerjs/docs'
 import { FDocument, FDocumentPermission } from '@univerjs/docs/facade'
@@ -461,6 +461,62 @@ describe('文字文档编辑器：守卫与粘贴的处理（M6-P2 S5 spec §3�
       expect(options?.insertPosition.peek()).toBeUndefined()
       options?.notify('说明')
       expect(shown.mock.calls).toEqual([[{ content: '说明' }]])
+    }
+    finally {
+      await editor.dispose()
+    }
+  })
+
+  it('表格前后的段落（M6-P4 S2 spec §3）：真实的 SDK 执行变更，表格之前的段落结尾被删掉时当即补上', async () => {
+    const { editor, facade } = await open('edit')
+    const bodyNow = (): NonNullable<IDocumentData['body']> => (JSON.parse(editor.capture()) as Required<IDocumentData>).body
+    try {
+      const before = bodyNow()
+      const table = before.dataStream.indexOf(DOC_TABLE_TOKENS.tableStart)
+      expect(before.dataStream.charAt(table - 1), '前提：表格之前是段落结尾').toBe('\r')
+      const textX = new TextX()
+      textX.push(...BuildTextUtils.selection.delete([{ startOffset: table - 2, endOffset: table, collapsed: false }], before, 0, null, true))
+      await facade.api().executeCommand('doc.mutation.rich-text-editing', {
+        unitId: 'm0-doc-all',
+        actions: JSONX.getInstance().editOp(textX.serialize(), ['body']),
+        textRanges: [{ startOffset: table - 2, endOffset: table - 2, collapsed: true }],
+      })
+      const after = bodyNow()
+      expect(after.dataStream).toBe(`${before.dataStream.slice(0, table - 2)}\r${before.dataStream.slice(table)}`)
+      // 撤销一步还原由 doc-table-paragraph-guard.test.ts 与 E2E 核对（jsdom 里 SDK 没有登记撤销命令）
+      expect(after.paragraphs?.some(paragraph => paragraph.startIndex === table - 2)).toBe(true)
+    }
+    finally {
+      await editor.dispose()
+    }
+  })
+
+  it.each(['edit', 'read'] as const)('浮动图片旁边的删除键（M6-P4 S2 spec §4）：删除命令执行之前，光标已经挪到锚点的另一边；只读时不挪（%s）', async (access) => {
+    const placed: number[] = []
+    vi.spyOn(FDocument.prototype, 'setSelection').mockImplementation((start) => {
+      placed.push(start)
+    })
+    const { editor, facade } = await open(access)
+    try {
+      const { body, drawings } = JSON.parse(editor.capture()) as IDocumentData
+      const anchor = body?.customBlocks?.find(block => drawings?.[block.blockId]?.layoutType !== 0)?.startIndex
+      if (anchor === undefined)
+        throw new Error('样本里没有浮动图片')
+      vi.spyOn(DocSelectionManagerService.prototype, 'getTextRanges').mockReturnValue([{ startOffset: anchor, endOffset: anchor, collapsed: true, isActive: true, segmentId: '' }] as never)
+      placed.length = 0
+      // jsdom 里没有注册 docs-ui：删除命令用替身，看它执行时光标挪过了没有
+      const seen: number[][] = []
+      const registration = injectorOf(facade.univer()).get(ICommandService).registerCommand({
+        id: 'doc.command.delete-right',
+        type: CommandType.COMMAND,
+        handler: () => {
+          seen.push([...placed])
+          return true
+        },
+      })
+      await facade.api().executeCommand('doc.command.delete-right')
+      registration.dispose()
+      expect(seen).toEqual(access === 'edit' ? [[anchor + 1]] : [[]])
     }
     finally {
       await editor.dispose()

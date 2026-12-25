@@ -8,6 +8,7 @@ import commonSource from './common.ts?raw'
 import contextMenuSource from './context-menu.ts?raw'
 import csvArrayCellsSource from './csv-array-cells.ts?raw'
 import csvSheetCommandSource from './csv-sheet-command.ts?raw'
+import docBodyEditSource from './doc-body-edit.ts?raw'
 import docBodySource from './doc-body.ts?raw'
 import docDrawingRectSource from './doc-drawing-rect.ts?raw'
 import docInputSource from './doc-input.ts?raw'
@@ -96,6 +97,7 @@ const SOURCES: Readonly<Record<string, string>> = {
   'csv-array-cells.ts': csvArrayCellsSource,
   'csv-sheet-command.ts': csvSheetCommandSource,
   'doc-body.ts': docBodySource,
+  'doc-body-edit.ts': docBodyEditSource,
   'doc-drawing-rect.ts': docDrawingRectSource,
   'doc-input.ts': docInputSource,
   'doc-insert-range.ts': docInsertRangeSource,

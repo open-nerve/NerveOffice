@@ -536,3 +536,18 @@ Codex 合并前评审 CX2：文字文档改了“段落设置”的行距之后�
   - 文字文档与表格共用这个对话框，表格的查找替换一并改好（需求方同意）。直接打开的查找、替换面板不变；桌面的界面没有从替换面板收回查找面板的入口（`hideReplace` 只有移动端的设置调用）。
 - **测试（UR-053）**：对话框组件没有导出，只由插件启动时的 `ComponentsController`（也没有导出）登记，单元测试搭不出真实的对话框，按浏览器用例先失败：`specs/doc-editor/find-replace.spec.ts` 的“替换”与“表格里的文字”两条，补丁之前在 Chromium 上失败。表格的查找替换用例照旧回归。
 - **移除条件（UR-053）**：上游修复同一处之后，须通过上述浏览器用例，再移除本补丁。上游记录见 `docs/upstream/UR-053-find-input-focus-after-advanced.md`。
+
+## M6-P4 S2 的补充：表格前后的段落、浮动图片旁边的删除键（2026-12-26）
+
+- **问题**：engine-render 排版时丢掉表格开始之前没有段落结尾的文字，两张表格紧挨着时先后颠倒；数据都在，服务端照收。UR-051 只堵住了一条路，段落把手的“删除”、挪动段落、浮动图片旁边的删除键还造得出来（[S2 spec](../v0.1/M6-文字文档/specs/P4-S2-表格前后的段落与图片旁的删除.md) §1）。
+- **新增登记**（都在不连带表格的出口 `common.ts`，`internal-api/doc-body-edit.ts`）：
+  - `previewDocBodyEdit`：从 `doc.mutation.rich-text-editing` 的参数里读出正文的文字编辑，拼出执行之后的 `dataStream`。变更的内部写法（json1 的数组、TextX 的保留、插入、删除）只在这里认；认不出的交回 `undefined`，调用方照原样放行。
+  - `withDocParagraphs`：把缺的段落结尾用 core 公开的 `JSONX.compose` 接进同一次变更，并换算光标的偏移。撤销随之是一步。
+  - `insertDocParagraphs`：直接在一份正文里补，给加载时的规范用。
+- **依赖的 SDK 行为**：执行前的监听拿到的 `params` 与命令自己拿到的是同一个对象（core 的 `syncExecuteCommand`），所以改 `params.actions` 就改了要执行的内容；docs 的 `RichTextEditingMutation` 从它算撤销、交给历史。撤销与重做执行变更时，`params.trigger` 是它们的命令 id，守卫据此放行。
+- **平台的接线**（只在编辑时装，随编辑器销毁）：
+  - `profile/doc-table-paragraph-guard.ts`：规则在 `doc-table-paragraphs.ts`，与加载时的规范共用；
+  - `profile/doc-anchor-delete.ts`：两条删除命令执行之前，经 Facade 把光标挪到零宽锚点的另一边。只用公开的接口，不在登记之列。
+- **不打补丁**：UR-051 保留，段末按 Delete 什么也不做；没有它，守卫也不会丢内容，只是会多出一次等于没做的修改。
+- **测试**：`internal-api/doc-body-edit.test.ts` 用随机的变更核对预览与真实的 `JSONX.apply` 逐次相同；`profile/doc-table-paragraph-guard.test.ts` 用真实的 SDK 执行、撤销；E2E `specs/doc-editor/table-edges.spec.ts`。
+- **移除条件**：上游排版时不再丢掉表格之前的文字，或者编辑命令自己保证表格前后有段落；届时 E2E 的几条在去掉守卫之后仍通过，再移除。
