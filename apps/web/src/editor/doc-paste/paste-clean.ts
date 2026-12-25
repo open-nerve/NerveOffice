@@ -6,7 +6,7 @@ import type { ReadFragmentOptions } from './body-blocks.ts'
 import type { PasteContent } from './paste-blocks.ts'
 import { readPasteFragment } from './body-blocks.ts'
 import { buildDocFragment, docFragmentSound } from './doc-fragment.ts'
-import { isEmptyPaste, pasteIntoCell } from './paste-blocks.ts'
+import { isBlankPaste, isEmptyPaste, pasteIntoCell } from './paste-blocks.ts'
 import { plainTextBody } from './plain-text.ts'
 
 /** 一次粘贴里没能照原样带进来的，粘贴之后说明 */
@@ -55,6 +55,11 @@ export function cleanPaste(body: IDocumentBody, data: Partial<IDocumentData>, cl
   let fragment = buildDocFragment(content)
   if (!docFragmentSound(fragment.body)) {
     content = settle(plain())
+    fragment = buildDocFragment(content)
+  }
+  // 图片去掉之后只剩空段落的，也是什么也不剩
+  if (report.images + report.cellImages > 0 && isBlankPaste(content)) {
+    content = { blocks: [], open: true }
     fragment = buildDocFragment(content)
   }
   report.empty = isEmptyPaste(content)

@@ -14,8 +14,8 @@ import { docLinkAddress } from '../link-address.ts'
 import { cssPixels } from './css-values.ts'
 import { docTableSource } from './doc-fragment.ts'
 import { HtmlLists } from './html-lists.ts'
-import { DEFAULT_FONT_PX, isHidden, ownStyle, PLAIN_TEXT_CONTEXT, runStyle, textContextOf } from './html-style.ts'
-import { readHtmlTable } from './html-tables.ts'
+import { DEFAULT_FONT_PX, isHidden, onKeptBackground, ownLength, ownStyle, PLAIN_TEXT_CONTEXT, runStyle, textContextOf } from './html-style.ts'
+import { aroundCell, readHtmlTable, visibleRows } from './html-tables.ts'
 import { EMPTY_PARAGRAPH, flattenPasteBlocks } from './paste-blocks.ts'
 
 /** 连同里面的文字一起去掉的元素：不是正文，或者平台没有对应的内容 */
@@ -23,6 +23,7 @@ const DROPPED: ReadonlySet<string> = new Set(['head', 'title', 'style', 'script'
 /** 自己另起一段的元素 */
 const BLOCKS: ReadonlySet<string> = new Set(['address', 'article', 'aside', 'blockquote', 'body', 'center', 'dd', 'details', 'dialog', 'dir', 'div', 'dl', 'dt', 'fieldset', 'figcaption', 'figure', 'footer', 'form', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'header', 'hgroup', 'legend', 'li', 'main', 'menu', 'nav', 'ol', 'p', 'pre', 'section', 'summary', 'ul'])
 const BLOCK_DISPLAYS: ReadonlySet<string> = new Set(['block', 'flex', 'grid', 'list-item', 'table'])
+const HEADING_TAG = /^h([1-6])$/
 /** 网页的空白：不含不间断空格与全角空格 */
 const WHITE_SPACE = /[ \t\r\n\f]+/g
 /** 控制字符（制表符与换行除外）与字节顺序标记 */
@@ -65,7 +66,7 @@ function round(value: number, digits: number): number {
 }
 
 function headingOf(element: Element, style: OwnStyle): number | undefined {
-  const [, tag] = /^h([1-6])$/.exec(element.localName) ?? []
+  const [, tag] = HEADING_TAG.exec(element.localName) ?? []
   const [, named] = /(?:^|\s)MsoHeading([1-9])\b/i.exec(element.className) ?? []
   const role = element.getAttribute('role') === 'heading' ? element.getAttribute('aria-level') ?? '2' : undefined
   const [, outline] = /mso-outline-level:\s*([1-9])/i.exec(style.raw) ?? []
@@ -263,7 +264,8 @@ class HtmlReader {
       return
     }
     const own = style.get('display')
-    const isBlock = BLOCK_DISPLAYS.has(own) || BLOCKS.has(name)
+    // 写明了随文字排的（导航里的 li 等）不另起一段；标题仍是标题
+    const isBlock = BLOCK_DISPLAYS.has(own) || (BLOCKS.has(name) && (own !== 'inline' || HEADING_TAG.test(name)))
     const link = name === 'a' ? docLinkAddress(element.getAttribute('href')) ?? undefined : undefined
     const inner = textContextOf(element, style, text, { block: isBlock, link })
     if (name === 'table') {
@@ -321,22 +323,30 @@ class HtmlReader {
       this.writer.append(this.read(element.caption, text, inCell))
     const table = readHtmlTable(element, this.options.contentWidth)
     if (table === undefined) {
-      this.writer.append([...element.rows].flatMap(row => flattenPasteBlocks([{ kind: 'table', rows: [[...row.cells].map(cell => this.cell(cell, text, inCell))] }])))
+      this.writer.append(visibleRows(element).flatMap(({ cells }) => flattenPasteBlocks([{ kind: 'table', rows: [cells.map(cell => this.cell(cell, text, inCell, false))] }])))
       return
     }
-    const rows = table.rows.map(row => row.map(({ element: cell }) => cell === undefined ? [EMPTY_PARAGRAPH] : this.cell(cell, text, inCell)))
-    // 只有一格：就是它的内容（从表格软件复制一格，剪贴板里也是一张表）
-    if (rows.length === 1 && rows[0]?.length === 1)
-      this.writer.append(rows[0][0] ?? [])
+    // 只有一格：就是它的内容（从表格软件复制一格，剪贴板里也是一张表），底色不带进来
+    const alone = table.rows.length === 1 && table.rows[0]?.length === 1
+    const rows = table.rows.map(row => row.map(({ element: cell, data }) => cell === undefined ? [EMPTY_PARAGRAPH] : this.cell(cell, text, inCell, !alone && data.backgroundColor !== undefined)))
+    if (alone)
+      this.writer.append(rows.flat(2))
     else
       this.writer.append([{ kind: 'table', rows, source: docTableSource(table.rows.map(row => row.map(({ data }) => data)), table.columns) }])
   }
 
-  private cell(cell: HTMLTableCellElement, text: TextContext, block: BlockContext): readonly PasteParagraph[] {
-    const style = ownStyle(cell)
-    const inner = textContextOf(cell, style, text, { block: true, link: undefined })
-    const format = this.paragraphFormat(cell, style, inner, block)
-    const paragraphs = flattenPasteBlocks(this.read(cell, inner, { ...block, ...format, align: format.align ?? (cell.localName === 'th' && style.get('text-align') === '' ? ALIGNS.center : undefined) }))
+  /** 一格的内容；background 为真时它的底色跟着表格进来 */
+  private cell(cell: HTMLTableCellElement, outerText: TextContext, outer: BlockContext, background: boolean): readonly PasteParagraph[] {
+    let text = outerText
+    let block = outer
+    for (const element of [...aroundCell(cell), cell]) {
+      const style = ownStyle(element)
+      text = textContextOf(element, style, text, { block: true, link: undefined })
+      block = { ...block, ...this.paragraphFormat(element, style, text, block) }
+    }
+    // 表头的格子默认居中
+    const align = block.align ?? (cell.localName === 'th' && ownStyle(cell).get('text-align') === '' ? ALIGNS.center : undefined)
+    const paragraphs = flattenPasteBlocks(this.read(cell, background ? onKeptBackground(text) : text, { ...block, align }))
     return paragraphs.length === 0 ? [EMPTY_PARAGRAPH] : paragraphs
   }
 
@@ -347,12 +357,11 @@ class HtmlReader {
       return
     }
     const style = ownStyle(element)
-    const side = (name: 'width' | 'height'): number => cssPixels(style.get(name), DEFAULT_FONT_PX) ?? Number.parseFloat(element.getAttribute(`data-doc-transform-${name}`) ?? element.getAttribute(name) ?? '')
-    const width = side('width')
-    const height = side('height')
-    if (width <= 2 || height <= 2)
+    const width = ownLength(element, style, 'width')
+    const height = ownLength(element, style, 'height')
+    if ([width, height].some(side => side !== undefined && side <= 2))
       return
-    const drawing = width > 0 && height > 0 ? this.options.image(element.getAttribute('src'), { width, height }) : undefined
+    const drawing = width !== undefined && height !== undefined ? this.options.image(element.getAttribute('src'), { width, height }) : undefined
     if (drawing === undefined)
       this.lostImages += 1
     else

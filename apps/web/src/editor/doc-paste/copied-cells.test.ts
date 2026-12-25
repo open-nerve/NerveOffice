@@ -1,7 +1,7 @@
 // 从文字文档复制出去的内容（copied-cells.ts，M6-P4 S6 spec §6）
 import type { IDocumentBody, IDocumentData } from '@univerjs/core'
 import { describe, expect, it } from 'vitest'
-import { escapeCopiedHtml, shiftCopiedCells } from './copied-cells.ts'
+import { prepareCopiedHtml, shiftCopiedCells } from './copied-cells.ts'
 
 const PREFIX = '\x1A\x1B\x1C'
 const SUFFIX = '\x1D\x0E\x0F'
@@ -64,9 +64,16 @@ describe('复制表格里的几格', () => {
   })
 })
 
-describe('复制成 HTML 之前（UR-014）', () => {
-  it('字体名去掉引号，颜色换成规范的写法，地址里的 & 转义', () => {
-    const data = escapeCopiedHtml({
+describe('复制成 HTML 之前', () => {
+  it('几格拼成的小表：没有后移的下标补上（SDK 先写 HTML，之后才交给复制的钩子）；整张表格的、普通的一段不动', () => {
+    expect(placed(prepareCopiedHtml(document(slice('甲乙'))))).toEqual({ links: ['甲乙'], images: ['\b'], breaks: ['\n'] })
+    const table: IDocumentBody = { ...slice('甲乙'), customRanges: [link(3, 4)], tables: [{ startIndex: 0, endIndex: 9, tableId: 't' }] }
+    expect(placed(prepareCopiedHtml(document(table)))).toMatchObject({ links: ['甲乙'] })
+    expect(placed(prepareCopiedHtml(document({ dataStream: '前面\r', customRanges: [link(0, 1)] })))).toMatchObject({ links: ['前面'] })
+  })
+
+  it('字体名去掉引号，颜色换成规范的写法，地址里的 & 转义（UR-014）', () => {
+    const data = prepareCopiedHtml({
       ...document({
         dataStream: 'ab\r\n',
         textRuns: [{ st: 0, ed: 1, ts: { ff: '"PingFang SC", serif', cl: { rgb: 'rgb(255, 0, 0)' }, bg: { rgb: 'x" onload="y' } } }, { st: 1, ed: 2 }],

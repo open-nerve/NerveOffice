@@ -3,10 +3,7 @@
 //   所以不等到剪贴板服务再分流（右键等别的入口在那里分流：doc-paste/）；
 // - 拖放：在编辑器的容器里、带着文件的一律取消浏览器的默认动作（打开这个文件，离开当前页面），插不插得进去都一样
 import { pastesOnlyFiles } from '../doc-paste/paste-route.ts'
-import { isDocHiddenInput } from '../internal-api/common-ui.ts'
-
-/** 本平台复制时写进剪贴板的完整片段（docs-ui 1.0.1 的 DOC_INTERNAL_FRAGMENT_MIME，没有导出） */
-const FRAGMENT_TYPE = 'application/x-doc-fragment+json'
+import { DOC_FRAGMENT_TYPE, isDocHiddenInput } from '../internal-api/common-ui.ts'
 
 /** 页面上的一点 */
 export interface ClientPoint {
@@ -40,7 +37,7 @@ export function watchDocImageTransfer({ unitId, container, paste, drop }: DocIma
     if (paste === undefined || event.defaultPrevented || data === null || !isDocHiddenInput(event.target, unitId))
       return
     const files = Array.from(data.files)
-    if (!pastesOnlyFiles({ html: data.getData('text/html'), internalJson: data.getData(FRAGMENT_TYPE), files }))
+    if (!pastesOnlyFiles({ html: data.getData('text/html'), internalJson: data.getData(DOC_FRAGMENT_TYPE), files }))
       return
     take(event)
     paste(files)

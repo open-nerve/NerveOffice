@@ -5,10 +5,19 @@
 import type { IDocumentData } from '@univerjs/core'
 import { ColorKit, ListGlyphType, PRESET_LIST_TYPE, PresetListType } from '@univerjs/core'
 
-/** 有名字的颜色；不认识的（含 inherit、currentcolor 等）为 undefined */
+/**
+ * 有名字的颜色；不认识的（含 inherit、currentcolor 等）为 undefined。ColorKit 按名字查一个普通的对象，constructor 这样的查到的不是颜色、
+ * 算出来的不是数，rgb 这样的当成颜色的写法去读、抛错
+ */
 export function namedColor(name: string): string | undefined {
-  const color = new ColorKit(name)
-  return color.isValid ? color.toHexString() : undefined
+  try {
+    const color = new ColorKit(name)
+    const hex = color.isValid ? color.toHexString() : ''
+    return /^#[\da-f]{6}$/i.test(hex) ? hex : undefined
+  }
+  catch {
+    return undefined
+  }
 }
 
 /** HTML 的列表用的几种；有序的按编号的写法另挑（orderedListType） */
@@ -24,7 +33,10 @@ export function pasteListType(listType: unknown, lists: IDocumentData['lists']):
     return PresetListType.BULLET_LIST
   if (Object.hasOwn(PRESET_LIST_TYPE, listType))
     return listType
-  const glyphType = lists?.[listType]?.nestingLevel[0]?.glyphType
+  // 定义也是片段里带来的，不一定齐全
+  const levels = lists !== undefined && Object.hasOwn(lists, listType) ? (lists[listType] as { readonly nestingLevel?: unknown } | null)?.nestingLevel : undefined
+  const [first] = Array.isArray(levels) ? levels as readonly ({ readonly glyphType?: unknown } | null)[] : []
+  const glyphType = first?.glyphType
   return listType.startsWith(PresetListType.ORDER_LIST) || (glyphType !== undefined && glyphType !== ListGlyphType.BULLET)
     ? PresetListType.ORDER_LIST
     : PresetListType.BULLET_LIST

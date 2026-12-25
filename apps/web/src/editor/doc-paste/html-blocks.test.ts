@@ -72,11 +72,20 @@ describe('文字的样式', () => {
     ['<span style="font-size:14px">五号</span><span style="font-size:10.5000pt">五号</span>', '五号{fs:10.5}五号{fs:10.5}'],
     ['<span style="font-size:16px"><span style="font-size:1.5em">大</span></span>', '大{fs:18}'],
     ['<font face="黑体" color="red" size="5">旧写法</font>', '旧写法{ff:黑体 cl:#ff0000 fs:18}'],
+    // 标签是块级的，写明了随文字排的不另起一段
+    ['<div style="display:inline">甲</div><p style="display:inline">乙</p>', '甲乙'],
     // 黑字、白底是默认的样子，不写进文档；里层写回黑色时取消外层的颜色
     ['<span style="color:#000;background:white">默认</span>', '默认'],
     ['<span style="color:red">红<span style="color:rgb(0,0,0)">黑</span></span>', '红{cl:#ff0000}黑'],
   ])('%s', (html, expected) => {
     expect(lines(html)[0]).toBe(expected)
+  })
+
+  it('块的底色不带进来，白底上看不清的文字颜色也不要：深色底的块里浅色的都不要，别处只不要几乎是白色的；自己有底色的照原样', () => {
+    // VS Code 深色主题复制出来的样子
+    expect(lines('<div style="color:#cccccc;background-color:#1f1f1f"><div><span style="color:#c586c0">import</span> x <span style="color:#9cdcfe">y</span></div></div>')).toEqual(['import{cl:#c586c0} x y', '（没有结尾）'])
+    expect(lines('<div style="background:#111;color:#fff"><p style="background:#fff;color:#ccc">浅底</p><p>深底<span style="background:#333">有底色</span></p></div>')).toEqual(['浅底{cl:#cccccc}', '深底有底色{bg:#333333 cl:#ffffff}'])
+    expect(lines('<p><span style="color:#fff">白</span><span style="color:#ccc">浅灰</span></p>')[0]).toBe('白浅灰{cl:#cccccc}')
   })
 })
 
@@ -130,6 +139,10 @@ describe('列表', () => {
     // 接着编的与原来是同一个列表，另起的是新的
     expect(ids[7]).toBe(ids[0])
     expect(ids[8]).not.toBe(ids[0])
+  })
+
+  it('从下一级开始的列表：SDK 把缺的上一级当成已经有一项，回到上一级时照原来的数写明起始的数', () => {
+    expect(lines('<ol><ol><li>甲</li></ol><li>乙</li><li>丙</li></ol>')).toEqual(['ORDER_LIST@1: 甲', 'ORDER_LIST@0=1: 乙', 'ORDER_LIST@0: 丙'])
   })
 
   it('任务列表、字母编号、没有项目符号的、空的一项', () => {
@@ -186,6 +199,14 @@ describe('链接与图片', () => {
     expect(contentLines(reading.content)).toEqual(['前[图 80×40]😀', '（没有结尾）'])
     expect(reading.lostImages).toBe(2)
   })
+
+  it('尺寸先看 style 再看属性：百分比与 auto 不是尺寸，两边都知道才收', () => {
+    const sized = (attributes: string): string | undefined => lines(`<p><img src="${ASSET}" ${attributes}></p>`)[0]
+    expect(sized('style="width:100%;height:auto" width="80" height="40"')).toBe('[图 80×40]')
+    expect(sized('style="width:3cm;height:1in"')).toMatch(/^\[图 113\.\d+×96\]$/)
+    expect(sized('data-doc-transform-width=50 data-doc-transform-height=20')).toBe('[图 50×20]')
+    expect(read(`<p>字<img src="${ASSET}" width="100%" height="40"></p>`).lostImages).toBe(1)
+  })
 })
 
 describe('表格', () => {
@@ -222,8 +243,31 @@ describe('表格', () => {
 
   it('只有一格的是它的内容；列数太多的按文字，一行一段', () => {
     expect(lines('<table><tr><td>只有一格</td></tr></table>')).toEqual(['只有一格', '（没有结尾）'])
-    const wide = `<table><tr>${'<td>x</td>'.repeat(64)}</tr><tr><td>y</td></tr></table>`
+    const wide = `<table><tr>${'<td>x</td>'.repeat(64)}</tr><tr style="display:none"><td>藏</td></tr><tr><td>y</td><td hidden>藏</td></tr></table>`
     expect(lines(wide)).toEqual([Array.from({ length: 64 }).fill('x').join('\t'), 'y'])
+  })
+
+  it('跨列写得比实际的列多：没有一格从那里开始的列不算，列宽并在一起', () => {
+    const cells = (...values: string[]): string => `<tr>${values.map(value => `<td>${value}</td>`).join('')}</tr>`
+    expect(lines(`<table><tr><td colspan="100%">占满</td></tr>${cells('1', '2', '3')}</table>`)).toEqual(['表格 2×3', '<1行3列>占满 | <0行0列> | <0行0列>', '1 | 2 | 3'])
+    const { content } = read(`<table><colgroup><col width="50"><col width="70"><col width="200"></colgroup><tr><td colspan="2">a</td><td colspan="9">b</td></tr>${'<tr><td colspan="2">c</td><td>d</td></tr>'}</table>`)
+    expect(contentLines(content)).toEqual(['表格 2×2', 'a | b', 'c | d'])
+    const [table] = content.blocks
+    expect(table?.kind === 'table' ? table.source.tableColumns.map(({ size }) => size.width.v) : []).toEqual([120, 200])
+  })
+
+  it('行与表头上写的底色、文字颜色、粗细与对齐同样管到格子里，格子自己的优先', () => {
+    const { content } = read('<table><thead style="background:#1f4e79;color:#fff"><tr style="text-align:right"><td>甲</td><td style="background:#eee;color:#333;text-align:left">乙</td></tr></thead><tbody><tr style="font-weight:bold"><td>1</td><td style="font-weight:normal">2</td></tr></tbody></table>')
+    expect(contentLines(content)).toEqual(['表格 2×2', 'horizontalAlign:3: 甲{cl:#ffffff} | 乙{cl:#333333}', '1{bl:1} | 2'])
+    const [table] = content.blocks
+    expect(table?.kind === 'table' ? table.source.tableRows.map(row => row.tableCells.map(cell => cell.backgroundColor?.rgb)) : []).toEqual([['#1f4e79', '#eeeeee'], [undefined, undefined]])
+  })
+
+  it('留着底色的格子里，文字的颜色照原样；只剩文字时看不清的不要', () => {
+    const head = '<td style="background:#1f4e79;color:#fff">头</td>'
+    expect(lines(`<table><tr>${head}<td>值</td></tr></table>`)).toEqual(['表格 1×2', '头{cl:#ffffff} | 值'])
+    expect(lines(`<table><tr>${head}</tr></table>`)).toEqual(['头', '（没有结尾）'])
+    expect(lines(`<table><tr><td>外<table><tr>${head}<td>值</td></tr></table></td><td>x</td></tr></table>`)).toEqual(['表格 1×2', '外 ¶ 头\t值 | x'])
   })
 })
 

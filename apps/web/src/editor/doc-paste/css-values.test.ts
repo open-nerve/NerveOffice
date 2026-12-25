@@ -1,6 +1,6 @@
 // CSS 取值的换算（css-values.ts，M6-P4 S6 spec §4）：纯函数
 import { describe, expect, it } from 'vitest'
-import { cleanColor, cleanFontFamily, cssPixels, pointsOf } from './css-values.ts'
+import { cleanColor, cleanFontFamily, contrastWithWhite, cssPixels, pointsOf } from './css-values.ts'
 
 describe('颜色', () => {
   it.each([
@@ -23,6 +23,10 @@ describe('颜色', () => {
 
   it.each(['transparent', 'rgba(1, 2, 3, 0)', '#12345600', 'inherit', 'currentcolor', 'var(--x)', 'oklch(0.5 0.1 100)', 'red;background:url(x)', '"><img>', '', undefined, null, 5, { rgb: 'red' }])('%j 认不出：当作没有写', (value) => {
     expect(cleanColor(value)).toBeUndefined()
+  })
+
+  it.each([['#ffffff', 1], ['#000000', 21], ['#cccccc', 1.61], ['#c586c0', 2.79], ['#1f4e79', 8.66]])('%s 与白底的对比度是 %d', (color, expected) => {
+    expect(contrastWithWhite(color)).toBeCloseTo(expected, 1)
   })
 })
 

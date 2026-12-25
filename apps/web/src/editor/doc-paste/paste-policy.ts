@@ -3,6 +3,7 @@
 // - 转换：SDK 把 HTML 转成正文的那一步换成平台的（html-blocks.ts）；内部片段、同页刚复制的内容仍由 SDK 还原；
 // - 清洗：写进文档之前都经过 paste-clean.ts。粘贴选项切换方式时 SDK 重新粘贴，同样经过；
 // - 什么也不剩时在命令执行前取消：SDK 不看正文是不是空的，会把选中的文字删掉；
+// - 说明：粘贴做完时说一次。粘贴选项换一种方式不经过入口，这时才少了的在写进文档之后补说，说过的不再说；
 // - 复制：阅读时也能复制，所以两种打开方式都装（copied-cells.ts）。
 // 创建文档之后装（剪贴板服务由 docs-ui 在文档插件启动时提供）
 import type { IDocumentBody, IDocumentData, Univer } from '@univerjs/core'
@@ -12,10 +13,10 @@ import type { EditorAccess } from '../editor-access.ts'
 import type { PasteReport } from './paste-clean.ts'
 import { createCleanupStack } from '../cleanup-stack.ts'
 import { docPositionAt } from '../doc-structure.ts'
-import { docContentWidth, docTextSelections, hookDocClipboard, interceptDocPaste, replaceDocHtmlConverter, transformCopiedHtml } from '../internal-api/common-ui.ts'
+import { docContentWidth, docTextSelections, dropDocFragment, hookDocClipboard, interceptDocPaste, replaceDocHtmlConverter, transformCopiedHtml } from '../internal-api/common-ui.ts'
 import { docImageDrawing, docPartialCellsSelected, docSelectionKey, platformImage } from '../internal-api/common.ts'
 import { DOC_PASTE_TEXTS } from '../profile/doc-locale.ts'
-import { escapeCopiedHtml, shiftCopiedCells } from './copied-cells.ts'
+import { prepareCopiedHtml, shiftCopiedCells } from './copied-cells.ts'
 import { buildDocFragment } from './doc-fragment.ts'
 import { readPasteHtml } from './html-blocks.ts'
 import { inlineImages } from './inline-images.ts'
@@ -44,14 +45,26 @@ export function installDocPaste(univer: Univer, univerAPI: FUniver, options: Doc
   const { unitId, access, origin, body, images, notify } = options
   const cleanup = createCleanupStack()
   const defer = (installed: { readonly dispose: () => void }): void => cleanup.defer(() => installed.dispose())
-  defer(transformCopiedHtml(univer, escapeCopiedHtml))
+  defer(transformCopiedHtml(univer, prepareCopiedHtml))
   if (access === 'read') {
     defer(hookDocClipboard(univer, { copied: shiftCopiedCells }))
     return cleanup.run
   }
 
-  /** 正在做的这一次粘贴里没能带进来的 */
+  /** 正在写进文档的这一份里没能带进来的 */
   let report: PasteReport = newPasteReport()
+  /** 这一次粘贴正在经过入口：做完之后由入口说明 */
+  let entering = false
+  /** 这一次粘贴已经说过的 */
+  let said: string | undefined
+  const say = (done: boolean): void => {
+    const message = pasteNotice(report, done)
+    report = newPasteReport()
+    if (message === undefined || message === said)
+      return
+    said = message
+    notify(message)
+  }
   const dataStream = (): string => body()?.dataStream ?? ''
   const reading = {
     get contentWidth() {
@@ -77,15 +90,22 @@ export function installDocPaste(univer: Univer, univerAPI: FUniver, options: Doc
     beforePaste: (pasted, data) => cleanPaste(pasted, data, reading, report),
     copied: shiftCopiedCells,
   }))
+  const pastesHere = (event: { readonly id: string, readonly params?: unknown }): boolean => event.id === INNER_PASTE && (event.params as { readonly unitId?: string } | undefined)?.unitId === unitId
   defer(univerAPI.addEvent(univerAPI.Event.BeforeCommandExecute, (event) => {
-    const params = event.params as { readonly unitId?: string, readonly doc?: Partial<IDocumentData> } | undefined
-    if (event.id === INNER_PASTE && !event.cancel && params?.unitId === unitId && params.doc?.body?.dataStream === '')
+    const { doc } = (event.params ?? {}) as { readonly doc?: Partial<IDocumentData> }
+    if (pastesHere(event) && doc?.body?.dataStream === '')
       event.cancel = true
+  }))
+  defer(univerAPI.addEvent(univerAPI.Event.CommandExecuted, (event) => {
+    if (!entering && pastesHere(event))
+      say(true)
   }))
 
   /** 交给 SDK 去做，做完之后说明 */
   const settle = async (paste: () => Promise<boolean>): Promise<boolean> => {
     report = newPasteReport()
+    said = undefined
+    entering = true
     let done = false
     try {
       done = await paste()
@@ -93,9 +113,8 @@ export function installDocPaste(univer: Univer, univerAPI: FUniver, options: Doc
     catch (error) {
       reportError(error)
     }
-    const message = pasteNotice(report, done)
-    if (message !== undefined)
-      notify(message)
+    entering = false
+    say(done)
     return done
   }
   /** 正文与选区现在的样子：上传图片期间变了没有 */
@@ -125,10 +144,13 @@ export function installDocPaste(univer: Univer, univerAPI: FUniver, options: Doc
     const before = place()
     // 当即交回、不等上传：右键那条路上，SDK 的命令还没结束时，别的修改会被算到它名下
     void images.uploadThen(inline.files, async (uploaded) => {
-      if (place() === before)
-        return settle(async () => next({ ...content, html: inline.replace(uploaded) }))
-      notify(DOC_PASTE_TEXTS.moved)
-      return false
+      if (place() !== before) {
+        notify(DOC_PASTE_TEXTS.moved)
+        return false
+      }
+      const replaced = inline.replace(uploaded)
+      // 另带的完整片段里还是原来的地址
+      return settle(async () => next({ ...content, html: uploaded.some(image => image !== undefined) ? dropDocFragment(replaced) : replaced }))
     })
     return true
   }))

@@ -18,7 +18,7 @@ export interface ListItem {
   readonly bullet: () => IBullet | undefined
 }
 
-/** 一个列表编到了哪里：与 SDK 排版时数的一样，每一级各数各的，回到上一级之后下面几级从头数 */
+/** 一个列表编到了哪里：与 SDK 排版时数的一样，每一级各数各的，回到上一级之后下面几级从头数；还没有项的上一级当成已经有一项 */
 class ListNumbers {
   readonly id = crypto.randomUUID().slice(0, 8)
   /** 每一级上一项的编号的写法：分辨 i. 是字母还是罗马数字 */
@@ -35,6 +35,8 @@ class ListNumbers {
     const restarts = number !== this.next(level)
     this.counts.length = Math.min(this.counts.length, level + 1)
     this.glyphs.length = Math.min(this.glyphs.length, level + 1)
+    for (let upper = 0; upper < level; upper += 1)
+      this.counts[upper] ??= 1
     this.counts[level] = number
     return { listType, listId: this.id, nestingLevel: level, ...(restarts ? { startNumber: number - 1 } : {}) }
   }

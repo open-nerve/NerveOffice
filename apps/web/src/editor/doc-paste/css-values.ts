@@ -49,6 +49,18 @@ export function cleanColor(value: unknown): string | undefined {
   return `#${mixed.map(channel => channel.toString(16).padStart(2, '0')).join('')}`
 }
 
+/** 深色的底没有带进来时，文字的颜色与白底的对比度至少要这么多，否则看不清 */
+export const LEGIBLE_ON_WHITE = 2
+
+/** #rrggbb 的颜色与白底的对比度（WCAG 的算法）：白色是 1，黑色是 21 */
+export function contrastWithWhite(color: string): number {
+  const [red = 0, green = 0, blue = 0] = (hexChannels(color) ?? []).map((channel) => {
+    const value = channel / 255
+    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
+  })
+  return 1.05 / (0.2126 * red + 0.7152 * green + 0.0722 * blue + 0.05)
+}
+
 /** 不是字体名：CSS 的通用字体与系统字体的代称 */
 const GENERIC_FONTS: ReadonlySet<string> = new Set([
   'serif',

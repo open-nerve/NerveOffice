@@ -1,6 +1,7 @@
 // 文字文档粘贴用例的小助手（specs/doc-editor/paste.spec.ts，M6-P4 S6）：样本、剪贴板的替身、把正文写成一行行文字、粘贴之后的“粘贴选项”。
 // 剪贴板用替身：无头 WebKit 读不了系统剪贴板（M0-P3 报告 §5.2）。从真实的软件复制在 S7 的样本与人工核对里
 import type { Page } from '@playwright/test'
+import { Buffer } from 'node:buffer'
 import { readFile } from 'node:fs/promises'
 import { DOC_TABLE_TOKENS } from '@nerve-office/contracts'
 import { docCommandMark, docCommands, waitForDocCommand } from './doc-probe.ts'
@@ -58,6 +59,12 @@ export async function copySelected(page: Page): Promise<Copied> {
   await pressUniverShortcut(page, 'C')
   await expect.poll(async () => page.evaluate(() => window.__copied !== undefined), { message: '复制出去了' }).toBe(true)
   return page.evaluate(() => window.__copied ?? { html: '', text: '' })
+}
+
+/** SDK 复制时放在网页内容注释里的完整片段：任何网页都能照这个写法往剪贴板里放一份，粘贴时 SDK 先用它 */
+export function fragmentHtml(doc: object): string {
+  const encoded = Buffer.from(JSON.stringify({ version: 1, kind: 'univer-doc-fragment', doc })).toString('base64')
+  return `<html><body><!--StartFragment--><!--univer-doc-fragment:${encoded}--><p>网页自己的内容</p><!--EndFragment--></body></html>`
 }
 
 /** 粘贴的方式（粘贴之后浮在旁边的“粘贴选项”） */

@@ -16,8 +16,15 @@ const TABLE_END = '\x0F'
 /** 一张表格的数据流 */
 const tableStream = (rows: readonly (readonly string[])[]): string => `${T}${rows.map(row => `${R}${row.map(text => `${C}${text}${CELL_END}`).join('')}${ROW_END}`).join('')}${TABLE_END}`
 
+const PLACED = { positionH: { relativeFrom: 0, posOffset: 0 }, positionV: { relativeFrom: 1, posOffset: 0 }, angle: 0 }
+/** 新建的一份图片数据：同真实的，尺寸与位置都写全，比 200 宽的等比缩小 */
+function image(source: unknown, { width, height }: { readonly width: number, readonly height: number }): object | undefined {
+  const scale = Math.min(1, 200 / width)
+  return source === ASSET ? { unitId: 'target', source, layoutType: 0, docTransform: { size: { width: width * scale, height: height * scale }, ...PLACED } } : undefined
+}
+
 function read(fragment: PasteFragment) {
-  return readPasteFragment(fragment, { contentWidth: 600, image: (source, size) => source === ASSET ? { unitId: 'target', source, docTransform: { size } } : undefined })
+  return readPasteFragment(fragment, { contentWidth: 600, image })
 }
 const readBody = (body: IDocumentBody, rest: Omit<PasteFragment, 'body'> = {}) => read({ body, ...rest })
 function lines(body: IDocumentBody, rest?: Omit<PasteFragment, 'body'>): string[] | undefined {
@@ -82,8 +89,26 @@ describe('图片', () => {
     const [block] = reading?.content.blocks ?? []
     expect(block?.kind === 'paragraph' ? block.inlines : []).toEqual([{
       kind: 'image',
-      drawing: { unitId: 'target', source: ASSET, layoutType: 3, docTransform: { size: { width: 80, height: 40 }, positionH: { relativeFrom: 0, posOffset: 12 } } },
+      drawing: { unitId: 'target', source: ASSET, layoutType: 3, docTransform: { size: { width: 80, height: 40 }, positionH: { relativeFrom: 0, posOffset: 12 }, positionV: PLACED.positionV, angle: 0 } },
     }])
+  })
+
+  /** 一张图片清洗之后的数据 */
+  function cleaned(value: object): object {
+    const [block] = readBody({ dataStream: '\b\r', customBlocks: [{ startIndex: 0, blockId: 'd' }] }, { drawings: { d: { drawingType: 0, source: ASSET, ...value } } })?.content.blocks ?? []
+    const [inline] = block?.kind === 'paragraph' ? block.inlines : []
+    return inline?.kind === 'image' ? inline.drawing : {}
+  }
+
+  it('比正文宽的按平台算好的尺寸，裁掉的边随之缩；尺寸只写在 transform 里的也认', () => {
+    expect(cleaned({ docTransform: { size: { width: 400, height: 100 }, angle: 30 }, srcRect: { left: 20, bottom: 8 } })).toMatchObject({ docTransform: { size: { width: 200, height: 50 }, angle: 30 }, srcRect: { left: 10, bottom: 4 } })
+    expect(cleaned({ transform: { width: 60, height: 30 }, docTransform: { angle: 0 } })).toMatchObject({ docTransform: { size: { width: 60, height: 30 }, ...PLACED } })
+  })
+
+  it('位置缺了一样的、环绕不是平台有的、按形状裁剪的：用新建的那一份，或者换成最接近的', () => {
+    const docTransform = { size: { width: 60, height: 30 }, positionH: { posOffset: 5 }, positionV: { relativeFrom: 0 } }
+    expect(cleaned({ docTransform, layoutType: 5, prstGeom: 'ellipse', adjustValues: { source: 1 } })).toEqual({ unitId: 'target', source: ASSET, layoutType: 3, docTransform: { size: { width: 60, height: 30 }, ...PLACED } })
+    expect(cleaned({ docTransform: { ...docTransform, positionH: { relativeFrom: 3, align: 2 } } })).toMatchObject({ docTransform: { positionH: { relativeFrom: 3, align: 2 } } })
   })
 
   it.each([
@@ -126,6 +151,8 @@ describe('表格', () => {
   it('从表格里复制的几格：SDK 按行各拼一张、没有数据，紧挨着的并成一张；只有一格的就是它的内容', () => {
     expect(lines({ dataStream: tableStream([['a', 'b']]) + tableStream([['c', 'd']]) })).toEqual(['表格 2×2', 'a | b', 'c | d'])
     expect(lines({ dataStream: tableStream([['一格']]) })).toEqual(['一格', '（没有结尾）'])
+    // 最后一段有编号时留着结尾，编号不丢
+    expect(lines({ dataStream: tableStream([['一项']]), paragraphs: [{ startIndex: 5, paragraphId: 'p', bullet: { listType: 'BULLET_LIST', listId: 'l', nestingLevel: 0 } }] })).toEqual(['BULLET_LIST@0: 一项'])
   })
 
   it('嵌套的表格拆成文字；缺格子的行补空；没有行的表格去掉', () => {

@@ -5,7 +5,7 @@ import type { IDocClipboardHook } from '@univerjs/docs-ui'
 import type { DocPastePayload } from './doc-clipboard.ts'
 import { DocHtmlExportService, IDocClipboardService } from '@univerjs/docs-ui'
 import { describe, expect, it, vi } from 'vitest'
-import { hookDocClipboard, interceptDocPaste, replaceDocHtmlConverter, transformCopiedHtml } from './doc-clipboard.ts'
+import { dropDocFragment, hookDocClipboard, interceptDocPaste, replaceDocHtmlConverter, transformCopiedHtml } from './doc-clipboard.ts'
 
 class FakeClipboard {
   readonly pasted: DocPastePayload[] = []
@@ -105,6 +105,11 @@ describe('剪贴板的钩子', () => {
     hookDocClipboard(univer, { copied: data => data })
     expect(service.hooks[0]?.onBeforePaste).toBeUndefined()
   })
+})
+
+it('去掉 HTML 注释里的片段，别的注释与内容不动', () => {
+  expect(dropDocFragment('<body><!--StartFragment--><!--univer-doc-fragment:eyJhIjoxfQ==--><p>甲</p><!-- univer-doc-fragment:YWI= --></body>')).toBe('<body><!--StartFragment--><p>甲</p></body>')
+  expect(dropDocFragment('<p>univer-doc-fragment:YWI=</p>')).toBe('<p>univer-doc-fragment:YWI=</p>')
 })
 
 it('复制成 HTML 之前的转换登记在导出服务上', () => {

@@ -1,6 +1,9 @@
 // 粘贴进来的样式、编号、表格与图片的数据只留认识的字段与取值（M6-P4 S6 spec §4），重新拼一份，不在原件上删。片段可以由任何网页写进剪贴板，
-// 不能当作自己写的：数字要在合理的范围里，颜色、字体换成规范的写法，id 只收 SDK 会用的字符。多出来的字段一律不要：
-// 平台不开放、SDK 也不会在新式版面里画出来的那些（分页控制、脚注等）随之去掉
+// 不能当作自己写的：
+// - 数字要在合理的范围里，颜色、字体换成规范的写法，id 只收 SDK 会用的字符；
+// - SDK 排版、绘制时必取的字段（边框的颜色、列宽、行高、图片的位置与尺寸）缺了就抛错，这份文档从此打不开。所以缺一项就整项不要，
+//   或者用平台自己新建的那一份里的（complete 与 base；paste-layout.test.ts 真的排一遍）；
+// - 多出来的字段一律不要：平台不开放、SDK 也不会在新式版面里画出来的那些（分页控制、脚注等）随之去掉
 import type { IBullet, IDocumentData, IParagraphStyle, ITable, ITableCell, ITextStyle } from '@univerjs/core'
 import { pasteListType } from '../internal-api/common.ts'
 import { cleanColor, cleanFontFamily } from './css-values.ts'
@@ -31,11 +34,20 @@ function pick(value: unknown, fields: Fields): Record<string, unknown> | undefin
   return kept.length === 0 ? undefined : Object.fromEntries(kept)
 }
 const object = (fields: Fields): Check => value => pick(value, fields)
+/** 清洗之后这几项都在才要：SDK 取它们时不看在不在 */
+function complete(check: Check, ...keys: readonly string[]): Check {
+  return (value) => {
+    const cleaned = check(value)
+    return keys.every(key => record(cleaned)[key] !== undefined) ? cleaned : undefined
+  }
+}
 
 const color: Check = (value) => {
   const rgb = cleanColor(record(value).rgb)
   return rgb === undefined ? undefined : { rgb }
 }
+/** 边框的颜色：auto 是“自动”，SDK 画成黑色 */
+const borderColor: Check = value => record(value).rgb === 'auto' ? { rgb: '#000000' } : color(value)
 const decoration = object({ s: flag, c: flag, cl: color, t: integer(0, 19) })
 const TEXT: Fields = {
   ff: cleanFontFamily,
@@ -51,11 +63,10 @@ const TEXT: Fields = {
 }
 
 /** 长度：数字加单位；早期的数据里可以直接是数字 */
-const length: Check = value => typeof value === 'number' ? length({ v: value }) : withValue(pick(value, { v: number(-5000, 5000), u: integer(0, 4) }))
-function withValue(value: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
-  return value?.v === undefined ? undefined : value
-}
-const paragraphBorder = object({ color, width: number(0, 100), padding: number(0, 100), dashStyle: integer(0, 3) })
+const lengthFrom = (min: number): Check => value => complete(object({ v: number(min, 5000), u: integer(0, 4) }), 'v')(typeof value === 'number' ? { v: value } : value)
+const length = lengthFrom(-5000)
+/** 没有颜色的整条不要：SDK 比较相邻两段的边框、画边框时都直接取颜色 */
+const paragraphBorder = complete(object({ color: borderColor, width: number(0, 100), padding: number(0, 100), dashStyle: integer(0, 3) }), 'color')
 const PARAGRAPH: Fields = {
   namedStyleType: integer(1, 8),
   horizontalAlign: integer(0, 6),
@@ -97,7 +108,7 @@ export function cleanBullet(value: unknown, lists: IDocumentData['lists']): IBul
   return { nestingLevel: 0, ...bullet, listType: pasteListType(record(value).listType, lists) } as unknown as IBullet
 }
 
-const cellBorder = object({ color, width: length, dashStyle: integer(0, 3) })
+const cellBorder = object({ color: borderColor, width: lengthFrom(0), dashStyle: integer(0, 3) })
 const cellMargin = object({ start: length, end: length, top: length, bottom: length })
 const CELL: Fields = {
   rowSpan: integer(0, 10_000),
@@ -108,13 +119,13 @@ const CELL: Fields = {
   borderLeft: cellBorder,
   borderRight: cellBorder,
   margin: cellMargin,
-  size: object({ type: integer(0, 10), width: length }),
   vAlign: integer(0, 4),
 }
-const ROW: Fields = { trHeight: object({ val: length, hRule: integer(0, 2) }), cantSplit: flag, isFirstRow: flag, repeatHeaderRow: flag }
-const COLUMN: Fields = { size: object({ type: integer(0, 10), width: length }) }
-/** 表格本身的：对齐、左缩进、单元格的内边距；环绕与绝对位置不收（平台没有这样的入口） */
-const TABLE: Fields = { align: integer(0, 3), indent: length, cellMargin, description: shortText }
+const ROW: Fields = { trHeight: complete(object({ val: lengthFrom(0), hRule: integer(0, 2) }), 'val'), cantSplit: flag, isFirstRow: flag, repeatHeaderRow: flag }
+/** 列宽：0 或负数的这一列，文字看不见 */
+const columnWidth = lengthFrom(1)
+/** 表格本身的：对齐（靠左、居中、靠右，别的 SDK 排版时抛错）、左缩进、单元格的内边距；环绕与绝对位置不收（平台没有这样的入口） */
+const TABLE: Fields = { align: integer(0, 2), indent: length, cellMargin, description: shortText }
 
 function list(value: unknown): readonly unknown[] {
   return Array.isArray(value) ? value : []
@@ -129,7 +140,7 @@ export function cleanTable(value: unknown, base: ITable): ITable {
   const rows = list(source.tableRows).map(row => ({ source: row, cells: list(record(row).tableCells) }))
   if (rows.length !== base.tableRows.length || rows.some((row, index) => row.cells.length !== base.tableRows[index]?.tableCells.length))
     return base
-  const columns = list(source.tableColumns).map(column => pick(column, COLUMN))
+  const columns = list(source.tableColumns).map(column => columnWidth(record(record(column).size).width))
   const cells = rows.map(row => row.cells.map(cell => pick(cell, CELL) as ITableCell | undefined))
   const merged = spansFit(cells)
   return {
@@ -143,7 +154,9 @@ export function cleanTable(value: unknown, base: ITable): ITable {
         return { ...cell, ...rest, ...(merged && rowSpan !== undefined ? { rowSpan } : {}), ...(merged && columnSpan !== undefined ? { columnSpan } : {}) }
       }),
     })),
-    tableColumns: base.tableColumns.map((column, index) => columns.length === base.tableColumns.length && columns[index] !== undefined ? { ...column, ...columns[index] } : column),
+    tableColumns: base.tableColumns.map((column, index) => columns.length === base.tableColumns.length && columns[index] !== undefined
+      ? { ...column, size: { ...column.size, width: columns[index] as { readonly v: number } } }
+      : column),
   }
 }
 
@@ -172,31 +185,39 @@ function spansFit(cells: readonly (readonly (ITableCell | undefined)[])[]): bool
   return true
 }
 
-/** 按形状裁剪的调节值：名字对数字 */
-const numbers: Check = (value) => {
-  const entries = Object.entries(record(value)).filter(([key, item]) => /^\w{1,16}$/.test(key) && Number.isFinite(item))
-  return entries.length === 0 || entries.length > 16 ? undefined : Object.fromEntries(entries)
+/** 相对谁、离多远（或者怎样对齐）：缺了哪一样都算不出位置 */
+const placement = complete(object({ relativeFrom: integer(0, 7), align: integer(0, 6), posOffset: number(-20_000, 20_000) }), 'relativeFrom')
+const position: Check = (value) => {
+  const placed = placement(value)
+  return record(placed).posOffset === undefined && record(placed).align === undefined ? undefined : placed
 }
-const position = object({ relativeFrom: integer(0, 10), align: integer(0, 10), posOffset: number(-20_000, 20_000) })
-const size = object({ width: number(1, 20_000), height: number(1, 20_000) })
+/** SDK 的 PositionedObjectLayoutType：平台有的是嵌入型 0、衬于或浮于文字 1、四周型 3、上下型 6；另外几种环绕按四周型 */
+const WRAPS: Readonly<Record<number, number>> = { 0: 0, 1: 1, 2: 3, 3: 3, 4: 3, 5: 3, 6: 6 }
+const wrap: Check = value => typeof value === 'number' ? WRAPS[value] : undefined
+/** 图片的尺寸不在里面：用 base 里按正文的宽算好的。按形状裁剪的也不收，开源版画不出来 */
 const DRAWING: Fields = {
   title: shortText,
   description: shortText,
-  transform: object({ left: number(-20_000, 20_000), top: number(-20_000, 20_000), width: number(1, 20_000), height: number(1, 20_000), angle: number(-360, 360), flipX: yes, flipY: yes }),
-  docTransform: object({ size, positionH: position, positionV: position, angle: number(-360, 360), flipX: yes, flipY: yes }),
-  srcRect: object({ left: number(-20_000, 20_000), top: number(-20_000, 20_000), right: number(-20_000, 20_000), bottom: number(-20_000, 20_000) }),
-  prstGeom: identifier,
-  adjustValues: numbers,
   behindDoc: flag,
-  layoutType: integer(0, 6),
+  layoutType: wrap,
   wrapText: integer(0, 3),
   distL: number(0, 1000),
   distR: number(0, 1000),
   distT: number(0, 1000),
   distB: number(0, 1000),
 }
+const PLACE: Fields = { positionH: position, positionV: position, angle: number(-360, 360), flipX: yes, flipY: yes }
+const cropped = number(-20_000, 20_000)
+const CROP: Fields = { left: cropped, top: cropped, right: cropped, bottom: cropped }
 
-/** 片段里的一张图片：在 base（按地址与尺寸新建的一份）上换成 value 里认识的 */
-export function cleanDrawing(value: unknown, base: object): object {
-  return { ...base, ...pick(value, DRAWING) }
+/** 片段里的一张图片：在 base（按地址与尺寸新建的一份，必需的字段都在）上换成 value 里认识的。scale 是 base 比原来缩了多少，裁掉的边随之缩 */
+export function cleanDrawing(value: unknown, base: object, scale: number): object {
+  const source = record(value)
+  const crop = pick(source.srcRect, CROP)
+  return {
+    ...base,
+    ...pick(source, DRAWING),
+    ...(crop === undefined ? {} : { srcRect: Object.fromEntries(Object.entries(crop).map(([side, size]) => [side, Number(size) * scale])) }),
+    docTransform: { ...record(record(base).docTransform), ...pick(source.docTransform, PLACE) },
+  }
 }

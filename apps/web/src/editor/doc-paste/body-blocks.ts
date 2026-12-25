@@ -11,7 +11,7 @@ import { DOC_TABLE_TOKENS, HYPERLINK_RANGE_TYPE } from '@nerve-office/contracts'
 import { docLinkAddress } from '../link-address.ts'
 import { cleanBullet, cleanDrawing, cleanParagraphStyle, cleanTable, cleanTextStyle, record } from './clean-styles.ts'
 import { docTableSource } from './doc-fragment.ts'
-import { EMPTY_PARAGRAPH, flattenPasteBlocks } from './paste-blocks.ts'
+import { EMPTY_PARAGRAPH, flattenPasteBlocks, mergesIntoTarget } from './paste-blocks.ts'
 
 /** 片段：正文，连同它引用的表格、图片与编号的数据 */
 export interface PasteFragment {
@@ -191,10 +191,13 @@ class FragmentReader {
     const base = drawing.drawingType === 0 && typeof width === 'number' && typeof height === 'number' && width > 0 && height > 0
       ? this.image(drawing.source, { width, height })
       : undefined
-    if (base === undefined)
+    if (base === undefined) {
       this.lostImages += 1
-    else
-      this.layer.inlines.push({ kind: 'image', drawing: cleanDrawing(drawing, base) })
+      return
+    }
+    // 比正文宽的由平台按比例缩小了
+    const fitted = record(record(record(base).docTransform).size).width
+    this.layer.inlines.push({ kind: 'image', drawing: cleanDrawing(drawing, base, typeof fitted === 'number' && typeof width === 'number' ? fitted / width : 1) })
   }
 
   /** 表格的标记；不成对时交回 false。别的标记不认识，放过 */
@@ -279,8 +282,10 @@ export function readPasteFragment(fragment: PasteFragment, { contentWidth, image
     reader.endParagraph(-1)
   const blocks = joinCopiedCells(root.blocks)
   const [only] = blocks
-  // 复制的只有一格：就是它的内容，最后一段并进目标所在的那一段
-  if (blocks.length === 1 && only?.kind === 'table' && only.data === undefined && only.rows.length === 1 && only.rows[0]?.length === 1)
-    return { content: { blocks: only.rows[0][0] ?? [], open: true }, lostImages }
+  // 复制的只有一格：就是它的内容
+  if (blocks.length === 1 && only?.kind === 'table' && only.data === undefined && only.rows.length === 1 && only.rows[0]?.length === 1) {
+    const [cell = []] = only.rows[0]
+    return { content: { blocks: cell, open: mergesIntoTarget(cell) }, lostImages }
+  }
   return { content: { blocks: blocks.map(block => block.kind === 'paragraph' ? block : tableOf(block, contentWidth)), open }, lostImages }
 }

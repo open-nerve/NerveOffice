@@ -1,6 +1,7 @@
 // 从文字文档复制出去的内容（M6-P4 S6 spec §6）：
 // - 选中表格里的几格（不是整张）时，SDK 按每一行拼一张小表：数据流前面加了三个表格的标记，段落与文字样式的下标跟着后移，链接、图片与分节符的
-//   却没有移（docs-ui 1.0.1 的 getTableCellContentClipboardBodySlice）。复制时改对，粘贴时链接才落在原来的字上；
+//   却没有移（docs-ui 1.0.1 的 getTableCellContentClipboardBodySlice）。复制时改对，粘贴时链接才落在原来的字上。SDK 先把各份写成 HTML、
+//   再接成片段，两处各改各的；
 // - 复制成 HTML 时，SDK 把字体、颜色与地址原样拼进 style="…"、href="…"（UR-014）：字体名带引号就从那里截断，后面的样式都丢。先换成规范的写法。
 // 都在复制用的副本上改，不动文档
 import type { IDocumentBody, IDocumentData, ITextStyle } from '@univerjs/core'
@@ -17,24 +18,11 @@ function isCellSlice({ dataStream, tables }: IDocumentBody): boolean {
 }
 
 interface Placed { readonly startIndex: number, readonly endIndex?: number }
+/** 正文里的 [start, end) */
+interface Slice { readonly start: number, readonly end: number }
 
-/** 复制的片段由 sources 的正文依次接成；几格的那些把没有移的下标补上 */
-export function shiftCopiedCells(data: Partial<IDocumentData>, sources: readonly IDocumentData[]): Partial<IDocumentData> {
-  const { body } = data
-  if (body === undefined)
-    return data
-  const slices: { readonly start: number, readonly end: number }[] = []
-  let start = 0
-  for (const { body: source } of sources) {
-    if (source === undefined)
-      continue
-    const end = start + source.dataStream.length
-    if (isCellSlice(source))
-      slices.push({ start, end })
-    start = end
-  }
-  if (slices.length === 0)
-    return data
+/** slices 里的几格，把没有移的下标补上；别的原样 */
+function shiftSlices(body: IDocumentBody, slices: readonly Slice[]): IDocumentBody {
   const shift = <T extends Placed>(items: T[] | undefined): T[] | undefined => items?.map((item) => {
     if (!slices.some(slice => item.startIndex >= slice.start && item.startIndex < slice.end))
       return item
@@ -46,7 +34,25 @@ export function shiftCopiedCells(data: Partial<IDocumentData>, sources: readonly
     if (items !== undefined)
       Object.assign(shifted, { [key]: items })
   }
-  return { ...data, body: shifted }
+  return shifted
+}
+
+/** 复制的片段由 sources 的正文依次接成；几格的那些把没有移的下标补上 */
+export function shiftCopiedCells(data: Partial<IDocumentData>, sources: readonly IDocumentData[]): Partial<IDocumentData> {
+  const { body } = data
+  if (body === undefined)
+    return data
+  const slices: Slice[] = []
+  let start = 0
+  for (const { body: source } of sources) {
+    if (source === undefined)
+      continue
+    const end = start + source.dataStream.length
+    if (isCellSlice(source))
+      slices.push({ start, end })
+    start = end
+  }
+  return slices.length === 0 ? data : { ...data, body: shiftSlices(body, slices) }
 }
 
 function htmlTextStyle(style: ITextStyle | undefined): void {
@@ -60,8 +66,10 @@ function htmlTextStyle(style: ITextStyle | undefined): void {
   }
 }
 
-/** 复制成 HTML 之前：样式换成规范的写法，地址里的 & 转义。data 是深拷贝，就地改 */
-export function escapeCopiedHtml(data: IDocumentData): IDocumentData {
+/** 一份内容写成 HTML 之前：几格的补上没有移的下标，样式换成规范的写法，地址里的 & 转义。data 是深拷贝，就地改 */
+export function prepareCopiedHtml(data: IDocumentData): IDocumentData {
+  if (data.body !== undefined && isCellSlice(data.body))
+    data.body = shiftSlices(data.body, [{ start: 0, end: data.body.dataStream.length }])
   for (const run of data.body?.textRuns ?? [])
     htmlTextStyle(run.ts)
   for (const paragraph of data.body?.paragraphs ?? [])

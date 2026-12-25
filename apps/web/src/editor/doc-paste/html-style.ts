@@ -1,7 +1,7 @@
 // 网页元素的样式（M6-P4 S6 spec §5）：只看标签与元素自己的 style 属性，不解析样式表。浏览器复制时已经把算好的样式写进 style；Word、WPS 的样式表里
 // 与内容有关的（标题、编号）另从类名与 mso- 开头的写法认。mso- 的写法浏览器不认、不在 element.style 里，从属性的原文取
 import type { ITextStyle } from '@univerjs/core'
-import { cleanColor, cleanFontFamily, cssPixels, pointsOf } from './css-values.ts'
+import { cleanColor, cleanFontFamily, contrastWithWhite, cssPixels, LEGIBLE_ON_WHITE, pointsOf } from './css-values.ts'
 
 /** 一个元素自己写的样式 */
 export interface OwnStyle {
@@ -23,10 +23,30 @@ export function ownStyle(element: Element): OwnStyle {
   return { raw, get: property => style.getPropertyValue(property).trim().toLowerCase(), fontFamily: style.fontFamily }
 }
 
+/** 没有写字号时按它算 em 与行距：文档默认的 11 磅 */
+export const DEFAULT_FONT_PX = 11 * 96 / 72
+
 /** 这个元素连同里面的都不显示 */
 export function isHidden(element: Element, style: OwnStyle): boolean {
   return element.hasAttribute('hidden') || style.get('display') === 'none' || /mso-hide:\s*all/i.test(style.raw)
 }
+
+/** 元素写明的宽或高（像素）：先看 style，再看属性（没有单位的是像素），最后是 SDK 复制图片时自己的写法。百分比、auto 与没写的为 undefined */
+export function ownLength(element: Element, style: OwnStyle, name: 'width' | 'height'): number | undefined {
+  return [style.get(name), element.getAttribute(name) ?? '', element.getAttribute(`data-doc-transform-${name}`) ?? '']
+    .map(value => value.trim())
+    .filter(value => !value.endsWith('%'))
+    .map(value => cssPixels(/^\d+(?:\.\d+)?$/.test(value) ? `${value}px` : value, DEFAULT_FONT_PX))
+    .find(pixels => pixels !== undefined && pixels >= 0)
+}
+
+/**
+ * 文字颜色与白底的对比度至少要这么多才写进文档：块的底色不带进来，深色网页上的白字、浅灰字贴过来会看不清。
+ * plain 只挡几乎是白色的；lostDark 用在深色底的块里；kept 用在底色跟着进来的单元格里，照原样
+ */
+const CONTRAST = { plain: 1.2, lostDark: LEGIBLE_ON_WHITE, kept: 0 } as const
+/** 与白底的对比度到这么多的底色算深色（白字在上面看得清） */
+const DARK_BACKGROUND = 4.5
 
 /** 文字的上下文：从外层元素往里传，每一层换掉自己写了的 */
 export interface TextContext {
@@ -40,12 +60,16 @@ export interface TextContext {
   readonly spaces: 'collapse' | 'lines' | 'keep'
   /** 在上下标里：字号由 SDK 缩小，不再叠加 */
   readonly script: boolean
+  /** 文字颜色与白底的对比度低于它时不写颜色（CONTRAST） */
+  readonly contrast: number
 }
 
-export const PLAIN_TEXT_CONTEXT: TextContext = { style: {}, fontPx: undefined, link: undefined, spaces: 'collapse', script: false }
+export const PLAIN_TEXT_CONTEXT: TextContext = { style: {}, fontPx: undefined, link: undefined, spaces: 'collapse', script: false, contrast: CONTRAST.plain }
 
-/** 没有写字号时按它算 em 与行距：文档默认的 11 磅 */
-export const DEFAULT_FONT_PX = 11 * 96 / 72
+/** 底色跟着进来的单元格里：文字的颜色照原样 */
+export function onKeptBackground(context: TextContext): TextContext {
+  return { ...context, contrast: CONTRAST.kept }
+}
 
 const BOLD_TAGS: ReadonlySet<string> = new Set(['b', 'strong', 'th'])
 const ITALIC_TAGS: ReadonlySet<string> = new Set(['i', 'em', 'cite', 'dfn', 'var', 'address'])
@@ -118,6 +142,7 @@ export function textContextOf(element: Element, style: OwnStyle, outer: TextCont
     link: link ?? outer.link,
     spaces: spacesOf(name, style, outer.spaces),
     script,
+    contrast: !block || highlight === undefined ? outer.contrast : contrastWithWhite(highlight) >= DARK_BACKGROUND ? CONTRAST.lostDark : CONTRAST.plain,
   }
 }
 
@@ -130,14 +155,15 @@ function spacesOf(name: string, style: OwnStyle, outer: TextContext['spaces']): 
   return own.startsWith('pre') || own === 'break-spaces' ? 'keep' : 'collapse'
 }
 
-/** 写进文档的样式：标题的字号与粗细归标题自己的样式，链接的颜色与下划线归链接自己的 */
-export function runStyle({ style, fontPx, link, script }: TextContext, heading: boolean): ITextStyle {
+/** 写进文档的样式：标题的字号与粗细归标题自己的样式，链接的颜色与下划线归链接自己的；看不清的颜色不要 */
+export function runStyle({ style, fontPx, link, script, contrast }: TextContext, heading: boolean): ITextStyle {
   const { bl, ul, cl, ...rest } = style
+  const legible = rest.bg !== undefined || contrastWithWhite(cl?.rgb ?? '') >= contrast
   return {
     ...rest,
     ...(bl === undefined || heading ? {} : { bl }),
     ...(ul === undefined || link !== undefined ? {} : { ul }),
-    ...(cl === undefined || link !== undefined ? {} : { cl }),
+    ...(cl === undefined || link !== undefined || !legible ? {} : { cl }),
     ...(fontPx === undefined || heading || script ? {} : { fs: pointsOf(fontPx) }),
   }
 }

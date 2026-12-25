@@ -4,12 +4,24 @@
 // - HTML 转成正文的那一个转换器：服务的私有字段 _htmlToUDM，只在没有内部片段、也不是本页刚复制的内容时用（_genDocDataFromHtmlAndText），
 //   粘贴选项从“仅保留文本”换回来时也经过它。换掉它，别的都照 SDK 原来的走；没有这个字段（SDK 升级改了）时抛错，不悄悄用回 SDK 的；
 // - 钩子：onBeforePaste 能改正文与随它的数据、不能取消；onCopyDocData 能改复制出去的片段；
-// - 复制成 HTML 之前的转换：DocHtmlExportService.registerTransformer，拿到的是复制用的副本
+// - 复制成 HTML 之前的转换：DocHtmlExportService.registerTransformer，拿到的是复制用的副本；
+// - 复制时写进剪贴板的完整片段（DOC_INTERNAL_FRAGMENT_MIME 与 DOC_INTERNAL_FRAGMENT_COMMENT_PREFIX，都没有导出）：一份是自己的类型，
+//   浏览器多半不收；一份编码之后放在 HTML 开头的注释里。粘贴时 SDK 有片段就不看 HTML 本身
 import type { IDisposable, IDocumentBody, IDocumentData, Univer } from '@univerjs/core'
 import type { IDocClipboardHook } from '@univerjs/docs-ui'
 import { toDisposable } from '@univerjs/core'
 import { DocHtmlExportService, IDocClipboardService } from '@univerjs/docs-ui'
 import { injectorOf } from './injector.ts'
+
+/** 完整片段在剪贴板里的类型 */
+export const DOC_FRAGMENT_TYPE = 'application/x-doc-fragment+json'
+/** 与 SDK 找它时的写法相同 */
+const FRAGMENT_COMMENT = /<!--\s*univer-doc-fragment:[A-Za-z0-9+/=]+\s*-->/g
+
+/** 去掉 HTML 注释里的完整片段，让 HTML 本身来转换 */
+export function dropDocFragment(html: string): string {
+  return html.replace(FRAGMENT_COMMENT, '')
+}
 
 /** 一次粘贴的内容：HTML、内部片段、纯文本、图片文件与粘贴方式（省略时是 SDK 记下的那一种） */
 export type DocPastePayload = Parameters<IDocClipboardService['legacyPaste']>[0]

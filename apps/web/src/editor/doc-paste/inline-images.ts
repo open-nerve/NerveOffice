@@ -3,6 +3,7 @@
 // 在解析出来的副本上改，不挂到页面上；外站的地址不请求
 import type { UploadedDocImage } from '../doc-images/image-flow.ts'
 import { IMAGE_INPUT_FILE_LIMIT } from '../images/image-input-policy.ts'
+import { ownLength, ownStyle } from './html-style.ts'
 
 /** 网页的占位图：一两个像素的透明图，解码之后不到这么多字节 */
 const PLACEHOLDER_BYTES = 128
@@ -57,11 +58,12 @@ export function inlineImages(html: string): InlineImages | undefined {
         if (image === undefined)
           continue
         element.setAttribute('src', image.source)
-        // 没有写尺寸的用图片本身的
-        if (!element.hasAttribute('width') && !element.hasAttribute('height') && element.style.width === '' && element.style.height === '') {
-          element.setAttribute('width', String(image.width))
-          element.setAttribute('height', String(image.height))
-        }
+        // 没有写尺寸的用图片本身的；只写了一边（另一边是 auto 或百分比）的，另一边按图片的比例
+        const style = ownStyle(element)
+        const width = ownLength(element, style, 'width')
+        const height = ownLength(element, style, 'height')
+        element.style.width = `${width ?? (height === undefined ? image.width : height * image.width / image.height)}px`
+        element.style.height = `${height ?? (width === undefined ? image.height : width * image.height / image.width)}px`
       }
       return page.documentElement.outerHTML
     },

@@ -605,7 +605,8 @@ Codex 合并前评审 CX2：文字文档改了“段落设置”的行距之后�
 - **问题**：SDK 把网页的 HTML 转成正文时丢内容（空行、删除线、`h6`），编号与链接会错位，多行代码块会让整份文档存不了（UR-060）；内部片段由任何网页都能伪造，不经清洗就写进文档；复制表格里的几格，贴出来的下标是错的（UR-059）。
 - **决定**：转换与清洗由平台做，SDK 的剪贴板服务只换掉用得到的几处，“粘贴选项”、本页刚复制的内容仍由它处理（[S6 spec](../v0.1/M6-文字文档/specs/P4-S6-粘贴与复制.md) §2）。
 - **新增登记**（`common-ui.ts`）：
-  - `replaceDocHtmlConverter`、`hookDocClipboard`、`transformCopiedHtml`（`internal-api/doc-clipboard.ts`），连同 S5 的 `interceptDocPaste`。其中 `replaceDocHtmlConverter` 换的是服务的**私有字段** `_htmlToUDM`，字段不在时抛错；先例是菜单服务的 `_menuMap`（S3）；
+  - `replaceDocHtmlConverter`、`hookDocClipboard`、`transformCopiedHtml`（`internal-api/doc-clipboard.ts`），连同 S5 的 `interceptDocPaste`。其中 `replaceDocHtmlConverter` 换的是服务的**私有字段** `_htmlToUDM`。平台此前没有换过 SDK 的私有字段，这是第一处；接受的理由：SDK 没有别的入口，换在这里，同页复制、内部片段与粘贴选项的切换都仍由 SDK 处理；字段不在时打开编辑器就抛错，不会悄悄用回 SDK 的转换；
+  - `DOC_FRAGMENT_TYPE`、`dropDocFragment`（同一个文件）：SDK 复制时写进剪贴板的完整片段，一份是自己的类型，一份编码之后放在 HTML 的注释里。两个写法 SDK 都没有导出；
   - `docContentWidth`（`internal-api/doc-view.ts`）：排版结果里正文的宽；
   - `genTableSource`：docs-ui 公开导出的新建表格的数据。
 - **新增登记**（`common.ts`）：

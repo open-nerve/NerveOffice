@@ -3,7 +3,7 @@ import type { ITable } from '@univerjs/core'
 import type { PasteBlock, PasteCell, PasteParagraph, PasteTable } from './paste-blocks.ts'
 import { describe, expect, it } from 'vitest'
 import { contentLines, paragraphText } from './paste-blocks.test-support.ts'
-import { flattenPasteBlocks, isEmptyPaste, pasteIntoCell } from './paste-blocks.ts'
+import { flattenPasteBlocks, isBlankPaste, isEmptyPaste, pasteIntoCell } from './paste-blocks.ts'
 
 const text = (value: string): PasteParagraph => ({ kind: 'paragraph', inlines: value === '' ? [] : [{ kind: 'text', text: value }] })
 const cell = (...values: string[]): PasteCell => values.map(text)
@@ -23,6 +23,13 @@ describe('表格拆成段落', () => {
     const heading: PasteParagraph = { ...text('标题'), style: { namedStyleType: 4 } }
     expect(flattenPasteBlocks([table([[heading]])])).toEqual([heading])
   })
+
+  it('格子的底色没有了：深色底上的浅色文字用默认的颜色，别的照旧', () => {
+    const white: PasteParagraph = { kind: 'paragraph', inlines: [{ kind: 'text', text: '头', style: { bl: 1, cl: { rgb: '#ffffff' } } }] }
+    const colored = (rgb?: string): PasteBlock => ({ kind: 'table', rows: [[[white], cell('值')]], source: { tableRows: [{ tableCells: [rgb === undefined ? {} : { backgroundColor: { rgb } }, {}] }], tableColumns: [] } as unknown as ITable })
+    expect(flat([colored('#1f4e79')])).toEqual(['头{bl:1}\t值'])
+    expect(flat([colored()])).toEqual(['头{bl:1 cl:#ffffff}\t值'])
+  })
 })
 
 describe('粘进单元格', () => {
@@ -33,9 +40,21 @@ describe('粘进单元格', () => {
     expect(pasted).toMatchObject({ tables: true, images: 1 })
   })
 
+  it('最后一段有编号的留着结尾：编号记在段落结尾上，并进去就没了', () => {
+    const item: PasteParagraph = { ...text('项'), bullet: { listType: 'BULLET_LIST', listId: 'l', nestingLevel: 0 } }
+    expect(pasteIntoCell({ blocks: [item, item], open: false }).content).toEqual({ blocks: [item, item], open: false })
+  })
+
   it('没有表格与图片：原样，只去掉结尾', () => {
     expect(pasteIntoCell({ blocks: [text('一'), text('二')], open: false })).toEqual({ content: { blocks: [text('一'), text('二')], open: true }, tables: false, images: 0 })
   })
+})
+
+it('一个字也没有：只有空段落、空白与空的格子；有图片、分割线的不算', () => {
+  const rule: PasteParagraph = { ...text(''), style: { borderBottom: { padding: 5, color: { rgb: '#CDD0D8' }, width: 1, dashStyle: 1 } } }
+  const image: PasteParagraph = { kind: 'paragraph', inlines: [{ kind: 'image', drawing: {} }] }
+  expect([[], [text(''), text(' ')], [table([cell(''), cell('', '')])], [text(''), text('x')], [rule], [table([cell(''), [image]])]]
+    .map(blocks => isBlankPaste({ blocks, open: false }))).toEqual([true, true, true, false, false, false])
 })
 
 it('空的：没有块，或者只有一段没有结尾的空段落；有结尾的空段落是一个换行，不算空', () => {

@@ -1,9 +1,9 @@
 // 网页里的表格（M6-P4 S6 spec §5）：把行与合并的格子摊成整齐的网格，读出列宽、底色、边框与竖直对齐。格子里的内容由调用方转换。
-// 行高不读：随内容。没有写边框的用文档表格默认的边框，看得出是表格
+// 行高不读：随内容。没有写边框的用文档表格默认的边框，看得出是表格。
+// 网页的跨列常写得比实际的列多（colspan="100%" 占满一行），所以先把格子放好，再只留有格子从那里开始的列
 import type { ITableCell } from '@univerjs/core'
-import type { OwnStyle } from './html-style.ts'
 import { cleanColor, cssPixels } from './css-values.ts'
-import { isHidden, ownStyle } from './html-style.ts'
+import { isHidden, ownLength, ownStyle } from './html-style.ts'
 
 /** 列数上限（与 Word 相同）；再多的按文字粘贴，挤进一页也看不清 */
 export const MAX_TABLE_COLUMNS = 63
@@ -29,11 +29,16 @@ const SIDES = { borderTop: 'border-top', borderBottom: 'border-bottom', borderLe
 /** SDK 的 VerticalAlignmentType；靠上是默认的 */
 const VERTICAL: Readonly<Record<string, number>> = { middle: 3, center: 3, bottom: 4 }
 
-function cellData(element: HTMLTableCellElement, style: OwnStyle, row: OwnStyle, spans: { readonly rowSpan: number, readonly columnSpan: number }): ITableCell {
-  // 格子自己的透出行的底色
-  const background = [style.get('background-color'), element.getAttribute('bgcolor'), row.get('background-color'), element.parentElement?.getAttribute('bgcolor')]
-    .map(cleanColor)
-    .find(color => color !== undefined)
+/** 格子外面的两层：表头或表体、行。它们写的底色与文字样式也管到格子里 */
+export function aroundCell(cell: HTMLTableCellElement): readonly Element[] {
+  const row = cell.closest('tr')
+  return [row?.parentElement, row].filter(element => element instanceof Element)
+}
+
+function cellData(element: HTMLTableCellElement, spans: { readonly rowSpan: number, readonly columnSpan: number }): ITableCell {
+  const style = ownStyle(element)
+  // 格子自己没有底色的，透出行的，再是表头、表体的
+  const background = [...aroundCell(element), element].toReversed().flatMap(layer => [ownStyle(layer).get('background-color'), layer.getAttribute('bgcolor')]).map(cleanColor).find(color => color !== undefined)
   const vertical = VERTICAL[style.get('vertical-align') || (element.getAttribute('valign') ?? '').toLowerCase()]
   const borders = Object.entries(SIDES).flatMap(([side, property]) => {
     const dashStyle = DASHES[style.get(`${property}-style`)]
@@ -50,25 +55,64 @@ function cellData(element: HTMLTableCellElement, style: OwnStyle, row: OwnStyle,
   }
 }
 
-/** 元素写明的宽（像素）；百分比不算 */
-function widthOf(element: Element, style: OwnStyle): number | undefined {
-  const own = style.get('width') || (element.getAttribute('width') ?? '')
-  const pixels = own.endsWith('%') ? undefined : cssPixels(/^\d+(?:\.\d+)?$/.test(own) ? `${own}px` : own, 16)
-  return pixels !== undefined && pixels > 0 ? pixels : undefined
+/** 表格里看得见的行，连同各行看得见的格子 */
+export function visibleRows(table: HTMLTableElement): { readonly element: HTMLTableRowElement, readonly cells: readonly HTMLTableCellElement[] }[] {
+  const shown = (element: Element): boolean => !isHidden(element, ownStyle(element))
+  return [...table.rows].filter(shown).map(element => ({ element, cells: [...element.cells].filter(shown) }))
 }
 
-/** 每一列写明的宽：先看 col，再看没有跨列的格子 */
-function columnWidths(table: HTMLTableElement, rows: readonly (readonly HtmlTableCell[])[], columns: number): (number | undefined)[] {
-  const widths: (number | undefined)[] = []
-  for (const column of table.querySelectorAll<HTMLTableColElement>(':scope > colgroup > col, :scope > col')) {
-    const width = widthOf(column, ownStyle(column))
-    widths.push(...Array.from<number | undefined>({ length: Math.min(columns, Math.max(1, column.span)) }).fill(width))
+/** 一个格子放在哪里；列数是网页里写的，还没有去掉多出来的 */
+interface PlacedCell {
+  readonly element: HTMLTableCellElement
+  readonly row: number
+  readonly column: number
+  readonly rowSpan: number
+  readonly columnSpan: number
+}
+
+/** 按 HTML 的规矩放：每一行从左往右找空着的列；跨列碰上从上面跨下来的格子时到它为止。列太多时为 undefined */
+function placeCells(rows: readonly { readonly cells: readonly HTMLTableCellElement[] }[]): PlacedCell[] | undefined {
+  const placed: PlacedCell[] = []
+  const starts = new Set<number>()
+  /** 每一列从哪一行起空着 */
+  const free: number[] = []
+  for (const [row, { cells }] of rows.entries()) {
+    const taken = (column: number): boolean => (free[column] ?? 0) > row
+    let column = 0
+    for (const element of cells) {
+      while (taken(column))
+        column += 1
+      starts.add(column)
+      if (starts.size > MAX_TABLE_COLUMNS)
+        return undefined
+      let columnSpan = 1
+      while (columnSpan < element.colSpan && !taken(column + columnSpan))
+        columnSpan += 1
+      // rowspan 为 0 是一直到最后一行
+      const rowSpan = Math.min(rows.length - row, element.rowSpan === 0 ? Number.POSITIVE_INFINITY : element.rowSpan)
+      for (let right = column; right < column + columnSpan; right += 1)
+        free[right] = row + rowSpan
+      placed.push({ element, row, column, rowSpan, columnSpan })
+      column += columnSpan
+    }
   }
-  return Array.from({ length: columns }, (_, index) => widths[index] ?? rows
-    .map(row => row[index])
-    .filter(cell => cell?.element !== undefined && cell.data.columnSpan === undefined)
-    .map(cell => cell?.element === undefined ? undefined : widthOf(cell.element, ownStyle(cell.element)))
-    .find(width => width !== undefined))
+  return placed
+}
+
+/** 每一列写明的宽：先看 col（网页里的几列并成一列的，加起来），再看没有跨列的格子。starts 是留下的各列在网页里从第几列开始，end 是最后一列的后面 */
+function columnWidths(table: HTMLTableElement, rows: readonly (readonly HtmlTableCell[])[], starts: readonly number[], end: number): (number | undefined)[] {
+  const written: number[] = []
+  for (const column of table.querySelectorAll<HTMLTableColElement>(':scope > colgroup > col, :scope > col'))
+    written.push(...Array.from<number>({ length: Math.max(0, Math.min(end - written.length, column.span)) }).fill(ownLength(column, ownStyle(column), 'width') ?? 0))
+  return starts.map((start, index) => {
+    const own = written.slice(start, starts[index + 1] ?? end).reduce((total, width) => total + width, 0)
+    return own > 0
+      ? own
+      : rows
+          .flatMap(row => row[index]?.element === undefined || row[index].data.columnSpan !== undefined ? [] : [row[index].element])
+          .map(cell => ownLength(cell, ownStyle(cell), 'width'))
+          .find(width => width !== undefined && width > 0)
+  })
 }
 
 /** 没有写宽的列平分剩下的地方；总宽超过正文时按比例缩小 */
@@ -85,37 +129,22 @@ function fitColumns(widths: readonly (number | undefined)[], contentWidth: numbe
 
 /** 读不出行、列数超过上限时为 undefined */
 export function readHtmlTable(table: HTMLTableElement, contentWidth: number): HtmlTable | undefined {
-  const sources = [...table.rows].filter(row => !isHidden(row, ownStyle(row)))
-  const grid: (HtmlTableCell | undefined)[][] = sources.map(() => [])
-  for (const [index, source] of sources.entries()) {
-    const line = grid[index] ?? []
-    const rowStyle = ownStyle(source)
-    let column = 0
-    for (const element of source.cells) {
-      const style = ownStyle(element)
-      if (isHidden(element, style))
-        continue
-      while (line[column] !== undefined)
-        column += 1
-      if (column + element.colSpan > MAX_TABLE_COLUMNS)
-        return undefined
-      // 跨列碰上从上面跨下来的格子时到它为止
-      let columnSpan = 1
-      while (columnSpan < element.colSpan && line[column + columnSpan] === undefined)
-        columnSpan += 1
-      // rowspan 为 0 是一直到最后一行
-      const rowSpan = Math.min(sources.length - index, element.rowSpan === 0 ? Number.POSITIVE_INFINITY : element.rowSpan)
-      for (const row of grid.slice(index, index + rowSpan)) {
-        for (let right = column; right < column + columnSpan; right += 1)
-          row[right] = COVERED
-      }
-      line[column] = { element, data: cellData(element, style, rowStyle, { rowSpan, columnSpan }) }
-      column += columnSpan
-    }
-  }
-  const columns = Math.max(0, ...grid.map(row => row.length))
-  if (columns === 0)
+  const sources = visibleRows(table)
+  const placed = placeCells(sources) ?? []
+  if (placed.length === 0)
     return undefined
-  const rows = grid.map(row => Array.from({ length: columns }, (_, index) => row[index] ?? EMPTY))
-  return { rows, columns: fitColumns(columnWidths(table, rows, columns), contentWidth) }
+  // 没有一格从那里开始的列不算
+  const starts = [...new Set(placed.map(({ column }) => column))].toSorted((a, b) => a - b)
+  const rows = sources.map(() => Array.from<HtmlTableCell>({ length: starts.length }).fill(EMPTY))
+  let end = 0
+  for (const { element, row, column, rowSpan, columnSpan: written } of placed) {
+    end = Math.max(end, column + written)
+    const first = starts.indexOf(column)
+    const columnSpan = starts.filter(start => start >= column && start < column + written).length
+    const lines = rows.slice(row, row + rowSpan)
+    for (const line of lines)
+      line.fill(COVERED, first, first + columnSpan)
+    lines[0]?.fill({ element, data: cellData(element, { rowSpan, columnSpan }) }, first, first + 1)
+  }
+  return { rows, columns: fitColumns(columnWidths(table, rows, starts, end), contentWidth) }
 }

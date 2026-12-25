@@ -85,4 +85,12 @@ describe('写进文档之前的清洗', () => {
     expect(body.dataStream).toBe('')
     expect(report).toEqual({ ...newPasteReport(), images: 1, empty: true })
   })
+
+  it('图片去掉之后只剩空段落：同样是什么也不剩；本来就是空行的照粘', () => {
+    const images: IDocumentBody = { dataStream: '\b\r\r\b\r', customBlocks: [{ startIndex: 0, blockId: 'd' }, { startIndex: 3, blockId: 'e' }] }
+    expect(clean(images)).toMatchObject({ body: { dataStream: '' }, report: { images: 2, empty: true } })
+    const own = { drawings: { d: image(ASSET), e: image(ASSET) } as never }
+    expect(clean(images, { intoCell: true, data: own })).toMatchObject({ body: { dataStream: '' }, report: { cellImages: 2, empty: true } })
+    expect(clean({ dataStream: '\r\r' })).toMatchObject({ body: { dataStream: '\r\r' }, report: { empty: false } })
+  })
 })

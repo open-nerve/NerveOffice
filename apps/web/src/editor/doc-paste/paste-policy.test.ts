@@ -33,6 +33,9 @@ const table = (...cells: string[]): string => `${tableStart}${rowStart}${cells.m
 const HTML_TABLE = '<table><tr><td>a</td><td>b</td></tr></table>'
 /** 一张不是占位图的内嵌图片 */
 const DATA_IMAGE = `<img src="data:image/png;base64,${btoa('x'.repeat(200))}">`
+/** SDK 复制时写在 HTML 注释里的完整片段：有它就不看 HTML 本身 */
+const FRAGMENT_COMMENT = /<!--\s*univer-doc-fragment:([\w+/=]+)\s*-->/
+const fragmentComment = (doc: Partial<IDocumentData>): string => `<!--univer-doc-fragment:${btoa(JSON.stringify(doc))}-->`
 
 type Write = (id: string, params: object) => Promise<boolean>
 
@@ -49,10 +52,16 @@ class FakeClipboard {
   async legacyPaste(payload: DocPastePayload): Promise<boolean> {
     this.pasted.push(payload)
     const { html = '', text = '', internalJson = '' } = payload
-    const documentData: Partial<IDocumentData> = internalJson !== ''
-      ? JSON.parse(internalJson) as Partial<IDocumentData>
+    const internal = internalJson === '' ? atob(FRAGMENT_COMMENT.exec(html)?.[1] ?? '') : internalJson
+    const documentData: Partial<IDocumentData> = internal !== ''
+      ? JSON.parse(internal) as Partial<IDocumentData>
       : html === '' ? { body: { dataStream: text } } : this._htmlToUDM.convert(html)
     await Promise.resolve()
+    return this.apply(documentData)
+  }
+
+  /** 写进文档；粘贴选项换一种方式时，SDK 撤销之后也从这里重新粘贴（changePasteMode），不经过入口 */
+  async apply(documentData: Partial<IDocumentData>): Promise<boolean> {
     let body: IDocumentBody = documentData.body ?? { dataStream: '' }
     for (const hook of this.hooks)
       body = hook.onBeforePaste?.(body, { documentData, targetUnitId: UNIT }) ?? body
@@ -100,7 +109,11 @@ function open({ access = 'edit', dataStream = '甲乙\r\n', images = true }: { r
   injector.add([IDocClipboardService, { useValue: clipboard as never }])
   const registerTransformer = vi.fn(() => ({ dispose: () => {} }))
   injector.add([DocHtmlExportService, { useValue: { registerTransformer } as never }])
-  const select = (start: number, end = start): void => injector.get(DocSelectionManagerService).__replaceTextRangesWithNoRefresh({ textRanges: [{ startOffset: start, endOffset: end, collapsed: start === end, segmentId: '', isActive: true }], rectRanges: [], segmentId: '', segmentPage: -1, isEditing: false, style: undefined } as never, { unitId: UNIT, subUnitId: UNIT })
+  const range = (start: number, end: number): object => ({ startOffset: start, endOffset: end, collapsed: start === end, segmentId: '', isActive: true })
+  const selected = (textRanges: object[], rectRanges: object[]): void => injector.get(DocSelectionManagerService).__replaceTextRangesWithNoRefresh({ textRanges, rectRanges, segmentId: '', segmentPage: -1, isEditing: false, style: undefined } as never, { unitId: UNIT, subUnitId: UNIT })
+  const select = (start: number, end = start): void => selected([range(start, end)], [])
+  /** 选中表格里的几格，或者整张表格 */
+  const selectCells = (start: number, end: number, spanEntireTable: boolean): void => selected([], [{ ...range(start, end), spanEntireTable }])
   select(1)
   let current = dataStream
   const insertFiles = vi.fn()
@@ -117,7 +130,7 @@ function open({ access = 'edit', dataStream = '甲乙\r\n', images = true }: { r
   const uninstall = installDocPaste(univer, univerAPI, { unitId: UNIT, access, origin: ORIGIN, body: () => ({ dataStream: current }), images: images ? { insertFiles, uploadThen } : undefined, notify })
   cleanups.push(uninstall)
   const paste = async (payload: Partial<DocPastePayload>): Promise<boolean> => clipboard.legacyPaste({ files: [], unitId: UNIT, ...payload })
-  return { clipboard, paste, written, answer, select, notify, insertFiles, upload, committed, uninstall, registerTransformer, edit: (text: string) => {
+  return { clipboard, paste, written, answer, select, selectCells, notify, insertFiles, upload, committed, uninstall, registerTransformer, edit: (text: string) => {
     current = text
   } }
 }
@@ -144,6 +157,16 @@ describe('粘贴 HTML', () => {
     select(start, end)
     await paste({ html: HTML_TABLE })
     expect(written[0]?.body?.dataStream).toBe('a\tb')
+    expect(notify.mock.calls).toEqual([[DOC_PASTE_TEXTS.cellTables]])
+  })
+
+  it('选中几个单元格：同样换成文字（SDK 见到表格会一声不响地不粘贴）；选中整张表格是换掉它，表格照旧', async () => {
+    const { paste, written, notify, selectCells } = open({ dataStream: `${table('格', '')}\r\n` })
+    selectCells(3, 8, false)
+    await paste({ html: HTML_TABLE })
+    selectCells(3, 8, true)
+    await paste({ html: HTML_TABLE })
+    expect(written.map(({ body }) => body?.dataStream)).toEqual(['a\tb', table('a', 'b')])
     expect(notify.mock.calls).toEqual([[DOC_PASTE_TEXTS.cellTables]])
   })
 
@@ -207,6 +230,20 @@ describe('夹带 data: 图片的 HTML', () => {
     expect(notify.mock.calls).toEqual([[DOC_PASTE_TEXTS.images(1)]])
   })
 
+  it('别的产品复制出来的，注释里另有一份片段：图片传好之后不要那一份（里面还是原来的地址）；一张也没传上时照用', async () => {
+    const { paste, written, upload, committed, notify } = open()
+    const html = `<body><!--StartFragment-->${fragmentComment({ body: { dataStream: 'ab\b\r', customBlocks: [{ startIndex: 2, blockId: 'd' }] } })}<p>甲${DATA_IMAGE}</p></body>`
+    await paste({ html })
+    await vi.waitFor(() => expect(committed.mock.calls).toEqual([[true]]))
+    expect(written[0]?.body?.dataStream).toBe('甲\b')
+    expect(notify).not.toHaveBeenCalled()
+    upload.mockResolvedValueOnce([undefined])
+    await paste({ html })
+    await vi.waitFor(() => expect(committed.mock.calls).toHaveLength(2))
+    expect(written[1]?.body?.dataStream).toBe('ab\r')
+    expect(notify.mock.calls).toEqual([[DOC_PASTE_TEXTS.images(1)]])
+  })
+
   it('取消上传：什么也不粘贴，由图片的提示说明', async () => {
     const { paste, written, upload, committed, notify } = open()
     upload.mockResolvedValueOnce(undefined)
@@ -245,12 +282,37 @@ describe('夹带 data: 图片的 HTML', () => {
   })
 })
 
+describe('粘贴选项换一种方式', () => {
+  it('这时才少了的说一次：先“仅保留文本”、再换成保留格式，图片到这时才去掉；说过的不再说', async () => {
+    const { paste, clipboard, written, notify } = open()
+    const html = '<p>甲<img src="https://third.example/a.png" width="90" height="90"></p>'
+    await paste({ text: '甲' })
+    expect(notify).not.toHaveBeenCalled()
+    await clipboard.apply(clipboard._htmlToUDM.convert(html))
+    expect(notify.mock.calls).toEqual([[DOC_PASTE_TEXTS.images(1)]])
+    await clipboard.apply({ body: { dataStream: '甲\b', customBlocks: [{ startIndex: 1, blockId: 'd' }] } })
+    expect(written).toHaveLength(3)
+    expect(notify).toHaveBeenCalledOnce()
+    // 新的一次粘贴重新说
+    await paste({ html })
+    expect(notify.mock.calls).toEqual([[DOC_PASTE_TEXTS.images(1)], [DOC_PASTE_TEXTS.images(1)]])
+  })
+})
+
 describe('粘贴不成', () => {
   it('什么也不剩：命令执行前取消（SDK 会把选中的文字删掉），说明少了什么', async () => {
     const { paste, written, notify } = open()
     await expect(paste({ html: '<img src="https://third.example/a.png" width="90" height="90">', text: '' })).resolves.toBe(false)
     expect(written).toEqual([])
     expect(notify.mock.calls).toEqual([[`${DOC_PASTE_TEXTS.nothing}${DOC_PASTE_TEXTS.images(1)}`]])
+  })
+
+  it('几段都只有外站的图片：剩下的只是空段落，同样取消，选中的文字还在', async () => {
+    const { paste, written, notify } = open()
+    const image = '<p><img src="https://third.example/a.png" width="90" height="90"></p>'
+    await expect(paste({ html: [image, image, image].join('<p><br></p>') })).resolves.toBe(false)
+    expect(written).toEqual([])
+    expect(notify.mock.calls).toEqual([[`${DOC_PASTE_TEXTS.nothing}${DOC_PASTE_TEXTS.images(3)}`]])
   })
 
   it('SDK 没有写成（等待期间按了键等）：说明；抛出来的错误上报', async () => {
