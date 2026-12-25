@@ -38,6 +38,10 @@ class MacProbeTests(unittest.TestCase):
         self.assertTrue(result["stdout"].endswith("tail"))
         self.assertLessEqual(len(result["stdout"].encode()), probe.TAIL_BYTES)
 
+    def test_annotation_keeps_plain_text_on_one_line(self):
+        # 正文直接是文字时（warning、error）才会有裸的换行；notice 的 JSON 里不会有
+        self.assertEqual(probe.annotation("error", "标题", "100%\r\n下一行"), "::error title=标题::100%25%0D%0A下一行")
+
     def test_notice_escapes_workflow_command_characters_and_bounds_length(self):
         line = probe.notice("system", {"text": "100%\r\nnext"})
         self.assertTrue(line.startswith("::notice title=托管 Mac 探测（system）::"))

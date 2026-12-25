@@ -9,7 +9,9 @@
 // M6-P2 S11 起 WebKit 拆两片（需求方 2026-12-05：托管 Mac 上连续起约一千个 WebKit 浏览器之后各种操作一次停十几秒，#13～#15）：浏览器项目按
 // Playwright 的分片各跑一半，崩溃项目排在两片都通过之后（e2eAssignmentProblems 核对每个浏览器的用例恰好跑一次）；跑 WebKit 的 job 另在后台
 // 每 5 分钟按进程名记一次系统进程的个数与内存（processSamplingProblems）；记录器只作观测，它的两步出错不挡检查（continue-on-error，
-// 全工作流只有这两步可以带，独立审查 B 的 M-3）。用例、断言与时限不变。
+// 除它们之外只有下面核对网络的一步可以带，独立审查 B 的 M-3）。用例、断言与时限不变。
+// M6-P3 S9 起每个 job 开头把虚拟机的网络地址固定住、收尾核对没有断过（需求方 2026-12-25，networkProblems）：托管 Mac 的地址租约只有一小时，
+// 到期时网络真的断开两三秒，正好在联网的用例就失败（M5-P8 第 5 轮、#11、#13、#22）。
 import type { Job, Step, Workflow } from './workflow.test-support.ts'
 import { describe, expect, it } from 'vitest'
 import { parse } from 'yaml'
@@ -62,6 +64,12 @@ const AFTER_BROWSERS = 'after-browsers'
 const PROCESS_SAMPLES = 'tests/e2e/process-samples'
 const PROCESS_SAMPLING_START = `python3 -B tools/test-resources/ci_mac_processes.py start ${PROCESS_SAMPLES}`
 const PROCESS_SAMPLING_STOP = `python3 -B tools/test-resources/ci_mac_processes.py stop ${PROCESS_SAMPLES}`
+/**
+ * 固定网络地址（ci_mac_network.py，需求方 2026-12-25）：每个 job 在做事之前固定一次、之后核对一次，写法都相同。状态文件只留在这台机器上，
+ * 里面有地址，不进产物
+ */
+const NETWORK_PIN = 'python3 -B tools/test-resources/ci_mac_network.py pin "$RUNNER_TEMP/mac-network.json"'
+const NETWORK_CHECK = 'python3 -B tools/test-resources/ci_mac_network.py check "$RUNNER_TEMP/mac-network.json"'
 /** 真实 Safari 的 job（M6-P2 S10 spec §6）：先探测，能跑就跑文字文档的全部几步（M6-P3 S7 起五步） */
 const SAFARI_JOB = 'safari'
 /** E2E 的包：safari:probe、safari:selftest 两个脚本在它的 package.json 里 */
@@ -323,6 +331,35 @@ function processSamplingProblems(parsed: Workflow): string[] {
       problems.push(`${id}：上传的产物要带上 ${PROCESS_SAMPLES}/`)
     else if (upload < stop)
       problems.push(`${id}：上传要在停止记录之后`)
+  }
+  return problems
+}
+
+/**
+ * 固定网络地址（需求方 2026-12-25）：每个 job 恰好一步固定，排在换 python3 之后、做事的几步（检查，或探测与自检）与起数据库之前；不带 if、
+ * 不带 continue-on-error——没固定成的机器一小时后照样断网，停在开头，不带着它跑完两个多小时。恰好一步核对，排在做事的几步之后，总是执行；
+ * 它只作观测，出错不挡检查。交回不对之处的说明，对时为空
+ */
+function networkProblems(parsed: Workflow): string[] {
+  const problems: string[] = []
+  for (const [id, job] of Object.entries(parsed.jobs)) {
+    const runs = job.steps.map(step => (step.run ?? '').trim())
+    const pin = runs.indexOf(NETWORK_PIN)
+    const check = runs.indexOf(NETWORK_CHECK)
+    if (pin < 0 || check < 0 || runs.filter(run => run.includes('ci_mac_network.py')).length !== 2) {
+      problems.push(`${id}：要恰好一步固定网络地址（${NETWORK_PIN}）与一步核对（${NETWORK_CHECK}）`)
+      continue
+    }
+    const working = job.steps.flatMap((step, index) => runsChecks(step) || e2eScriptOf(step) !== undefined ? [index] : [])
+    const first = Math.min(...working, runs.findIndex(run => /\binitdb\b/.test(run)))
+    if (pin < runs.findIndex(run => run.includes('/usr/bin/python3')) || pin > first)
+      problems.push(`${id}：固定网络地址要在换 python3 之后、起数据库与做事之前`)
+    if (check < Math.max(...working))
+      problems.push(`${id}：核对网络要在做事之后`)
+    if (job.steps[pin]?.if !== undefined || job.steps[pin]?.['continue-on-error'] !== undefined)
+      problems.push(`${id}：固定网络地址总是执行、固定不成就停在这里（不带 if、不带 continue-on-error）`)
+    if (job.steps[check]?.if !== 'always()' || job.steps[check]?.['continue-on-error'] !== true)
+      problems.push(`${id}：核对网络总是执行、出错不挡检查（if: always()、continue-on-error: true）`)
   }
   return problems
 }
@@ -616,15 +653,15 @@ describe('M5-P8 托管 Mac 的接线：照开发机的方式跑本机完整门�
     }
   })
 
-  it('检查不会被条件跳过，也没有失败了也算通过的 job 或步骤（只有记录系统进程的两步出错不挡检查）；收尾的探测与上传总是执行；safari job 只有自检按探测的结论执行', () => {
+  it('检查不会被条件跳过，也没有失败了也算通过的 job 或步骤（只有记录系统进程的两步与核对网络的一步出错不挡检查）；收尾的探测与上传总是执行；safari job 只有自检按探测的结论执行', () => {
     const { probe, selftest } = safariSteps()
     for (const [id, job] of Object.entries(workflow.jobs)) {
       expect(job.if, `${id}：job 不带 if`).toBeUndefined()
       expect(job['continue-on-error'], id).toBeUndefined()
       for (const step of job.steps) {
         const label = stepLabel(id, step)
-        const sampling = [PROCESS_SAMPLING_START, PROCESS_SAMPLING_STOP].includes((step.run ?? '').trim())
-        expect(step['continue-on-error'], label).toBe(sampling ? true : undefined)
+        const observing = [PROCESS_SAMPLING_START, PROCESS_SAMPLING_STOP, NETWORK_CHECK].includes((step.run ?? '').trim())
+        expect(step['continue-on-error'], label).toBe(observing ? true : undefined)
         const allowed = step === selftest.step ? [PROBE_USABLE] : runsChecks(step) || step === probe.step ? [undefined] : [undefined, 'always()']
         expect(allowed, label).toContain(step.if)
       }
@@ -663,19 +700,73 @@ describe('M5-P8 托管 Mac 的接线：照开发机的方式跑本机完整门�
   })
 })
 
+/** 在内存里改解析出来的工作流（不改文件）：几个 job 里开始、停止记录与固定、核对网络的那几步文字相同，按对象改才分得清是哪一个 job */
+function changed(change: (parsed: Workflow) => void): Workflow {
+  const copy = structuredClone(workflow)
+  change(copy)
+  return copy
+}
+const stepIndex = (parsed: Workflow, id: string, run: string): number => parsed.jobs[id]!.steps.findIndex(step => step.run?.trim() === run)
+
+describe('M6-P3 S9 托管 Mac 的网络地址：每个 job 开头固定、收尾核对（需求方 2026-12-25）', () => {
+  it('每个 job（safari job 也是）在起数据库与做事之前固定一次，固定不成就停；做事之后总是核对一次，只作观测；各 job 的这两步完全相同', () => {
+    expect(networkProblems(workflow)).toEqual([])
+    for (const run of [NETWORK_PIN, NETWORK_CHECK]) {
+      const steps = Object.keys(workflow.jobs).map(id => workflow.jobs[id]!.steps[stepIndex(workflow, id, run)]!)
+      expect(steps).toHaveLength(GATE_JOBS.length + 1)
+      for (const step of steps)
+        expect(step).toEqual(steps[0])
+    }
+  })
+
+  it('状态文件里有地址：不在任何 job 上传的路径里', () => {
+    for (const [id, job] of Object.entries(workflow.jobs)) {
+      for (const step of job.steps.filter(item => item.uses?.startsWith('actions/upload-artifact@')))
+        expect(JSON.stringify(step.with), id).not.toMatch(/mac-network|RUNNER_TEMP|runner\.temp/)
+    }
+  })
+
+  it.each([
+    ['有一个 job 没有固定', (parsed: Workflow) => {
+      parsed.jobs.safari!.steps.splice(stepIndex(parsed, 'safari', NETWORK_PIN), 1)
+    }, 'safari：要恰好一步固定网络地址'],
+    ['有一个 job 没有核对', (parsed: Workflow) => {
+      parsed.jobs['e2e-webkit']!.steps.splice(stepIndex(parsed, 'e2e-webkit', NETWORK_CHECK), 1)
+    }, 'e2e-webkit：要恰好一步固定网络地址'],
+    ['固定挪到检查之后', (parsed: Workflow) => {
+      const steps = parsed.jobs.e2e!.steps
+      const [pin] = steps.splice(stepIndex(parsed, 'e2e', NETWORK_PIN), 1)
+      steps.splice(steps.findIndex(step => runsChecks(step)) + 1, 0, pin!)
+    }, 'e2e：固定网络地址要在换 python3 之后、起数据库与做事之前'],
+    ['固定挪到换 python3 之前', (parsed: Workflow) => {
+      const steps = parsed.jobs.verify!.steps
+      const [pin] = steps.splice(stepIndex(parsed, 'verify', NETWORK_PIN), 1)
+      steps.unshift(pin!)
+    }, 'verify：固定网络地址要在换 python3 之后、起数据库与做事之前'],
+    ['固定不成也往下跑', (parsed: Workflow) => {
+      parsed.jobs.e2e!.steps[stepIndex(parsed, 'e2e', NETWORK_PIN)]!['continue-on-error'] = true
+    }, 'e2e：固定网络地址总是执行、固定不成就停在这里'],
+    ['核对挪到检查之前', (parsed: Workflow) => {
+      const steps = parsed.jobs['e2e-webkit-crash']!.steps
+      const [check] = steps.splice(stepIndex(parsed, 'e2e-webkit-crash', NETWORK_CHECK), 1)
+      steps.splice(steps.findIndex(step => runsChecks(step)), 0, check!)
+    }, 'e2e-webkit-crash：核对网络要在做事之后'],
+    ['检查失败时不核对', (parsed: Workflow) => {
+      delete parsed.jobs.e2e!.steps[stepIndex(parsed, 'e2e', NETWORK_CHECK)]!.if
+    }, 'e2e：核对网络总是执行、出错不挡检查'],
+    ['核对出错会挡住这一片', (parsed: Workflow) => {
+      delete parsed.jobs.verify!.steps[stepIndex(parsed, 'verify', NETWORK_CHECK)]!['continue-on-error']
+    }, 'verify：核对网络总是执行、出错不挡检查'],
+  ])('改变这两步的接线（在内存里改）：%s，核对失败', (_name, change, problem) => {
+    expect(networkProblems(changed(change)).join('\n')).toContain(problem)
+  })
+})
+
 describe('M6-P2 S11 托管 Mac 的 WebKit 拆片：跑 WebKit 的 job 记录系统进程（需求方 2026-12-05）', () => {
   it('跑 WebKit 的每个 job 在检查之前开始记录、之后总是停止（核对记录完整），之后上传的产物带上记录；别的 job 不记', () => {
     expect(processSamplingProblems(workflow)).toEqual([])
     expect(Object.keys(workflow.jobs).filter(id => workflow.jobs[id]!.steps.some(step => step.run?.trim() === PROCESS_SAMPLING_START))).toEqual(['e2e-webkit', 'e2e-webkit-crash'])
   })
-
-  /** 在内存里改解析出来的工作流（不改文件）：两个 WebKit 的 job 里开始、停止记录的那几步文字相同，按对象改才分得清是哪一个 job */
-  function changed(change: (parsed: Workflow) => void): Workflow {
-    const copy = structuredClone(workflow)
-    change(copy)
-    return copy
-  }
-  const stepIndex = (parsed: Workflow, id: string, run: string): number => parsed.jobs[id]!.steps.findIndex(step => step.run?.trim() === run)
 
   it.each([
     ['WebKit 一片的停止记录不总是执行', (parsed: Workflow) => {

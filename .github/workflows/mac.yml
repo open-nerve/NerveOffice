@@ -62,6 +62,13 @@ jobs:
         timeout-minutes: 5
         run: python3 -B tools/test-resources/ci_mac_probe.py system
 
+      # 托管 Mac 的网络地址是租来的，租约只有一小时，到期时网络真的断开两三秒，正好在做联网操作的用例就失败（M5-P8 第 5 轮、#11、#13、#22）。
+      # 开头把 DHCP 给的地址原样固定住，整个 job 不再断（ci_mac_network.py，需求方 2026-12-25）；固定不成就停在这里，不带着它跑完两个多小时。
+      # 状态文件里有地址，只留在这台机器上
+      - name: 固定网络地址
+        timeout-minutes: 5
+        run: python3 -B tools/test-resources/ci_mac_network.py pin "$RUNNER_TEMP/mac-network.json"
+
       - name: 安装 Node.js（版本见 .node-version）
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
@@ -110,6 +117,13 @@ jobs:
           GATE_MIGRATIONS_BASE: ${{ github.event_name == 'push' && github.event.before || '' }}
         run: pnpm verify --keep-going --scope=no-e2e --external-db
 
+      # 从系统日志里核对固定之后网络断过没有，断过就写 warning 注解。只作观测，出错不挡检查
+      - name: 核对网络没有断过
+        if: always()
+        timeout-minutes: 5
+        continue-on-error: true
+        run: python3 -B tools/test-resources/ci_mac_network.py check "$RUNNER_TEMP/mac-network.json"
+
       - name: 记录环境（结束）
         if: always()
         timeout-minutes: 5
@@ -154,6 +168,11 @@ jobs:
       - name: 记录环境（开始）
         timeout-minutes: 5
         run: python3 -B tools/test-resources/ci_mac_probe.py system
+
+      # 与 verify 的这一步完全相同（mac-workflow.test.ts）
+      - name: 固定网络地址
+        timeout-minutes: 5
+        run: python3 -B tools/test-resources/ci_mac_network.py pin "$RUNNER_TEMP/mac-network.json"
 
       - name: 安装 Node.js（版本见 .node-version）
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
@@ -203,6 +222,12 @@ jobs:
           CI: ''
           E2E_BROWSERS: ${{ matrix.browser }}
         run: pnpm verify --keep-going --scope=e2e --external-db
+
+      - name: 核对网络没有断过
+        if: always()
+        timeout-minutes: 5
+        continue-on-error: true
+        run: python3 -B tools/test-resources/ci_mac_network.py check "$RUNNER_TEMP/mac-network.json"
 
       - name: 记录环境（结束）
         if: always()
@@ -254,6 +279,11 @@ jobs:
       - name: 记录环境（开始）
         timeout-minutes: 5
         run: python3 -B tools/test-resources/ci_mac_probe.py system
+
+      # 与 verify 的这一步完全相同（mac-workflow.test.ts）
+      - name: 固定网络地址
+        timeout-minutes: 5
+        run: python3 -B tools/test-resources/ci_mac_network.py pin "$RUNNER_TEMP/mac-network.json"
 
       - name: 安装 Node.js（版本见 .node-version）
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
@@ -318,6 +348,12 @@ jobs:
         continue-on-error: true
         run: python3 -B tools/test-resources/ci_mac_processes.py stop tests/e2e/process-samples
 
+      - name: 核对网络没有断过
+        if: always()
+        timeout-minutes: 5
+        continue-on-error: true
+        run: python3 -B tools/test-resources/ci_mac_network.py check "$RUNNER_TEMP/mac-network.json"
+
       - name: 记录环境（结束）
         if: always()
         timeout-minutes: 5
@@ -362,6 +398,11 @@ jobs:
       - name: 记录环境（开始）
         timeout-minutes: 5
         run: python3 -B tools/test-resources/ci_mac_probe.py system
+
+      # 与 verify 的这一步完全相同（mac-workflow.test.ts）
+      - name: 固定网络地址
+        timeout-minutes: 5
+        run: python3 -B tools/test-resources/ci_mac_network.py pin "$RUNNER_TEMP/mac-network.json"
 
       - name: 安装 Node.js（版本见 .node-version）
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
@@ -426,6 +467,12 @@ jobs:
         continue-on-error: true
         run: python3 -B tools/test-resources/ci_mac_processes.py stop tests/e2e/process-samples
 
+      - name: 核对网络没有断过
+        if: always()
+        timeout-minutes: 5
+        continue-on-error: true
+        run: python3 -B tools/test-resources/ci_mac_network.py check "$RUNNER_TEMP/mac-network.json"
+
       - name: 记录环境（结束）
         if: always()
         timeout-minutes: 5
@@ -473,6 +520,11 @@ jobs:
       - name: 记录环境（开始）
         timeout-minutes: 5
         run: python3 -B tools/test-resources/ci_mac_probe.py system
+
+      # 与 verify 的这一步完全相同（mac-workflow.test.ts）
+      - name: 固定网络地址
+        timeout-minutes: 5
+        run: python3 -B tools/test-resources/ci_mac_network.py pin "$RUNNER_TEMP/mac-network.json"
 
       - name: 安装 Node.js（版本见 .node-version）
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
@@ -537,6 +589,12 @@ jobs:
         env:
           CI: ''
         run: pnpm --filter @nerve-office/e2e run safari:selftest --front --idle 10 --idle-wait 120 --timeout 1200 --steps doc-read-only,doc-format,doc-enter-exit,doc-composition,doc-slash
+
+      - name: 核对网络没有断过
+        if: always()
+        timeout-minutes: 5
+        continue-on-error: true
+        run: python3 -B tools/test-resources/ci_mac_network.py check "$RUNNER_TEMP/mac-network.json"
 
       - name: 记录环境（结束）
         if: always()

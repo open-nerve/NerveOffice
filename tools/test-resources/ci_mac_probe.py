@@ -159,13 +159,17 @@ def hosted_mac():
     return all(os.environ.get(key) == value for key, value in HOSTED.items())
 
 
+def annotation(level, title, text):
+    """一行注解（level 是 notice、warning 或 error）：正文按工作流命令的规则转义 %、CR、LF。"""
+    return "::" + level + " title=" + title + "::" + text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+
 def notice(title, payload):
-    """一行 notice 注解：按工作流命令的规则转义 %、CR、LF，超长截断并标明。"""
+    """一行 notice 注解：payload 写成 JSON，超长截断并标明。"""
     text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
     if len(text) > NOTICE_CHARS:
         text = text[:NOTICE_CHARS] + "…（截断，完整内容见日志）"
-    escaped = text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
-    return "::notice title=托管 Mac 探测（" + title + "）::" + escaped
+    return annotation("notice", "托管 Mac 探测（" + title + "）", text)
 
 
 def main(argv):
