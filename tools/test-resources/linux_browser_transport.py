@@ -13,7 +13,7 @@ import subprocess
 import tarfile
 
 from stable_reports import _Tree
-from linux_browser_evidence import linux_profile
+from linux_browser_evidence import SUITES, linux_profile
 
 LIMIT = 5 * 1024 ** 3
 METADATA_LIMIT = 64 * 1024 ** 2
@@ -167,7 +167,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--container', required=True)
     parser.add_argument('--output', type=Path, required=True)
-    parser.add_argument('--suite', choices=('calibration', 'selftest'), default='calibration')
+    parser.add_argument('--suite', choices=SUITES, default='calibration')
     args = parser.parse_args()
     if not re.fullmatch(r'[0-9a-f]{64}', args.container):
         raise ValueError('transport-container-id')

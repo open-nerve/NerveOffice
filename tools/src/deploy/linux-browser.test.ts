@@ -6,11 +6,11 @@ import { expect, it } from 'vitest'
 import { REPO_ROOT } from '../shared/repo.ts'
 import { ContainerRunResources } from './container-e2e-resources.ts'
 import { createSettings } from './container-e2e.ts'
-import { browserPlan, budgetProblem, GIB, guestExitStatus, linuxSuite, PLAYWRIGHT_IMAGE, stopWithMeter, withLinuxCleanup } from './linux-browser.ts'
+import { browserPlan, budgetProblem, GIB, guestExitStatus, linuxSuite, overTime, PLAYWRIGHT_IMAGE, stopWithMeter, withLinuxCleanup } from './linux-browser.ts'
 
 it('只生成原生隔离的一条校准和十三条故事，不修改原 timeout/retry/trace', () => {
   const plan = browserPlan('nerve-office-e2e-example', '/owned/scratch', ['run=one', 'repo=two'])
-  expect(plan.groups.map(group => [group.name, group.count])).toEqual([['calibration', 1], ['stories', 13]])
+  expect(plan.groups).toMatchObject([{ name: 'calibration', count: 1 }, { name: 'stories', count: 13 }])
   expect(plan.runner).toContain(PLAYWRIGHT_IMAGE)
   expect(plan.runner).toContain('--pull=never')
   expect(plan.runner).toContain('--memory=4g')
@@ -18,8 +18,9 @@ it('只生成原生隔离的一条校准和十三条故事，不修改原 timeou
   expect(plan.runner).toContain('--shm-size=1g')
   const args = plan.runner.join(' ')
   expect(args).not.toMatch(/privileged|docker\.sock|ipc=host|network=host|pid=host|amd64/)
-  expect(plan.groups.flatMap(group => group.args)).not.toEqual(expect.arrayContaining(['--retries=0', '--timeout=300000']))
-  expect(plan.groups.every(group => group.args.includes('--workers=1') && group.args.includes('--project=chromium'))).toBe(true)
+  const groups = plan.groups.map(group => 'args' in group ? group.args : [])
+  expect(groups.flat()).not.toEqual(expect.arrayContaining(['--retries=0', '--timeout=300000']))
+  expect(groups.every(group => group.includes('--workers=1') && group.includes('--project=chromium'))).toBe(true)
 })
 
 it('预算在 16 GiB 或空间少于 12 GiB 时停止；未知采样不能放行', () => {
@@ -42,12 +43,38 @@ it('selftest 固定为原两文件共 29 条，首错停止且不带故事过滤
   expect(plan.runner.join(' ')).not.toMatch(/E2E_AUTOSAVE|retries|timeout|trace|--grep/)
 })
 
+it.each(['chromium', 'webkit'] as const)('全套 %s：只选浏览器，跑哪些项目交给 Playwright 配置；资源照线上一片的比例给，仍然隔离', (browser) => {
+  const plan = browserPlan('full-run', '/owned/scratch', [], browser)
+  expect(plan.groups).toEqual([{ name: browser, browser, workers: 3 }])
+  expect(plan.runner.slice(-2)).toEqual(['/owned/source/tools/test-resources/linux-browser-bootstrap.sh', browser])
+  expect(plan.runner).toEqual(expect.arrayContaining(['--cpus=6', '--memory=12g', '--memory-swap=12g', '--shm-size=2g']))
+  expect(plan.database).toEqual(expect.arrayContaining(['--cpus=2', '--memory=1g', '--memory-swap=1g']))
+  expect(plan.runner.join(' ')).not.toMatch(/privileged|docker\.sock|ipc=host|network=host|pid=host|amd64|E2E_AUTOSAVE|retries|timeout|--grep|CI=/)
+})
+
+it('采样的间隔与整轮的时限按范围给，记录写得下；不限时的固定小清单照旧', () => {
+  const calibration = browserPlan('small-run', '/owned/scratch', [])
+  expect(calibration.limits).toEqual({ daemonMemory: 6 * GIB, samplingMs: 2000, runMs: null })
+  expect(browserPlan('small-run', '/owned/scratch', [], 'selftest').limits).toEqual(calibration.limits)
+  for (const browser of ['chromium', 'webkit'] as const) {
+    const { limits } = browserPlan('full-run', '/owned/scratch', [], browser)
+    expect(limits.daemonMemory).toBeGreaterThanOrEqual(16 * GIB)
+    // 一条记录按 4 KiB 算（实测约 2 KiB），整轮的记录仍在 4 MiB 的上限以内
+    expect(limits.runMs! / limits.samplingMs * 4 * 1024).toBeLessThan(4 * 1024 ** 2)
+  }
+  expect(overTime(undefined, 10, 5)).toBe(false)
+  expect(overTime(0, 10, null)).toBe(false)
+  expect(overTime(0, 5, 5)).toBe(false)
+  expect(overTime(0, 6, 5)).toBe(true)
+})
+
 it('入口拒绝自定义范围，宿主和 Python 验收读取同一固定清单', () => {
   expect(linuxSuite([])).toBe('calibration')
-  expect(linuxSuite(['selftest'])).toBe('selftest')
-  for (const args of [['other'], ['selftest', '--grep=one'], ['--project=webkit'], ['']])
+  for (const suite of ['selftest', 'chromium', 'webkit'] as const)
+    expect(linuxSuite([suite])).toBe(suite)
+  for (const args of [['other'], ['selftest', '--grep=one'], ['--project=webkit'], [''], ['calibration'], ['chrome'], ['chromium', 'webkit']])
     expect(() => linuxSuite(args)).toThrow('linux-browser-fixed-suite-only')
-  for (const suite of ['calibration', 'selftest'] as const) {
+  for (const suite of ['calibration', 'selftest', 'chromium', 'webkit'] as const) {
     const guest = execFileSync('python3', ['-B', '-c', 'import sys,json; sys.path.insert(0, sys.argv[1]); from linux_browser_evidence import linux_profile; print(json.dumps(linux_profile(sys.argv[2])))', join(REPO_ROOT, 'tools/test-resources'), suite], { encoding: 'utf8' })
     expect(JSON.parse(guest)).toEqual(browserPlan('shared', '/unused', [], suite).groups)
   }

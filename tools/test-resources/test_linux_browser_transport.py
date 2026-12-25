@@ -59,6 +59,14 @@ class TransportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, self.assertRaisesRegex(ValueError, 'transport-evidence-path'):
             self.receive(Path(directory).resolve(), [('groups/other/tests/e2e/test-results/data.json', b'{}', tarfile.REGTYPE)])
 
+    def test_full_suite_exports_only_its_own_browser_group(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            self.receive(root, [('groups/webkit/tests/e2e/test-results/case/trace.zip', b'trace fixture', tarfile.REGTYPE)], suite='webkit')
+            self.assertEqual((root / 'evidence/groups/webkit/tests/e2e/test-results/case/trace.zip').read_bytes(), b'trace fixture')
+        with tempfile.TemporaryDirectory() as directory, self.assertRaisesRegex(ValueError, 'transport-evidence-path'):
+            self.receive(Path(directory).resolve(), [('groups/chromium/tests/e2e/test-results/data.json', b'{}', tarfile.REGTYPE)], suite='webkit')
+
     def test_other_profile_cannot_disappear_as_empty_or_filtered_group(self):
         for suite, extra in (('calibration', 'selftest'), ('selftest', 'calibration'), ('selftest', 'stories')):
             entries = [

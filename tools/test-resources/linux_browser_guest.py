@@ -1,4 +1,4 @@
-"""固定的 Linux Chromium 小范围执行入口。"""
+"""Linux 隔离环境里的执行入口：固定的小清单，或者一个浏览器的全套。"""
 from pathlib import Path
 import platform
 import resource
@@ -7,12 +7,13 @@ import sys
 import time
 
 from lifecycle import Store, open_paths
-from linux_browser_evidence import group_command, installed_patches, linux_profile, pinned_pnpm, read_json, validate_results, verify_source, write_json
+from linux_browser_evidence import SUITES, group_command, installed_patches, linux_profile, pinned_pnpm, read_json, validate_group, verify_source, write_json
+from report_safety import MAX_JSON_BYTES
 
 
 def run_groups(repo, root, execute, suite='calibration'):
     for group in linux_profile(suite):
-        name, count = group['name'], group['count']
+        name = group['name']
         args = group_command(group)
         destination = root / 'evidence/groups' / name / 'tests/e2e'
         destination.mkdir(parents=True)
@@ -30,7 +31,7 @@ def run_groups(repo, root, execute, suite='calibration'):
         receipt = read_json(destination / 'test-results/cleanup-receipt.json')
         if receipt.get('status') != 'passed' or receipt.get('cleanupStage') != 'complete':
             raise ValueError('guest-inner-cleanup-incomplete')
-        validate_results(read_json(destination / 'test-results/results.json'), count)
+        validate_group(read_json(destination / 'test-results/results.json', limit=MAX_JSON_BYTES), group)
     return 0
 
 
@@ -120,7 +121,7 @@ if __name__ == '__main__':
         handle_preflight(Path('/owned'), 'after-pnpm')
     elif len(sys.argv) == 1:
         sys.exit(main())
-    elif len(sys.argv) == 2 and sys.argv[1] in ('calibration', 'selftest'):
+    elif len(sys.argv) == 2 and sys.argv[1] in SUITES:
         sys.exit(main(sys.argv[1]))
     else:
         raise ValueError('guest-arguments')

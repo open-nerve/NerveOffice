@@ -16,6 +16,7 @@ const reasons = new Set([
   'container-oom',
   'environment-budget',
   'disk-reserve',
+  'time-budget',
   'measurement-invalid',
 ])
 const errorCodes = new Set(['ENOENT', 'EACCES', 'EPERM', 'ETIMEDOUT', 'ENOMEM', 'ENOSPC', 'EPIPE', 'EIO', 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'])

@@ -18,5 +18,11 @@
       "count": 29,
       "args": ["editor/selftest.spec.ts", "editor/selftest-next.spec.ts", "--project=chromium", "--workers=1", "--max-failures=1"]
     }
+  ],
+  "chromium": [
+    { "name": "chromium", "browser": "chromium", "workers": 3 }
+  ],
+  "webkit": [
+    { "name": "webkit", "browser": "webkit", "workers": 3 }
   ]
 }

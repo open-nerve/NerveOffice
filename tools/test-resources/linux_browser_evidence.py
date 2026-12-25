@@ -42,13 +42,23 @@ def pinned_pnpm(repo):
     return match[1]
 
 
+FULL_SUITES = ('chromium', 'webkit')
+SUITES = ('calibration', 'selftest', *FULL_SUITES)
+
+
 def linux_profile(suite):
-    if suite not in ('calibration', 'selftest'):
+    if suite not in SUITES:
         raise ValueError('linux-browser-fixed-suite-only')
     profiles = read_json(Path(__file__).with_name('linux-browser-profiles.json'), limit=16 * 1024)
-    if (not isinstance(profiles, dict) or set(profiles) != {'version', 'calibration', 'selftest'}
+    if (not isinstance(profiles, dict) or set(profiles) != {'version', *SUITES}
             or type(profiles['version']) is not int or profiles['version'] != 1):
         raise ValueError('linux-browser-profile-format')
+    for name in FULL_SUITES:
+        groups = profiles[name]
+        if (not isinstance(groups, list) or len(groups) != 1 or not isinstance(groups[0], dict)
+                or set(groups[0]) != {'name', 'browser', 'workers'} or groups[0]['name'] != name or groups[0]['browser'] != name
+                or type(groups[0]['workers']) is not int or not 1 <= groups[0]['workers'] <= 6):
+            raise ValueError('linux-browser-profile-format')
     expected_names = {'calibration': ['calibration', 'stories'], 'selftest': ['selftest']}
     for name, names in expected_names.items():
         groups = profiles[name]
@@ -65,7 +75,16 @@ def linux_profile(suite):
 
 
 def group_command(group):
-    return ['pnpm', '--filter', '@nerve-office/e2e', 'run', 'test', *group['args']]
+    run = ['pnpm', '--filter', '@nerve-office/e2e', 'run', 'test']
+    if 'browser' in group:
+        # 全套：只选浏览器，跑哪些项目、时限与重试都由 playwright.config.ts 定，同线上原六项的一片
+        return ['env', 'E2E_BROWSERS=' + group['browser'], *run, '--workers=' + str(group['workers'])]
+    return [*run, *group['args']]
+
+
+def full_projects(browser):
+    """E2E_BROWSERS 只选这一个浏览器时 playwright.config.ts 给出的项目：浏览器、它的崩溃项目，重启只随 chromium。"""
+    return (browser, 'crash-' + browser, *(('restart',) if browser == 'chromium' else ()))
 
 
 def safe_path(root, name):
@@ -236,6 +255,44 @@ def validate_results(value, count):
                 or results[0].get('status') != 'passed' or results[0].get('retry') != 0):
             raise ValueError('test-results-outcome')
     return count
+
+
+def validate_full(value, browser):
+    """全套：条数随用例增减，不写死。每个项目都要跑到，全部首次通过；按平台跳过的逐条列出来给人看。"""
+    report_safety._configuration(json.dumps(value))
+    stats = value.get('stats', {})
+    if value.get('errors') or any(stats.get(key) != 0 for key in ('unexpected', 'flaky')):
+        raise ValueError('test-results-failed')
+    projects = {name: {'passed': 0, 'skipped': 0} for name in full_projects(browser)}
+    skipped = []
+    def visit(suites):
+        for suite in suites:
+            for spec in suite.get('specs', []):
+                for test in spec.get('tests', []):
+                    counts, results = projects.get(test.get('projectName')), test.get('results', [])
+                    if counts is None:
+                        raise ValueError('test-results-project')
+                    if test.get('status') == 'skipped' and all(result.get('status') == 'skipped' for result in results):
+                        counts['skipped'] += 1
+                        skipped.append({'project': test['projectName'], 'file': spec.get('file'), 'title': spec.get('title')})
+                    elif (test.get('status') == 'expected' and test.get('expectedStatus') == 'passed' and len(results) == 1
+                            and results[0].get('status') == 'passed' and results[0].get('retry') == 0):
+                        counts['passed'] += 1
+                    else:
+                        raise ValueError('test-results-outcome')
+            visit(suite.get('suites', []))
+    visit(value.get('suites', []))
+    if (sum(counts['passed'] for counts in projects.values()) != stats.get('expected') or len(skipped) != stats.get('skipped')
+            or any(counts['passed'] == 0 for counts in projects.values())):
+        raise ValueError('test-results-count')
+    return {'projects': projects, 'skipped': skipped}
+
+
+def validate_group(value, group):
+    """一组的结果：固定清单照原来的条数核对，全套按项目核对。通过时返回各项目跑了多少。"""
+    if 'browser' in group:
+        return validate_full(value, group['browser'])
+    return {'projects': {'chromium': {'passed': validate_results(value, group['count']), 'skipped': 0}}, 'skipped': []}
 
 
 def collect_group(source, destination, run_id, count, budget=5 * 1024 ** 3, require_pass=True):
@@ -410,7 +467,7 @@ def collect_all(root, output, suite='calibration'):
     if remaining <= 0:
         raise ValueError('report-total-budget')
     for definition in profile:
-        name, count = definition['name'], definition['count']
+        name = definition['name']
         group = safe_path(root, 'evidence/groups/' + name)
         if not group.is_dir():
             errors.append(name + '-missing'); continue
@@ -419,7 +476,7 @@ def collect_all(root, output, suite='calibration'):
             inner_id = receipt['runId']
             if not isinstance(inner_id, str) or inner_id in exported_ids:
                 raise ValueError('inner-run-identity')
-            export = collect_group(group, output / name, inner_id, count, remaining, require_pass=False)
+            export = collect_group(group, output / name, inner_id, None, remaining, require_pass=False)
             remaining -= export['bytes']; exported_ids.add(inner_id)
             groups.append({'group': name, 'runId': inner_id, 'export': {
                 'bytes': export['bytes'], 'files': len(export['files']),
@@ -427,9 +484,10 @@ def collect_all(root, output, suite='calibration'):
             if receipt.get('cleanupStage') != 'complete':
                 safe = False; errors.append(name + '-inner-cleanup')
             try:
-                validate_results(read_json(output / name / 'test-results/results.json'), count)
+                outcome = validate_group(read_json(output / name / 'test-results/results.json', limit=report_safety.MAX_JSON_BYTES), definition)
                 if receipt.get('status') != 'passed':
                     raise ValueError('inner-not-passed')
+                groups[-1]['outcome'] = outcome
             except ValueError:
                 errors.append(name + '-product-failed')
         except (OSError, ValueError, KeyError):
@@ -471,7 +529,7 @@ def main():
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--manifest', type=Path)
     parser.add_argument('--run-id')
-    parser.add_argument('--suite', choices=('calibration', 'selftest'), default='calibration')
+    parser.add_argument('--suite', choices=SUITES, default='calibration')
     args = parser.parse_args()
     if args.action == 'snapshot':
         snapshot_source(args.repo, args.output, args.manifest)

@@ -22,6 +22,8 @@
     "test:e2e:container": "python3 tools/test-resources/run.py container -- node tools/src/deploy/container-e2e-cli.ts",
     "test:e2e:linux": "python3 tools/test-resources/run.py container -- node tools/src/deploy/linux-browser-cli.ts",
     "test:e2e:linux:selftest": "python3 tools/test-resources/run.py container -- node tools/src/deploy/linux-browser-cli.ts selftest",
+    "test:e2e:linux:chromium": "python3 tools/test-resources/run.py container -- node tools/src/deploy/linux-browser-cli.ts chromium",
+    "test:e2e:linux:webkit": "python3 tools/test-resources/run.py container -- node tools/src/deploy/linux-browser-cli.ts webkit",
     "build": "pnpm -r --filter './packages/*' --filter './apps/*' run build",
     "dev:api": "pnpm --filter @nerve-office/api run dev",
     "dev:web": "pnpm --filter @nerve-office/web run dev",

@@ -25,7 +25,8 @@ it('超时、信号及已知解析错误可以区分，不能把采样失败写�
   expect(timed).toMatchObject({ stage: 'container-stats', reason: 'command-failed', errorCode: 'ETIMEDOUT', signal: 'SIGKILL', killed: true })
   expect(measurementFailureDetail('volume-size', new Error('linux-volume-measurement')).reason).toBe('linux-volume-measurement')
   expect(measurementFailureDetail('container-size', { name: 'ZodError' }).reason).toBe('output-schema-invalid')
-  expect(measurementFailureDetail('budget', new Error('environment-budget')).reason).toBe('environment-budget')
+  for (const reason of ['environment-budget', 'time-budget'])
+    expect(measurementFailureDetail('budget', new Error(reason)).reason).toBe(reason)
 })
 
 it('退出零但有 stderr 仍留下线索，超大或未知字段只保留有界摘要', () => {

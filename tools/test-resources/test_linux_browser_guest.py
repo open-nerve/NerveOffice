@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import linux_browser_guest as subject
 from linux_browser_evidence import REPO, pinned_pnpm
-from test_linux_browser_evidence import report
+from test_linux_browser_evidence import full_report, report
 
 
 class GuestTests(unittest.TestCase):
@@ -32,6 +32,26 @@ class GuestTests(unittest.TestCase):
                     'editor/selftest.spec.ts', 'editor/selftest-next.spec.ts', '--project=chromium',
                     '--workers=1', '--max-failures=1']])
                 self.assertTrue((root / 'evidence/groups/selftest/tests/e2e/test-results/results.json').is_file())
+
+    def test_full_suite_runs_one_browser_once_and_accepts_only_a_complete_first_pass(self):
+        for flaky in (0, 1):
+            with self.subTest(flaky=flaky), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory).resolve(); repo = root / 'source'; repo.mkdir()
+                calls = []
+                def execute(args):
+                    calls.append(args)
+                    results = repo / 'tests/e2e/test-results'; results.mkdir(parents=True)
+                    value = full_report('webkit'); value['stats']['flaky'] = flaky
+                    (results / 'results.json').write_text(json.dumps(value))
+                    (results / 'cleanup-receipt.json').write_text(json.dumps({'status': 'passed', 'cleanupStage': 'complete'}))
+                    return 0
+                if flaky:
+                    with self.assertRaisesRegex(ValueError, 'test-results-failed'):
+                        subject.run_groups(repo, root, execute, 'webkit')
+                else:
+                    self.assertEqual(subject.run_groups(repo, root, execute, 'webkit'), 0)
+                self.assertEqual(calls, [['env', 'E2E_BROWSERS=webkit', 'pnpm', '--filter', '@nerve-office/e2e', 'run', 'test', '--workers=3']])
+                self.assertTrue((root / 'evidence/groups/webkit/tests/e2e/test-results/results.json').is_file())
 
     def test_selftest_failure_preserves_published_diagnostics_without_rerun(self):
         with tempfile.TemporaryDirectory() as directory:
