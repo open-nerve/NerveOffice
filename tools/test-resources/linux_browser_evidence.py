@@ -46,6 +46,20 @@ FULL_SUITES = ('chromium', 'webkit')
 SUITES = ('calibration', 'selftest', *FULL_SUITES)
 
 
+def full_profile(browser, groups):
+    """一个浏览器的全套怎么分段：要么一段跑完；要么浏览器项目分成 n 片（n ≥ 2）、崩溃与重启项目排在最后一段，即 playwright.config.ts
+    的 E2E_PART。片数对得上、先后不变，合起来恰好是全部；每段的报告放在各自名字的目录里。"""
+    if not isinstance(groups, list) or len(groups) in (0, 2):
+        return False
+    shards = len(groups) - 1
+    parts = [(browser, None)] if shards == 0 else [
+        *(('%s-%d' % (browser, k), 'browsers:%d/%d' % (k, shards)) for k in range(1, shards + 1)), (browser + '-after', 'after-browsers')]
+    return all(isinstance(group, dict) and set(group) == {'name', 'browser', 'workers', *(() if part is None else ('part',))}
+               and group['name'] == name and group['browser'] == browser and group.get('part') == part
+               and type(group['workers']) is int and 1 <= group['workers'] <= 6
+               for group, (name, part) in zip(groups, parts))
+
+
 def linux_profile(suite):
     if suite not in SUITES:
         raise ValueError('linux-browser-fixed-suite-only')
@@ -53,12 +67,8 @@ def linux_profile(suite):
     if (not isinstance(profiles, dict) or set(profiles) != {'version', *SUITES}
             or type(profiles['version']) is not int or profiles['version'] != 1):
         raise ValueError('linux-browser-profile-format')
-    for name in FULL_SUITES:
-        groups = profiles[name]
-        if (not isinstance(groups, list) or len(groups) != 1 or not isinstance(groups[0], dict)
-                or set(groups[0]) != {'name', 'browser', 'workers'} or groups[0]['name'] != name or groups[0]['browser'] != name
-                or type(groups[0]['workers']) is not int or not 1 <= groups[0]['workers'] <= 6):
-            raise ValueError('linux-browser-profile-format')
+    if not all(full_profile(name, profiles[name]) for name in FULL_SUITES):
+        raise ValueError('linux-browser-profile-format')
     expected_names = {'calibration': ['calibration', 'stories'], 'selftest': ['selftest']}
     for name, names in expected_names.items():
         groups = profiles[name]
@@ -77,14 +87,18 @@ def linux_profile(suite):
 def group_command(group):
     run = ['pnpm', '--filter', '@nerve-office/e2e', 'run', 'test']
     if 'browser' in group:
-        # 全套：只选浏览器，跑哪些项目、时限与重试都由 playwright.config.ts 定，同线上原六项的一片
-        return ['env', 'E2E_BROWSERS=' + group['browser'], *run, '--workers=' + str(group['workers'])]
+        # 全套：只选浏览器与哪一段，跑哪些项目、时限与重试都由 playwright.config.ts 定，合起来同线上原六项的一片
+        part = ['E2E_PART=' + group['part']] if 'part' in group else []
+        return ['env', 'E2E_BROWSERS=' + group['browser'], *part, *run, '--workers=' + str(group['workers'])]
     return [*run, *group['args']]
 
 
-def full_projects(browser):
-    """E2E_BROWSERS 只选这一个浏览器时 playwright.config.ts 给出的项目：浏览器、它的崩溃项目，重启只随 chromium。"""
-    return (browser, 'crash-' + browser, *(('restart',) if browser == 'chromium' else ()))
+def full_projects(browser, part=None):
+    """E2E_BROWSERS 只选这一个浏览器时 playwright.config.ts 给出的项目：浏览器、它的崩溃项目，重启只随 chromium；分段时按 E2E_PART 取。"""
+    after = ('crash-' + browser, *(('restart',) if browser == 'chromium' else ()))
+    if part is None:
+        return (browser, *after)
+    return after if part == 'after-browsers' else (browser,)
 
 
 def safe_path(root, name):
@@ -257,13 +271,13 @@ def validate_results(value, count):
     return count
 
 
-def validate_full(value, browser):
-    """全套：条数随用例增减，不写死。每个项目都要跑到，全部首次通过；按平台跳过的逐条列出来给人看。"""
+def validate_full(value, browser, part=None):
+    """全套：条数随用例增减，不写死。这一段的每个项目都要跑到，全部首次通过；按平台跳过的逐条列出来给人看。"""
     report_safety._configuration(json.dumps(value))
     stats = value.get('stats', {})
     if value.get('errors') or any(stats.get(key) != 0 for key in ('unexpected', 'flaky')):
         raise ValueError('test-results-failed')
-    projects = {name: {'passed': 0, 'skipped': 0} for name in full_projects(browser)}
+    projects = {name: {'passed': 0, 'skipped': 0} for name in full_projects(browser, part)}
     skipped = []
     def visit(suites):
         for suite in suites:
@@ -291,7 +305,7 @@ def validate_full(value, browser):
 def validate_group(value, group):
     """一组的结果：固定清单照原来的条数核对，全套按项目核对。通过时返回各项目跑了多少。"""
     if 'browser' in group:
-        return validate_full(value, group['browser'])
+        return validate_full(value, group['browser'], group.get('part'))
     return {'projects': {'chromium': {'passed': validate_results(value, group['count']), 'skipped': 0}}, 'skipped': []}
 
 

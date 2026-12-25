@@ -13,7 +13,7 @@ import { createInterruption, runTracked } from './container-e2e-process.ts'
 import { ContainerRunResources } from './container-e2e-resources.ts'
 import { createSettings, memoryBytes } from './container-e2e.ts'
 import { assertNoOutstandingImageCache, LinuxBrowserCache } from './linux-browser-cache.ts'
-import { measurementCommand as bounded, recordMeasurementFailure, volumeUsage } from './linux-browser-measurement.ts'
+import { measurementCommand as bounded, largeDirectories, measurementFailureDetail, recordMeasurementFailure, volumeUsage } from './linux-browser-measurement.ts'
 import { browserPlan, budgetProblem, DATABASE_IMAGE, GIB, GUEST_EXIT_MS, guestExitStatus, linuxEnvironmentFile, linuxSuite, NODE_IMAGE, overTime, PLAYWRIGHT_IMAGE, stopWithMeter, withLinuxCleanup } from './linux-browser.ts'
 
 const environment = z.object({
@@ -89,6 +89,7 @@ let frozenContainers: z.infer<typeof measuredContainer>[] | undefined
 let frozenVolumes: [number, number] | undefined
 let lastVolumes: [number, number] = [0, 0]
 let meterStarted = false
+let directoriesAt = 0
 let guestStartIntent = false
 let guestStartedAt: number | undefined
 let reserved = false
@@ -148,6 +149,19 @@ const measuredContainer = z.object({
 }).strict()
 const containerFormat = '{"id":{{json .Id}},"name":{{json .Name}},"writable":{{json .SizeRw}},"run":{{json (index .Config.Labels "org.nerve-office.test.run")}},"repo":{{json (index .Config.Labels "org.nerve-office.test.repo")}},"running":{{json .State.Running}},"oom":{{json .State.OOMKilled}},"exit":{{json .State.ExitCode}}}'
 
+/**
+ * 到时候了就记一次工作卷里 128 MiB 以上的目录：占用一路涨时看得出涨的是什么（第一次全套 WebKit 涨到停止门槛，当时只有合计）。
+ * 只是记录，不参与门槛：失败时记下原因，不停下这一轮
+ */
+async function recordDirectories(): Promise<unknown> {
+  const { directoriesMs } = plan.limits
+  if (directoriesMs === null || !meterStarted || Date.now() - directoriesAt < directoriesMs)
+    return undefined
+  directoriesAt = Date.now()
+  return largeDirectories('docker', ['exec', `${settings.project}-meter`, 'du', '-k', '--threshold=128M', '/owned'])
+    .catch((error: unknown) => ({ problem: measurementFailureDetail('volume-size', error) }))
+}
+
 async function measure(): Promise<void> {
   let stage: MeasurementStage = 'daemon'
   const started = Date.now()
@@ -176,6 +190,7 @@ async function measure(): Promise<void> {
       : { bytes: frozenVolumes ?? [0, 0] as [number, number], vanished: 0 }
     lastVolumes = volumes.bytes
     const [workspace, database] = lastVolumes
+    const directories = await recordDirectories()
     stage = 'filesystem'
     const filesystem = statfsSync(scratch)
     const sample: BudgetSample = { scratch: scratchBytes, writable: containers.reduce((sum, item) => sum + item.writable, 0), workspace, database, image: imageBytes, available: filesystem.bavail * filesystem.bsize }
@@ -192,7 +207,7 @@ async function measure(): Promise<void> {
               throw new Error('linux-stats-format')
             return { ...info, memoryBytes: bytes }
           })
-    const record = { at: new Date().toISOString(), tookMs: Date.now() - started, ...sample, vanished: volumes.vanished, containers, stats }
+    const record = { at: new Date().toISOString(), tookMs: Date.now() - started, ...sample, vanished: volumes.vanished, containers, stats, directories }
     // 记录合计不超过 4 MiB（采样的间隔按范围给）；不读 Config.Env 与凭据
     stage = 'sample-log'
     const log = join(logDirectory, 'measurements.jsonl')

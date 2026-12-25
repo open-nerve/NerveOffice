@@ -51,8 +51,18 @@ def run_step(args, cwd, grace=90):
             signal.signal(signum, handler)
 
 
+def inner_cleanup_complete(destination):
+    """内层的 run.py 收完了尾：报告里有它的清理回执，写明清理完成"""
+    receipt = destination / 'test-results/cleanup-receipt.json'
+    return receipt.is_file() and read_json(receipt).get('cleanupStage') == 'complete'
+
+
 def run_groups(repo, root, execute, suite='calibration'):
+    failed = 0
     for group in linux_profile(suite):
+        part = group.get('part')
+        if failed and part == 'after-browsers':
+            break  # 同一次运行里浏览器项目有失败时，崩溃与重启项目也不跑（playwright.config.ts 的 dependencies）
         name = group['name']
         args = group_command(group)
         destination = root / 'evidence/groups' / name / 'tests/e2e'
@@ -67,12 +77,16 @@ def run_groups(repo, root, execute, suite='calibration'):
                     raise ValueError('guest-report-link')
                 source.rename(destination / leaf)
         if status != 0:
-            return status
+            # 浏览器项目的一片没通过，另一片照跑，一次把失败看全；被停下的（128 + 信号）、内层没有收尾的到此为止
+            if part is None or status >= 128 or not inner_cleanup_complete(destination):
+                return status
+            failed = failed or status
+            continue
         receipt = read_json(destination / 'test-results/cleanup-receipt.json')
         if receipt.get('status') != 'passed' or receipt.get('cleanupStage') != 'complete':
             raise ValueError('guest-inner-cleanup-incomplete')
         validate_group(read_json(destination / 'test-results/results.json', limit=MAX_JSON_BYTES), group)
-    return 0
+    return failed
 
 
 def handle_preflight(root, phase, check=open_paths):

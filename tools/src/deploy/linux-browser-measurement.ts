@@ -41,10 +41,10 @@ export async function measurementCommand(command: string, args: readonly string[
 const VANISHED = /^du: cannot (?:access|read directory) '\/(?:owned|database)\/.+': No such file or directory$/
 
 /**
- * 两个内部卷各占多少（在计量容器里执行 du）。用例在跑时，浏览器的临时文件不停地建了又删，du 边走边数，数到刚删掉的就说一声、以 1 退出，
- * 合计照样打印，差的只是那几个已经不在的文件。只认这一种；别的提示、别的退出码、合计不完整，一律照旧算采样失败
+ * 在计量容器里执行 du。用例在跑时，浏览器的临时文件不停地建了又删，du 边走边数，数到刚删掉的就说一声、以 1 退出，合计照样打印，
+ * 差的只是那几个已经不在的文件。只认这一种提示，记下有几个；别的提示、别的退出码一律照旧算采样失败
  */
-export async function volumeUsage(command: string, args: readonly string[]): Promise<{ bytes: [number, number], vanished: number }> {
+async function diskUsage(command: string, args: readonly string[]): Promise<{ stdout: string, vanished: number }> {
   let vanished = 0
   const stdout = await measurementCommand(command, args, VOLUME_OUTPUT_BYTES).catch((error: unknown) => {
     const { code, killed, stdout, stderr } = error as { code?: unknown, killed?: unknown, stdout?: unknown, stderr?: unknown }
@@ -54,10 +54,30 @@ export async function volumeUsage(command: string, args: readonly string[]): Pro
     vanished = lines.length
     return stdout.trim()
   })
+  return { stdout, vanished }
+}
+
+/** 两个内部卷各占多少；合计不完整照旧算采样失败 */
+export async function volumeUsage(command: string, args: readonly string[]): Promise<{ bytes: [number, number], vanished: number }> {
+  const { stdout, vanished } = await diskUsage(command, args)
   const totals = /^(\d+)\t\/owned\n(\d+)\t\/database$/.exec(stdout)
   if (totals === null)
     throw new Error('linux-du-format')
   return { bytes: [Number(totals[1]) * 1024, Number(totals[2]) * 1024], vanished }
+}
+
+/** 记大目录时最多记几个 */
+export const LARGE_DIRECTORIES = 40
+
+/** 工作卷里的大目录（du 按 --threshold 只列大的），从大到小。用来看涨的是什么，不参与门槛 */
+export async function largeDirectories(command: string, args: readonly string[]): Promise<{ path: string, bytes: number }[]> {
+  const { stdout } = await diskUsage(command, args)
+  return stdout.split('\n').filter(Boolean).map((line) => {
+    const [kib, path] = /^(\d+)\t(\/owned(?:\/.+)?)$/.exec(line)?.slice(1) ?? []
+    if (path === undefined)
+      throw new Error('linux-du-format')
+    return { path, bytes: Number(kib) * 1024 }
+  }).sort((one, other) => other.bytes - one.bytes).slice(0, LARGE_DIRECTORIES)
 }
 
 function streamSummary(value: unknown) {

@@ -15,8 +15,8 @@ def report(count=1):
                                   for unused in range(count)]}]}
 
 
-def full_report(browser='webkit', passed=2, skipped=1):
-    projects = [browser, 'crash-' + browser] + (['restart'] if browser == 'chromium' else [])
+def full_report(browser='webkit', passed=2, skipped=1, projects=None):
+    projects = list(projects or [browser, 'crash-' + browser] + (['restart'] if browser == 'chromium' else []))
     def case(project, index, outcome):
         status = 'expected' if outcome == 'passed' else 'skipped'
         return {'title': '%s %d' % (outcome, index), 'file': 'editor/sample.spec.ts', 'ok': True,
@@ -25,7 +25,20 @@ def full_report(browser='webkit', passed=2, skipped=1):
     return {'config': {}, 'errors': [],
             'stats': {'expected': passed * len(projects), 'unexpected': 0, 'flaky': 0, 'skipped': skipped},
             'suites': [{'specs': [], 'suites': [{'specs': [case(project, index, 'passed') for project in projects for index in range(passed)]
-                                                         + [case(browser, index, 'skipped') for index in range(skipped)]}]}]}
+                                                         + [case(projects[0], index, 'skipped') for index in range(skipped)]}]}]}
+
+
+# 全套各跑哪几段、每段有哪些项目：chromium 一段跑完；webkit 的浏览器项目分两片，崩溃项目排在最后（E2E_PART）
+PARTS = {
+    'chromium': [('chromium', None, ('chromium', 'crash-chromium', 'restart'))],
+    'webkit': [('webkit-1', 'browsers:1/2', ('webkit',)), ('webkit-2', 'browsers:2/2', ('webkit',)),
+               ('webkit-after', 'after-browsers', ('crash-webkit',))],
+}
+
+
+def part_command(browser, part):
+    return ['env', 'E2E_BROWSERS=' + browser, *([] if part is None else ['E2E_PART=' + part]),
+            'pnpm', '--filter', '@nerve-office/e2e', 'run', 'test', '--workers=3']
 
 
 def execution_fixture(suite='calibration'):
@@ -36,7 +49,7 @@ def execution_fixture(suite='calibration'):
     ]
     base = ['pnpm', '--filter', '@nerve-office/e2e', 'run', 'test']
     if suite in ('chromium', 'webkit'):
-        commands.append(['env', 'E2E_BROWSERS=' + suite] + base + ['--workers=3'])
+        commands.extend(part_command(suite, part) for unused, part, unused_projects in PARTS[suite])
     elif suite == 'calibration':
         commands.extend([base + files + ['--project=chromium', '--workers=1', '--grep=US-M5-14'] for files in (
             ['security/csp.spec.ts'], ['editor/image-input.spec.ts', 'editor/image-policy.spec.ts',
@@ -54,21 +67,49 @@ class EvidenceTests(unittest.TestCase):
                 subject.linux_profile(selection)
 
     def test_full_suite_selects_one_browser_and_leaves_the_rest_to_the_playwright_config(self):
-        # 不写文件、不写 --project、不写重试与时限：跑哪些项目由 playwright.config.ts 按 E2E_BROWSERS 定，同线上的一片
-        for browser in ('chromium', 'webkit'):
-            self.assertEqual(subject.linux_profile(browser), [{'name': browser, 'browser': browser, 'workers': 3}])
-            self.assertEqual(subject.group_command(subject.linux_profile(browser)[0]),
-                             ['env', 'E2E_BROWSERS=' + browser, 'pnpm', '--filter', '@nerve-office/e2e', 'run', 'test', '--workers=3'])
+        # 不写文件、不写 --project、不写重试与时限：跑哪些项目由 playwright.config.ts 按 E2E_BROWSERS 与 E2E_PART 定
+        for browser, parts in PARTS.items():
+            groups = subject.linux_profile(browser)
+            self.assertEqual(groups, [{'name': name, 'browser': browser, 'workers': 3, **({} if part is None else {'part': part})}
+                                      for name, part, unused in parts])
+            self.assertEqual([subject.group_command(group) for group in groups], [part_command(browser, part) for unused, part, unused_projects in parts])
 
-    def test_full_result_lists_platform_skips_and_requires_every_project_of_that_browser(self):
-        for browser, projects in (('webkit', ('webkit', 'crash-webkit')), ('chromium', ('chromium', 'crash-chromium', 'restart'))):
-            group = subject.linux_profile(browser)[0]
-            outcome = subject.validate_group(full_report(browser), group)
-            self.assertEqual(outcome['projects'], {name: {'passed': 2, 'skipped': 1 if name == browser else 0} for name in projects})
-            self.assertEqual(outcome['skipped'], [{'project': browser, 'file': 'editor/sample.spec.ts', 'title': 'skipped 0'}])
-        group = subject.linux_profile('webkit')[0]
+    def test_full_parts_must_add_up_to_the_whole(self):
+        def groups(*parts):
+            return [{'name': name, 'browser': 'webkit', 'workers': 3, **({} if part is None else {'part': part})} for name, part in parts]
+        whole = groups(('webkit', None))
+        halves = groups(('webkit-1', 'browsers:1/2'), ('webkit-2', 'browsers:2/2'), ('webkit-after', 'after-browsers'))
+        thirds = groups(('webkit-1', 'browsers:1/3'), ('webkit-2', 'browsers:2/3'), ('webkit-3', 'browsers:3/3'), ('webkit-after', 'after-browsers'))
+        for valid in (whole, halves, thirds):
+            self.assertTrue(subject.full_profile('webkit', valid))
+        first, second, after = halves
+        for name, invalid in {
+            'empty': [], 'not-a-list': {}, 'missing-shard': [first, after], 'missing-after': [first, second],
+            'after-first': [after, first, second], 'swapped': [second, first, after], 'repeated': [first, first, after],
+            'wrong-total': [first, thirds[1], after], 'whole-and-parts': [*whole, *halves],
+            'single-shard': groups(('webkit-1', 'browsers:1/1'), ('webkit-after', 'after-browsers')),
+            'other-name': [{**first, 'name': 'webkit'}, second, after], 'other-browser': [{**first, 'browser': 'chromium'}, second, after],
+            'extra-key': [{**first, 'args': []}, second, after], 'workers': [{**first, 'workers': 7}, second, after],
+            'no-workers': [{key: value for key, value in first.items() if key != 'workers'}, second, after],
+        }.items():
+            with self.subTest(name=name):
+                self.assertFalse(subject.full_profile('webkit', invalid))
+
+    def test_full_result_lists_platform_skips_and_requires_every_project_of_that_part(self):
+        for browser, parts in PARTS.items():
+            for group, (unused, unused_part, projects) in zip(subject.linux_profile(browser), parts):
+                with self.subTest(group=group['name']):
+                    outcome = subject.validate_group(full_report(browser, projects=projects), group)
+                    self.assertEqual(outcome['projects'], {name: {'passed': 2, 'skipped': 1 if name == projects[0] else 0} for name in projects})
+                    self.assertEqual(outcome['skipped'], [{'project': projects[0], 'file': 'editor/sample.spec.ts', 'title': 'skipped 0'}])
+        # 一段里跑到了别的段的项目、或者少跑了自己的，都不算
+        first, second, after = subject.linux_profile('webkit')
+        for group, projects in ((first, ('webkit', 'crash-webkit')), (first, ('crash-webkit',)), (after, ('webkit',)), (after, ('crash-webkit', 'webkit'))):
+            with self.subTest(group=group['name'], projects=projects), self.assertRaisesRegex(ValueError, 'test-results-project'):
+                subject.validate_group(full_report('webkit', projects=projects), group)
+        group = subject.linux_profile('chromium')[0]
         def broken(change):
-            value = full_report('webkit'); change(value); return value
+            value = full_report('chromium'); change(value); return value
         specs = lambda value: value['suites'][0]['suites'][0]['specs']
         def only(value, project):
             specs(value)[:] = [spec for spec in specs(value) if spec['tests'][0]['projectName'] != project]
@@ -79,8 +120,9 @@ class EvidenceTests(unittest.TestCase):
             'error': lambda value: value['errors'].append({'message': 'fixture'}),
             'missing-case': lambda value: specs(value).pop(0),
             'unlisted-skip': lambda value: value['stats'].update(skipped=0),
-            'no-crash-project': lambda value: only(value, 'crash-webkit'),
-            'other-project': lambda value: specs(value)[0]['tests'][0].update(projectName='chromium'),
+            'no-crash-project': lambda value: only(value, 'crash-chromium'),
+            'no-restart-project': lambda value: only(value, 'restart'),
+            'other-project': lambda value: specs(value)[0]['tests'][0].update(projectName='webkit'),
             'retried': lambda value: specs(value)[0]['tests'][0]['results'][0].update(retry=1),
             'interrupted': lambda value: specs(value)[0]['tests'][0]['results'][0].update(status='interrupted'),
             'unexpected-status': lambda value: specs(value)[0]['tests'][0].update(status='unexpected'),
@@ -312,26 +354,36 @@ class EvidenceTests(unittest.TestCase):
             self.assertEqual(result['errors'], ['guest-proof-incomplete'] if count == 29 else ['selftest-product-failed'])
             self.assertEqual(json.loads((output / 'selftest/test-results/results.json').read_text())['stats']['expected'], count)
 
+    def published_group(self, root, name, run_id, value, status):
+        """容器里跑完、已经发布报告的一段：报告、清理回执与内层台账"""
+        group = root / 'evidence/groups' / name / 'tests/e2e'; results = group / 'test-results'; results.mkdir(parents=True)
+        (results / 'results.json').write_text(json.dumps(value))
+        (results / 'cleanup-receipt.json').write_text(json.dumps({'runId': run_id, 'status': status, 'cleanupStage': 'complete'}))
+        html = group / 'playwright-report'; html.mkdir(); (html / 'index.html').write_text('<html>fixture</html>')
+        inner = root / 'source/.test-resources/runs' / run_id; inner.mkdir(parents=True)
+        (inner / 'run.json').write_text(json.dumps({'runId': run_id, 'status': status, 'cleanupStage': 'complete', 'publicationComplete': True}))
+
     def test_full_collection_records_what_ran_and_keeps_failed_evidence(self):
-        for name, value in (('passed', full_report('webkit')), ('failed', full_report('webkit'))):
-            if name == 'failed':
-                value['stats'].update(unexpected=1, expected=value['stats']['expected'] - 1)
+        for name in ('passed', 'failed'):
             root = self.root / ('owned-' + name); output = self.root / ('out-' + name); output.mkdir()
-            group = root / 'evidence/groups/webkit/tests/e2e'; results = group / 'test-results'; results.mkdir(parents=True)
-            (results / 'results.json').write_text(json.dumps(value))
-            (results / 'cleanup-receipt.json').write_text(json.dumps({'runId': 'inner', 'status': name, 'cleanupStage': 'complete'}))
-            html = group / 'playwright-report'; html.mkdir(); (html / 'index.html').write_text('<html>fixture</html>')
-            inner = root / 'source/.test-resources/runs/inner'; inner.mkdir(parents=True)
-            (inner / 'run.json').write_text(json.dumps({'runId': 'inner', 'status': name, 'cleanupStage': 'complete', 'publicationComplete': True}))
+            for index, (part, unused, projects) in enumerate(PARTS['webkit']):
+                value = full_report('webkit', projects=projects); failed = name == 'failed' and index == 0
+                if name == 'failed' and index == 2:
+                    break  # 浏览器项目有一片没通过，崩溃项目没跑
+                if failed:
+                    value['stats'].update(unexpected=1, expected=value['stats']['expected'] - 1)
+                self.published_group(root, part, 'inner-%d' % index, value, 'failed' if failed else 'passed')
             summary = subject.collect_all(root, output, 'webkit')
             self.assertTrue(summary['safeToRelease'])
-            self.assertTrue((output / 'webkit/test-results/results.json').is_file())
+            for part in ('webkit-1', 'webkit-2'):
+                self.assertTrue((output / part / 'test-results/results.json').is_file())
             if name == 'passed':
                 self.assertEqual(summary['errors'], ['guest-proof-incomplete'])  # 源码与 SDK 的证明不在这份小样例里
-                self.assertEqual(summary['groups'][0]['outcome']['projects']['crash-webkit'], {'passed': 2, 'skipped': 0})
+                self.assertEqual([group['outcome']['projects'] for group in summary['groups']],
+                                 [{'webkit': {'passed': 2, 'skipped': 1}}, {'webkit': {'passed': 2, 'skipped': 1}}, {'crash-webkit': {'passed': 2, 'skipped': 1}}])
             else:
-                self.assertEqual(summary['errors'], ['webkit-product-failed'])
-                self.assertNotIn('outcome', summary['groups'][0])
+                self.assertEqual(summary['errors'], ['webkit-1-product-failed', 'webkit-after-missing'])
+                self.assertEqual([('outcome' in group) for group in summary['groups']], [False, True])
 
     def test_unpublished_inner_report_requests_retention_without_exporting_it(self):
         root = self.root / 'owned'; run = root / 'source/.test-resources/runs/inner'; run.mkdir(parents=True)

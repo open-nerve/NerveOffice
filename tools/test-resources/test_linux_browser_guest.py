@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 import linux_browser_guest as subject
 from linux_browser_evidence import REPO, pinned_pnpm
-from test_linux_browser_evidence import full_report, report
+from test_linux_browser_evidence import PARTS, full_report, part_command, report
 
 
 class GuestTests(unittest.TestCase):
@@ -37,25 +37,60 @@ class GuestTests(unittest.TestCase):
                     '--workers=1', '--max-failures=1']])
                 self.assertTrue((root / 'evidence/groups/selftest/tests/e2e/test-results/results.json').is_file())
 
-    def test_full_suite_runs_one_browser_once_and_accepts_only_a_complete_first_pass(self):
-        for flaky in (0, 1):
-            with self.subTest(flaky=flaky), tempfile.TemporaryDirectory() as directory:
-                root = Path(directory).resolve(); repo = root / 'source'; repo.mkdir()
-                calls = []
-                def execute(args):
-                    calls.append(args)
-                    results = repo / 'tests/e2e/test-results'; results.mkdir(parents=True)
-                    value = full_report('webkit'); value['stats']['flaky'] = flaky
-                    (results / 'results.json').write_text(json.dumps(value))
-                    (results / 'cleanup-receipt.json').write_text(json.dumps({'status': 'passed', 'cleanupStage': 'complete'}))
-                    return 0
-                if flaky:
-                    with self.assertRaisesRegex(ValueError, 'test-results-failed'):
-                        subject.run_groups(repo, root, execute, 'webkit')
-                else:
-                    self.assertEqual(subject.run_groups(repo, root, execute, 'webkit'), 0)
-                self.assertEqual(calls, [['env', 'E2E_BROWSERS=webkit', 'pnpm', '--filter', '@nerve-office/e2e', 'run', 'test', '--workers=3']])
-                self.assertTrue((root / 'evidence/groups/webkit/tests/e2e/test-results/results.json').is_file())
+    def full_run(self, browser, outcomes=()):
+        """假的执行：按段写出报告与清理回执；outcomes 是各段的（退出码、清理进度、报告里有几条不稳定），不给时照通过写"""
+        directory = tempfile.TemporaryDirectory(); self.addCleanup(directory.cleanup)
+        root = Path(directory.name).resolve(); repo = root / 'source'; repo.mkdir()
+        calls = []; parts = PARTS[browser]
+        def execute(args):
+            status, cleanup, flaky = outcomes[len(calls)] if len(calls) < len(outcomes) else (0, 'complete', 0)
+            value = full_report(browser, projects=parts[len(calls)][2]); value['stats']['flaky'] = flaky
+            calls.append(args)
+            results = repo / 'tests/e2e/test-results'; results.mkdir(parents=True)
+            (results / 'results.json').write_text(json.dumps(value))
+            if cleanup is not None:
+                (results / 'cleanup-receipt.json').write_text(json.dumps({'status': 'failed' if status else 'passed', 'cleanupStage': cleanup}))
+            return status
+        published = lambda: sorted(path.name for path in (root / 'evidence/groups').iterdir() if (path / 'tests/e2e/test-results/results.json').is_file())
+        return lambda: subject.run_groups(repo, root, execute, browser), calls, published
+
+    def test_full_suite_runs_every_part_once_and_accepts_only_a_complete_first_pass(self):
+        for browser, parts in PARTS.items():
+            commands = [part_command(browser, part) for unused, part, unused_projects in parts]
+            with self.subTest(browser=browser):
+                run, calls, published = self.full_run(browser)
+                self.assertEqual(run(), 0)
+                self.assertEqual(calls, commands)
+                self.assertEqual(published(), sorted(name for name, unused, unused_projects in parts))
+            with self.subTest(browser=browser, flaky=True):
+                run, calls, published = self.full_run(browser, [(0, 'complete', 1)])
+                with self.assertRaisesRegex(ValueError, 'test-results-failed'):
+                    run()
+                self.assertEqual(calls, commands[:1])
+
+    def test_failed_browser_part_lets_the_other_part_run_but_not_the_crash_project(self):
+        # 同一次运行里浏览器项目有失败时，崩溃与重启项目不跑（playwright.config.ts 的 dependencies）；另一片照跑，一次把失败看全
+        first, second, after = [part_command('webkit', part) for unused, part, unused_projects in PARTS['webkit']]
+        for outcomes, expected, ran in (
+            ([(1, 'complete', 0)], 1, [first, second]),
+            ([(0, 'complete', 0), (1, 'complete', 0)], 1, [first, second]),
+            ([(3, 'complete', 0), (1, 'complete', 0)], 3, [first, second]),
+            ([(0, 'complete', 0), (0, 'complete', 0), (1, 'complete', 0)], 1, [first, second, after]),
+        ):
+            with self.subTest(outcomes=outcomes):
+                run, calls, published = self.full_run('webkit', outcomes)
+                self.assertEqual(run(), expected)
+                self.assertEqual(calls, ran)
+                self.assertEqual(len(published()), len(ran))
+
+    def test_stopped_or_unfinished_part_ends_the_whole_run(self):
+        # 被停下的（128 + 信号）、内层没有收尾的，后面的都不再跑
+        first = part_command('webkit', 'browsers:1/2')
+        for outcome in ((143, 'complete', 0), (130, 'complete', 0), (1, 'cleanup-pending', 0), (1, None, 0)):
+            with self.subTest(outcome=outcome):
+                run, calls, unused_published = self.full_run('webkit', [outcome])
+                self.assertEqual(run(), outcome[0])
+                self.assertEqual(calls, [first])
 
     def test_selftest_failure_preserves_published_diagnostics_without_rerun(self):
         with tempfile.TemporaryDirectory() as directory:

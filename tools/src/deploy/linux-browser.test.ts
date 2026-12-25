@@ -6,6 +6,7 @@ import { expect, it } from 'vitest'
 import { REPO_ROOT } from '../shared/repo.ts'
 import { ContainerRunResources } from './container-e2e-resources.ts'
 import { createSettings } from './container-e2e.ts'
+import { LARGE_DIRECTORIES } from './linux-browser-measurement.ts'
 import { browserPlan, budgetProblem, GIB, GUEST_EXIT_MS, guestExitStatus, linuxSuite, overTime, PLAYWRIGHT_IMAGE, stopWithMeter, withLinuxCleanup } from './linux-browser.ts'
 
 it('只生成原生隔离的一条校准和十三条故事，不修改原 timeout/retry/trace', () => {
@@ -56,9 +57,19 @@ it('selftest 固定为原两文件共 29 条，首错停止且不带故事过滤
   expect(plan.runner.join(' ')).not.toMatch(/E2E_AUTOSAVE|retries|timeout|trace|--grep/)
 })
 
-it.each(['chromium', 'webkit'] as const)('全套 %s：只选浏览器，跑哪些项目交给 Playwright 配置；资源照线上一片的比例给，仍然隔离', (browser) => {
+// WebKit 分三段：一次跑完时，各工作进程攒下的临时文件一路涨到环境的占用上限（2026-12-26，P4 实施记录 S1）；段与段之间全部退出
+const FULL_GROUPS = {
+  chromium: [{ name: 'chromium', browser: 'chromium', workers: 3 }],
+  webkit: [
+    { name: 'webkit-1', browser: 'webkit', workers: 3, part: 'browsers:1/2' },
+    { name: 'webkit-2', browser: 'webkit', workers: 3, part: 'browsers:2/2' },
+    { name: 'webkit-after', browser: 'webkit', workers: 3, part: 'after-browsers' },
+  ],
+}
+
+it.each(['chromium', 'webkit'] as const)('全套 %s：只选浏览器与哪一段，跑哪些项目交给 Playwright 配置；资源照线上一片的比例给，仍然隔离', (browser) => {
   const plan = browserPlan('full-run', '/owned/scratch', [], browser)
-  expect(plan.groups).toEqual([{ name: browser, browser, workers: 3 }])
+  expect(plan.groups).toEqual(FULL_GROUPS[browser])
   expect(plan.runner.slice(-2)).toEqual(['/owned/source/tools/test-resources/linux-browser-bootstrap.sh', browser])
   expect(plan.runner).toEqual(expect.arrayContaining(['--cpus=6', '--memory=12g', '--memory-swap=12g', '--shm-size=2g']))
   expect(plan.database).toEqual(expect.arrayContaining(['--cpus=2', '--memory=1g', '--memory-swap=1g']))
@@ -67,13 +78,15 @@ it.each(['chromium', 'webkit'] as const)('全套 %s：只选浏览器，跑哪�
 
 it('采样的间隔与整轮的时限按范围给，记录写得下；不限时的固定小清单照旧', () => {
   const calibration = browserPlan('small-run', '/owned/scratch', [])
-  expect(calibration.limits).toEqual({ daemonMemory: 6 * GIB, samplingMs: 2000, runMs: null })
+  expect(calibration.limits).toEqual({ daemonMemory: 6 * GIB, samplingMs: 2000, runMs: null, directoriesMs: null })
   expect(browserPlan('small-run', '/owned/scratch', [], 'selftest').limits).toEqual(calibration.limits)
   for (const browser of ['chromium', 'webkit'] as const) {
     const { limits } = browserPlan('full-run', '/owned/scratch', [], browser)
     expect(limits.daemonMemory).toBeGreaterThanOrEqual(16 * GIB)
-    // 一条记录按 4 KiB 算（实测约 2 KiB），整轮的记录仍在 4 MiB 的上限以内
-    expect(limits.runMs! / limits.samplingMs * 4 * 1024).toBeLessThan(4 * 1024 ** 2)
+    // 一条记录按 4 KiB 算（实测约 2 KiB），大目录的一份按最多的个数、每个 256 字节算，整轮的记录仍在 4 MiB 的上限以内
+    const records = limits.runMs! / limits.samplingMs * 4 * 1024
+    const directories = limits.runMs! / limits.directoriesMs! * LARGE_DIRECTORIES * 256
+    expect(records + directories).toBeLessThan(4 * 1024 ** 2)
   }
   expect(overTime(undefined, 10, 5)).toBe(false)
   expect(overTime(0, 10, null)).toBe(false)

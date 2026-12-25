@@ -5,8 +5,16 @@ import { parseContainerJson } from './container-e2e-json.ts'
 /** calibration、selftest 是固定的小清单（M5-P6）；chromium、webkit 是这个浏览器的全套，跑哪些项目由 Playwright 配置定（M6-P4） */
 export type LinuxSuite = 'calibration' | 'selftest' | 'chromium' | 'webkit'
 const group = z.object({ name: z.enum(['calibration', 'stories', 'selftest']), count: z.number().int().positive().max(29), args: z.array(z.string().min(1)).min(1).max(16) }).strict()
-const full = <Browser extends 'chromium' | 'webkit'>(browser: Browser) => z.tuple([z.object({ name: z.literal(browser), browser: z.literal(browser), workers: z.number().int().min(1).max(6) }).strict()])
-const profiles = z.object({ version: z.literal(1), calibration: z.tuple([group.extend({ name: z.literal('calibration') }), group.extend({ name: z.literal('stories') })]), selftest: z.tuple([group.extend({ name: z.literal('selftest') })]), chromium: full('chromium'), webkit: full('webkit') }).strict().parse(parseContainerJson(readFileSync(new URL('../../test-resources/linux-browser-profiles.json', import.meta.url), 'utf8')))
+const full = z.object({ browser: z.enum(['chromium', 'webkit']), workers: z.number().int().min(1).max(6) }).strict()
+/** 一段跑完，或者 playwright.config.ts 的 E2E_PART 里的一段 */
+const part = <Name extends string, Part extends string>(name: Name, value: Part) => full.extend({ browser: z.literal('webkit'), name: z.literal(name), part: z.literal(value) })
+const profiles = z.object({
+  version: z.literal(1),
+  calibration: z.tuple([group.extend({ name: z.literal('calibration') }), group.extend({ name: z.literal('stories') })]),
+  selftest: z.tuple([group.extend({ name: z.literal('selftest') })]),
+  chromium: z.tuple([full.extend({ browser: z.literal('chromium'), name: z.literal('chromium') })]),
+  webkit: z.tuple([part('webkit-1', 'browsers:1/2'), part('webkit-2', 'browsers:2/2'), part('webkit-after', 'after-browsers')]),
+}).strict().parse(parseContainerJson(readFileSync(new URL('../../test-resources/linux-browser-profiles.json', import.meta.url), 'utf8')))
 
 export function linuxSuite(args: readonly string[]): LinuxSuite {
   if (args.length === 0)
@@ -20,16 +28,16 @@ export function linuxSuite(args: readonly string[]): LinuxSuite {
 export const GIB = 1024 ** 3
 const MINUTE = 60_000
 
-/** 一轮的资源上限、对 Docker 内存的要求、采样的间隔与整轮的时限（runMs，null 为不另设） */
-const SMALL = { cpus: '3', memory: '4g', shm: '1g', databaseCpus: '1', databaseMemory: '512m', meterCpus: '0.1', limits: { daemonMemory: 6 * GIB, samplingMs: 2000, runMs: null } }
+/** 一轮的资源上限、对 Docker 内存的要求、采样的间隔、整轮的时限（runMs，null 为不另设）与多久记一次工作卷里的大目录（directoriesMs，null 为不记） */
+const SMALL = { cpus: '3', memory: '4g', shm: '1g', databaseCpus: '1', databaseMemory: '512m', meterCpus: '0.1', limits: { daemonMemory: 6 * GIB, samplingMs: 2000, runMs: null, directoriesMs: null } }
 // 全套：每个工作进程两个 CPU，同线上的一片（4 核两个工作进程）。时限比照线上整批的 90、120 分钟
 const FULL = { cpus: '6', memory: '12g', shm: '2g', databaseCpus: '2', databaseMemory: '1g', meterCpus: '0.5' }
 const RESOURCES = {
   calibration: SMALL,
   selftest: SMALL,
-  chromium: { ...FULL, limits: { daemonMemory: 16 * GIB, samplingMs: 15_000, runMs: 90 * MINUTE } },
-  webkit: { ...FULL, limits: { daemonMemory: 16 * GIB, samplingMs: 15_000, runMs: 120 * MINUTE } },
-} satisfies Record<LinuxSuite, typeof SMALL | (typeof FULL & { limits: { daemonMemory: number, samplingMs: number, runMs: number } })>
+  chromium: { ...FULL, limits: { daemonMemory: 16 * GIB, samplingMs: 15_000, runMs: 90 * MINUTE, directoriesMs: MINUTE } },
+  webkit: { ...FULL, limits: { daemonMemory: 16 * GIB, samplingMs: 15_000, runMs: 120 * MINUTE, directoriesMs: MINUTE } },
+} satisfies Record<LinuxSuite, typeof SMALL | (typeof FULL & { limits: { daemonMemory: number, samplingMs: number, runMs: number, directoriesMs: number } })>
 
 /**
  * 收到停止信号之后等容器里的入口自己退出多久：它把信号转给内层的 run.py，等它关掉浏览器、发布报告、登记清理，最多 90 秒
