@@ -70,6 +70,14 @@ it('数卷的大小时，浏览器的临时文件刚好被删掉：合计照用�
   expect(await fakeDu(TOTALS, `${gone.join('\n')}\n`, 1)).toEqual({ bytes: [3232156 * 1024, 76543 * 1024], vanished: 2 })
 })
 
+it('一个大目录正在删时，提示能超过 64 KiB（M6-P4 S1 第二次全套 Chromium 停在这里）：照样认，记下有几个', async () => {
+  const gone = Array.from({ length: 900 }, (_, index) => `du: cannot access '/owned/tmp/playwright_chromiumdev_profile-a1/Default/Service Worker/CacheStorage/entry-${index}': No such file or directory`)
+  expect(gone.join('\n').length).toBeGreaterThan(64 * 1024)
+  expect(await fakeDu(TOTALS, `${gone.join('\n')}\n`, 1)).toEqual({ bytes: [3232156 * 1024, 76543 * 1024], vanished: 900 })
+  // 里面混着一句别的，照旧算采样失败
+  await expect(fakeDu(TOTALS, `${gone.join('\n')}\ndu: cannot read directory '/owned/tmp/a': Permission denied\n`, 1)).rejects.toThrow()
+})
+
 it.each([
   ['没有权限', TOTALS, 'du: cannot read directory \'/owned/tmp/a\': Permission denied\n', 1],
   ['混着别的错', TOTALS, 'du: cannot access \'/owned/tmp/a\': No such file or directory\ndu: fts_read failed: Input/output error\n', 1],

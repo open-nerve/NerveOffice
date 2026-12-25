@@ -21,10 +21,17 @@ const reasons = new Set([
 const errorCodes = new Set(['ENOENT', 'EACCES', 'EPERM', 'ETIMEDOUT', 'ENOMEM', 'ENOSPC', 'EPIPE', 'EIO', 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'])
 const signals = new Set(['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGKILL', 'SIGABRT', 'SIGSEGV', 'SIGBUS'])
 const PREFIX_BYTES = 64 * 1024
+/** 采样命令的输出上限 */
+const OUTPUT_BYTES = 64 * 1024
+/**
+ * 数卷的大小时的上限：一个大目录（浏览器的用户目录、几万个文件）正在删，du 对每个已经不在的文件各说一句，几百 KiB 是常事。
+ * 两个卷里最多的是依赖的十来万个文件，全说一遍也不到这个数
+ */
+const VOLUME_OUTPUT_BYTES = 32 * 1024 * 1024
 const executeFile = promisify(execFile)
 
-export async function measurementCommand(command: string, args: readonly string[]): Promise<string> {
-  const result = await executeFile(command, args, { encoding: 'utf8', timeout: 15_000, killSignal: 'SIGKILL', maxBuffer: 64 * 1024 })
+export async function measurementCommand(command: string, args: readonly string[], maxBuffer = OUTPUT_BYTES): Promise<string> {
+  const result = await executeFile(command, args, { encoding: 'utf8', timeout: 15_000, killSignal: 'SIGKILL', maxBuffer })
   if (result.stderr.trim())
     throw Object.assign(new Error('linux-measurement-stderr'), { code: 0, stdout: result.stdout, stderr: result.stderr })
   return result.stdout.trim()
@@ -39,7 +46,7 @@ const VANISHED = /^du: cannot (?:access|read directory) '\/(?:owned|database)\/.
  */
 export async function volumeUsage(command: string, args: readonly string[]): Promise<{ bytes: [number, number], vanished: number }> {
   let vanished = 0
-  const stdout = await measurementCommand(command, args).catch((error: unknown) => {
+  const stdout = await measurementCommand(command, args, VOLUME_OUTPUT_BYTES).catch((error: unknown) => {
     const { code, killed, stdout, stderr } = error as { code?: unknown, killed?: unknown, stdout?: unknown, stderr?: unknown }
     const lines = typeof stderr === 'string' ? stderr.split('\n').filter(Boolean) : []
     if (code !== 1 || killed === true || typeof stdout !== 'string' || lines.length === 0 || !lines.every(line => VANISHED.test(line)))
