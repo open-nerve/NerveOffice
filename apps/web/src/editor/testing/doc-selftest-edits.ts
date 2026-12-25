@@ -4,7 +4,8 @@
 //   前一项的改动不影响后一项的定位；与样本的一致性（只出现一次、互不重叠，也不碰只读入口落笔的地方）由 E2E 的单元测试核对；
 // - 写进文档的值按键的子集核对（sameValue）：只看这一项改的键，SDK 另写的键（标题的 headingId、列表的 listId 等）不管；
 // - doc-format 的五项每种入口各一项（spec §3.2 的表）；doc-enter-exit 的打字、doc-composition 的组字各插在一段的开头；
-// - doc-slash（M6-P3 S7，P3 设计 §3.9）：落笔的地方、做完之后的正文与“标题1”那一段（DOC_SLASH、docSlashStream、docSlashProblems）。
+// - doc-slash（M6-P3 S7，P3 设计 §3.9）：落笔的地方、做完之后的正文与“标题1”那一段（DOC_SLASH、docSlashStream、docSlashProblems）；
+// - doc-paste（M6-P4 S8，P4 设计 §3.9）：粘贴的内容、落笔的地方、做完之后的正文与格式（DOC_PASTE、docPasteStream、docPasteProblems）。
 // 这个文件不引用任何模块（eslint.config.ts 的 SELFTEST_SHARED_FILES）：E2E 也引用它，Playwright 的进程里不能带进 Univer 与 web 的其他代码。
 
 /** 正文（用到的部分，SDK 保存的形状：段落的 startIndex 是段落结尾 \r 的下标；文字的样式从 st 到 ed 之前） */
@@ -16,6 +17,8 @@ export interface DocSelftestBody {
     readonly paragraphStyle?: Readonly<Record<string, unknown>>
     readonly bullet?: { readonly listType?: string }
   }[]
+  /** 链接（地址在 properties.url），endIndex 是最后一个字的下标 */
+  readonly customRanges?: readonly { readonly startIndex: number, readonly endIndex: number, readonly properties?: Readonly<Record<string, unknown>> }[]
 }
 
 /** text 在 dataStream 里出现了几次（重叠的也算） */
@@ -240,14 +243,17 @@ export const DOC_TABLE_MARKS = { tableStart: '\x1A', rowStart: '\x1B', cellStart
 export const DOC_TABLE_FIRST_CELL = 3
 
 /**
- * rows 行 cols 列的表格的 dataStream：每格是这一格的文字、一个段落的结尾与节的结尾，按行（SDK 新建的空表格，docs-ui 1.0.1 的 genEmptyTable；
- * 同 E2E 的 support/doc-tables.ts 的 tableStreamOf）。第一格的文字是 first，其余是空的
+ * 各格的文字（按行）组成的表格的 dataStream：每格是这一格的文字、一个段落的结尾与节的结尾（SDK 新建的表格，docs-ui 1.0.1 的 genEmptyTable；
+ * 同 E2E 的 support/doc-tables.ts 的 tableStreamOf）
  */
-export function docTableStream(rows: number, cols: number, first = ''): string {
+export function docTextTable(cells: readonly (readonly string[])[]): string {
   const { tableStart, rowStart, cellStart, cellEnd, rowEnd, tableEnd } = DOC_TABLE_MARKS
-  const cell = (text: string): string => `${cellStart}${text}\r\n${cellEnd}`
-  const row = (index: number): string => `${rowStart}${Array.from({ length: cols }, (_, column) => cell(index === 0 && column === 0 ? first : '')).join('')}${rowEnd}`
-  return `${tableStart}${Array.from({ length: rows }, (_, index) => row(index)).join('')}${tableEnd}`
+  return `${tableStart}${cells.map(texts => `${rowStart}${texts.map(text => `${cellStart}${text}\r\n${cellEnd}`).join('')}${rowEnd}`).join('')}${tableEnd}`
+}
+
+/** rows 行 cols 列的表格的 dataStream：第一格的文字是 first，其余是空的 */
+export function docTableStream(rows: number, cols: number, first = ''): string {
+  return docTextTable(Array.from({ length: rows }, (_, row) => Array.from({ length: cols }, (_, column) => row === 0 && column === 0 ? first : '')))
 }
 
 /**
@@ -312,4 +318,100 @@ export function docSlashProblems(body: DocSelftestBody, sample: string): string[
   if (style.namedStyleType !== namedStyleType)
     problems.push(`“${after}”之后的空段落的样式是 ${JSON.stringify(style)}，应当是标题 1（namedStyleType ${namedStyleType}）`)
   return problems
+}
+
+// ---- doc-paste（M6-P4 S8）----
+
+/** 刚粘贴的网页内容里带粗体与链接的一段：之后再从正文里复制它 */
+const PASTED_LINE = { text: '正文加粗，见说明。', bold: '加粗', link: '说明', url: 'https://example.com/doc' } as const
+
+/**
+ * doc-paste 粘贴的内容与落笔的地方（P4 设计 §3.9；同 E2E 的 specs/doc-editor/paste.spec.ts 的几种情形，按页面自检的样子收窄）：
+ * - textOnly：锚点（样本里只出现一次、所在的段落没有样式，在正文靠上的地方）那一段之后新起的空段落里，粘贴带格式的两段，再从“粘贴选项”里
+ *   改成“仅保留文本”；
+ * - web：另一个锚点之后新起的空段落里，粘贴一段网页内容：标题 2、带粗体与链接的一段、项目符号、表格，最后一段带着外站 thirdParty 上的一张
+ *   图片（不收，也不该去取它）；
+ * - own：选中 web 粘贴进来的那一段的全部文字，复制，粘贴到样本最后的空段落（after 之后）。
+ */
+export const DOC_PASTE = {
+  textOnly: { anchor: '检查换行。', html: '<h3>只要文字</h3><p><b>粗</b>与<i>斜</i></p>', text: '只要文字\n粗与斜' },
+  web: {
+    anchor: '居中段落',
+    thirdParty: 'third.example',
+    html: `<h2>粘贴的标题</h2><p>正文<b>加粗</b>，见<a href="${PASTED_LINE.url}">说明</a>。</p><ul><li>一项</li><li>两项</li></ul><table><tr><td>甲</td><td>乙</td></tr><tr><td>丙</td><td>丁</td></tr></table><p>配图<img src="https://third.example/a.png" width="90" height="60"></p>`,
+    text: `粘贴的标题\n${PASTED_LINE.text}\n一项\n两项\n甲\t乙\n丙\t丁\n配图`,
+    heading: '粘贴的标题',
+    items: ['一项', '两项'],
+    cells: [['甲', '乙'], ['丙', '丁']],
+    last: '配图',
+  },
+  own: { ...PASTED_LINE, after: '五级标题' },
+} as const
+
+/** web 那一份粘贴进正文之后的样子 */
+export function docPastedWeb(): string {
+  const { heading, items, cells, last } = DOC_PASTE.web
+  return `${[heading, PASTED_LINE.text, ...items].join('\r')}\r${docTextTable(cells)}${last}\r`
+}
+
+/** doc-paste 做完之后正文的 dataStream（sample 是打开时的；锚点没有或不止一处时抛错） */
+export function docPasteStream(sample: string): string {
+  const { web, textOnly, own } = DOC_PASTE
+  const afterParagraph = (dataStream: string, anchor: string, text: string): string => insertedAt(dataStream, paragraphEndOf(dataStream, anchor), text)
+  const plain = afterParagraph(sample, textOnly.anchor, `\r${textOnly.text.replaceAll('\n', '\r')}`)
+  const pasted = afterParagraph(plain, web.anchor, `\r${docPastedWeb()}`)
+  return insertedAt(pasted, paragraphEndOf(pasted, own.after) + 1, own.text)
+}
+
+/** text 在 dataStream 里的各处起点 */
+function offsetsOf(dataStream: string, text: string): number[] {
+  const found: number[] = []
+  for (let at = dataStream.indexOf(text); at >= 0; at = dataStream.indexOf(text, at + 1))
+    found.push(at)
+  return found
+}
+
+/**
+ * 正文里 doc-paste 粘贴的格式有什么问题（空数组就是对的）：标题 2、项目符号，“仅保留文本”的第一段没有标题的样式，own 的那一段（粘贴之后 times 处）
+ * 各处都有粗体与链接
+ */
+export function docPasteFormatProblems(body: DocSelftestBody, times: number): string[] {
+  const { web, textOnly, own } = DOC_PASTE
+  const paragraphOf = (text: string) => {
+    const at = uniqueOffset(body.dataStream, `${text}\r`)
+    return at === undefined ? undefined : body.paragraphs?.find(paragraph => paragraph.startIndex === at + text.length)
+  }
+  const problems: string[] = []
+  const heading = paragraphOf(web.heading)?.paragraphStyle?.namedStyleType
+  if (heading !== 5)
+    problems.push(`“${web.heading}”的样式是 namedStyleType ${JSON.stringify(heading)}，应当是标题 2（5）`)
+  for (const item of web.items) {
+    const listType = paragraphOf(item)?.bullet?.listType
+    if (listType !== 'BULLET_LIST')
+      problems.push(`“${item}”的编号是 ${JSON.stringify(listType)}，应当是项目符号`)
+  }
+  const [first = ''] = textOnly.text.split('\n')
+  const plain = paragraphOf(first)?.paragraphStyle?.namedStyleType
+  if (uniqueOffset(body.dataStream, first) !== undefined && plain !== undefined && plain !== 1)
+    problems.push(`“仅保留文本”的“${first}”带着标题的样式 ${JSON.stringify(plain)}`)
+  const places = offsetsOf(body.dataStream, own.text)
+  if (places.length !== times)
+    problems.push(`“${own.text}”有 ${places.length} 处，应当是 ${times} 处`)
+  for (const [index, place] of places.entries()) {
+    const bold = place + own.text.indexOf(own.bold)
+    if (body.textRuns?.some(run => run.st <= bold && run.ed >= bold + own.bold.length && run.ts?.bl === 1) !== true)
+      problems.push(`第 ${index + 1} 处“${own.text}”里的“${own.bold}”不是粗体`)
+    const link = place + own.text.indexOf(own.link)
+    const url = body.customRanges?.find(range => range.startIndex === link && range.endIndex === link + own.link.length - 1)?.properties?.url
+    if (url !== own.url)
+      problems.push(`第 ${index + 1} 处“${own.text}”里“${own.link}”的链接是 ${JSON.stringify(url)}，应当是 ${own.url}`)
+  }
+  return problems
+}
+
+/** doc-paste 存下的正文有什么问题（空数组就是对的）：dataStream 恰是 docPasteStream(sample)，粘贴的格式都在 */
+export function docPasteProblems(body: DocSelftestBody, sample: string): string[] {
+  const expected = docPasteStream(sample)
+  const stream = body.dataStream === expected ? [] : [`正文不是 doc-paste 做完的样子：${streamDifference(body.dataStream, expected)}`]
+  return [...stream, ...docPasteFormatProblems(body, 2)]
 }

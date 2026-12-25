@@ -5,7 +5,7 @@
 // - 组字：浏览器派发原生事件时每个监听器执行完都会清空微任务队列，脚本里的 dispatchEvent 是同步的、不会。SDK 在异步流程里记下这一次组字的
 //   文字（docs-ui 的 DocIMEInputController._updateContent 等 ime-input 的命令执行完才记），所以每个事件之后清空一次微任务（近似）；同一次提交的
 //   几个事件之间不让出宏任务（原生在同一个任务里派发，M0 P5 审查 G5）。提交的顺序 Chromium 系与 WebKit 不同（各浏览器实测，M0 的 P5）；
-// - 粘贴同 E2E 的 support/doc-read-only.ts（pasteIntoDoc）：派发 ClipboardEvent，剪贴板里是纯文字；
+// - 粘贴同 E2E 的 support/doc-read-only.ts（pasteIntoDoc）：派发 ClipboardEvent，剪贴板里是网页内容与纯文字（纯文字的另有 pasteText）；
 // - 按键的打字（typeKey）与 Safari 中文标点的序列（safariPunctuation，M6-P3 S7 的 doc-slash；同 E2E 的 support/doc-ime.ts）；
 // - SDK 的消息（ui 的消息与通知都是 sonner 的 toast，每条一个元素，与 E2E 的 support/shortcut-sweep.ts 的 TOAST 相同）：按弹出的先后记下文字；
 // - 功能区的项按 data-u-command（ui 的工具栏项带它，值是菜单项的 id；表格的自检已经这样用），只在看得见的工具栏里找（功能区放不下时
@@ -38,6 +38,7 @@ export const DOC_KEYS = {
   enter: { key: 'Enter', code: 'Enter', keyCode: 13 },
   escape: { key: 'Escape', code: 'Escape', keyCode: 27 },
   arrowUp: { key: 'ArrowUp', code: 'ArrowUp', keyCode: 38 },
+  copy: { key: 'c', code: 'KeyC', keyCode: 67, primary: true },
 } as const satisfies Readonly<Record<string, KeyCombo>>
 
 // ---- 打字 ----
@@ -153,16 +154,30 @@ export async function dispatchInputSteps(target: EventTarget, steps: readonly In
 
 // ---- 粘贴 ----
 
+/** 剪贴板里的内容 */
+export interface PastedContent {
+  readonly html?: string
+  readonly text?: string
+}
+
 /**
- * 粘贴纯文字（合成的 ClipboardEvent）。交回页面有没有处理它：docs-ui 的剪贴板一收到粘贴就取消浏览器的默认粘贴（不论能不能改），
+ * 粘贴（合成的 ClipboardEvent）。交回页面有没有处理它：docs-ui 的剪贴板一收到粘贴就取消浏览器的默认粘贴（不论能不能改），
  * 所以这是“粘贴到了 SDK”的正面信号；能不能改由命令日志判断
  */
-export function pasteText(target: EventTarget, text: string): boolean {
+export function pasteContent(target: EventTarget, { html, text }: PastedContent): boolean {
   const data = new DataTransfer()
-  data.setData('text/plain', text)
+  if (html !== undefined)
+    data.setData('text/html', html)
+  if (text !== undefined)
+    data.setData('text/plain', text)
   const event = new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true, composed: true })
   target.dispatchEvent(event)
   return event.defaultPrevented
+}
+
+/** 粘贴纯文字 */
+export function pasteText(target: EventTarget, text: string): boolean {
+  return pasteContent(target, { text })
 }
 
 // ---- SDK 的消息 ----

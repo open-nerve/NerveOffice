@@ -5,7 +5,7 @@ import type { SelftestStep, StoredDocument } from './selftest-plan.ts'
 import { sheetSnapshotFor } from '@nerve-office/contracts'
 import { describe, expect, it } from 'vitest'
 import { BIG_SHEET } from '../../../apps/web/src/editor/testing/capture-samples.ts'
-import { DOC_COMPOSITION, DOC_ENTER_EXIT_TYPING, DOC_FORMAT_EDITS, DOC_SLASH, docFormatProblems, docSlashStream, streamDifference } from '../../../apps/web/src/editor/testing/doc-selftest-edits.ts'
+import { DOC_COMPOSITION, DOC_ENTER_EXIT_TYPING, DOC_FORMAT_EDITS, DOC_PASTE, DOC_SLASH, docFormatProblems, docPasteStream, docSlashStream, streamDifference } from '../../../apps/web/src/editor/testing/doc-selftest-edits.ts'
 import { CAPTURE_SCENARIOS, COMPOSITION_NOTE, DOC_SELFTEST_SCENARIOS, ENTER_EXIT_EDIT, HANDOVER_SCENARIOS, HIDDEN_SAVE_EDITS, isDocSelftestScenario, PAUSED_HOLDER_EDITS, REFRESH_SAVE_EDIT, REQUEST_SCENARIOS, REQUEST_WAITER_EDIT, SELFTEST_REPORT_FORMAT, SELFTEST_SCENARIOS, TAKEOVER_EDITS } from '../../../apps/web/src/editor/testing/selftest-report.ts'
 import { bigSheetFor, formulaSampleFor } from './capture-samples.ts'
 import { docSampleFor } from './doc-samples.ts'
@@ -353,6 +353,7 @@ interface SampleBody {
   readonly dataStream: string
   readonly textRuns: readonly { readonly st: number, readonly ed: number, readonly ts?: Readonly<Record<string, unknown>> }[]
   readonly paragraphs: readonly { readonly startIndex: number, readonly paragraphStyle?: Readonly<Record<string, unknown>>, readonly bullet?: Readonly<Record<string, unknown>> }[]
+  readonly customRanges?: readonly { readonly startIndex: number, readonly endIndex: number, readonly properties?: Readonly<Record<string, unknown>> }[]
 }
 
 const DOC_SAMPLE = JSON.parse(docSampleFor('unit-1')) as { readonly body: SampleBody }
@@ -400,13 +401,14 @@ describe('文字文档的页面自检（M6-P2 S10 spec §4）：步骤、结果�
   }
   const docStep = (scenario: (typeof DOC_SELFTEST_SCENARIOS)[number]): Pick<SelftestStep, 'scenario' | 'documentId'> => ({ scenario, documentId: `${scenario}-doc` })
 
-  it('五个场景各一步、都用文字文档的样本：查看者阅读，作者设格式、进入退出、组字、`/`（M6-P3 S7）；不混进表格的默认 29 步，标识不重', () => {
+  it('六个场景各一步、都用文字文档的样本：查看者阅读，作者设格式、进入退出、组字、`/`（M6-P3 S7）、粘贴（M6-P4 S8）；不混进表格的默认 29 步，标识不重', () => {
     expect(DOC_STEPS.map(step => [step.id, step.scenario, step.account.username])).toEqual([
       ['doc-read-only', 'doc-read-only', 'viewer'],
       ['doc-format', 'doc-format', 'author'],
       ['doc-enter-exit', 'doc-enter-exit', 'author'],
       ['doc-composition', 'doc-composition', 'author'],
       ['doc-slash', 'doc-slash', 'author'],
+      ['doc-paste', 'doc-paste', 'author'],
     ])
     expect(DOC_SELFTEST_STEPS.map(definition => definition.scenario)).toEqual([...DOC_SELFTEST_SCENARIOS])
     expect(DOC_SELFTEST_STEPS.every(definition => definition.sample === 'doc' && definition.formula === undefined)).toBe(true)
@@ -422,6 +424,7 @@ describe('文字文档的页面自检（M6-P2 S10 spec §4）：步骤、结果�
       ['doc-enter-exit', 'doc-format-doc', 'editor', 'doc-format'],
       ['doc-composition', 'doc-composition-doc', 'entry', '—'],
       ['doc-slash', 'doc-slash-doc', 'entry', '—'],
+      ['doc-paste', 'doc-paste-doc', 'entry', '—'],
     ])
     const step = DOC_STEPS.find(item => item.id === 'doc-enter-exit')
     if (step === undefined)
@@ -514,5 +517,24 @@ describe('文字文档的页面自检（M6-P2 S10 spec §4）：步骤、结果�
     // 单元格里的 `/` 进了两次
     const twice = dataStream.replace('\u001C/\r\n', '\u001C//\r\n')
     expect(storedProblems(docStep('doc-slash'), storedDoc(2, titled(twice)))).toEqual([`服务器上存下的内容：正文不是 doc-slash 做完的样子：${streamDifference(twice, dataStream)}`])
+  })
+
+  it('doc-paste（M6-P4 S8）：恰好 2，正文恰是样本做完 doc-paste 的样子、粘贴的格式都在；没存上、外站的图片混了进去、丢了格式都算问题', () => {
+    const { web, own } = DOC_PASTE
+    const dataStream = docPasteStream(DOC_SAMPLE.body.dataStream)
+    const end = (text: string): number => dataStream.indexOf(`${text}\r`) + text.length
+    const places = [dataStream.indexOf(own.text), dataStream.lastIndexOf(own.text)]
+    const pasted = {
+      dataStream,
+      paragraphs: [{ startIndex: end(web.heading), paragraphStyle: { namedStyleType: 5 } }, ...web.items.map(item => ({ startIndex: end(item), bullet: { listType: 'BULLET_LIST' } }))],
+      textRuns: places.map(at => ({ st: at + own.text.indexOf(own.bold), ed: at + own.text.indexOf(own.bold) + own.bold.length, ts: { bl: 1 } })),
+      customRanges: places.map(at => ({ startIndex: at + own.text.indexOf(own.link), endIndex: at + own.text.indexOf(own.link) + own.link.length - 1, properties: { url: own.url } })),
+    }
+    expect(storedProblems(docStep('doc-paste'), storedDoc(2, pasted))).toEqual([])
+    expect(storedProblems(docStep('doc-paste'), storedDoc(1, pasted))).toEqual(['文档 doc-paste-doc 的修订号是 1、修订记录 1 条（应当都是 2：点“保存”存了一次（定时的自动保存暂停））'])
+    expect(storedProblems(docStep('doc-paste'), storedDoc(2, DOC_SAMPLE.body)).length, '样本原样：正文与格式都不对').toBeGreaterThan(1)
+    const withImage = dataStream.replace(`${web.last}\r`, `${web.last}\b\r`)
+    expect(storedProblems(docStep('doc-paste'), storedDoc(2, { ...pasted, dataStream: withImage }))[0]).toBe(`服务器上存下的内容：正文不是 doc-paste 做完的样子：${streamDifference(withImage, dataStream)}`)
+    expect(storedProblems(docStep('doc-paste'), storedDoc(2, { ...pasted, customRanges: [] }))).toHaveLength(2)
   })
 })

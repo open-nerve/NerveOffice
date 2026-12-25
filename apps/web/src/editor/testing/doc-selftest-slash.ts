@@ -9,7 +9,7 @@ import type { DocSession } from './doc-selftest-common.ts'
 import { SLASH_ITEMS } from '../doc-input/slash-items.ts'
 import { SLASH_MENU_MARKER } from '../doc-input/slash-menu.ts'
 import { documentChangesIn } from './content-compare.ts'
-import { bodyOf, checkDocEditing, checkSaveButton, describeFocus, focusDoc, selectionIs, selectOffsets, streamOf } from './doc-selftest-common.ts'
+import { bodyOf, caretAt, checkDocEditing, checkSaveButton, describeFocus, emptyParagraphAfter, expectStream, selectionIs, streamOf } from './doc-selftest-common.ts'
 import { DOC_SLASH, DOC_TABLE_FIRST_CELL, docSlashProblems, docTableStream, insertedAt, paragraphEndOf, streamDifference, uniqueOffset } from './doc-selftest-edits.ts'
 import { DOC_KEYS, safariPunctuation, typeKey } from './doc-selftest-input.ts'
 import { byRole, isVisible, nextFrames, pressKeys, waitFor } from './selftest-dom.ts'
@@ -18,8 +18,6 @@ import { check, fail, has, lastSeq, seenSince, SIGNAL_TIMEOUT_MS } from './selft
 /** 一项最多用多久：里面最多等七八个信号（新起空段落、插入、菜单、执行完、对话框、建好表格与光标） */
 const SLASH_CHECK_MS = 30_000
 
-/** SDK 的回车（docs-ui 的 EnterCommand：先看自动格式，再断行）：执行完时新段落已经起好 */
-const ENTER_COMMAND = 'doc.command.enter'
 /** “插入表格”这一项：先打开选行列的对话框（同功能区），点“确定”之后才建表格 */
 const CREATE_TABLE_DIALOG = 'doc.operation.create-table'
 const CREATE_TABLE_COMMAND = 'doc.command.create-table'
@@ -71,35 +69,6 @@ function expectNoSdkMenu(session: DocSession, since: number, when: string): void
   const requests = session.probe.slashMenuRequests() - since
   if (requests !== 0)
     fail(`${when}，SDK 要开它自己的 \`/\` 菜单（${requests} 次请求）`)
-}
-
-/** 正文变成 expected（when 说明是什么之后）：插入经命令执行，等它写进正文 */
-async function expectStream(session: DocSession, expected: string, when: string): Promise<void> {
-  if (!await waitFor(() => streamOf(session) === expected, SIGNAL_TIMEOUT_MS))
-    fail(`${when}，正文不对：${streamDifference(streamOf(session), expected)}`)
-}
-
-/** 光标放到正文的偏移 at：先让隐藏输入框拿到焦点（点画布会移动光标），再经 Facade 放光标。交回输入框 */
-async function caretAt(session: DocSession, at: number, what: string): Promise<HTMLElement> {
-  const input = await focusDoc(session)
-  await selectOffsets(session, at, at, what)
-  return input
-}
-
-/** anchor 那一段的末尾按回车新起一个空段落，光标在里面：交回隐藏输入框与光标的偏移 */
-async function emptyParagraphAfter(session: DocSession, anchor: string): Promise<{ readonly input: HTMLElement, readonly at: number }> {
-  const { probe } = session
-  const before = streamOf(session)
-  const end = paragraphEndOf(before, anchor)
-  const input = await caretAt(session, end, `“${anchor}”那一段的末尾`)
-  const mark = lastSeq(probe)
-  pressKeys(input, DOC_KEYS.enter)
-  if (!await waitFor(() => has(probe, mark, 'executed', ENTER_COMMAND), SIGNAL_TIMEOUT_MS))
-    fail(`在“${anchor}”那一段的末尾按回车，${ENTER_COMMAND} 没有执行完；${seenSince(probe, mark)}`)
-  await expectStream(session, insertedAt(before, end, '\r'), `在“${anchor}”那一段的末尾按回车（新起一个空段落）之后`)
-  if (!await waitFor(() => selectionIs(session, end + 1), SIGNAL_TIMEOUT_MS))
-    fail(`按回车之后光标不在新的空段落里：选区是 ${JSON.stringify(probe.viewState()?.selection ?? null)}（应当在 ${end + 1}）`)
-  return { input, at: end + 1 }
 }
 
 /** 按键依次打 letters（小写字母）：每个字都写进正文（at 是第一个字落下的偏移） */
