@@ -21,8 +21,13 @@ packages:
   - tests/*
 
 overrides:
+  # GHSA-8r5x-fm3f-whwj、GHSA-p8wg-vrv2-v86f：lint 的边界规则写死旧 handlebars（只拼报错的文字，不进产品）；升级 eslint-plugin-boundaries 时重新核对（ADR-002）。
+  '@boundaries/elements@3.1.1>handlebars': 4.7.10
   # GHSA-q7qp-rjg7-q26m：Nest 12.1.0 固定旧 multer；限定父版本升级到修复版，后续升级 Nest 时重新核对（ADR-002）。
   '@nestjs/platform-express@12.1.0>multer': 2.5.0
+  # 同上一条：这个插件自己也直接依赖旧 handlebars。
+  eslint-plugin-boundaries@7.2.0>handlebars: 4.7.10
+
   # GHSA-27r3-jxmh-p828：修复压缩正文结束后的解码流清理；保留 JSON 原编码集合（ADR-002）。
   express@5.2.1>body-parser: 2.4.0
 
