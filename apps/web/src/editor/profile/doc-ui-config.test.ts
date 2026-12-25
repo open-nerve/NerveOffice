@@ -1,7 +1,7 @@
 // 文字文档隐藏的菜单项（M6-P2 S5 spec §4）：清单原样、写明出处、不重复，菜单配置正好隐藏这些。
 // 菜单项在 1.0.1 里是否真有这个 id，由 E2E 经探针在运行时核对（spec §9；jsdom 里起不来界面插件）
 import { describe, expect, it } from 'vitest'
-import { DOC_DRAWING_SUBMENU_PARENTS, DOC_HIDDEN_MENU_ITEMS, DOC_TRANSITIONAL_MENU_ITEMS, DOC_UNSUPPORTED_MENU_ITEMS, docMenuConfig } from './doc-ui-config.ts'
+import { DOC_DRAWING_SUBMENU_PARENTS, DOC_HIDDEN_MENU_ITEMS, DOC_UNSUPPORTED_MENU_ITEMS, docMenuConfig } from './doc-ui-config.ts'
 
 const ids = (items: readonly { id: string }[]): string[] => items.map(item => item.id)
 
@@ -46,21 +46,17 @@ describe('文字文档两种打开方式都隐藏的菜单项', () => {
   })
 })
 
-describe('文字文档过渡期隐藏的菜单项（每项写明开放的 Phase）', () => {
-  it('图片到 M6-P4（表格在 M6-P3 S4、链接在 M6-P4 S3 开放，已去掉）；父菜单与它的子项、段落菜单里"在下方插入"的那一项都列出（UR-019：父菜单隐藏之后子项仍搜得到）', () => {
-    expect(DOC_TRANSITIONAL_MENU_ITEMS.map(item => [item.id, item.opensIn])).toEqual([
-      ['doc.menu.image', 'M6-P4'],
-      ['doc.command.insert-float-image', 'M6-P4'],
-      ['doc.command.insert-float-image.below', 'M6-P4'],
-    ])
-  })
-})
-
 describe('文字文档的菜单配置', () => {
   it('合起来的清单：每一项写明出处，没有重复', () => {
-    expect(ids(DOC_HIDDEN_MENU_ITEMS)).toEqual([...ids(DOC_UNSUPPORTED_MENU_ITEMS), ...ids(DOC_DRAWING_SUBMENU_PARENTS), ...ids(DOC_TRANSITIONAL_MENU_ITEMS)])
+    expect(ids(DOC_HIDDEN_MENU_ITEMS)).toEqual([...ids(DOC_UNSUPPORTED_MENU_ITEMS), ...ids(DOC_DRAWING_SUBMENU_PARENTS)])
     expect(DOC_HIDDEN_MENU_ITEMS.filter(item => item.source.trim() === '')).toEqual([])
     expect(new Set(ids(DOC_HIDDEN_MENU_ITEMS)).size).toBe(DOC_HIDDEN_MENU_ITEMS.length)
+  })
+
+  it('已经开放的不在里面：表格（M6-P3 S4）、链接与图片（M6-P4 S3、S4）', () => {
+    const hidden = new Set(ids(DOC_HIDDEN_MENU_ITEMS))
+    for (const id of ['doc.menu.table', 'doc.operation.show-hyper-link-edit-popup', 'doc.menu.image', 'doc.command.insert-float-image', 'doc.command.insert-float-image.below'])
+      expect(hidden.has(id), id).toBe(false)
   })
 
   it('正好隐藏清单里的每一项（按菜单项的 id 生效），别的不动', () => {

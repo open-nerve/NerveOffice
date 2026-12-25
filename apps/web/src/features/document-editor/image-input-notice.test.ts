@@ -13,6 +13,14 @@ describe('图片操作状态的可见说明', () => {
     expect(notice).not.toMatch(/显示|重新加载/)
   })
 
+  it.each([
+    ['offline', '插入图片未完成。离线时不能插入图片，联网后可用。'],
+    ['in-table', '插入图片未完成。表格里不能放图片。'],
+    ['no-place', '插入图片未完成。请先把光标放到要插入图片的地方。'],
+  ] as const)('文字文档插不了图片：%s（M6-P4 S4）', (reason, text) => {
+    expect(imageInputNotice({ kind: 'failed', operation: 'insert', reason, completed: 0, total: 0 })).toBe(text)
+  })
+
   it('原有输入操作的说明不变，插入进度只在插入与粘贴时出现', () => {
     expect(imageInputNotice({ kind: 'failed', operation: 'paste', reason: 'empty', completed: 0, total: 0 })).toBe('粘贴未完成。没有可粘贴的内容。')
     expect(imageInputNotice({ kind: 'complete', operation: 'insert', completed: 2, total: 2 })).toBe('插入图片已完成。已插入 2/2 张图片。')

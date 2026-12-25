@@ -21,6 +21,11 @@ export interface DocPosition {
   readonly inTable: boolean
 }
 
+/** offset 在一段的开头：它前面没有字符，或者是段落结尾、分节符与表格的控制符（插入图片单独成段时用，M6-P4 S4） */
+export function isDocParagraphStart(dataStream: string, offset: number): boolean {
+  return offset === 0 || BEFORE_PARAGRAPH.has(dataStream.charAt(offset - 1))
+}
+
 /** offset 是光标的位置（它前面的字符个数，按 UTF-16 计）；不是 0～dataStream.length 之间的整数时为 undefined */
 export function docPositionAt(dataStream: string, offset: number): DocPosition | undefined {
   if (!Number.isInteger(offset) || offset < 0 || offset > dataStream.length)
@@ -33,6 +38,6 @@ export function docPositionAt(dataStream: string, offset: number): DocPosition |
     else if (char === DOC_TABLE_TOKENS.tableEnd)
       openTables -= 1
   }
-  const emptyParagraph = dataStream.charAt(offset) === PARAGRAPH && (offset === 0 || BEFORE_PARAGRAPH.has(dataStream.charAt(offset - 1)))
+  const emptyParagraph = dataStream.charAt(offset) === PARAGRAPH && isDocParagraphStart(dataStream, offset)
   return { emptyParagraph, inTable: openTables > 0 }
 }

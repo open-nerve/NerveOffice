@@ -1,0 +1,207 @@
+// 文字文档插入图片（M6-P4 S4 spec §2～§6）：接管 SDK 的两条命令，功能区、段落把手与 `/` 菜单都按命令的 id 执行，换掉处理函数就都走这里：
+// - 开始插入：取位置、清掉段落把手设下的插入位置，之后选文件、逐张上传、逐张插入（image-flow.ts、image-place.ts）。命令当即交回，不等上传：
+//   SDK 的命令还没结束时，别的修改会被算到它名下；
+// - 写进文档：只认这里自己的参数，变更由平台自己拼（internal-api/doc-image-edit.ts），一张一次变更、一步撤销。
+// 另外装上：平台的按钮（在表格里、离线时灰着）、焦点不在正文时点图片也选得中（image-click-focus.ts）、选中图片之后的两个删除键与 Esc、
+// 由嵌入型改成浮动时留在原处、撤销重做之后重画图片、收起侧栏的“层级”。
+// 只在编辑时装；阅读时这两条命令由入口守卫取消并说明（profile/doc-entry-guards.ts）
+import type { Univer } from '@univerjs/core'
+import type { FUniver } from '@univerjs/core/facade'
+import type { CompositionWatch } from '../composition-watch.ts'
+import type { ImageInputState } from '../images/image-input-state.ts'
+import type { EditorImageAccess, PlatformImageIo } from '../images/platform-image-io.ts'
+import type { DocImageFlow, UploadedDocImage } from './image-flow.ts'
+import type { DocImagePlace, DocImagePlaceProblem, DocImageSpot } from './image-place.ts'
+import { createCleanupStack } from '../cleanup-stack.ts'
+import { pickFiles } from '../images/pick-files.ts'
+import { docMainSelection, docTextSelections, focusDoc, hideDrawingArrange, installDocImageKeys, keepImageLeftOnWrap, replaceDocMenuButton } from '../internal-api/common-ui.ts'
+import { clearDocInsertPosition, docCellsSelected, docRangesAfter, fitImageSize, flushDocHistory, insertDocImage, onDocSelectionChange, peekDocInsertPosition, platformImage, replaceCommand } from '../internal-api/common.ts'
+import { focusDocBeforeClick } from './image-click-focus.ts'
+import { createDocImageFlow } from './image-flow.ts'
+import { docImagePlace, docImagePlaceInTable } from './image-place.ts'
+
+/** 接管的命令：开始插入（docs-drawing-ui 1.0.1）、写进文档（docs-drawing 1.0.1） */
+export const DOC_IMAGE_COMMANDS = {
+  start: 'doc.command.insert-float-image',
+  insert: 'doc.command.insert-doc-image',
+} as const
+
+/** 三个菜单项的键（docs-drawing-ui 的 image.menu.ts）：功能区、段落把手、段落把手的“在下方插入” */
+const RIBBON = 'doc.menu.image'
+const HANDLE_BELOW = `${DOC_IMAGE_COMMANDS.start}.below`
+const ICON = 'AddImageIcon'
+const MUTATION = 'doc.mutation.rich-text-editing'
+
+/** 写进文档要看的快照：正文与图片数据 */
+type DocImageTarget = Parameters<typeof insertDocImage>[0]
+
+export interface DocImagesOptions {
+  readonly unitId: string
+  /** 编辑器的容器：临时的文件输入框放在里面 */
+  readonly container: HTMLElement
+  readonly origin: string
+  /** 现在的快照；编辑器正在销毁时为 undefined */
+  readonly snapshot: () => DocImageTarget | undefined
+  /** 把光标放到正文的这个偏移 */
+  readonly placeCaret: (offset: number) => void
+  /** 请 SDK 把图片重画一遍 */
+  readonly redraw: () => void
+  readonly identity: EditorImageAccess
+  readonly io: Pick<PlatformImageIo, 'upload'>
+  readonly composition: Pick<CompositionWatch, 'composing' | 'onChange'>
+  readonly changed: (state: ImageInputState) => void
+  readonly failed: (error: unknown) => void
+}
+
+export interface DocImages {
+  /** 取消还没做完的插入；已经插进去的保留 */
+  readonly cancel: () => void
+  readonly dispose: () => void
+}
+
+type Values = Readonly<Record<string, unknown>>
+
+function record(value: unknown): Values {
+  return typeof value === 'object' && value !== null ? value as Values : {}
+}
+
+/** 等组字结束。结束的通知早于 SDK 写进最后的文字（composition-watch.ts 在捕获阶段听），所以再等一个宏任务；这期间又开始组字就接着等 */
+async function compositionEnd({ composing, onChange }: DocImagesOptions['composition'], signal: AbortSignal): Promise<void> {
+  while (composing() && !signal.aborted) {
+    await new Promise<void>((resolve) => {
+      let stop = (): void => {}
+      const done = (): void => {
+        stop()
+        signal.removeEventListener('abort', done)
+        setTimeout(resolve, 0)
+      }
+      stop = onChange(done)
+      signal.addEventListener('abort', done, { once: true })
+    })
+  }
+}
+
+/** 装上：插件启动之后（创建文档之后）调用 */
+export function installDocImages(univer: Univer, univerAPI: FUniver, options: DocImagesOptions): DocImages {
+  const { unitId, container, origin, snapshot, placeCaret, redraw, identity, io, composition, changed, failed } = options
+  const cleanup = createCleanupStack()
+  const owner = identity.owner ?? identity.current()?.user.id
+  const offline = (): boolean => !navigator.onLine
+  const dataStream = (): string | undefined => snapshot()?.body?.dataStream
+  const selections = (): ReturnType<typeof docTextSelections> => docTextSelections(univer, unitId)
+  const placeAt = (insertPosition: number | undefined): DocImagePlace | DocImagePlaceProblem => docImagePlace({
+    dataStream: dataStream() ?? '',
+    insertPosition,
+    selections: selections(),
+    cellsSelected: docCellsSelected(univer, unitId),
+  })
+
+  /** 写进文档的命令：参数是这里自己的（图片加位置），别的形状（例如外部地址、SDK 自己的参数）不收 */
+  const insert = (params: unknown): boolean => {
+    const { image, spot } = record(params) as { readonly image?: UploadedDocImage, readonly spot?: DocImageSpot }
+    const target = snapshot()
+    const checked = image === undefined ? undefined : platformImage(image, origin)
+    if (checked === undefined || spot === undefined || target?.body === undefined || docImagePlaceInTable(target.body.dataStream, spot))
+      return false
+    flushDocHistory(univer, unitId)
+    const actions = insertDocImage(target, { unitId, drawingId: crypto.randomUUID(), source: checked.source, ...fitImageSize(checked) }, spot)
+    const caret = spot.at + 1
+    return Boolean(univerAPI.syncExecuteCommand(MUTATION, {
+      unitId,
+      segmentId: '',
+      actions,
+      textRanges: spot.follow ? [{ startOffset: caret, endOffset: caret, collapsed: true }] : docRangesAfter(univer, unitId, actions),
+    }))
+  }
+
+  const flow: DocImageFlow = createDocImageFlow({
+    io,
+    pick: async signal => pickFiles(container, true, signal),
+    unavailable: () => {
+      if (offline())
+        return 'offline'
+      return owner === undefined || identity.current()?.user.id !== owner ? 'permission' : undefined
+    },
+    onPermissionChange: identity.subscribe,
+    tracking: {
+      dataStream,
+      selections,
+      onEdit: (listener) => {
+        const subscription = univerAPI.addEvent(univerAPI.Event.CommandExecuted, ({ id, params }) => {
+          const edit = record(params)
+          if (id === MUTATION && edit.unitId === unitId && (edit.segmentId ?? '') === '')
+            listener(edit.actions)
+        })
+        return () => subscription.dispose()
+      },
+    },
+    idle: async signal => compositionEnd(composition, signal),
+    insert: (image, spot) => Boolean(univerAPI.syncExecuteCommand(DOC_IMAGE_COMMANDS.insert, { image, spot })),
+    changed,
+    failed,
+  })
+  cleanup.defer(flow.dispose)
+
+  const start = (): boolean => {
+    // 段落把手设下的位置取出来就清掉：留着会被下一条不带位置的命令取走（同 UR-047）
+    const position = peekDocInsertPosition(univer, unitId)
+    clearDocInsertPosition(univer)
+    // 文件框关上之后接着打字：从功能区或段落把手点过来时焦点可能已经不在正文
+    focusDoc(univer, unitId)
+    return flow.choose(placeAt(position?.start))
+  }
+  for (const [id, handler] of [[DOC_IMAGE_COMMANDS.start, start], [DOC_IMAGE_COMMANDS.insert, insert]] as const) {
+    const taken = replaceCommand(univer, { id, type: 'command', handler })
+    cleanup.defer(() => taken.dispose())
+  }
+
+  const onConnection = (listener: () => void): (() => void) => {
+    window.addEventListener('online', listener)
+    window.addEventListener('offline', listener)
+    return () => {
+      window.removeEventListener('online', listener)
+      window.removeEventListener('offline', listener)
+    }
+  }
+  replaceDocMenuButton(univer, {
+    id: RIBBON,
+    command: DOC_IMAGE_COMMANDS.start,
+    icon: ICON,
+    tooltip: 'docs-drawing-ui.title',
+    disabled: {
+      current: () => offline() || typeof placeAt(undefined) === 'string',
+      subscribe: (listener) => {
+        const stopConnection = onConnection(listener)
+        const stopSelection = onDocSelectionChange(univer, listener)
+        return () => {
+          stopConnection()
+          stopSelection()
+        }
+      },
+    },
+  })
+  // 段落把手指的不是光标所在的段落：在不在表格里点了才知道，由流程说明
+  const handle = { command: DOC_IMAGE_COMMANDS.start, icon: ICON, title: 'docs-drawing-ui.upload.float', disabled: { current: offline, subscribe: onConnection } }
+  replaceDocMenuButton(univer, { ...handle, id: DOC_IMAGE_COMMANDS.start })
+  replaceDocMenuButton(univer, { ...handle, id: HANDLE_BELOW, params: { paragraphMenuPlacement: 'below' } })
+
+  cleanup.defer(focusDocBeforeClick({ unitId, container, focus: () => focusDoc(univer, unitId) }))
+  // Esc：选区盖着图片的占位，取消选中之后把光标放到图片后面，下一个字才不会把它替换掉
+  const keys = installDocImageKeys(univer, unitId, () => {
+    const selection = docMainSelection(univer, unitId)
+    if (selection !== undefined)
+      placeCaret(selection.end)
+  })
+  cleanup.defer(() => keys.dispose())
+  hideDrawingArrange(univer)
+  const wrapped = keepImageLeftOnWrap(univer, unitId)
+  cleanup.defer(() => wrapped.dispose())
+  // 撤销、重做之后，SDK 只在有选中的图片时重画（docs-drawing-ui 的 DocDrawingAddRemoveController）。没有选中、又不用重新排版时
+  // （在“衬于文字下方”与“浮于文字上方”之间换），图片会停在画布的左上角，直到下一次排版（spec §6.4，UR-058）
+  for (const event of [univerAPI.Event.Undo, univerAPI.Event.Redo]) {
+    const redrawn = univerAPI.addEvent(event, () => redraw())
+    cleanup.defer(() => redrawn.dispose())
+  }
+
+  return { cancel: flow.cancel, dispose: cleanup.run }
+}

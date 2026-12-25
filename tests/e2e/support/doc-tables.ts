@@ -49,6 +49,17 @@ export async function confirmTableDialog(page: Page, size?: TableSize): Promise<
   await expect(dialog, '确定之后对话框关上').toHaveCount(0)
 }
 
+/** 光标在空段落里：键入 `/`，在平台的菜单里按键选“插入表格”（倒数第二项），打开对话框 */
+export async function openTableDialogFromSlashMenu(page: Page): Promise<void> {
+  await page.keyboard.press('/')
+  const menu = page.locator('[data-nerve-slash-menu="menu"]')
+  await expect(menu, '平台的菜单打开').toBeVisible()
+  await page.keyboard.press('ArrowUp')
+  await page.keyboard.press('ArrowUp')
+  await expect(menu.locator('[aria-selected="true"]'), '当前项').toHaveText('插入表格')
+  await page.keyboard.press('Enter')
+}
+
 /** 等对话框打开，点“取消”，等对话框关上 */
 export async function cancelTableDialog(page: Page): Promise<void> {
   const dialog = tableDialog(page)

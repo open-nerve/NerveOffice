@@ -19,6 +19,7 @@ import type { PunctuationKey } from '../../support/doc-ime.ts'
 import { startComposition } from '../../support/composition.ts'
 import { createUser } from '../../support/database.ts'
 import { bodyOf, expectSavedAndReopened } from '../../support/doc-format.ts'
+import { chooseImages } from '../../support/doc-images.ts'
 import { commitGroup, comparableDocContent, composingGroups, dispatchImeGroups, redoByShortcut, safariPunctuationGroups, undoByShortcut } from '../../support/doc-ime.ts'
 import { docCanvas, docSnapshot, docViewState, executeDocCommand, focusDoc, setDocSelection } from '../../support/doc-probe.ts'
 import { createRoundtripDocument, uploadRoundtripImages } from '../../support/doc-roundtrip-documents.ts'
@@ -39,8 +40,8 @@ const SLASH_KEY: PunctuationKey = { key: '/', code: 'Slash', keyCode: 191 }
 /** 表格的开头：表格、第一行、第一格的起始标记（doc-all 的表格各格都是空的，光标放在第一格的段落里） */
 const TABLE_START = '\u001A\u001B\u001C'
 
-/** 菜单的项（S3 spec §4.1；“插入表格”在 M6-P3 S4 加上，S4 spec §4.4） */
-const MENU_LABELS = ['标题1', '标题2', '标题3', '标题4', '标题5', '有序列表', '无序列表', '任务列表', '水平分割线', '插入表格'] as const
+/** 菜单的项（S3 spec §4.1；“插入表格”在 M6-P3 S4 加上，S4 spec §4.4；“插入图片”在 M6-P4 S4 加上） */
+const MENU_LABELS = ['标题1', '标题2', '标题3', '标题4', '标题5', '有序列表', '无序列表', '任务列表', '水平分割线', '插入表格', '插入图片'] as const
 
 /** 列表项执行之后段落的列表类型（SDK 的 PresetListType） */
 const LIST_TYPES: Readonly<Record<string, string>> = { 有序列表: 'ORDER_LIST', 无序列表: 'BULLET_LIST', 任务列表: 'CHECK_LIST' }
@@ -438,9 +439,18 @@ async function chooseByKeys(page: Page, label: MenuLabel): Promise<void> {
   await page.keyboard.press('Enter')
 }
 
+/** 按键选 label；“插入图片”会打开文件框，选一张 */
+async function pickByKeys(page: Page, label: MenuLabel): Promise<void> {
+  if (label === '插入图片')
+    await chooseImages(page, async () => chooseByKeys(page, label), ['rgba-text.png'])
+  else
+    await chooseByKeys(page, label)
+}
+
 /**
  * 选了 label 之后：`/` 已删去，at 那一段有了这一项的效果（base 是键入 `/` 之前的正文）。“插入表格”先打开选行列的对话框（同功能区），
- * 按默认的 3 行 5 列确定：表格插在这个空段落的位置（前面已是段落的边界，不另起段落），光标在第一格
+ * 按默认的 3 行 5 列确定：表格插在这个空段落的位置（前面已是段落的边界，不另起段落），光标在第一格。“插入图片”的图片插在这个
+ * 空段落里
  */
 async function expectItemApplied(page: Page, label: MenuLabel, at: number, base: string): Promise<void> {
   if (label === '插入表格') {
@@ -449,6 +459,10 @@ async function expectItemApplied(page: Page, label: MenuLabel, at: number, base:
     await confirmTableDialog(page)
     await expect.poll(async () => stream(page), { message: '插入 3 行 5 列的空表格' }).toBe(inserted(base, at, `${emptyTableStream(3, 5)}\r`))
     expect((await docViewState(page))?.selection, '光标在第一格').toEqual({ start: at + 3, end: at + 3 })
+    return
+  }
+  if (label === '插入图片') {
+    await expect.poll(async () => stream(page), { message: '`/` 删去，图片在这个空段落里' }).toBe(inserted(base, at, '\b'))
     return
   }
   if (label === '水平分割线') {
@@ -635,7 +649,7 @@ async function typeThenComposeTrace(page: Page, ch: string, order: CompositionOr
 }
 
 test.describe('US-M6-09 `/` 不吞字与平台菜单（装着输入策略）', { tag: '@test-build' }, () => {
-  test('US-M6-09 空段落里键入 `/`：`/` 进正文一次；平台菜单在光标旁边打开、列出十项，读屏属性齐全，焦点留在隐藏输入框；SDK 的菜单不开；Esc 关上；保存重开之后 `/` 还在', async ({ page }) => {
+  test('US-M6-09 空段落里键入 `/`：`/` 进正文一次；平台菜单在光标旁边打开、列出十一项，读屏属性齐全，焦点留在隐藏输入框；SDK 的菜单不开；Esc 关上；保存重开之后 `/` 还在', async ({ page }) => {
     await page.setViewportSize(TALL_VIEWPORT)
     const documentId = await openDocAll(page, 'slash-empty')
     const at = await emptyParagraphAfter(page, '正文段落')
@@ -643,7 +657,7 @@ test.describe('US-M6-09 `/` 不吞字与平台菜单（装着输入策略）', {
     await page.keyboard.type('/')
     await expect.poll(async () => stream(page), { message: '`/` 进了正文、只一次' }).toBe(inserted(before, at, '/'))
     await expect(slashMenu(page), '平台菜单打开').toBeVisible()
-    await expect(slashMenu(page).getByRole('option'), '列出十项，按这个先后').toHaveText([...MENU_LABELS])
+    await expect(slashMenu(page).getByRole('option'), '列出十一项，按这个先后').toHaveText([...MENU_LABELS])
     expect(await sdkMenu(page), 'SDK 的菜单不开，焦点留在隐藏输入框').toEqual(NO_SDK_MENU)
     const aria = await menuAria(page)
     expect(aria, '读屏：listbox，输入框上指着菜单与当前项（第一项）').toMatchObject({ haspopup: 'listbox', expanded: 'true', role: 'listbox', active: '标题1' })
@@ -702,7 +716,7 @@ test.describe('US-M6-09 `/` 不吞字与平台菜单（装着输入策略）', {
     await page.keyboard.type('/')
     await expect(slashMenu(page)).toBeVisible()
     await page.keyboard.press('ArrowUp')
-    expect(await activeItem(page), '第一项按 ↑ 回绕到最后一项').toBe('插入表格')
+    expect(await activeItem(page), '第一项按 ↑ 回绕到最后一项').toBe('插入图片')
     await page.keyboard.press('ArrowDown')
     expect(await activeItem(page), '最后一项按 ↓ 回绕到第一项').toBe('标题1')
     await page.keyboard.press('ArrowDown')
@@ -717,7 +731,7 @@ test.describe('US-M6-09 `/` 不吞字与平台菜单（装着输入策略）', {
         const base = await stream(page)
         await page.keyboard.type('/')
         await expect(slashMenu(page)).toBeVisible()
-        await chooseByKeys(page, label)
+        await pickByKeys(page, label)
         await expect(slashMenu(page), '回车之后菜单关上').toHaveCount(0)
         await expectItemApplied(page, label, at, base)
         expect(await focusInInput(page), '焦点还在隐藏输入框').toBe(true)

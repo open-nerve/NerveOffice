@@ -1,31 +1,58 @@
-// 换掉文字文档的一个菜单按钮（M6-P4 S3 spec §2.2；链接用，S4 的插入图片同样用它）：SDK 的菜单项工厂自己决定什么时候禁用，配置里只能给
+// 换掉文字文档的一个菜单按钮（M6-P4 S3 spec §2.2 的链接，S4 spec §2.1 的插入图片）：SDK 的菜单项工厂自己决定什么时候禁用，配置里只能给
 // 固定值（ui 的 mergeMenuConfigs）。mergeMenu 按键找遍整棵菜单、逐处换掉工厂，位置、先后与宫格布局留着原来的，功能区、右键、
 // 浮动工具栏与段落菜单里的同一个键一起换（ui 的 MenuManagerService.mergeMenu）
 import type { Univer } from '@univerjs/core'
 import type { IMenuButtonItem } from '@univerjs/ui'
 import { UniverInstanceType } from '@univerjs/core'
 import { getMenuHiddenObservable, IMenuManagerService, MenuItemType } from '@univerjs/ui'
+import { Observable } from 'rxjs'
 import { injectorOf } from './injector.ts'
 
-export interface DocMenuButton {
-  /** 菜单项的键，也是点下去执行的命令 id */
-  readonly id: string
-  /** SDK 图标管理器里的名字 */
-  readonly icon: string
-  /** 语言包里的键 */
-  readonly title: string
+/** 什么时候禁用：现在的，与什么时候要再算一次 */
+export interface DocMenuDisabled {
+  readonly current: () => boolean
+  /** 交回退订 */
+  readonly subscribe: (listener: () => void) => () => void
 }
 
-/** 换成平台的按钮：一直可用（不能做时由命令说明原因），焦点不在文字文档时照 SDK 的隐藏。插件启动之后才能调用 */
-export function replaceDocMenuButton(univer: Univer, { id, icon, title }: DocMenuButton): void {
+export interface DocMenuButton {
+  /** 菜单项的键 */
+  readonly id: string
+  /** 点下去执行的命令；没有时就是 id */
+  readonly command?: string | undefined
+  /** SDK 图标管理器里的名字 */
+  readonly icon: string
+  /** 语言包里的键：按钮上的字；没有时只显示图标 */
+  readonly title?: string | undefined
+  /** 语言包里的键：悬停的提示 */
+  readonly tooltip?: string | undefined
+  /** 执行时带的参数（段落把手“在下方插入”里的项用） */
+  readonly params?: Readonly<Record<string, unknown>> | undefined
+  /** 没有时一直可用（不能做时由命令说明原因） */
+  readonly disabled?: DocMenuDisabled | undefined
+}
+
+/** 换成平台的按钮；焦点不在文字文档时照 SDK 的隐藏。插件启动之后才能调用 */
+export function replaceDocMenuButton(univer: Univer, { id, command, icon, title, tooltip, params, disabled }: DocMenuButton): void {
+  // 一订阅就先算一次：SDK 自己的只在选区变化时才算，切走页签再切回来时显示可用（同 UR-046）
+  const disabled$ = disabled === undefined
+    ? undefined
+    : new Observable<boolean>((subscriber) => {
+        const update = (): void => subscriber.next(disabled.current())
+        update()
+        return disabled.subscribe(update)
+      })
   injectorOf(univer).get(IMenuManagerService).mergeMenu({
     [id]: {
       menuItemFactory: (accessor): IMenuButtonItem => ({
         id,
         type: MenuItemType.BUTTON,
         icon,
-        title,
-        tooltip: title,
+        ...(command === undefined ? {} : { commandId: command }),
+        ...(title === undefined ? {} : { title }),
+        ...(tooltip === undefined ? {} : { tooltip }),
+        ...(params === undefined ? {} : { params }),
+        ...(disabled$ === undefined ? {} : { disabled$ }),
         hidden$: getMenuHiddenObservable(accessor, UniverInstanceType.UNIVER_DOC),
       }),
     },

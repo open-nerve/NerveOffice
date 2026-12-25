@@ -207,6 +207,6 @@ export function installDocLinks(univer: Univer, univerAPI: FUniver, options: Doc
     cleanup.defer(() => taken.dispose())
   }
   // SDK 的按钮在没有选中文字时禁用，而且只在选区变化时才算；平台的一直可用，不能做时由上面说明
-  replaceDocMenuButton(univer, { id: DOC_LINK_COMMANDS.open, icon: 'LinkIcon', title: 'docs-hyper-link-ui.menu.tooltip' })
+  replaceDocMenuButton(univer, { id: DOC_LINK_COMMANDS.open, icon: 'LinkIcon', title: 'docs-hyper-link-ui.menu.tooltip', tooltip: 'docs-hyper-link-ui.menu.tooltip' })
   return cleanup.run
 }

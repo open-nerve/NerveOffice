@@ -1,4 +1,4 @@
-// 换掉文字文档的一个菜单按钮（doc-menu.ts，M6-P4 S3 spec §2.2）：真实的菜单管理服务与 docs-hyper-link-ui 1.0.1 真实的菜单表，
+// 换掉文字文档的一个菜单按钮（doc-menu.ts，M6-P4 S3 spec §2.2、S4 spec §2.1）：真实的菜单管理服务与 docs-hyper-link-ui 1.0.1 真实的菜单表，
 // 实例服务与选区服务是替身
 import type { Univer } from '@univerjs/core'
 import type { IMenuItem, IMenuSchema } from '@univerjs/ui'
@@ -79,13 +79,15 @@ describe('换掉一个菜单按钮', () => {
   it('同一个键的每一处都换成平台的：不再禁用，先后与宫格的位置留着；别的按钮不动', () => {
     const { univer, find } = scene()
     const before = POSITIONS.map(position => find(position, LINK).map(({ order, gridLayout }) => ({ order, gridLayout })))
-    replaceDocMenuButton(univer, { id: LINK, icon: 'LinkIcon', title: 'link.title' })
+    replaceDocMenuButton(univer, { id: LINK, icon: 'LinkIcon', title: 'link.title', tooltip: 'link.tooltip' })
     for (const [index, position] of POSITIONS.entries()) {
       const items = find(position, LINK)
       expect(items.map(({ order, gridLayout }) => ({ order, gridLayout })), position).toEqual(before[index])
       for (const { item } of items) {
-        expect(item, position).toMatchObject({ id: LINK, type: MenuItemType.BUTTON, icon: 'LinkIcon', title: 'link.title', tooltip: 'link.title' })
-        expect(item, position).not.toHaveProperty('disabled$')
+        expect(item, position).toMatchObject({ id: LINK, type: MenuItemType.BUTTON, icon: 'LinkIcon', title: 'link.title', tooltip: 'link.tooltip' })
+        // 没有给的不写：执行的命令就是键，一直可用
+        for (const absent of ['commandId', 'params', 'disabled$'])
+          expect(item, position).not.toHaveProperty(absent)
       }
     }
     expect(find(RibbonPosition.INSERT, OTHER).map(({ item }) => (item)?.title)).toEqual(['other'])
@@ -98,5 +100,42 @@ describe('换掉一个菜单按钮', () => {
     expect(valueOf(item?.hidden$)).toBe(false)
     focused$.next('sheet-1')
     expect(valueOf(item?.hidden$)).toBe(true)
+  })
+
+  it('键与命令不同、只显示图标、带参数的按钮：照给的写，没有给的字不写', () => {
+    const { univer, find } = scene()
+    replaceDocMenuButton(univer, { id: LINK, command: 'nerve.test.command', icon: 'LinkIcon', tooltip: 'link.tooltip', params: { placement: 'below' } })
+    const item = find(RibbonPosition.INSERT, LINK)[0]?.item
+    expect(item).toMatchObject({ id: LINK, commandId: 'nerve.test.command', icon: 'LinkIcon', tooltip: 'link.tooltip', params: { placement: 'below' } })
+    expect(item).not.toHaveProperty('title')
+  })
+
+  it('平台自己算的禁用：一订阅就按当时的情形先算一次（切走页签再切回来不会显示可用），之后按通知再算；退订之后不再听', () => {
+    const { univer, find } = scene()
+    let disabled = true
+    const listeners = new Set<() => void>()
+    replaceDocMenuButton(univer, {
+      id: LINK,
+      icon: 'LinkIcon',
+      disabled: {
+        current: () => disabled,
+        subscribe: (listener) => {
+          listeners.add(listener)
+          return () => listeners.delete(listener)
+        },
+      },
+    })
+    const item = find(RibbonPosition.INSERT, LINK)[0]?.item
+    const values: unknown[] = []
+    const subscription = item?.disabled$?.subscribe(value => values.push(value))
+    expect(values).toEqual([true])
+    disabled = false
+    for (const listener of listeners)
+      listener()
+    expect(values).toEqual([true, false])
+    disabled = true
+    expect(valueOf(item?.disabled$), '另一处订阅时同样先算').toBe(true)
+    subscription?.unsubscribe()
+    expect(listeners.size).toBe(0)
   })
 })

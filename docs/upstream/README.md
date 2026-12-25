@@ -76,6 +76,9 @@ M0 各 Phase、M1、M2 与 M3 发现、需要报告给 Univer 上游的问题，
 | [UR-053](UR-053-find-input-focus-after-advanced.md) | 查找面板展开“替换 / 高级查找”之后，查找框里按回车不跳到下一处：新查找框自动取得焦点的那一刻，对话框判断不出它有焦点 | M6-P3（S5） | find-replace 补丁修正（需求方 2026-12-19 决定）：按焦点所在的元素本身判断；浏览器用例补丁前 Chromium 失败 | 公开 issue | 草稿 | — |
 | [UR-054](UR-054-webkit-failed-modulepreload-stuck.md) | WebKit：预加载（`modulepreload`）失败的模块一直留在内存缓存里，同一个标签页里之后再也加载不出来 | M6-P3（S9，分支 CI #126） | 首次打开时网络闪断，平台页、编辑器页整页空白，刷新也没用；平台的构建不产生预加载（需求方 2026-12-24 决定），恢复的条件见 DEF-101 | 不提交：WebKit 已有报告（bug 270357）并已修复，正式版 Safari 还没有 | 上游已修复，等正式版 | [bug 270357](https://bugs.webkit.org/show_bug.cgi?id=270357) |
 | [UR-055](UR-055-unlink-only-first-piece.md) | 文字文档：给链接中间的字改过格式之后，“取消链接”只去掉第一截，“编辑”只改第一截 | M6-P4（S3） | 不打补丁：平台接管链接的命令，按整条处理；单元测试与浏览器用例核对 | 公开 issue | 草稿 | — |
+| [UR-056](UR-056-first-click-on-image-needs-focus.md) | 文字文档：键盘焦点不在正文时，第一次点图片选不中，要点第二次 | M6-P4（S4） | 不打补丁：平台在按下画布时先把焦点放回正文；单元测试与浏览器用例核对，用例处理之前 Chromium 失败 | 公开 issue | 草稿 | — |
+| [UR-057](UR-057-inline-to-floating-shifts-left.md) | 文字文档：图片由嵌入型改成浮动时，往左跳一个页边距 | M6-P4（S4） | 不打补丁：平台在命令执行前重写水平位置；单元测试与浏览器用例核对，用例处理之前 Chromium 失败 | 公开 issue | 草稿 | — |
+| [UR-058](UR-058-undo-front-behind-drops-image-position.md) | 文字文档：图片没有选中时，撤销“衬于/浮于文字”的切换，图片画在画布左上角，数据是对的 | M6-P4（S4） | 不打补丁：平台在撤销、重做之后请 SDK 重画；单元测试与浏览器用例核对，用例处理之前 Chromium 失败 | 公开 issue | 草稿 | — |
 
 ## 提交之前要确认的事
 

@@ -2,7 +2,7 @@
 // - 挡住动作：公式恢复期间（编辑模式视图里 formulaRecovery 的 blocksActions）；确认框里挡住时的说明；
 // - 读屏播报区的第三件事实：公式恢复的说明（formula-recovery-ui.ts）；
 // - 页头行之后的一行：CSV 的入口；
-// - 图片操作的提示文字（适配层的图片输入状态，image-input-notice.ts）；
+// - 图片操作的提示文字（适配层的图片输入状态；会话层的 image-input-notice.ts，M6-P4 S4 挪过去，两类文档共用）；
 // - 图片状态之后的一块：公式恢复的说明，失败时带"重试公式恢复"；
 // - 保存被拒与副本被拒的说明：按违反的规则与位置说，工作表名取当前实例（会话层的 snapshot-problem.ts，M6-P2 S4 挪过去，两类文档共用）。
 // M6-P2 S4（spec §8）另加第 8 处：按类型的说法（容量、公式待更新、单元格的输入、重新打开失败与资源名），表格的逐字同 M6 之前。
@@ -13,10 +13,9 @@
 import type { SheetChromeSlots, SheetEditorPageMembers } from './sheet-editor-page.ts'
 import { editorMessages } from '../../shared/i18n/zh-cn/editor.ts'
 import { Button } from '../../shared/ui/index.ts'
-import { snapshotProblem } from '../document-editor/index.ts'
+import { imageInputNotice, snapshotProblem } from '../document-editor/index.ts'
 import { CsvEntry } from './csv-entry.tsx'
 import { formulaRecoveryNotice } from './formula-recovery-ui.ts'
-import { imageInputNotice } from './image-input-notice.ts'
 
 /** 插槽用到的表格成员：页面扩展交给使用方的那一份，插槽在用到的那一刻读 */
 export type SheetChromeSources = Pick<SheetEditorPageMembers, 'csv' | 'sheetName' | 'retryFormulaRecovery'>

@@ -257,7 +257,7 @@ export function docTableStream(rows: number, cols: number, first = ''): string {
  * - beforeinput 那一路（Safari 中文标点的序列：insertText 的 beforeinput 被平台取消、插入，之后是 keyCode 229 的按下）：同上；
  * - Esc：菜单关上，`/` 留在正文里；
  * - 选“标题1”：样本最后的空段落（after 之后）里，菜单打开时当前项就是它，按回车：`/` 删去，这一段成为标题 1；
- * - 插入表格：keydown 那一路留下的那一段（anchor）之后新起空段落，按 ↑ 回绕到最后一项、回车，对话框按默认的 rows 行 cols 列确定：
+ * - 插入表格：keydown 那一路留下的那一段（anchor）之后新起空段落，按 ↑ 选到“插入表格”、回车，对话框按默认的 rows 行 cols 列确定：
  *   表格插在这个空段落的位置，光标在第一格；
  * - 单元格里：第一格里按下 `/`，只进一次、菜单不开；非空段落：text 的第 offset 个字之后按 Safari 中文标点的序列键入 `/`，同样。
  */

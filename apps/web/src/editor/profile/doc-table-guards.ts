@@ -12,7 +12,7 @@
 // - 改为内联：只改版式，锚点不动（docs-drawing 的 update-doc-drawing-wrapping-style，:528）；
 // - 段落拖动：范围与目标夹到正文之内，目标落在范围之内时 SDK 什么也不做（docs-ui 的 MoveDocBlockCommand 与 buildMoveDocBlockActions，:9250 起）。
 //   界面上的拖动有校验、拖不进单元格，命令这一层不查（S4 spec §4.5）。
-// 插入图片（docImageInsertVerdict）的判定写好、单元测试覆盖；P3 里插入图片仍由过渡期守卫取消，命令的 id 在 P4 按真实入口核对参数之后接上
+// 插入图片不在这里判（M6-P4 S4）：平台自己的流程在打开文件框之前、写进文档之前各判一次（doc-images/）
 import type { IDisposable } from '@univerjs/core'
 import type { FUniver } from '@univerjs/core/facade'
 import type { GuardedCommand } from './entry-guards.ts'
@@ -184,15 +184,6 @@ export function docTableGuardVerdict(commandId: string, params: unknown, scene: 
   if (commandId === MOVE_BLOCK)
     return moveBlockVerdict(values, scene)
   return undefined
-}
-
-/** 插入图片（P3 设计 §3.6 第 3 条，P4 开放插入时接上）：位置取插入位置或选区，在表格里就取消，清掉插入位置 */
-export function docImageInsertVerdict(scene: DocTableGuardScene): DocTableGuardVerdict | undefined {
-  const body = scene.body()
-  const position = insertionOffset(scene)
-  if (body === undefined || position === undefined || !inTable(body, position))
-    return undefined
-  return cancel(DOC_IMAGE_IN_TABLE_MESSAGE, { clearInsertPosition: true })
 }
 
 export interface DocTableGuardOptions {

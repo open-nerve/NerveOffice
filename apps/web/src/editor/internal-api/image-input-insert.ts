@@ -1,32 +1,30 @@
 import type { Univer } from '@univerjs/core'
 import type { CapturedImageTarget, PreparedInputImage } from './image-input.ts'
-import { ASSET_MAX_PIXELS, ASSET_MAX_SIDE, isPlatformAssetAddress } from '@nerve-office/contracts'
 import { BooleanNumber, BuildTextUtils, CellValueType, createDocumentModelWithStyle, DrawingTypeEnum, ImageSourceType, PositionedObjectLayoutType, WrapTextType } from '@univerjs/core'
 import { buildDocTransform, docDrawingPositionToTransform } from '@univerjs/docs'
-import { DRAWING_IMAGE_HEIGHT_LIMIT, DRAWING_IMAGE_WIDTH_LIMIT } from '@univerjs/drawing'
 import { convertPositionCellToSheetOverGrid, SetRangeValuesCommand, SheetSkeletonService } from '@univerjs/sheets'
 import { InsertSheetDrawingCommand } from '@univerjs/sheets-drawing'
+import { fitImageSize, platformImage } from './image-size.ts'
 import { injectorOf } from './injector.ts'
 
 /** 只构造这张受管图片的命令参数；尺寸来自已验证的上传响应，不发请求或读取源地址。 */
 export function prepareImageInsertion(univer: Univer, target: CapturedImageTarget, image: PreparedInputImage, kind: 'float' | 'cell', origin: string): { id: string, params: object } | undefined {
-  if (!isPlatformAssetAddress(image.source, origin) || !Number.isInteger(image.width) || !Number.isInteger(image.height)
-    || image.width < 1 || image.height < 1 || image.width > ASSET_MAX_SIDE || image.height > ASSET_MAX_SIDE || image.width * image.height > ASSET_MAX_PIXELS) {
+  const checked = platformImage(image, origin)
+  if (checked === undefined)
     return undefined
-  }
   const skeleton = injectorOf(univer).get(SheetSkeletonService).ensureSkeleton(target.unitId, target.subUnitId)
   if (!skeleton)
     return undefined
-  const source = image.source.startsWith('/') ? image.source : image.source.slice(origin.length)
+  const { source } = checked
   const drawingId = crypto.randomUUID()
   if (kind === 'float') {
-    const scale = Math.min(1, DRAWING_IMAGE_WIDTH_LIMIT / image.width, DRAWING_IMAGE_HEIGHT_LIMIT / image.height)
+    const size = fitImageSize(checked)
     const { transform, sheetTransform } = convertPositionCellToSheetOverGrid(target.unitId, target.subUnitId, {
       row: target.row,
       column: target.column,
       rowOffset: 0,
       columnOffset: 0,
-    }, image.width * scale, image.height * scale, skeleton)
+    }, size.width, size.height, skeleton)
     return { id: InsertSheetDrawingCommand.id, params: {
       unitId: target.unitId,
       drawings: [{

@@ -3,8 +3,8 @@
 // - M0 的 8 个入口（spikes/m0/e2e/v09-read-mode.spec.ts 的 DOC_ENTRIES）：界面 4 个（键入、删除、粘贴、加粗的快捷键）按法两边不同
 //   （E2E 用 Playwright 真实的键盘，自检派发合成的事件），预期与落笔的地方在这里（DOC_UI_OUTCOMES、DOC_UI_SPOTS）；Facade 4 个（标题、列表、
 //   表格、图片）的调用与预期都在这里（DOC_FACADE_ENTRIES）；
-// - 三种情形：查看者与编辑者在阅读时都按 read 的预期，内容不变；编辑模式作对照，按 edit 的预期，键入、删除、粘贴、加粗、标题、列表确实改了，
-//   图片被过渡期守卫取消、也不改（unchangedWhenEditable）；表格在 M6-P3 S4 开放，能编辑时执行完；
+// - 三种情形：查看者与编辑者在阅读时都按 read 的预期，内容不变；编辑模式作对照，按 edit 的预期，每一项都确实改了
+//   （表格在 M6-P3 S4、图片在 M6-P4 S4 开放）；
 // - 只读的说法（DOC_READ_ONLY_TEXT）：与 editor/profile/doc-locale.ts 的 DOC_READ_ONLY_MESSAGE 相同，单元测试核对。
 // 这个文件不引用任何模块：E2E 经模块边界的例外引用它（eslint.config.ts 的 SELFTEST_SHARED_FILES），Playwright 的进程里不能带进 Univer
 // 与 web 的其他代码。编辑器的生产代码不引用它。
@@ -21,7 +21,7 @@ export const DOC_PROTECTION_WORDING = /保护/
 export type DocEntryOutcome
   /** 这条命令执行完 */
   = | { readonly executed: string }
-  /** 被平台的守卫（入口守卫、过渡期守卫、只读守卫）取消：执行前的记录里 canceled 为真 */
+  /** 被平台的守卫（入口守卫、只读守卫）取消：执行前的记录里 canceled 为真 */
     | { readonly canceled: string }
   /** 被 SDK 的文档权限拒绝（docs 的 DocPermissionController）：只有执行前的记录（没有取消），没有执行完的，弹出只读的提示 */
     | { readonly denied: string }
@@ -77,25 +77,13 @@ export interface DocEntryParagraph {
   readonly setStyle: (style: { readonly namedStyleType: number }) => boolean
 }
 
-/** 插入图片的选项（docs-drawing 的 Facade 的 insertImage，探针补上；宽与高都给出时不先读图片的尺寸，不发请求） */
-export interface DocEntryImageOptions {
-  readonly source: string
-  /** core 的 ImageSourceType.URL */
-  readonly imageSourceType: 'URL'
-  readonly width: number
-  readonly height: number
-  readonly textRange: { readonly startOffset: number, readonly endOffset: number }
-}
-
-/** 这份文档（docs 与 docs-ui、docs-drawing 的 Facade 的 FDocument） */
+/** 这份文档（docs 与 docs-ui 的 Facade 的 FDocument） */
 export interface DocEntryDocument {
   readonly getBody: () => { readonly dataStream: string }
   /** 找不到时是 null */
   readonly findParagraphByText: (text: string) => DocEntryParagraph | null
   /** 设选区（docs-ui 的 Facade）；起止相同时是光标 */
   readonly setSelection: (startOffset: number, endOffset: number) => void
-  /** 插入图片（docs-drawing 的 Facade，执行 doc.command.insert-doc-image） */
-  readonly insertImage: (options: DocEntryImageOptions) => Promise<unknown>
 }
 
 export interface DocEntryApi {
@@ -116,8 +104,6 @@ export interface DocFacadeEntry extends DocEntryOutcomes {
   readonly name: string
   /** 只能用参数（见文件开头）。调用抛出的错误由调用方接住：被守卫取消的命令在调用方抛出取消的错误 */
   readonly call: (scope: DocEntryScope) => unknown
-  /** 能编辑时也预期不改动：过渡期守卫取消（图片到 M6-P4 开放；表格在 M6-P3 S4 开放） */
-  readonly unchangedWhenEditable?: true
 }
 
 /**
@@ -125,8 +111,8 @@ export interface DocFacadeEntry extends DocEntryOutcomes {
  * - 标题：“居中段落”设为二级标题（namedStyleType 5，core 的 NamedStyleType.HEADING_2）；
  * - 列表：光标放在“右对齐段落”的开头，加无序列表；
  * - 表格：光标放在文末的空段落，插入 2×2 的表格（M6-P3 S4 开放：能编辑时插入；阅读时命令照常执行，它的改动被只读防火墙取消，同列表）；
- * - 图片：在文末插入一张同源地址的图片（过渡期守卫取消，M6-P4 开放）。宽与高都给出，SDK 不先读图片的尺寸；万一没取消，地址也是同源的，
- *   不向第三方发请求（spec §8），这个地址上也没有图片
+ * - 图片：在文末插入一张（M6-P4 S4 开放：能编辑时插入，阅读时入口守卫取消）。命令与参数是平台自己的（doc-images/image-policy.ts），
+ *   地址是平台的写法、没有这张图片：画面上是占位，不向第三方发请求
  */
 export const DOC_FACADE_ENTRIES: readonly DocFacadeEntry[] = [
   {
@@ -168,12 +154,14 @@ export const DOC_FACADE_ENTRIES: readonly DocFacadeEntry[] = [
   {
     id: 'image',
     name: '图片：文末插入一张图片',
-    call: async ({ document }) => {
-      const end = document.getBody().dataStream.length - 2
-      return document.insertImage({ source: '/nerve-e2e-doc-image-not-loaded.png', imageSourceType: 'URL', width: 120, height: 80, textRange: { startOffset: end, endOffset: end } })
+    call: async ({ api, document }) => {
+      const at = document.getBody().dataStream.length - 2
+      return api.executeCommand('doc.command.insert-doc-image', {
+        image: { source: '/api/assets/00000000-0000-4000-8000-000000000000', width: 120, height: 80 },
+        spot: { at, replaced: 0, ownParagraph: false, follow: false },
+      })
     },
     read: { canceled: 'doc.command.insert-doc-image' },
-    edit: { canceled: 'doc.command.insert-doc-image' },
-    unchangedWhenEditable: true,
+    edit: { executed: 'doc.command.insert-doc-image' },
   },
 ]

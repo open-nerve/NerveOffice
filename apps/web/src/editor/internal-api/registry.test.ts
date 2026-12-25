@@ -12,13 +12,18 @@ import csvSheetCommandSource from './csv-sheet-command.ts?raw'
 import docBodyEditSource from './doc-body-edit.ts?raw'
 import docBodySource from './doc-body.ts?raw'
 import docDrawingRectSource from './doc-drawing-rect.ts?raw'
+import docImageEditSource from './doc-image-edit.ts?raw'
+import docImageKeysSource from './doc-image-keys.ts?raw'
+import docImageWrapSource from './doc-image-wrap.ts?raw'
 import docInputSource from './doc-input.ts?raw'
 import docInsertRangeSource from './doc-insert-range.ts?raw'
 import docLinkEditSource from './doc-link-edit.ts?raw'
 import docMenuSource from './doc-menu.ts?raw'
+import docOffsetsSource from './doc-offsets.ts?raw'
 import docSlashMenuSource from './doc-slash-menu.ts?raw'
 import docViewSource from './doc-view.ts?raw'
 import domMarkersSource from './dom-markers.ts?raw'
+import drawingPanelSource from './drawing-panel.ts?raw'
 import formulaProtocolSource from './formula-protocol.ts?raw'
 import imageCellsSource from './image-cells.ts?raw'
 import imageCleanupSource from './image-cleanup.ts?raw'
@@ -28,6 +33,7 @@ import imageInputInsertSource from './image-input-insert.ts?raw'
 import imageInputSource from './image-input.ts?raw'
 import imageJsonSource from './image-json.ts?raw'
 import imageServicesSource from './image-services.ts?raw'
+import imageSizeSource from './image-size.ts?raw'
 import imageStructureSource from './image-structure.ts?raw'
 import * as internalApi from './index.ts'
 import source from './index.ts?raw'
@@ -103,13 +109,18 @@ const SOURCES: Readonly<Record<string, string>> = {
   'doc-body.ts': docBodySource,
   'doc-body-edit.ts': docBodyEditSource,
   'doc-drawing-rect.ts': docDrawingRectSource,
+  'doc-image-edit.ts': docImageEditSource,
+  'doc-image-keys.ts': docImageKeysSource,
+  'doc-image-wrap.ts': docImageWrapSource,
   'doc-input.ts': docInputSource,
   'doc-insert-range.ts': docInsertRangeSource,
   'doc-link-edit.ts': docLinkEditSource,
   'doc-menu.ts': docMenuSource,
+  'doc-offsets.ts': docOffsetsSource,
   'doc-slash-menu.ts': docSlashMenuSource,
   'doc-view.ts': docViewSource,
   'dom-markers.ts': domMarkersSource,
+  'drawing-panel.ts': drawingPanelSource,
   'formula-protocol.ts': formulaProtocolSource,
   'image-cells.ts': imageCellsSource,
   'image-cleanup.ts': imageCleanupSource,
@@ -119,6 +130,7 @@ const SOURCES: Readonly<Record<string, string>> = {
   'image-input-insert.ts': imageInputInsertSource,
   'image-json.ts': imageJsonSource,
   'image-services.ts': imageServicesSource,
+  'image-size.ts': imageSizeSource,
   'image-structure.ts': imageStructureSource,
   'injector.ts': injectorSource,
   'locale-service.ts': localeServiceSource,

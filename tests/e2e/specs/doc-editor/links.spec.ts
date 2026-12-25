@@ -6,7 +6,7 @@
 // 文档是回归样本 doc-all 的收敛形态，“链接：外部网页、发邮件”一段里有两条链接。用到探针与测试构建：标签 @test-build
 import type { Locator, Page } from '@playwright/test'
 import type { DocLinkText } from '../../support/doc-links.ts'
-import { cellAt, centerOf, clickAt, drawingRect, expectCaret, inserted, openDoc, QUIET_MS, stream, wait } from '../../support/doc-editing.ts'
+import { cellAt, centerOf, clickAt, drawingRect, expectCaret, expectTypingAt, inserted, openDoc, QUIET_MS, stream, wait } from '../../support/doc-editing.ts'
 import { bodyOf, docRibbonItem, expectSavedAndReopened, LINE_INSET, offsetOf, stylesOf } from '../../support/doc-format.ts'
 import { composeInDoc, redoByShortcut, undoByShortcut } from '../../support/doc-ime.ts'
 import { confirmLink, linkDialog, linkFields, linkPopup, linkTexts, popupEdit, popupUnlink } from '../../support/doc-links.ts'
@@ -51,14 +51,6 @@ async function opened(page: Page, title: '插入链接' | '编辑链接'): Promi
 /** 正文里的链接（按先后） */
 async function links(page: Page): Promise<DocLinkText[]> {
   return linkTexts(await docSnapshot(page))
-}
-
-/** 键盘焦点在正文里：接着键入 text，进了偏移 at */
-async function expectTypingAt(page: Page, at: number, text: string): Promise<void> {
-  await expect.poll(async () => focusInDocInput(page), { message: '焦点回到正文' }).toBe(true)
-  const before = await stream(page)
-  await page.keyboard.insertText(text)
-  await expect.poll(async () => stream(page), { message: `接着键入的字进了偏移 ${at}` }).toBe(inserted(before, at, text))
 }
 
 /** 撤销一步，正文与链接都回到 before；重做一步，都回到现在 */

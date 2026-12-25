@@ -80,11 +80,11 @@ vi.mock('./internal-api/common.ts', async (importOriginal) => {
   return { ...actual, createResourceLoadGuard: vi.fn(actual.createResourceLoadGuard) }
 })
 // 本文件只验证编辑器编排；焦点、真实命令与输入任务分别在对应模块测试。
-const imageRuntime = vi.hoisted(() => ({ inputDispose: vi.fn(), bridgeDispose: vi.fn() }))
+const imageRuntime = vi.hoisted(() => ({ inputDispose: vi.fn(), inputCancel: vi.fn(), bridgeDispose: vi.fn() }))
 vi.mock('./images/system-image-input.ts', () => ({
   installSystemImageInput: vi.fn(() => ({
     dispose: imageRuntime.inputDispose,
-    cancel: vi.fn(),
+    cancel: imageRuntime.inputCancel,
     chooseFiles: vi.fn(),
     insertFiles: vi.fn(),
   })),
@@ -140,6 +140,7 @@ beforeEach(() => {
   vi.mocked(installSystemImageInput).mockClear()
   vi.mocked(createImageInputBridge).mockClear()
   imageRuntime.inputDispose.mockClear()
+  imageRuntime.inputCancel.mockClear()
   imageRuntime.bridgeDispose.mockClear()
   vi.mocked(installSheetInputPolicy).mockClear()
   inputPolicy.dispose.mockClear()
@@ -557,6 +558,20 @@ describe('表格编辑器页的输入策略（M6-P3 S2 spec §9，DEF-097：单�
     }
     editor.settleInput()
     expect(inputPolicy.settle).toHaveBeenCalledOnce()
+  })
+
+  it('收尾输入时取消还没做完的图片操作（M6-P4 S4）：切换里最后一次捕获之后才插进来的图片会悄悄丢掉；销毁之后不再取消', async () => {
+    const editor = await open('edit')
+    try {
+      expect(imageRuntime.inputCancel).not.toHaveBeenCalled()
+      editor.settleInput()
+      expect(imageRuntime.inputCancel).toHaveBeenCalledOnce()
+    }
+    finally {
+      await editor.dispose()
+    }
+    editor.settleInput()
+    expect(imageRuntime.inputCancel).toHaveBeenCalledOnce()
   })
 
   it('阅读时收尾输入什么也不做（没有输入策略）', async () => {

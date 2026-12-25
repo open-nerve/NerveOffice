@@ -310,7 +310,7 @@ apps/web/src/
   features/doc-editor/ 文字文档编辑器页（M6-P2 S4）：轻的启动装配 `start.ts`（kit：档案取 `clientFormatOf('doc')`，选中文字文档时才动态引入
                       分块的根 `assembly.ts`；对适配层只值引用 `load-errors.ts`，`doc.ts` 只引类型）；分块里是文字文档编辑器（适配层的 `doc.ts`）、
                       页面装配 `doc-editor-page.ts` 与编辑模式 `doc-edit-mode.ts`（会话层的扩展点是给表格的公式与 CSV 用的，这里都是空的）、页头插槽
-                      `doc-chrome.ts`（模块级的一份，按文字文档说）；页面自检的挂接 `selftest-hook.ts` 只认领文字文档的四个场景（只在测试构建里，S10）。
+                      `doc-chrome.tsx`（模块级的一份，按文字文档说）；页面自检的挂接 `selftest-hook.ts` 只认领文字文档的四个场景（只在测试构建里，S10）。
                       公开入口 `index.ts` 只转出 `docEditorPageKit`；与表格编辑器彼此不引用（§5）
   editor/             编辑器适配层（Univer 的一切，ADR-010）：档案、公式 Worker、身份、变更检测、公式收齐、IMAGE()、入口守卫、internal-api/；
                       只读守卫 read-only/（M2-P3，ADR-015）；视图状态 view-state.ts（M3-P2）；testing/ 是 E2E 的探针与真实 Safari 的页面自检（M3-P2；M3-P4 加自动保存的控制、捕获时机与自动保存的自检、主线程公式模式与档案故障的开关；M3-P5 加交接日志 `handover-log.ts`（含页面关闭时的处理 `page-hide`）与交接的自检 `selftest-handover.ts`——两个标签页的本人接管、收不到交接消息（挂接的 `deafenHandoverChannel`）、刷新时在途的保存，编排与判定在 `tests/e2e/support/selftest-handover.ts`；M3-P6 加请求编辑的自检 `selftest-request.ts`——请求方在后台停在"交给了我"、回到前台才进入，被盖住的持有者两条都认（被暂停走到到期、空闲满 2 分钟自动交出），交接与请求编辑共用的观察 `selftest-timeline.ts`、持有者的前半段 `selftest-holder.ts`，挂接的 `host.subscribe` 与请求方、持有者两侧的进展，编排与判定在 `tests/e2e/support/selftest-request.ts`（另一方经接口扮演），驱动脚本的空闲、锁屏与盖屏在 `tests/e2e/safari/desktop.ts`），只在测试构建里（只能动态引入，lint，M2-P6）

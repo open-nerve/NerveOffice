@@ -5,5 +5,5 @@
 export { createDocEditor } from './doc-editor.ts'
 export type { DocEditor } from './doc-editor.ts'
 export type { DocViewState } from './doc-view-state.ts'
-export type { ImageInputState } from './images/system-image-input.ts'
+export type { ImageInputState } from './images/image-input-state.ts'
 export type { EditorLifecycle } from './lifecycle-watch.ts'

@@ -8,7 +8,7 @@ import { ContextMenuHostService, IContextMenuHostService } from '@univerjs/ui'
 import { BehaviorSubject } from 'rxjs'
 import { afterEach, describe, expect, it } from 'vitest'
 import { IMenuManagerService, IShortcutService } from '../internal-api/common-ui.ts'
-import { DOC_EDIT_ONLY_COMMANDS, DOC_TRANSITIONAL_COMMANDS, DOC_UNSUPPORTED_COMMANDS } from '../profile/doc-entry-guards.ts'
+import { DOC_EDIT_ONLY_COMMANDS, DOC_UNSUPPORTED_COMMANDS } from '../profile/doc-entry-guards.ts'
 import { DOC_HIDDEN_MENU_ITEMS } from '../profile/doc-ui-config.ts'
 import { DOC_READ_ONLY_GUARDED_COMMANDS } from '../read-only/doc-read-only.ts'
 import { installDocProbe } from './doc-probe.ts'
@@ -96,11 +96,10 @@ describe('文字文档的 E2E 探针（M6-P2 S3 spec §4）', () => {
     expect(window.__nerveDocProbe?.policy).toEqual({
       hiddenMenus: DOC_HIDDEN_MENU_ITEMS.map(item => item.id),
       unsupportedCommands: DOC_UNSUPPORTED_COMMANDS.map(command => command.id),
-      transitionalCommands: DOC_TRANSITIONAL_COMMANDS.map(command => command.id),
       editOnlyCommands: DOC_EDIT_ONLY_COMMANDS.map(command => command.id),
       readOnlyCommands: DOC_READ_ONLY_GUARDED_COMMANDS.map(command => command.id),
     })
-    expect(window.__nerveDocProbe?.policy.hiddenMenus).toContain('doc.menu.image')
+    expect(window.__nerveDocProbe?.policy.hiddenMenus).toContain('doc.menu.breaks')
     expect(window.__nerveDocProbe?.policy.readOnlyCommands).toContain('ui.operation.open-feature-search')
   })
 

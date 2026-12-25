@@ -7,7 +7,7 @@ import { DOC_TABLE_TOKENS } from '@nerve-office/contracts'
 import { CommandType } from '@univerjs/core'
 import { describe, expect, it, vi } from 'vitest'
 import { DOC_IMAGE_IN_TABLE_MESSAGE, DOC_NESTED_TABLE_MESSAGE, DOC_TABLE_BESIDE_IMAGE_MESSAGE } from './doc-locale.ts'
-import { DOC_TABLE_GUARDED_COMMANDS, docImageInsertVerdict, docTableGuardVerdict, installDocTableGuards } from './doc-table-guards.ts'
+import { DOC_TABLE_GUARDED_COMMANDS, docTableGuardVerdict, installDocTableGuards } from './doc-table-guards.ts'
 
 const { tableStart, rowStart, cellStart, cellEnd, rowEnd, tableEnd } = DOC_TABLE_TOKENS
 const UNIT = 'doc-1'
@@ -190,20 +190,6 @@ describe('段落拖动（doc.command.move-block）', () => {
     expect(docTableGuardVerdict(ID, block(18, 21, 7, undefined), scene())).toEqual(IMAGE_IN_TABLE)
     expect(docTableGuardVerdict(ID, block(18, 21, 7, 'other'), scene())).toBeUndefined()
     expect(docTableGuardVerdict(ID, { unitId: UNIT, targetOffset: 7 }, scene())).toBeUndefined()
-  })
-})
-
-describe('插入图片的判定（P3 设计 §3.6 第 3 条：P4 开放插入时接上）', () => {
-  it('插入位置或选区在单元格里：取消，说表格里不能放图片，清掉插入位置', () => {
-    expect(docImageInsertVerdict(scene({ selection: 7 }))).toEqual({ message: DOC_IMAGE_IN_TABLE_MESSAGE, clearInsertPosition: true, redrawDrawings: false })
-    expect(docImageInsertVerdict(scene({ selection: 0, insert: { start: 11, segmentId: '' } }))).toEqual({ message: DOC_IMAGE_IN_TABLE_MESSAGE, clearInsertPosition: true, redrawDrawings: false })
-  })
-
-  it('在表格之外、页眉页脚里、没有位置：放行', () => {
-    expect(docImageInsertVerdict(scene({ selection: 3 }))).toBeUndefined()
-    expect(docImageInsertVerdict(scene({ selection: 7, insert: { start: 3, segmentId: '' } }))).toBeUndefined()
-    expect(docImageInsertVerdict(scene({ insert: { start: 7, segmentId: 'header-1' } }))).toBeUndefined()
-    expect(docImageInsertVerdict(scene())).toBeUndefined()
   })
 })
 

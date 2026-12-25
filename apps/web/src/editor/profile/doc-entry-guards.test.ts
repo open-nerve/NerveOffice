@@ -1,11 +1,11 @@
-// 文字文档的入口守卫与过渡期守卫（M6-P2 S5 spec §5）：清单原样、写明出处；判定是纯函数（按打开方式给出要说的话），
+// 文字文档的入口守卫（M6-P2 S5 spec §5）：清单原样、写明出处；判定是纯函数（按打开方式给出要说的话），
 // 装上之后取消并交给调用处说明。假的 Facade 同表格入口守卫的单元测试；真实 SDK 上的编排在 doc-editor.test.ts
 import type { FUniver } from '@univerjs/core/facade'
 import type { CommandEvent } from '../change-tracking/command-event.ts'
 import { CommandType } from '@univerjs/core'
 import { describe, expect, it, vi } from 'vitest'
-import { DOC_EDIT_ONLY_COMMANDS, DOC_TRANSITIONAL_COMMANDS, DOC_UNSUPPORTED_COMMANDS, docGuardMessage, installDocEntryGuards } from './doc-entry-guards.ts'
-import { DOC_LATER_MESSAGE, DOC_READ_ONLY_MESSAGE, DOC_UNSUPPORTED_MESSAGE } from './doc-locale.ts'
+import { DOC_EDIT_ONLY_COMMANDS, DOC_UNSUPPORTED_COMMANDS, docGuardMessage, installDocEntryGuards } from './doc-entry-guards.ts'
+import { DOC_READ_ONLY_MESSAGE, DOC_UNSUPPORTED_MESSAGE } from './doc-locale.ts'
 
 function fakeFacade() {
   const listeners = new Set<(event: CommandEvent) => void>()
@@ -51,34 +51,23 @@ describe('文字文档不支持的命令（M0 的 15 个，spikes/m0/src/harness
   })
 })
 
-describe('文字文档过渡期守卫的命令（每项写明开放的 Phase）', () => {
-  it('图片到 M6-P4（表格在 M6-P3 S4、链接在 M6-P4 S3 开放，已去掉：表格的位置由表格守卫判定，链接的命令由平台接管）', () => {
-    expect(DOC_TRANSITIONAL_COMMANDS.map(guarded => [guarded.id, guarded.opensIn])).toEqual([
-      ['doc.command.insert-float-image', 'M6-P4'],
-      ['doc.command.insert-doc-image', 'M6-P4'],
-    ])
-    expect(DOC_TRANSITIONAL_COMMANDS.filter(guarded => guarded.source.trim() === '')).toEqual([])
-  })
-
-  it('只在编辑时有意义的界面操作：打开链接的对话框（写入的命令由 SDK 的文档权限与只读防火墙拦）', () => {
-    expect(DOC_EDIT_ONLY_COMMANDS.map(guarded => guarded.id)).toEqual(['doc.operation.show-hyper-link-edit-popup'])
+describe('文字文档只在编辑时有意义的命令', () => {
+  it('打开链接的对话框、选文件插入图片、把图片写进文档（写入链接的命令由 SDK 的文档权限与只读防火墙拦）', () => {
+    expect(DOC_EDIT_ONLY_COMMANDS.map(guarded => guarded.id)).toEqual(['doc.operation.show-hyper-link-edit-popup', 'doc.command.insert-float-image', 'doc.command.insert-doc-image'])
     expect(DOC_EDIT_ONLY_COMMANDS.filter(guarded => guarded.source.trim() === '')).toEqual([])
   })
 
-  it('三张表互不重叠，合起来没有重复', () => {
-    const all = [...DOC_UNSUPPORTED_COMMANDS, ...DOC_TRANSITIONAL_COMMANDS, ...DOC_EDIT_ONLY_COMMANDS].map(guarded => guarded.id)
+  it('两张表互不重叠，合起来没有重复', () => {
+    const all = [...DOC_UNSUPPORTED_COMMANDS, ...DOC_EDIT_ONLY_COMMANDS].map(guarded => guarded.id)
     expect(new Set(all).size).toBe(all.length)
   })
 })
 
 describe('文字文档入口守卫的判定（纯函数）', () => {
-  it('能编辑时：不支持的说"文字文档暂不支持这项功能。"，过渡期的说"这项功能将在后续版本开放。"', () => {
+  it('能编辑时：不支持的说"文字文档暂不支持这项功能。"', () => {
     expect(DOC_UNSUPPORTED_MESSAGE).toBe('文字文档暂不支持这项功能。')
-    expect(DOC_LATER_MESSAGE).toBe('这项功能将在后续版本开放。')
     for (const guarded of DOC_UNSUPPORTED_COMMANDS)
       expect(docGuardMessage(guarded.id, 'edit'), guarded.id).toBe(DOC_UNSUPPORTED_MESSAGE)
-    for (const guarded of DOC_TRANSITIONAL_COMMANDS)
-      expect(docGuardMessage(guarded.id, 'edit'), guarded.id).toBe(DOC_LATER_MESSAGE)
   })
 
   it('能编辑时：只在编辑时有意义的照常执行', () => {
@@ -86,9 +75,9 @@ describe('文字文档入口守卫的判定（纯函数）', () => {
       expect(docGuardMessage(guarded.id, 'edit'), guarded.id).toBeUndefined()
   })
 
-  it('只读时：一律是只读的说法（与 SDK 拒绝时的提示相同），不说"以后开放"', () => {
+  it('只读时：一律是只读的说法（与 SDK 拒绝时的提示相同）', () => {
     expect(DOC_READ_ONLY_MESSAGE).toBe('这份文档只能查看，不能修改。')
-    for (const guarded of [...DOC_UNSUPPORTED_COMMANDS, ...DOC_TRANSITIONAL_COMMANDS, ...DOC_EDIT_ONLY_COMMANDS])
+    for (const guarded of [...DOC_UNSUPPORTED_COMMANDS, ...DOC_EDIT_ONLY_COMMANDS])
       expect(docGuardMessage(guarded.id, 'read'), guarded.id).toBe(DOC_READ_ONLY_MESSAGE)
   })
 
@@ -104,10 +93,10 @@ describe('装上的文字文档入口守卫', () => {
     const notify = vi.fn<(message: string) => void>()
     installDocEntryGuards(facade.api, { access: 'edit', notify })
     expect(facade.fire(command('doc.command.insert-section-break')).cancel).toBe(true)
-    expect(facade.fire(command('doc.command.insert-doc-image')).cancel).toBe(true)
+    expect(facade.fire(command('doc.command.insert-float-image')).cancel, '图片已开放（M6-P4 S4），位置与离线由平台的流程判定').toBeUndefined()
     expect(facade.fire(command('doc.command.insert-text')).cancel).toBeUndefined()
     expect(facade.fire(command('doc.command.create-table')).cancel, '表格已开放（M6-P3 S4），位置由表格守卫判定').toBeUndefined()
-    expect(notify.mock.calls).toEqual([[DOC_UNSUPPORTED_MESSAGE], [DOC_LATER_MESSAGE]])
+    expect(notify.mock.calls).toEqual([[DOC_UNSUPPORTED_MESSAGE]])
   })
 
   it('只读时说只读的说法', () => {

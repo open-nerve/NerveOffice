@@ -567,3 +567,25 @@ Codex 合并前评审 CX2：文字文档改了“段落设置”的行距之后�
 - **不打补丁**。`@univerjs/design` 的 `Button`、`Input` 加进公开值的白名单（`eslint.config.ts`），平台的对话框用它们画。
 - **测试**：`internal-api/` 下 `commands`、`doc-menu`（用 docs-hyper-link-ui 真实的菜单表）、`doc-link-edit`（真实的 JSONX 执行与撤销）、`doc-view` 各一份，`doc-links/link-policy.test.ts` 用真实的 docs 插件走完整流程；E2E `specs/doc-editor/links.spec.ts`。
 - **移除条件**：上游的表单改用可以由宿主给出的地址规则、写不成时留着输入，并修复 UR-055 之后，再评估退回 SDK 的表单。
+
+## M6-P4 S4 的补充：接管文字文档插入图片的命令（2026-12-26）
+
+- **问题**：SDK 插入图片的流程有五处不能用：全部图片并行上传；另建 `Image` 加载地址量尺寸，绕过平台的读取；落点在点击时记下，上传期间改了正文就过时；段落把手设下的插入位置既不用也不清；空白文档的第一张落在第二段（[S4 spec](../v0.1/M6-文字文档/specs/P4-S4-图片.md) §1）。命令都按 id 执行，照 S3 换掉处理函数，不打补丁。
+- **新增登记**（`common.ts`）：
+  - `insertDocImage`（`internal-api/doc-image-edit.ts`）：拼出插入一张图片的变更，占位、图片数据与先后在同一次里。不用 core 的 `BuildTextUtils.drawing.add`：它把位置 0 改成 1，也不能单独成段；
+  - `docOffsetAfter`、`docRangesAfter`（`internal-api/doc-offsets.ts`）：用 docs 公开的 `transformDocumentTextRanges` 换算一次变更之后的偏移与选区；
+  - `docCellsSelected`、`onDocSelectionChange`、`flushDocHistory`（同一个文件）：选中的是不是几个单元格；选区变了的通知；把攒着的键入先收进历史；
+  - `platformImage`、`fitImageSize`（`internal-api/image-size.ts`）：插入之前对地址与尺寸的核对与缩放，从表格的 `image-input-insert.ts` 抽出来共用。
+- **新增登记**（`common-ui.ts`）：
+  - `installDocImageKeys`（`internal-api/doc-image-keys.ts`）：选中图片之后补上另一个删除键，加上 Esc；
+  - `keepImageLeftOnWrap`（`internal-api/doc-image-wrap.ts`）：图片由嵌入型改成浮动时，按排版结果重写水平位置，留在画面上原来的地方（UR-057）；
+  - `hideDrawingArrange`（`internal-api/drawing-panel.ts`）：把 drawing-ui 登记的组件 `drawing-ui.arrange` 换成什么也不画的，收起侧栏的“层级”；
+  - `replaceDocMenuButton` 多收三样：与键不同的命令、执行时的参数、平台自己算的禁用（一订阅就先算一次）。
+- **依赖的 SDK 行为**：
+  - 变更带着 `textRanges` 执行时，SDK 当即按它更新选区；给空的就不动选区；
+  - 变更执行之后，SDK 按路径认出新加、去掉的图片，再交给画面（`getAddOrRemoveDrawings`）；
+  - 焦点在对话框、查找框这类输入框里时，SDK 刷新选区不抢焦点（`_shouldPreserveExternalFocus`）；
+  - 隐藏输入框得到焦点时，SDK 当即让图片响应点击（UR-056）；`doc.command.move-inline-drawing` 只带 `needRefreshDrawings` 时只重画图片（UR-058，P3 起就用）；
+  - SDK 在插件就绪时登记换环绕方式的执行前监听，创建文档之后装上的排在它后面。
+- **测试**：`internal-api/` 下 `doc-image-edit`（与 SDK 自己的写法逐项对照）、`doc-offsets`、`doc-image-keys`、`doc-image-wrap`、`drawing-panel`、`image-size` 各一份，`doc-images/image-policy.test.ts` 用真实的 docs 插件走完整流程；E2E `specs/doc-editor/images.spec.ts`。
+- **移除条件**：上游逐张上传、按上传的响应定尺寸、插入那一刻再定位置，并且会用、会清段落把手的位置之后，再评估退回 SDK 的流程。

@@ -174,3 +174,13 @@ core 的 `ImageCacheMap.getImage` 按“类型 + 来源”缓存单元格图片�
 - **修正**：按项本身判断隐藏。
 - **范围**：与桌面右键菜单的焦点无关，也不影响图片。
 - **出处**：做法、测试与移除条件见 ADR-010 的 M6-P3 S5 补充与 `docs/upstream/UR-052-ribbon-hides-same-key-items.md`。说明文件里 ui 的补丁后摘要与补丁摘要已同步。
+
+## M6-P4 S4 的补充：文字文档的图片（2026-12-26）
+
+文字文档编辑器从 M6-P2 起就用同一个图片服务（`platform-image-io.ts`，一个编辑器实例一个）：读取按页面的许可，失败时显示占位、可以重试，换人或退出时清掉。M6-P4 S4 开放插入，与表格共用三样，表格的行为不变：
+
+- 任务的生命周期与提示的先后（`image-input-runner.ts`）、选文件（`pick-files.ts`）、提示的类型与失败的归类（`image-input-state.ts`），都从 `system-image-input.ts` 抽出；
+- 插入之前对地址与尺寸的核对与缩放（`internal-api/image-size.ts`）；
+- 页头那一行提示的句子（`features/document-editor/image-input-notice.ts`）。
+
+上传接口、大小与像素的上限、资源的回收都不变（ADR-021、ADR-023）。文字文档的位置、取消与离线规则见 ADR-028 的“图片（S4）”。

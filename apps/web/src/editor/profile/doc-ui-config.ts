@@ -1,7 +1,7 @@
 // 文字文档隐藏的菜单项（M6-P2 S5 spec §4；插件档案 v1 §5.1，00 号计划书 §4.3）。写法同表格的 menu-config.ts：
 // 菜单配置是全局的，按菜单项工厂返回的 id 生效（不是 schema 里的键），所以段落菜单里"在下方插入"的那几项（id 带 .below，由模板拼出）单独列出。
 // 两种打开方式隐藏的相同：只读时工具栏与右键菜单整体关掉（doc-profile.ts），"搜索功能"面板被只读守卫取消，不另外隐藏。
-// 隐藏菜单不会停用命令与快捷键：本期不提供的与过渡期的命令另由入口守卫取消并说明（doc-entry-guards.ts）。
+// 隐藏菜单不会停用命令与快捷键：本期不提供的命令另由入口守卫取消并说明（doc-entry-guards.ts）。
 // UR-019 的规避：父菜单隐藏之后子项仍能被"搜索功能"找到，所以子项一并列出。菜单项在 1.0.1 里确有这些 id，由 E2E 经探针在运行时核对（spec §9）。
 // 出处是 1.0.1 安装包里 lib/es/index.js 的行号
 import type { MenuConfig } from '@univerjs/ui'
@@ -57,19 +57,8 @@ export const DOC_DRAWING_SUBMENU_PARENTS: readonly HiddenMenuItem[] = [
   { id: 'contextMenu.drawing-align', source: 'drawing-ui :405（对齐与分布的父菜单）' },
 ]
 
-/** 过渡期隐藏的菜单项：在写明的 Phase 由正式的入口代替，到时从这张表里去掉（表格的 3 项在 M6-P3 S4 去掉，位置由表格守卫判定；链接的 1 项在 M6-P4 S3 去掉） */
-export interface TransitionalMenuItem extends HiddenMenuItem {
-  readonly opensIn: 'M6-P4'
-}
-
-export const DOC_TRANSITIONAL_MENU_ITEMS: readonly TransitionalMenuItem[] = [
-  { id: 'doc.menu.image', source: 'docs-drawing-ui :1568（插入图片的父菜单）', opensIn: 'M6-P4' },
-  { id: 'doc.command.insert-float-image', source: 'docs-drawing-ui :879（子项：插入图片）', opensIn: 'M6-P4' },
-  { id: 'doc.command.insert-float-image.below', source: 'docs-drawing-ui :1621（段落菜单的插入图片，id 由模板拼出）', opensIn: 'M6-P4' },
-]
-
 /** 两种打开方式都隐藏的全部菜单项 */
-export const DOC_HIDDEN_MENU_ITEMS: readonly HiddenMenuItem[] = [...DOC_UNSUPPORTED_MENU_ITEMS, ...DOC_DRAWING_SUBMENU_PARENTS, ...DOC_TRANSITIONAL_MENU_ITEMS]
+export const DOC_HIDDEN_MENU_ITEMS: readonly HiddenMenuItem[] = [...DOC_UNSUPPORTED_MENU_ITEMS, ...DOC_DRAWING_SUBMENU_PARENTS]
 
 /** 交给 UniverUIPlugin 的 menu：隐藏清单里的每一项 */
 export function docMenuConfig(): MenuConfig {

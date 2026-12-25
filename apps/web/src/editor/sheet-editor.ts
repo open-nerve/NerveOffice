@@ -41,8 +41,9 @@ import type { SheetCsv } from './csv/sheet-csv.ts'
 import type { EditorAccess } from './editor-access.ts'
 import type { FormulaRound } from './formula-round-stop.ts'
 import type { FormulaWorkerFailure } from './formula-worker-failure.ts'
+import type { ImageInputState } from './images/image-input-state.ts'
 import type { EditorImageAccess, PlatformImageIo } from './images/platform-image-io.ts'
-import type { ImageInputState, installSystemImageInput } from './images/system-image-input.ts'
+import type { installSystemImageInput } from './images/system-image-input.ts'
 import type { LifecycleWatch, SheetEditorLifecycle } from './lifecycle-watch.ts'
 import type { PanelDebounceWatch } from './panel-debounce-watch.ts'
 import type { OpenCheck } from './profile/open-check.ts'
@@ -149,7 +150,8 @@ export interface SheetEditor {
   readonly settlePanels: () => Promise<void>
   /**
    * 收尾输入（M6-P3 S10，S3 独立审查 I-1）：编辑模式开始切换（退出编辑、失去编辑权等）、页面挂上交互屏障之前调用。输入策略当即补发
-   * 单元格编辑器与编辑栏里待发的组字结束（sheet-input-policy.ts 的 settle）；阅读时（没有输入策略）与销毁之后什么也不做
+   * 单元格编辑器与编辑栏里待发的组字结束（sheet-input-policy.ts 的 settle，阅读时没有输入策略）；还没做完的图片操作取消（M6-P4 S4：
+   * 切换里最后一次捕获之后才插进来的图片会悄悄丢掉）。销毁之后什么也不做
    */
   readonly settleInput: () => void
   /** 捕获：JSON.stringify(save())；捕获前不调用 Facade 的读取方法（它们可能改动模型） */
@@ -555,7 +557,7 @@ export async function createSheetEditor(options: CreateSheetEditorOptions): Prom
     await tearDown(cleanup, rounds)
     throw error
   }
-  const { univer, univerAPI, workbook, changes, cellEditing, lifecycle, composition, panels, input, openCheck, formula, inputPolicy } = mounted
+  const { univer, univerAPI, workbook, changes, cellEditing, lifecycle, composition, panels, input, openCheck, formula, imageInput, inputPolicy } = mounted
 
   let disposed = false
   /** 这一次销毁（第一次调用 dispose 时开始）：重复调用等的都是它，不再销毁一次 */
@@ -643,8 +645,11 @@ export async function createSheetEditor(options: CreateSheetEditorOptions): Prom
     onCompositionChange: composition.onChange,
     settlePanels: async () => panels.settled(),
     settleInput: () => {
-      if (!disposed)
-        inputPolicy?.settle()
+      if (disposed)
+        return
+      inputPolicy?.settle()
+      // 还没做完的图片操作一并取消（M6-P4 S4）：切换里最后一次捕获之后还要等释放编辑权，这时才插进来的图片会悄悄丢掉
+      imageInput?.cancel()
     },
     capture() {
       usable()

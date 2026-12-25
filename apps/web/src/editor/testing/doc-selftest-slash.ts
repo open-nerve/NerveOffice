@@ -1,7 +1,7 @@
 // 文字文档页面自检的 doc-slash 场景（M6-P3 S7，P3 设计 §3.9；作者、编辑，定时的自动保存暂停）：平台的 `/`（../doc-input/）在真实浏览器里的复核。
 // - 空段落里经 keydown 与 Safari 中文标点的序列（insertText 的 beforeinput，之后是 keyCode 229 的按下）各键入一次 `/`：平台插入一次、平台的菜单打开
 //   （在视口里、列着全部的项、当前项是第一项、读屏属性齐全、焦点留在隐藏输入框），接着按键打字，一个字不丢、第一个字就关上菜单；
-// - Esc 关上菜单，`/` 留在正文里；选“标题1”：`/` 删去、这一段成为标题 1；按 ↑ 回绕到“插入表格”：经 SDK 选行列的对话框按默认的行列建好表格；
+// - Esc 关上菜单，`/` 留在正文里；选“标题1”：`/` 删去、这一段成为标题 1；按 ↑ 从末尾往回选到“插入表格”：经 SDK 选行列的对话框按默认的行列建好表格；
 // - 单元格与非空段落里只进一次、不开菜单；SDK 自己的 `/` 菜单始终不开（探针的请求计数，请求在事件里同步发出）；
 // - 点“保存”存上，服务器上的内容是这些操作的结果。落笔的地方与存下的正文的预期同驱动脚本的计划共用（./doc-selftest-edits.ts 的 DOC_SLASH）。
 // 共用的部分在 ./doc-selftest-common.ts；只引用文字文档与共用的部分，不连带表格的包（tools/src/lint/doc-editor-closure.test.ts 从 ./doc-selftest.ts 走到这里核对）
@@ -141,7 +141,7 @@ async function slashThenType(session: DocSession, path: 'keydown' | 'beforeinput
   expectMenuClosed(input, `接着打完“${typed}”`)
   expectNoSdkMenu(session, sdkRequests, `接着打完“${typed}”`)
   const how = path === 'keydown' ? '按下 `/`（keydown）' : 'Safari 中文标点的序列（insertText 的 beforeinput 被平台取消、插入，之后是 keyCode 229 的按下：菜单仍开着）'
-  return `“${anchor}”之后新起的空段落里${how}：\`/\` 进了一次，平台的菜单打开（在视口里、十项、当前项“${first}”、读屏属性齐全、焦点在隐藏输入框）；接着按键打“${typed}”，第一个字“${head}”就关上菜单，一个字不丢；SDK 的菜单没有要开`
+  return `“${anchor}”之后新起的空段落里${how}：\`/\` 进了一次，平台的菜单打开（在视口里、${SLASH_ITEMS.length} 项、当前项“${first}”、读屏属性齐全、焦点在隐藏输入框）；接着按键打“${typed}”，第一个字“${head}”就关上菜单，一个字不丢；SDK 的菜单没有要开`
 }
 
 /** 非空的地方（单元格、非空段落）键入 `/`：只进一次，两种菜单都不开 */
@@ -218,8 +218,9 @@ export async function slashScenario(session: DocSession): Promise<void> {
     const base = streamOf(session)
     pressKeys(input, DOC_KEYS.slash)
     await expectStream(session, insertedAt(base, at, '/'), `“${anchor}”之后的空段落里按下 \`/\``)
-    // 按 ↑ 从第一项回绕到最后一项
-    pressKeys(input, DOC_KEYS.arrowUp)
+    // 按 ↑ 从第一项回绕到末尾，再往回按到这一项
+    for (let left = SLASH_ITEMS.length - SLASH_ITEMS.findIndex(item => item.label === label); left > 0; left -= 1)
+      pressKeys(input, DOC_KEYS.arrowUp)
     expectMenuOpen(input, label, '按下 `/` 再按 ↑')
     const mark = lastSeq(probe)
     pressKeys(input, DOC_KEYS.enter)
@@ -244,7 +245,7 @@ export async function slashScenario(session: DocSession): Promise<void> {
       fail(`表格建好之后光标不在第一格：选区是 ${JSON.stringify(probe.viewState()?.selection ?? null)}（应当在 ${at + DOC_TABLE_FIRST_CELL}）`)
     expectNoSdkMenu(session, sdkRequests, `选了“${label}”`)
     firstCell = at + DOC_TABLE_FIRST_CELL
-    return `“${anchor}”之后新起的空段落里按下 \`/\`，按 ↑ 回绕到“${label}”、回车：${CREATE_TABLE_DIALOG} 打开选行列的对话框（\`/\` 已删去），点“确定”按默认的 ${rows} 行 ${cols} 列建好表格，光标在第一格`
+    return `“${anchor}”之后新起的空段落里按下 \`/\`，按 ↑ 选到“${label}”、回车：${CREATE_TABLE_DIALOG} 打开选行列的对话框（\`/\` 已删去），点“确定”按默认的 ${rows} 行 ${cols} 列建好表格，光标在第一格`
   }, SLASH_CHECK_MS)
   // 单元格这一项用上一项建的表格
   if (tabled) {

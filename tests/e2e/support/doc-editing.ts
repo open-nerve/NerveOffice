@@ -3,6 +3,7 @@
 // 视口 1280×1400：样本从标题到表格之后的空段落都在视口里，点击与拖动不用滚动。
 // 用到探针（只在测试构建里）：调用方的用例打上 @test-build
 import type { Page } from '@playwright/test'
+import type { TestUser } from './database.ts'
 import type { CanvasPoint } from './doc-format.ts'
 import type { DocDrawingRect } from './doc-probe.ts'
 import { DOC_TABLE_TOKENS } from '@nerve-office/contracts'
@@ -14,24 +15,33 @@ import { convergedTemplate } from './doc-roundtrip.ts'
 import { caretPointAt, focusInDocInput } from './doc-tables.ts'
 import { expect } from './fixtures.ts'
 import { loginThroughApi } from './session.ts'
-import { openAndEnterEditing, saveStatus } from './sheet.ts'
+import { clickToEdit, enterEditButton, openAndEnterEditing, saveStatus, takeOverHereButton } from './sheet.ts'
 
-const VIEWPORT = { width: 1280, height: 1400 }
+/** 文字文档编辑用例的视口：样本从标题到表格之后的空段落都在里面 */
+export const DOC_VIEWPORT = { width: 1280, height: 1400 }
 
 /** SDK 合并历史的间隔是 300 毫秒：等过它，之前的编辑就各自进了历史 */
 export const QUIET_MS = 400
 
 const { tableStart: TABLE_START, cellStart: CELL_START } = DOC_TABLE_TOKENS
 
-/** 作者经接口新建一份文字文档（模板默认 doc-all 的收敛形态），打开、进入编辑，键盘焦点在正文里。交回文档 id */
-export async function openDoc(page: Page, prefix: string, template = convergedTemplate('doc-all')): Promise<string> {
-  await page.setViewportSize(VIEWPORT)
-  await loginThroughApi(page, await createUser(prefix, '作者'))
+/** 作者（没有给时新建一位）经接口新建一份文字文档（模板默认 doc-all 的收敛形态），打开、进入编辑，键盘焦点在正文里。交回文档 id */
+export async function openDoc(page: Page, prefix: string, template = convergedTemplate('doc-all'), author?: TestUser): Promise<string> {
+  await page.setViewportSize(DOC_VIEWPORT)
+  await loginThroughApi(page, author ?? await createUser(prefix, '作者'))
   const { documentId } = await createRoundtripDocument(page, template, await uploadRoundtripImages(page))
   await openAndEnterEditing(page, documentId, 'steady')
   await expect(saveStatus(page), '打开不算修改').toHaveText('已保存到云端')
   await focusDoc(page)
   return documentId
+}
+
+/**
+ * 从正在编辑的页面重新打开（阅读）之后，再进入编辑：照用户的做法点页头里的那一个按钮。通常是“编辑”；macOS 的 WebKit 上，离开时放开编辑权的
+ * 请求被测试的存储隔离取消（DEF-095），编辑权还在自己手里，是“在此编辑”（本人接管）
+ */
+export async function reenterEditing(page: Page): Promise<void> {
+  await clickToEdit(page, enterEditButton(page).or(takeOverHereButton(page)), '编辑', 'steady')
 }
 
 /** 内存里正文的 dataStream */
@@ -74,12 +84,28 @@ export async function expectCaret(page: Page, at: number, message: string): Prom
   await expect.poll(async () => (await docViewState(page))?.selection, { message }).toEqual({ start: at, end: at })
 }
 
+/** 键盘焦点在正文里：接着键入 text，进了偏移 at */
+export async function expectTypingAt(page: Page, at: number, text: string): Promise<void> {
+  await expect.poll(async () => focusInDocInput(page), { message: '焦点回到正文' }).toBe(true)
+  const before = await stream(page)
+  await page.keyboard.insertText(text)
+  await expect.poll(async () => stream(page), { message: `接着键入的字进了偏移 ${at}` }).toBe(inserted(before, at, text))
+}
+
 /** 页面上图片 drawingId 的矩形（画布坐标换成页面坐标）；没有这张图片时报错 */
 export async function drawingRect(page: Page, drawingId: string): Promise<DocDrawingRect> {
   const rect = await docDrawingRect(page, drawingId)
   if (rect === undefined)
     throw new Error(`页面上没有图片 ${drawingId}`)
   return rect
+}
+
+/** 等图片的左上角到 place（各差不到 1 像素） */
+export async function expectDrawingAt(page: Page, drawingId: string, place: CanvasPoint, message: string): Promise<void> {
+  await expect.poll(async () => {
+    const { x, y } = await drawingRect(page, drawingId)
+    return Math.abs(x - place.x) <= 1 && Math.abs(y - place.y) <= 1 ? '在' : `在 (${Math.round(x)}, ${Math.round(y)})，应在 (${Math.round(place.x)}, ${Math.round(place.y)})`
+  }, { message }).toBe('在')
 }
 
 /** 图片的中心 */

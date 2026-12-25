@@ -68,8 +68,6 @@ async function step(page: Page, mode: DocMode, act: () => Promise<unknown>, outc
 export interface DocEntry {
   readonly name: string
   readonly run: (page: Page, mode: DocMode) => Promise<void>
-  /** 能编辑时也不改动：过渡期守卫取消（图片；表格在 M6-P3 S4 开放） */
-  readonly unchangedWhenEditable?: true
 }
 
 /** 复制两个字：复制在两种打开方式下都照常执行（阅读允许复制） */
@@ -122,7 +120,6 @@ export const DOC_PROBE_FACADE_ENTRIES: readonly DocEntry[] = DOC_FACADE_ENTRIES.
     if (!('canceled' in entry[mode]))
       expect(result.error, `${entry.name}：调用不应该出错`).toBeUndefined()
   }, entry),
-  ...(entry.unchangedWhenEditable === true ? { unchangedWhenEditable: true as const } : {}),
 }))
 
 /** M0 的 8 个入口 */
@@ -209,17 +206,13 @@ export function richTransfer(origin: string): Required<Pick<Transfer, 'html' | '
   }
 }
 
-/** 能编辑时的对照：每项确实改了内容（能编辑时也不改动的除外，它们同样不改），只读时的“没变”才不是空断言 */
+/** 能编辑时的对照：每项确实改了内容，只读时的“没变”才不是空断言 */
 export async function expectDocEntriesChange(page: Page, entries: readonly DocEntry[]): Promise<void> {
   for (const entry of entries) {
     await test.step(entry.name, async () => {
       const before = await docSnapshot(page)
-      const mark = await docCommandMark(page)
       await entry.run(page, 'edit')
-      if (entry.unchangedWhenEditable === true)
-        await expectDocUnchanged(page, before, mark, `${entry.name}：能编辑时被过渡期守卫取消，`)
-      else
-        expect(docContentOf(await docSnapshot(page)), `${entry.name}：能编辑时确实改了内容`).not.toEqual(docContentOf(before))
+      expect(docContentOf(await docSnapshot(page)), `${entry.name}：能编辑时确实改了内容`).not.toEqual(docContentOf(before))
     })
   }
 }

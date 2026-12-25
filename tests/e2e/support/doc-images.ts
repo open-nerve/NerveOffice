@@ -1,0 +1,139 @@
+// 文字文档图片用例的小助手（specs/doc-editor/images.spec.ts，M6-P4 S4；环绕方式的几个原在 tables.spec.ts）：选文件、页头的一行提示、
+// 正文里的图片、画出来的像素，选中图片之后的浮动工具栏与图片面板
+import type { Locator, Page } from '@playwright/test'
+import { fileURLToPath } from 'node:url'
+import sharp from 'sharp'
+import { docDrawingRect } from './doc-probe.ts'
+import { expect } from './fixtures.ts'
+
+/** 测试图片（与服务端共用的样本）。前两张红在左、蓝在右；JPEG 按方向信息摆正之后红在右；GIF 全红；html-disguised.png 不是图片 */
+export type SampleImage = 'rgba-text.png' | 'static.webp' | 'orientation.jpg' | 'single.gif' | 'html-disguised.png'
+
+function sampleImage(name: SampleImage): string {
+  return fileURLToPath(new URL(`../../../apps/api/src/modules/assets/testdata/${name}`, import.meta.url))
+}
+
+/** 执行 open（点按钮、按键），在打开的文件框里选这几张 */
+export async function chooseImages(page: Page, open: () => Promise<void>, names: readonly SampleImage[]): Promise<void> {
+  const picker = page.waitForEvent('filechooser', { timeout: 10_000 })
+  await open()
+  await (await picker).setFiles(names.map(sampleImage))
+}
+
+/** 功能区“插入”页签上的“图片”按钮 */
+export function ribbonImageButton(page: Page): Locator {
+  return page.locator('[data-u-comp="ribbon-toolbar"] [data-u-command="doc.menu.image"]')
+}
+
+/** 页头里图片操作的那一行提示 */
+export function imageOperation(page: Page): Locator {
+  return page.locator('[data-slot="image-operation"]')
+}
+
+/** 正文里的一张图片 */
+export interface DocImage {
+  readonly drawingId: string
+  /** 占位在正文里的偏移 */
+  readonly at: number
+  readonly source: string
+  /** 环绕：0 嵌入型、1 衬于文字下方或浮于文字上方（看 behindDoc）、3 四周型、6 上下型（core 的 PositionedObjectLayoutType） */
+  readonly layoutType: number
+  readonly behindDoc: number
+  readonly width: number
+  readonly height: number
+}
+
+interface DrawingBody {
+  readonly body: { readonly customBlocks?: readonly { readonly startIndex: number, readonly blockId: string }[] }
+  readonly drawings?: Readonly<Record<string, { readonly source?: string, readonly layoutType: number, readonly behindDoc?: number, readonly docTransform: { readonly size: { readonly width?: number, readonly height?: number } } }>>
+}
+
+/** 快照的正文里的图片，按先后 */
+export function docImages(snapshotText: string): DocImage[] {
+  const { body, drawings = {} } = JSON.parse(snapshotText) as DrawingBody
+  return (body.customBlocks ?? []).toSorted((a, b) => a.startIndex - b.startIndex).map(({ startIndex, blockId }) => {
+    const drawing = drawings[blockId]
+    if (drawing === undefined)
+      throw new Error(`正文里有图片 ${blockId} 的占位，图片数据里没有它`)
+    const { width = 0, height = 0 } = drawing.docTransform.size
+    return { drawingId: blockId, at: startIndex, source: drawing.source ?? '', layoutType: drawing.layoutType, behindDoc: drawing.behindDoc ?? 0, width, height }
+  })
+}
+
+/** 图片在页面上画出来的红色与蓝色像素（看真实的截图：WebKit 不让读画布的像素）；画布上还没有这张图片时都是 0 */
+async function imageColors(page: Page, drawingId: string): Promise<{ readonly red: number, readonly blue: number }> {
+  const rect = await docDrawingRect(page, drawingId)
+  if (rect === undefined)
+    return { red: 0, blue: 0 }
+  const { x, y, width, height } = rect
+  const { data } = await sharp(await page.screenshot({ clip: { x, y, width, height }, scale: 'css' })).ensureAlpha().raw().toBuffer({ resolveWithObject: true })
+  let red = 0
+  let blue = 0
+  for (let offset = 0; offset < data.length; offset += 4) {
+    const [r = 0, g = 0, b = 0] = data.subarray(offset, offset + 3)
+    if (r > 150 && g < 80 && b < 100)
+      red += 1
+    if (b > 100 && r < 100 && g < 150)
+      blue += 1
+  }
+  return { red, blue }
+}
+
+/** 等图片画出来：红蓝两色都看得见（png、webp 与 jpeg 的样本；present 为 false 时是等它看不见） */
+export async function expectImagePainted(page: Page, drawingId: string, present = true): Promise<void> {
+  await expect.poll(async () => {
+    const { red, blue } = await imageColors(page, drawingId)
+    return present ? red > 10 && blue > 10 : red === 0 && blue === 0
+  }, { message: `图片 ${drawingId} ${present ? '画出来了' : '没有画出来'}` }).toBe(true)
+}
+
+/** 选中图片之后出现的浮动工具栏（drawing-ui 的 DocImageFloatingToolbar）：第一个按钮是环绕方式的下拉，之后是“编辑”“裁剪”“删除” */
+export function imageToolbar(page: Page): Locator {
+  return page.locator('[data-u-comp="doc-image-floating-toolbar"]')
+}
+
+/** 浮动工具栏的环绕方式下拉里的各项（drawing-ui 1.0.1 的 ToolbarDropdownButton，:3304：当前的一项带 univer-bg-primary-50） */
+function wrapOptions(page: Page): Locator {
+  return page.locator('[data-radix-popper-content-wrapper]').getByRole('button')
+}
+
+/** 浮动工具栏的下拉现在标着哪一种环绕方式：点开看当前的一项，再点一次按钮关上 */
+export async function toolbarWrapStyle(page: Page): Promise<string> {
+  const trigger = imageToolbar(page).locator('button').first()
+  await trigger.click()
+  await expect(wrapOptions(page).first(), '环绕方式的下拉打开').toBeVisible()
+  const current = await wrapOptions(page).evaluateAll(buttons => buttons.filter(button => button.classList.contains('univer-bg-primary-50')).map(button => (button.textContent ?? '').trim()))
+  await trigger.click()
+  await expect(wrapOptions(page), '下拉关上').toHaveCount(0)
+  return current.join('、')
+}
+
+/**
+ * 在浮动工具栏的下拉里点 label 那一项：点在这一项左端的图标上。下拉按钮的提示框（design 的 Tooltip，显示当前的环绕方式）放在按钮正下方，
+ * 宽约 56 像素、居中，正好盖住同样居中、宽 128 像素的第一项的中间；它在鼠标移上去时保持显示（提示框自己的 onMouseEnter），点中间点到的是
+ * 提示框。左端的图标不在它下面（临时诊断，P3 实施记录 S4 第 3 批）
+ */
+export async function chooseWrapOption(page: Page, label: string): Promise<void> {
+  await imageToolbar(page).locator('button').first().click()
+  const option = wrapOptions(page).filter({ hasText: label })
+  await expect(option, '环绕方式的下拉打开').toBeVisible()
+  await option.click({ position: { x: 12, y: 16 } })
+}
+
+/** 图片面板（浮动工具栏的“编辑”打开） */
+export function imagePanel(page: Page): Locator {
+  return page.getByRole('complementary')
+}
+
+/** 图片面板里的环绕方式单选（读选中与否） */
+export function panelWrapRadio(page: Page, name: string): Locator {
+  return imagePanel(page).getByRole('radio', { name, exact: true })
+}
+
+/**
+ * 图片面板里环绕方式的一项，点它用：design 的 Radio 是一个 label，里面的 input 宽高为 0、透明（看不见，点不了），用户点的是这个 label
+ * （圆点与文字）
+ */
+export function panelWrapOption(page: Page, name: string): Locator {
+  return imagePanel(page).locator('label[data-u-comp="radio"]').filter({ has: page.getByText(name, { exact: true }) })
+}
