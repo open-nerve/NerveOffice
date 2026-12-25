@@ -31,6 +31,12 @@ const RESOURCES = {
   webkit: { ...FULL, limits: { daemonMemory: 16 * GIB, samplingMs: 15_000, runMs: 120 * MINUTE } },
 } satisfies Record<LinuxSuite, typeof SMALL | (typeof FULL & { limits: { daemonMemory: number, samplingMs: number, runMs: number } })>
 
+/**
+ * 收到停止信号之后等容器里的入口自己退出多久：它把信号转给内层的 run.py，等它关掉浏览器、发布报告、登记清理，最多 90 秒
+ * （linux_browser_guest.py 的 run_step）。外层 run.py 的 --stop-grace（package.json）再留出停其余容器、导出证据与删除环境的时间
+ */
+export const GUEST_EXIT_MS = 100_000
+
 /** 跑过了整轮的时限；没开始跑或不设时限时都不算 */
 export function overTime(startedAt: number | undefined, now: number, runMs: number | null): boolean {
   return startedAt !== undefined && runMs !== null && now - startedAt > runMs

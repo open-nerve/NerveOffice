@@ -14,7 +14,7 @@ import { ContainerRunResources } from './container-e2e-resources.ts'
 import { createSettings, memoryBytes } from './container-e2e.ts'
 import { assertNoOutstandingImageCache, LinuxBrowserCache } from './linux-browser-cache.ts'
 import { measurementCommand as bounded, recordMeasurementFailure, volumeUsage } from './linux-browser-measurement.ts'
-import { browserPlan, budgetProblem, DATABASE_IMAGE, GIB, guestExitStatus, linuxEnvironmentFile, linuxSuite, NODE_IMAGE, overTime, PLAYWRIGHT_IMAGE, stopWithMeter, withLinuxCleanup } from './linux-browser.ts'
+import { browserPlan, budgetProblem, DATABASE_IMAGE, GIB, GUEST_EXIT_MS, guestExitStatus, linuxEnvironmentFile, linuxSuite, NODE_IMAGE, overTime, PLAYWRIGHT_IMAGE, stopWithMeter, withLinuxCleanup } from './linux-browser.ts'
 
 const environment = z.object({
   NERVE_TEST_RUN_ID: z.string().uuid(),
@@ -102,7 +102,14 @@ const daemon = z.object({ id: z.string(), os: z.literal('linux'), arch: z.litera
   .parse(parseContainerJson(query(['info', '--format', '{"id":{{json .ID}},"os":{{json .OSType}},"arch":{{json .Architecture}},"memory":{{json .MemTotal}}}'])))
 write('environment.json', { version: 1, suite, daemon, runId, platform: 'linux/arm64', memoryNote: 'Docker Desktop settings unchanged', stopThreshold: 16 * GIB, reserve: 12 * GIB, plan })
 
-async function owned(command: string, args: readonly string[], recovering = false): Promise<number> {
+interface OwnedOptions {
+  /** 停稳之后的导出与核对：先前的停止信号不再挡它 */
+  readonly recovering?: boolean
+  /** 停止之后等它自己退出多久，默认 10 秒 */
+  readonly exitTimeoutMs?: number
+}
+
+async function owned(command: string, args: readonly string[], { recovering = false, exitTimeoutMs }: OwnedOptions = {}): Promise<number> {
   const control = recovering ? createInterruption() : interruption
   if (recovering)
     recoveryInterruption = control
@@ -110,10 +117,14 @@ async function owned(command: string, args: readonly string[], recovering = fals
     return 130
   resources.producerIntent()
   let pid: number | undefined
-  const result = await runTracked(control, command, args, { cwd: REPO_ROOT, onSpawn: (value) => {
-    pid = value
-    resources.producerStarted(value)
-  } })
+  const result = await runTracked(control, command, args, {
+    cwd: REPO_ROOT,
+    ...(exitTimeoutMs === undefined ? {} : { groupExitTimeoutMs: exitTimeoutMs }),
+    onSpawn: (value) => {
+      pid = value
+      resources.producerStarted(value)
+    },
+  })
   if (recovering)
     recoveryInterruption = undefined
   resources.producerStopped(pid, result.quiescent)
@@ -333,7 +344,7 @@ async function main(): Promise<void> {
       }
       guestStartIntent = true
       guestStartedAt = Date.now()
-      const status = await owned('docker', ['start', '--attach', runnerId])
+      const status = await owned('docker', ['start', '--attach', runnerId], { exitTimeoutMs: GUEST_EXIT_MS })
       guestStartedAt = undefined // 时限只管 guest 在跑的这一段，不管之后的导出与清理
       const guest = measuredContainer.parse(parseContainerJson(query(['container', 'inspect', '--size', '--format', containerFormat, `${settings.project}-runner`])))
       if (guest.id !== created.get(`${settings.project}-runner`))
@@ -366,7 +377,7 @@ async function main(): Promise<void> {
       stopMonitor = false
       monitor = monitoring()
       const exported = join(scratch, 'exported')
-      const transferStatus = await owned('python3', ['-B', join(REPO_ROOT, 'tools/test-resources/linux_browser_transport.py'), '--container', runnerIdentity(), '--output', exported, '--suite', suite], true)
+      const transferStatus = await owned('python3', ['-B', join(REPO_ROOT, 'tools/test-resources/linux_browser_transport.py'), '--container', runnerIdentity(), '--output', exported, '--suite', suite], { recovering: true })
       if (transferStatus !== 0)
         throw new Error('linux-transfer-incomplete')
       assertStoppedContainers()
@@ -385,8 +396,8 @@ async function main(): Promise<void> {
       // 全套要跑一个小时上下：测的是开头拷进去、与提交逐字节核对过的那一份（guest 里前后再各核对一次），宿主的工作区可以接着改
       const verification = plan.limits.runMs !== null
         ? 0
-        : await owned('python3', ['-B', evidenceTool, 'verify', '--repo', REPO_ROOT, '--manifest', join(scratch, 'source.json'), '--output', join(logDirectory, 'host-source-after.json')], true)
-      const collection = await owned('python3', ['-B', evidenceTool, 'collect', '--repo', exported, '--output', logDirectory, '--run-id', runId, '--suite', suite], true)
+        : await owned('python3', ['-B', evidenceTool, 'verify', '--repo', REPO_ROOT, '--manifest', join(scratch, 'source.json'), '--output', join(logDirectory, 'host-source-after.json')], { recovering: true })
+      const collection = await owned('python3', ['-B', evidenceTool, 'collect', '--repo', exported, '--output', logDirectory, '--run-id', runId, '--suite', suite], { recovering: true })
       const summary = z.object({ version: z.literal(1), safeToRelease: z.boolean(), groups: z.array(z.object({ group: z.string(), outcome: outcomeSchema.optional() })) })
         .parse(parseContainerJson(readFileSync(join(logDirectory, 'groups.json'), 'utf8')))
       for (const { group, outcome } of summary.groups) {

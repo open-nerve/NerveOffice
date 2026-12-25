@@ -6,7 +6,7 @@ import { expect, it } from 'vitest'
 import { REPO_ROOT } from '../shared/repo.ts'
 import { ContainerRunResources } from './container-e2e-resources.ts'
 import { createSettings } from './container-e2e.ts'
-import { browserPlan, budgetProblem, GIB, guestExitStatus, linuxSuite, overTime, PLAYWRIGHT_IMAGE, stopWithMeter, withLinuxCleanup } from './linux-browser.ts'
+import { browserPlan, budgetProblem, GIB, GUEST_EXIT_MS, guestExitStatus, linuxSuite, overTime, PLAYWRIGHT_IMAGE, stopWithMeter, withLinuxCleanup } from './linux-browser.ts'
 
 it('只生成原生隔离的一条校准和十三条故事，不修改原 timeout/retry/trace', () => {
   const plan = browserPlan('nerve-office-e2e-example', '/owned/scratch', ['run=one', 'repo=two'])
@@ -28,6 +28,19 @@ it('预算在 16 GiB 或空间少于 12 GiB 时停止；未知采样不能放行
   expect(budgetProblem({ workspace: 0, scratch: 10 * GIB, writable: GIB, database: 0, image: 5 * GIB, available: 20 * GIB })).toBe('environment-budget')
   expect(budgetProblem({ workspace: 0, scratch: 0, writable: 0, database: 0, image: 0, available: 12 * GIB - 1 })).toBe('disk-reserve')
   expect(budgetProblem({ workspace: 0, scratch: Number.NaN, writable: 0, database: 0, image: 0, available: 20 * GIB })).toBe('measurement-invalid')
+})
+
+it('中途停下时逐级留够时间：容器里的入口、编排脚本、最外层的 run.py，外面的总比里面的长', () => {
+  const guest = readFileSync(join(REPO_ROOT, 'tools/test-resources/linux_browser_guest.py'), 'utf8')
+  const graceSeconds = Number(/def run_step\(args, cwd, grace=(\d+)\)/.exec(guest)?.[1])
+  expect(graceSeconds).toBeGreaterThan(0)
+  expect(GUEST_EXIT_MS).toBeGreaterThanOrEqual((graceSeconds + 10) * 1000)
+  const { scripts } = JSON.parse(readFileSync(join(REPO_ROOT, 'package.json'), 'utf8')) as { scripts: Record<string, string> }
+  const linux = Object.entries(scripts).filter(([name]) => name.startsWith('test:e2e:linux'))
+  expect(linux).toHaveLength(4)
+  // 入口停下之后还要停数据库与计量容器、导出证据、删掉容器网络与卷
+  for (const [name, command] of linux)
+    expect(Number(/run\.py --stop-grace (\d+) container /.exec(command)?.[1]), name).toBeGreaterThanOrEqual(GUEST_EXIT_MS / 1000 + 180)
 })
 
 it('selftest 固定为原两文件共 29 条，首错停止且不带故事过滤器', () => {
