@@ -7,7 +7,7 @@ import type { Received } from './run-plan.ts'
 import { describe, expect, it } from 'vitest'
 import { SELFTEST_REPORT_FORMAT } from '../../../apps/web/src/editor/testing/selftest-report.ts'
 import { DOC_SELFTEST_STEPS, S3_WAITER_STEPS, SELFTEST_STEPS, stepsOf } from '../support/selftest-plan.ts'
-import { chainOf, CLOSE_PATH, DONE_PATH, exitCodeOf, nextAfter, outcomeOf, parseReportRequest, probeReportsOf, REPORT_PATH, reportUrlOf, runStepsFor, selectSteps, serverJudgedOutcome, SHADE_COMMAND_PATH, SHADE_PAGE, SHADE_PATH, STEP_CHOICES, timingLines } from './run-plan.ts'
+import { chainOf, CLOSE_PATH, DONE_PATH, exitCodeOf, failureAnnotations, nextAfter, outcomeOf, parseReportRequest, probeReportsOf, REPORT_PATH, reportUrlOf, runStepsFor, selectSteps, serverJudgedOutcome, SHADE_COMMAND_PATH, SHADE_PAGE, SHADE_PATH, STEP_CHOICES, timingLines } from './run-plan.ts'
 
 const ORIGIN = 'http://127.0.0.1:4100'
 const COLLECTOR = 'http://127.0.0.1:4200'
@@ -239,6 +239,27 @@ describe('每步的结论与退出码', () => {
     const base = { scenario: 'formula-timing', documentId: main.documentId, page: { state: 'ready', readOnly: false } } as const
     expect(outcomeOf(main, report({ ...base, checks: [poisoned] }))).toEqual(expect.objectContaining({ status: 'failed', problems: [`formula.rebuild-during-calc：${poisoned.detail}`] }))
     expect(outcomeOf(main, report({ ...base, checks: [poisoned] }))).not.toHaveProperty('known')
+  })
+})
+
+describe('不通过时的注解（failureAnnotations）', () => {
+  const step = firstStep()
+  const passed = outcomeOf(step, report())
+  const failed = outcomeOf(step, report({ checks: [{ id: 'facade.筛选', pass: true, detail: '取消了', ms: 3 }, { id: 'save.button', pass: false, detail: '20 秒内没有存上', ms: 20_001 }], pageErrors: ['TypeError: x'] }))
+
+  it('每个不通过、没有交回的步骤一条，写明步骤、几项通过与每个问题；通过的不写', () => {
+    expect(failureAnnotations([passed, failed, outcomeOf(step, undefined)], [], undefined)).toEqual([
+      '::error title=真实 Safari 自检（read-only）::不通过（1/2 项）：save.button：20 秒内没有存上%0A页面错误：TypeError: x',
+      '::error title=真实 Safari 自检（read-only）::没有结果（0/0 项）：没有交回结果（超时）',
+    ])
+    expect(failureAnnotations([passed], [], undefined)).toEqual([])
+  })
+
+  it('服务器上的核对不对、这一次作废，各另写一条', () => {
+    expect(failureAnnotations([passed], ['doc-format：修订号是 1', 'doc-slash：正文不同'], undefined)).toEqual([
+      '::error title=真实 Safari 自检（服务器上的核对）::doc-format：修订号是 1%0Adoc-slash：正文不同',
+    ])
+    expect(failureAnnotations([passed], [], '用户回来了')).toEqual(['::error title=真实 Safari 自检::这一次作废：用户回来了'])
   })
 })
 

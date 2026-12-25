@@ -11,7 +11,7 @@
 // 5. 等全部的结果（总时限，--timeout 秒），核对服务器上的文档（support/selftest-plan.ts 的 storedProblems：只看不改的几步没有保存过；
 //    enter-exit 恰好保存了一次、内容里有改的那一格；自动保存照常运行的几步至少保存了一次、存下的内容按定义核对），
 //    写 tests/e2e/safari-results/<时间>.json（Safari 与 macOS 的版本、每步每项的结果、页面错误、计时与时间线；不放在 test-results/ 里：
-//    Playwright 每次运行清空它，M3-P6 的复核丢过两次结果），打印汇总；
+//    Playwright 每次运行清空它，M3-P6 的复核丢过两次结果），打印汇总；在 GitHub Actions 里另把没有通过的项写成注解（./github-annotation.ts）；
 //    上一步带过去的最后一步 hidden-save（M3-P4 S1；S7 起由自动保存上传）由这里编排：在库里看到它第一次上传（修订号 2）之后，open -a Safari
 //    另开收集端的空白页（HIDE_PATH），编辑器页随之真的变成隐藏，自动保存在隐藏的那一刻捕获、上传留着的第二格；按库里的证据判定（修订号 3、
 //    内容里有两格）与用时，页面在后台交不回结果也不算超时；
@@ -78,8 +78,9 @@ import { selftestScene, serverProblemsOf } from '../support/selftest-plan.ts'
 import { runPausedHolder, runWaiter } from '../support/selftest-request.ts'
 import { runWaiterVariant, waiterVariantReceipt } from '../support/selftest-waiter-variants.ts'
 import { DEFAULT_IDLE_SECONDS, DEFAULT_IDLE_WAIT_SECONDS, hidIdleSeconds, macosVersion, processAlive, safariVersion, screenLocked, startCover, waitForIdle, watchActivity } from './desktop.ts'
+import { annotationLine, inGithubActions } from './github-annotation.ts'
 import { resultFileName } from './result-file.ts'
-import { chainOf, CLOSE_PATH, DONE_PATH, exitCodeOf, HIDE_PATH, nextAfter, outcomeOf, parseReportRequest, probeReportsOf, runStepsFor, serverJudgedOutcome, SHADE_COMMAND_PATH, SHADE_PAGE, SHADE_PATH, timingLines, VOIDED_EXIT_CODE } from './run-plan.ts'
+import { chainOf, CLOSE_PATH, DONE_PATH, exitCodeOf, failureAnnotations, HIDE_PATH, nextAfter, outcomeOf, parseReportRequest, passedText, probeReportsOf, runStepsFor, serverJudgedOutcome, SHADE_COMMAND_PATH, SHADE_PAGE, SHADE_PATH, STATUS_TEXT, timingLines, VOIDED_EXIT_CODE } from './run-plan.ts'
 
 const SERVE_SCRIPT = fileURLToPath(new URL('../support/serve.ts', import.meta.url))
 const SELFTEST_PAGE = fileURLToPath(new URL('../../../apps/web/dist-e2e/selftest.html', import.meta.url))
@@ -536,12 +537,9 @@ async function checkServer(steps: readonly SelftestStep[], pathOf: (step: Selfte
   return { revisions, problems }
 }
 
-const STATUS_TEXT = { passed: '通过', failed: '不通过', missing: '没有结果' } as const
-
 function printSummary(outcomes: readonly StepOutcome[], serverProblems: readonly string[]): void {
   for (const outcome of outcomes) {
-    const checks = outcome.report?.checks ?? []
-    say(`${STATUS_TEXT[outcome.status]}：${outcome.id}（${checks.filter(check => check.pass).length}/${checks.length} 项）`)
+    say(`${STATUS_TEXT[outcome.status]}：${outcome.id}（${passedText(outcome)}）`)
     if (outcome.evidence !== undefined)
       say(`  库里的证据：${outcome.evidence}`)
     for (const problem of outcome.problems)
@@ -739,6 +737,8 @@ async function main(): Promise<number> {
     if (voided !== undefined)
       say(`这一次作废：${voided}`)
     say(`结果写在 ${file}；退出码 ${exitCode}`)
+    if (inGithubActions(process.env))
+      failureAnnotations(outcomes, stored.problems, voided).forEach(line => process.stdout.write(`${line}\n`))
     return exitCode
   }
   finally {
@@ -751,5 +751,7 @@ async function main(): Promise<number> {
 
 main().then(code => process.exit(code), (error: unknown) => {
   say(error instanceof SetupError ? error.message : `出错：${error instanceof Error ? error.stack ?? error.message : String(error)}`)
+  if (inGithubActions(process.env))
+    process.stdout.write(`${annotationLine('error', '真实 Safari 自检', `没有跑起来：${error instanceof Error ? error.message : String(error)}`)}\n`)
   process.exit(SETUP_FAILED)
 })
