@@ -13,7 +13,7 @@ import { uniqueOffset } from './doc-selftest-edits.ts'
 import { docCanvas, docInputOf } from './doc-selftest-input.ts'
 import { prepareAutosave, triggerText, untilUploaded } from './selftest-autosave.ts'
 import { clickAt, waitFor } from './selftest-dom.ts'
-import { check, CHECK_TIMEOUT_MS, chromeButton, describeView, fail, fetchServerContent, fetchServerDocument, hitTarget, SIGNAL_TIMEOUT_MS } from './selftest-session.ts'
+import { check, CHECK_TIMEOUT_MS, chromeButton, fail, fetchServerContent, fetchServerDocument, hitTarget, readyChromeButton, SIGNAL_TIMEOUT_MS } from './selftest-session.ts'
 
 /** 文字文档的一次自检：当前编辑器的探针、打开时的快照与弹出的消息 */
 export interface DocSession extends SelftestRun {
@@ -150,13 +150,11 @@ export interface SavedContentCheck {
   readonly right: string
 }
 
-/** 点页头的“保存”：上传存上、保存状态 clean；服务器上的内容与内存里的相同、符合 content；修订号比开始时多 1（定时的自动保存暂停） */
+/** 点页头的“保存”（先等它能按）：上传存上、保存状态 clean；服务器上的内容与内存里的相同、符合 content；修订号比开始时多 1（定时的自动保存暂停） */
 export async function checkSaveButton(session: DocSession, content: SavedContentCheck): Promise<boolean> {
   return check(session, 'save.button', async () => {
     const { probe } = session
-    const button = chromeButton(session, '保存')
-    if (button === undefined)
-      fail(`页头没有"保存"（${describeView(session)}）`)
+    const button = await readyChromeButton(session, '保存')
     const seq = probe.changeSeq()
     button.click()
     const { upload } = await untilUploaded(session, seq, { timeoutMs: SAVE_UPLOAD_MS })

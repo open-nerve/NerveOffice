@@ -1,0 +1,105 @@
+// 文字文档页面自检共用的“点保存”（doc-selftest-common.ts 的 checkSaveButton，M6-P3 S9）：托管 Mac #23 的真实 Safari 上，页面主线程停了
+// 十几秒，心跳到了 10 秒的时限，页面照设计先停住保存、约 2 秒之后重新核对编辑权。这一会儿“保存”是灰的（aria-disabled），自检的合成点击
+// 照样送到页面，得到一次“没做（stopped）”，被当成保存失败。人按不了灰的按钮：自检同样等它能按了再点；真的存不上照常不通过。
+// 其余的检查由 E2E 的校准覆盖（tests/e2e/specs/doc-editor/selftest.spec.ts）。
+import type { AutosaveLogEntry } from './autosave-control.ts'
+import type { DocSession } from './doc-selftest-common.ts'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { AUTOSAVE_CONTROL_GLOBAL, installAutosaveControl } from './autosave-control.ts'
+import { checkSaveButton } from './doc-selftest-common.ts'
+import { prepareAutosave } from './selftest-autosave.ts'
+
+const DOCUMENT_ID = '01a0fb60-a504-7c95-8bdf-8aeaec893aaf'
+const SNAPSHOT = '{"id":"doc-1","body":{"dataStream":"正文\\r\\n"}}'
+const LIMITS = { captureQuietMs: 1000, captureMaxMs: 3000, captureSpacingFactor: 10, uploadQuietMs: 2000, uploadMaxMs: 15_000, retryInitialMs: 2000, retryMaxMs: 60_000 }
+const SAVED_CONTENT = { problems: () => [], wrong: '服务器上存下的内容不对', right: '正文是预期的' }
+
+/** 一份假的编辑器页：页头只有“保存”，点它时同真实的页面——灰的时候照样收到点击，得到一次没做；能按时发一次保存 */
+function editingPage(options: { readonly disabled: boolean, readonly status?: number }) {
+  let revision = 1
+  let save = 'dirty'
+  const button = document.createElement('button')
+  button.textContent = '保存'
+  button.setAttribute('aria-disabled', String(options.disabled))
+  // jsdom 不做布局：让按钮有一个布局的方框
+  vi.spyOn(button as Element, 'getClientRects').mockReturnValue([{ x: 0, y: 0, width: 10, height: 10 }] as unknown as DOMRectList)
+  const chrome = document.createElement('div')
+  const surface = document.createElement('div')
+  surface.setAttribute('data-editor-access', 'edit')
+  chrome.append(button)
+  document.body.append(chrome, surface)
+
+  // 服务器：保存、读内容、读修订号
+  vi.stubGlobal('fetch', async (input: string, init?: RequestInit): Promise<Response> => {
+    const path = new URL(input, location.href).pathname
+    if (init?.method === 'PUT') {
+      if (options.status !== undefined)
+        return new Response('', { status: options.status })
+      revision += 1
+      return Response.json({})
+    }
+    return path.endsWith('/content') ? new Response(SNAPSHOT) : Response.json({ revision, formulasPending: false })
+  })
+
+  const installed = installAutosaveControl(window, LIMITS)
+  installed.attach({ flush: async () => ({ edits: true, formulas: true, outcome: undefined }) })
+  prepareAutosave({ mode: 'held' })
+  const uploaded = (outcome: Extract<AutosaveLogEntry, { kind: 'upload' }>['outcome'], seq: number | undefined): void => {
+    installed.observe({ kind: 'upload', trigger: 'save-button', startedAt: performance.now(), at: performance.now(), seq, outcome })
+  }
+  let clicks = 0
+  button.addEventListener('click', () => {
+    clicks += 1
+    if (button.getAttribute('aria-disabled') === 'true') {
+      uploaded({ kind: 'skipped', reason: 'stopped' }, undefined)
+      return
+    }
+    void window.fetch(`/api/documents/${DOCUMENT_ID}/content?requestId=request-1&localSeq=1&formulasPending=false`, { method: 'PUT' }).then((response) => {
+      if (!response.ok) {
+        uploaded({ kind: 'failed', failure: { kind: 'retry' } }, 1)
+        return
+      }
+      save = 'clean'
+      uploaded({ kind: 'saved', requestId: 'request-1' }, 1)
+    })
+  })
+
+  const session = {
+    host: { documentId: DOCUMENT_ID, chrome, surface, view: () => ({ mode: 'editing', surface: 'steady', save }) },
+    probe: { changeSeq: () => 1, snapshot: () => SNAPSHOT },
+    openedRevision: 1,
+    checks: [],
+    timings: [],
+    deadline: Number.POSITIVE_INFINITY,
+    budgetMs: 180_000,
+  } as unknown as DocSession
+  return { session, button, clicks: () => clicks }
+}
+
+afterEach(() => {
+  document.body.replaceChildren()
+  // 换回原来的 fetch：自检记保存请求时在假的 fetch 外面又包了一层，一并去掉
+  vi.unstubAllGlobals()
+  delete (window as unknown as Record<string, unknown>)[AUTOSAVE_CONTROL_GLOBAL]
+  vi.restoreAllMocks()
+})
+
+describe('文字文档的页面自检点“保存”', () => {
+  it('页面停顿之后正在重新核对编辑权，“保存”是灰的：等它能按了才点，存上', async () => {
+    const page = editingPage({ disabled: true })
+    const checking = checkSaveButton(page.session, SAVED_CONTENT)
+    await new Promise(resolve => setTimeout(resolve, 60))
+    expect(page.clicks()).toBe(0)
+    page.button.setAttribute('aria-disabled', 'false')
+    await checking
+    expect(page.session.checks).toEqual([{ id: 'save.button', pass: true, detail: '点“保存”之后上传存上（保存按钮，序号 1），保存状态 clean；服务器上的内容与内存里的相同，正文是预期的，修订号 2', ms: expect.any(Number) as number }])
+    expect(page.clicks()).toBe(1)
+  })
+
+  it('能按、真的没存上：照常不通过，说明是哪一次上传', async () => {
+    const page = editingPage({ disabled: false, status: 503 })
+    expect(await checkSaveButton(page.session, SAVED_CONTENT)).toBe(false)
+    expect(page.session.checks[0]?.detail).toMatch(/^自动保存出了问题：上传（保存按钮，序号 1，失败（retry））；/)
+    expect(page.clicks()).toBe(1)
+  })
+})

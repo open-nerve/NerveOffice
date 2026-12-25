@@ -1,11 +1,12 @@
 // 页面自检一次运行里两类共用的两个操作（selftest-session.ts，M6-P2 S10 从表格的 selftest.ts 搬来，行为不变）：
 // - 点到页面上一点之前等它落在要点的元素里（关掉的对话框淡出时遮罩还挡一会儿），一直挡着时说明是谁挡着；
-// - 点页头的按钮切换阅读与编辑：等到目标的 steady、换上新的编辑器（两类各自的探针），记下这次切换的耗时，没有按钮时不点。
+// - 点页头的按钮切换阅读与编辑：等到目标的 steady、换上新的编辑器（两类各自的探针），记下这次切换的耗时，没有按钮时不点；
+// - 点页头的按钮之前等它能按（M6-P3 S9）：页面停顿之后重新核对编辑权的一会儿里按钮是灰的（aria-disabled），合成的点击照样送得到，人却按不了。
 // 表格经它们的整体行为另由 E2E 的校准核对（selftest.spec.ts）
 import type { SelftestPageHost, SelftestPageView, SelftestRun } from './selftest-session.ts'
 import type { SwitchTimingRecorder } from './switch-timing.ts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { hitTarget, SWITCH_TIMEOUT_MS, switchBy } from './selftest-session.ts'
+import { CHECK_TIMEOUT_MS, hitTarget, readyChromeButton, SWITCH_TIMEOUT_MS, switchBy } from './selftest-session.ts'
 
 afterEach(() => {
   document.body.replaceChildren()
@@ -120,7 +121,7 @@ describe('点页头的按钮切换阅读与编辑', () => {
   })
 
   it('点“退出编辑”：到阅读的 steady，记下 switch.exit，说明里是保存与释放', async () => {
-    const { run } = runWith(['退出编辑'], { mode: 'reading', passing: 'exiting', access: 'read' })
+    const { run } = runWith(['保存', '退出编辑'], { mode: 'reading', passing: 'exiting', access: 'read' })
     const seen = await switchBy(run, timing('退出编辑'), '退出编辑', 'exit', () => {})
     expect(run.timings.map(entry => entry.id)).toEqual(['switch.exit'])
     expect(seen).toContain('保存 — ms、释放 — ms')
@@ -134,7 +135,78 @@ describe('点页头的按钮切换阅读与编辑', () => {
     expect(run.timings).toEqual([])
   })
 
+  it.each([
+    { why: '“退出编辑”是灰的', disabled: '退出编辑' },
+    { why: '“保存”是灰的：退出先保存，这时存不上、照设计留在编辑', disabled: '保存' },
+  ])('点“退出编辑”时$why：等它能按了才清掉之前的计时、点下去，等的时间不算进这次切换', async ({ disabled }) => {
+    const { run, clicked } = runWith(['保存', '退出编辑'], { mode: 'reading', passing: 'exiting', access: 'read' })
+    const button = [...run.host.chrome.querySelectorAll('button')].find(element => element.textContent === disabled)
+    button?.setAttribute('aria-disabled', 'true')
+    const recorder = timing('退出编辑')
+    const switching = switchBy(run, recorder, '退出编辑', 'exit', () => {})
+    await new Promise(resolve => setTimeout(resolve, 60))
+    expect(clicked).toEqual([])
+    expect(recorder.cleared()).toBe(0)
+    button?.setAttribute('aria-disabled', 'false')
+    await switching
+    expect(clicked).toEqual(['退出编辑'])
+    expect(recorder.cleared()).toBe(1)
+  })
+
   it('切换的时限是 60 秒', () => {
     expect(SWITCH_TIMEOUT_MS).toBe(60_000)
+  })
+})
+
+describe('点页头的按钮之前等它能按', () => {
+  /** 编辑中的一次运行：页头里有“保存”，disabled 时是灰的（页面用 aria-disabled，不用 disabled） */
+  function editingRun(names: readonly string[], disabled: boolean): { readonly run: SelftestRun, readonly chrome: HTMLElement } {
+    const chrome = document.createElement('div')
+    const surface = document.createElement('div')
+    surface.setAttribute('data-editor-access', 'edit')
+    document.body.append(chrome, surface)
+    for (const name of names)
+      chrome.append(headerButton(name, disabled))
+    const host = { chrome, surface, view: () => ({ mode: 'editing', surface: 'steady' }) } as unknown as SelftestPageHost
+    return { run: { host, checks: [], timings: [], deadline: Number.POSITIVE_INFINITY, budgetMs: 180_000 }, chrome }
+  }
+
+  function headerButton(name: string, disabled: boolean): HTMLButtonElement {
+    const button = laidOut(document.createElement('button'))
+    button.textContent = name
+    button.setAttribute('aria-disabled', String(disabled))
+    return button
+  }
+
+  it('能按：当即交回它', async () => {
+    const { run, chrome } = editingRun(['保存'], false)
+    expect(await readyChromeButton(run, '保存')).toBe(chrome.querySelector('button'))
+  })
+
+  it('先是灰的（停顿之后正在重新核对编辑权），能按了才交回；页头期间换了一个元素时交回新的', async () => {
+    const { run, chrome } = editingRun(['保存'], true)
+    let ready = false
+    const waiting = readyChromeButton(run, '保存').then((button) => {
+      ready = true
+      return button
+    })
+    await new Promise(resolve => setTimeout(resolve, 60))
+    expect(ready).toBe(false)
+    const next = headerButton('保存', false)
+    chrome.replaceChildren(next)
+    expect(await waiting).toBe(next)
+  })
+
+  it('一直是灰的：到了时限说明它一直不能按、页面的样子', async () => {
+    vi.useFakeTimers()
+    const { run } = editingRun(['保存'], true)
+    const failed = expect(readyChromeButton(run, '保存')).rejects.toThrow(`页头的"保存" ${CHECK_TIMEOUT_MS / 1000} 秒内一直不能按（页面 editing，编辑器 steady，容器上是 edit）`)
+    await vi.advanceTimersByTimeAsync(CHECK_TIMEOUT_MS + 1_000)
+    await failed
+  })
+
+  it('页头没有这个按钮：不等，当即说明', async () => {
+    const { run } = editingRun(['退出编辑'], false)
+    await expect(readyChromeButton(run, '保存')).rejects.toThrow('页头没有"保存"（页面 editing，编辑器 steady，容器上是 edit）')
   })
 })
