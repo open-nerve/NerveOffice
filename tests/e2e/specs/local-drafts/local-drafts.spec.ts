@@ -5,7 +5,7 @@ import { revisionOf } from '../../support/database.ts'
 import { actualLocalDraft, draftRow, openDraftCatalog } from '../../support/draft-catalog.ts'
 import { expect, test } from '../../support/fixtures.ts'
 import { readLocalDisk } from '../../support/local-draft.ts'
-import { cellOf, EDITOR_TEST_TIMEOUT, saveButton, savedContent, saveStatus, waitForEditorAccess } from '../../support/sheet.ts'
+import { cellOf, clickToEdit, EDITOR_TEST_TIMEOUT, saveAndWait, savedContent, waitForEditorAccess } from '../../support/sheet.ts'
 
 test.describe.configure({ timeout: EDITOR_TEST_TIMEOUT })
 
@@ -34,10 +34,8 @@ test.describe('US-M4-07 本机草稿的完整用户流程', () => {
     await waitForEditorAccess(page, 'read', 'steady')
     expect(leases).toHaveLength(0)
     expect((await readLocalDisk(page, h.key)).draft).not.toBeNull()
-    await page.locator('[data-slot="recovery-notice"]').getByRole('button', { name: '恢复并编辑' }).click()
-    await waitForEditorAccess(page, 'edit')
-    await saveButton(page).click()
-    await expect(saveStatus(page)).toHaveText('已保存到云端')
+    await clickToEdit(page, page.locator('[data-slot="recovery-notice"]').getByRole('button', { name: '恢复并编辑' }), '恢复并编辑')
+    await saveAndWait(page)
     expect(cellOf((await savedContent(page, h.documentId)).snapshot, 'A1')?.v).toBe('从本机草稿页明确恢复')
     expect(await revisionOf(h.documentId)).toBe(2)
     expect(writes.saves).toHaveLength(1)

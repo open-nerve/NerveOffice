@@ -13,8 +13,9 @@
 //   时间线在 ./selftest-handover.ts，请求编辑的编排（另一方由驱动脚本经接口扮演）与判定在 ./selftest-request.ts；
 // - 真实浏览器的前置复核（M4-P1 S1，设计 §3.6）：首屏与公式冻结、捕获成本、存储、密钥交给 Worker、Worker 的停顿，各一步或几步（运行次数 runs 由
 //   驱动脚本给，进地址）；页面只交回事实与计时，判定在 ./probe-verdicts.ts。写满（storage-quota）不在步骤里：只在 Playwright 的 Chromium 系经 CDP 覆盖配额时做。
-// - 文字文档的页面自检（M6-P2 S10 spec §4，DOC_SELFTEST_STEPS）：四个场景各一步，写库时文档的类型是 doc、样本是 docSampleFor（不经表格的图片受管化）；
-//   在服务器上该有的样子按共用的常量（apps/web/src/editor/testing/doc-selftest-edits.ts）核对：五项格式、进入退出时打的字、组字选定的字。
+// - 文字文档的页面自检（M6-P2 S10 spec §4，DOC_SELFTEST_STEPS）：每个场景一步（M6-P3 S7 加 doc-slash，五步），写库时文档的类型是 doc、
+//   样本是 docSampleFor（不经表格的图片受管化）；在服务器上该有的样子按共用的常量（apps/web/src/editor/testing/doc-selftest-edits.ts）核对：
+//   五项格式、进入退出时打的字、组字选定的字、`/` 做完之后的正文与“标题1”那一段。
 // 这里只有纯函数与读写库的辅助，不起浏览器
 import type { DocSelftestBody } from '../../../apps/web/src/editor/testing/doc-selftest-edits.ts'
 import type { DocSelftestScenario, HandoverScenario, ProbeScenario, RequestScenario, SelftestFormulaMode, SelftestReport, SelftestScenario } from '../../../apps/web/src/editor/testing/selftest-report.ts'
@@ -23,7 +24,7 @@ import { Buffer } from 'node:buffer'
 import zlib from 'node:zlib'
 import { sheetSnapshotFor } from '@nerve-office/contracts'
 import { BIG_SHEET, BULK_SAMPLE_BYTES, cellCount, verifyFormulaSnapshot } from '../../../apps/web/src/editor/testing/capture-samples.ts'
-import { DOC_COMPOSITION, DOC_ENTER_EXIT_TYPING, docFormatProblems, insertedBefore, uniqueOffset } from '../../../apps/web/src/editor/testing/doc-selftest-edits.ts'
+import { DOC_COMPOSITION, DOC_ENTER_EXIT_TYPING, docFormatProblems, docSlashProblems, insertedBefore, uniqueOffset } from '../../../apps/web/src/editor/testing/doc-selftest-edits.ts'
 import { COMPOSITION_NOTE, ENTER_EXIT_EDIT, FORMULA_MODE_PARAM, FORMULA_MODE_VALUES, HIDDEN_SAVE_EDITS, isDocSelftestScenario, isProbeScenario, NEXT_PARAM, PAUSED_HOLDER_EDITS, REFRESH_SAVE_EDIT, REQUEST_WAITER_EDIT, RUNS_PARAM, selftestEditorUrl, selftestPassed, TAKEOVER_EDITS } from '../../../apps/web/src/editor/testing/selftest-report.ts'
 import { bigSheetFor, bulkSampleFor, formulaSampleFor, perfSampleFor } from './capture-samples.ts'
 import { createDocDocument, createDocumentIn, createTeamSpace, createUser, withDatabase } from './database.ts'
@@ -127,14 +128,17 @@ export const S3_WAITER_STEPS: readonly SelftestStepDefinition[] = [
 ]
 
 /**
- * 文字文档的页面自检（M6-P2 S10 spec §4）：四个场景各一步，都用文字文档的样本，单独选择（不混进表格的默认 29 步）。
- * doc-enter-exit 与 doc-format 共用文档（重新打开、核对 doc-format 存下的五项格式），直接打开编辑器页：同一个浏览器里 doc-format 已经以作者登录
+ * 文字文档的页面自检（M6-P2 S10 spec §4）：每个场景一步，都用文字文档的样本，单独选择（不混进表格的默认 29 步）。
+ * doc-enter-exit 与 doc-format 共用文档（重新打开、核对 doc-format 存下的五项格式），直接打开编辑器页：同一个浏览器里 doc-format 已经以作者登录。
+ * doc-slash 是 M6-P3 S7 加的（P3 设计 §3.9），排在最后；托管 Mac 的 safari job 按这里的先后跑全部几步（mac.yml 的 --steps，tools 的结构测试按
+ * 这个数组一行一步核对：一行只写一步）
  */
 export const DOC_SELFTEST_STEPS: readonly SelftestStepDefinition[] = [
   { id: 'doc-read-only', scenario: 'doc-read-only', role: 'viewer', sample: 'doc' },
   { id: 'doc-format', scenario: 'doc-format', role: 'author', sample: 'doc' },
   { id: 'doc-enter-exit', scenario: 'doc-enter-exit', role: 'author', sample: 'doc', sharesDocumentOf: 'doc-format', opens: 'editor' },
   { id: 'doc-composition', scenario: 'doc-composition', role: 'author', sample: 'doc' },
+  { id: 'doc-slash', scenario: 'doc-slash', role: 'author', sample: 'doc' },
 ]
 
 /** 跑一步自检要的：用谁登录、打开哪份文档、跑哪个场景（与公式模式）、怎样打开（入口页或者直接打开编辑器页） */
@@ -532,12 +536,19 @@ function docCompositionProblems(snapshot: string): string[] {
   return [landed === wanted ? `落笔的这一段是“${wanted}”，正文别处与样本不同` : `落笔的这一段是“${landed}”（应当是“${wanted}”：样本在“${before}”之前插入选定的“${commit}”，没有拼音残留）`]
 }
 
+/** doc-slash：正文恰是样本做完 doc-slash 的样子，“标题1”那一段是标题 1 */
+function docSlashContentProblems(snapshot: string): string[] {
+  return docSlashProblems(docBodyOf(snapshot), DOC_SAMPLE_DATA_STREAM)
+}
+
 /**
  * 文字文档的页面自检（M6-P2 S10 spec §4）在服务器上该有的样子：
  * - doc-read-only：没有保存过；
  * - doc-format：点“保存”存了一次，含五项格式；共用文档的 doc-enter-exit 退出编辑时再存一次（真实 Safari 的驱动跑完全部步骤才核对），所以至少 2；
  * - doc-enter-exit：doc-format 与这一步退出编辑各存一次，恰好 3，含五项格式与打的字；
- * - doc-composition：自动保存照常，组字结束之后上传（上传几次随时序），至少 2，正文恰是样本插入选定的字
+ * - doc-composition：自动保存照常，组字结束之后上传（上传几次随时序；之后的撤销、重做回到同样的正文，再传或认出相同），至少 2，
+ *   正文恰是样本插入选定的字；
+ * - doc-slash（M6-P3 S7）：定时的自动保存暂停，点“保存”存了一次，恰好 2，正文恰是样本做完 doc-slash 的样子
  */
 function docExpectation(scenario: DocSelftestScenario): ServerExpectation {
   switch (scenario) {
@@ -549,6 +560,8 @@ function docExpectation(scenario: DocSelftestScenario): ServerExpectation {
       return { revision: 3, why: 'doc-format 点“保存”、这一步退出编辑时各存一次', cells: [], content: docEnterExitProblems }
     case 'doc-composition':
       return { revision: { atLeast: 2 }, why: '自动保存在组字结束之后上传', cells: [], content: docCompositionProblems }
+    case 'doc-slash':
+      return { revision: 2, why: '点“保存”存了一次（定时的自动保存暂停）', cells: [], content: docSlashContentProblems }
   }
 }
 
@@ -601,7 +614,7 @@ function serverExpectation(scenario: SelftestStepScenario, path: string | undefi
  * enter-exit 恰好保存了一次，内容里有它改的那一格（ENTER_EXIT_EDIT）；自动保存照常运行的几步（formula-timing、auto-height、
  * large-copy、composition）至少保存了一次，存下的内容另核对（全部公式按定义、大表每一行的字号与自动行高、复制品的格数、批注的文字）；
  * hidden-save 恰好两次（修订号 3），内容里有它写的两格（HIDDEN_SAVE_EDITS）；交接的几步随走的路（path，handoverExpectation）；
- * 文字文档的四步见 docExpectation。修订记录的条数都与修订号相同，"公式待更新"都不在
+ * 文字文档的几步见 docExpectation。修订记录的条数都与修订号相同，"公式待更新"都不在
  */
 export function storedProblems(step: Pick<SelftestStep, 'scenario' | 'documentId' | 'initialRevision'>, stored: StoredDocument | undefined, path?: string): string[] {
   const expected = serverExpectation(step.scenario, path)

@@ -9,6 +9,7 @@
 import type { Page, Request } from '@playwright/test'
 import type { TestUser } from '../../support/database.ts'
 import { CURRENT_CLIENT } from '../../support/client-format.ts'
+import { clickNeedingConnection } from '../../support/connection-click.ts'
 import { createDocument, createDocumentIn, createTeamSpace, createUser, editLeaseReservation, editLeaseTakeover, grantDocument } from '../../support/database.ts'
 import { expect, test } from '../../support/fixtures.ts'
 import { plainName, shownName } from '../../support/people.ts'
@@ -51,13 +52,22 @@ function forceDescription(holder: TestUser): RegExp {
   return new RegExp(`^${literal(plainName(holder))} 正在编辑（最后活动(?:不到 1| \\d+) 分钟前）。强制接管会立即结束对方的编辑权：对方还没保存的修改不会写进这份文档，可以在自己的页面上另存为副本。这次操作会记入审计。$`)
 }
 
-/** 用键盘按"强制接管"、在确认框里用键盘确认（焦点从按钮进确认框，关掉之后交还） */
+/**
+ * 用键盘按"强制接管"、在确认框里用键盘确认（焦点从按钮进确认框，关掉之后交还）。打开确认框的第一下经 DEF-096 的助手按：它不发请求，
+ * 用例接着在确认框里按，不核对它本身。确认框里的第二下照原样按：调用处核对的就是它的结果（409；有意断网时没能强制接管），
+ * 按下时浏览器短暂离线、这一下被忽略的，由调用处的断言报出（DEF-096 的归类）
+ */
 async function forceWithKeyboard(page: Page): Promise<void> {
-  await forceTakeOverButton(page).focus()
-  await page.keyboard.press('Enter')
+  await clickNeedingConnection(page, forceTakeOverButton(page), '强制接管', { press: 'Enter' })
   const confirm = forceDialog(page).getByRole('button', { name: '强制接管', exact: true })
   await confirm.focus()
   await page.keyboard.press('Enter')
+}
+
+/** 同上，经 DEF-096 的助手按：按完等结果的那一次（撤掉故障之后），按下时浏览器短暂离线、这一下被忽略的，等联网恢复之后再按一次 */
+async function forceWithKeyboardNeedingConnection(page: Page): Promise<void> {
+  await clickNeedingConnection(page, forceTakeOverButton(page), '强制接管', { press: 'Enter' })
+  await clickNeedingConnection(page, forceDialog(page).getByRole('button', { name: '强制接管', exact: true }), '强制接管（确认框）', { press: 'Enter' })
 }
 
 /** 另存为副本之后的说明里新文档的 id（链接在新标签页打开它） */
@@ -96,8 +106,8 @@ test.describe('US-M3-09 强制接管', () => {
     await expect(dialog).toHaveCount(0)
     expect(takeovers).toEqual([])
 
-    await forceTakeOverButton(anotherDevice).click()
-    await forceDialog(anotherDevice).getByRole('button', { name: '强制接管', exact: true }).click()
+    await clickNeedingConnection(anotherDevice, forceTakeOverButton(anotherDevice), '强制接管')
+    await clickNeedingConnection(anotherDevice, forceDialog(anotherDevice).getByRole('button', { name: '强制接管', exact: true }), '强制接管（确认框）')
     await waitForEditorAccess(anotherDevice, 'edit')
     await expect(saveButton(anotherDevice)).toBeVisible()
     expect(takeovers).toEqual(['force'])
@@ -111,7 +121,7 @@ test.describe('US-M3-09 强制接管', () => {
     await expect(lostNotice(page)).toHaveText(new RegExp(`^${literal(`编辑权已失效：空间管理员 ${shownName(lead)} 强制接管了编辑。本页的修改没有保存：可以另存为副本，或者放弃这些修改。`)}`))
     await waitForEditorAccess(page, 'read')
     expect(await editLeaseTakeover(documentId)).toBe('forced')
-    await lostNotice(page).getByRole('button', { name: '另存为副本', exact: true }).click()
+    await clickNeedingConnection(page, lostNotice(page).getByRole('button', { name: '另存为副本', exact: true }), '另存为副本')
     const copyId = await copiedDocumentId(page)
     expect(cellOf((await savedContent(page, copyId)).snapshot, 'A1')?.v).toBe('holder unsaved')
     const saved = (await savedContent(anotherDevice, documentId)).snapshot
@@ -147,8 +157,7 @@ test.describe('US-M3-09 强制接管', () => {
     await forceTakeOverButton(anotherDevice).focus()
     await anotherDevice.keyboard.press('Enter')
     await expect(forceDialog(anotherDevice).getByText(forceDescription(grantee))).toBeVisible()
-    await forceDialog(anotherDevice).getByRole('button', { name: '强制接管', exact: true }).focus()
-    await anotherDevice.keyboard.press('Enter')
+    await clickNeedingConnection(anotherDevice, forceDialog(anotherDevice).getByRole('button', { name: '强制接管', exact: true }), '强制接管（确认框）', { press: 'Enter' })
     await waitForEditorAccess(anotherDevice, 'edit')
     expect(takeovers).toEqual(['force'])
     // 焦点在重建出来的编辑器里（新建的编辑器把焦点放进它的输入框），不留在页头、不落到 body
@@ -214,7 +223,7 @@ test.describe('US-M3-09 强制接管', () => {
     const renewed = page.waitForResponse(response => response.request().method() === 'PUT' && new URL(response.url()).pathname === `/api/documents/${documentId}/edit-lease`)
     await page.clock.fastForward(HEARTBEAT_MS)
     expect((await renewed).status()).toBe(200)
-    await requestPrompt(page).getByRole('button', { name: '交出', exact: true }).click()
+    await clickNeedingConnection(page, requestPrompt(page).getByRole('button', { name: '交出', exact: true }), '交出')
     await waitForEditorAccess(page, 'read')
     const reservation = await editLeaseReservation(documentId)
     expect(reservation?.reservedFor).toBe(requester.id)
@@ -249,7 +258,7 @@ test.describe('US-M3-09 强制接管', () => {
     await expect(editorSurface(anotherDevice)).toHaveAttribute('data-editor-access', 'read')
 
     await anotherDevice.unroute(acquisition)
-    await forceWithKeyboard(anotherDevice)
+    await forceWithKeyboardNeedingConnection(anotherDevice)
     await waitForEditorAccess(anotherDevice, 'edit')
     expect(await editLeaseTakeover(documentId)).toBe('forced')
   })

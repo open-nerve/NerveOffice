@@ -24,6 +24,7 @@ function setup() {
     onLifecycle: () => () => {},
     viewState: () => undefined,
     openCheck: { ok: true },
+    settleInput: () => {},
     dispose: vi.fn(async () => {}),
   }
   const createEditor = vi.fn<CreateModeEditor>(async () => created)

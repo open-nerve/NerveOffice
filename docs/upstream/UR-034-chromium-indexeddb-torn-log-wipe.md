@@ -1,6 +1,6 @@
 # UR-034 Chromium 的 IndexedDB：进程在 LevelDB 日志写到一半时被结束，再下一次启动时整个来源的 IndexedDB 被删掉
 
-> 状态：草稿（提交之前需求方确认；2026-09-29 的决定：全部草稿暂不提交）｜上游：Chromium（`issues.chromium.org`，组件 Blink>Storage>IndexedDB）｜提交方式：公开 issue（可靠性缺陷，不是安全问题）
+> 状态：已解决——上游从 159.0.8154.112 起关掉了 LevelDB 的日志复用（见“上游的进展”）；这份草稿没有提交过，也不用再提交｜上游：Chromium（`issues.chromium.org`，组件 Blink>Storage>IndexedDB）｜提交方式：公开 issue（可靠性缺陷，不是安全问题）
 > 出处：M4-P1 S7 的调查（崩溃工具的实现者，2026-10-09）；P1 设计 `docs/v0.1/M4-本地优先与离线恢复/01-P1-本机发件箱.md` §3.8；复核报告 `reviews/P1-真实浏览器复核.md`
 > 发现版本：Google Chrome 154.0.8037.98（macOS 27.0，arm64）；Chrome for Testing 153.0.8010.12（macOS 27.0 与 Linux arm64 / Ubuntu 24.04）
 
@@ -20,9 +20,18 @@ Chromium 的 IndexedDB 每个来源一个 LevelDB（同一来源的全部库共�
 - **平台的规避**（M4-P1 S9，需求方 2026-10-09 决定）：IndexedDB 仍是主存储，每次写成之后同一份记录镜像进 OPFS——只在发件箱的 Worker 里用同步访问句柄改写事先建好的两个槽位文件，不碰 OPFS 的目录库；删库之后从 OPFS 写回，并如实告诉用户。
 - **建议的修法**（供上游参考）：复用日志之前，把它截到最后一条完整记录的末尾；或者读到半截记录时不复用这个日志。
 
+## 上游的进展（2026-12-24 补）
+
+- **上游的改动**：Chromium 主线 2026-12-11 关掉全部 LevelDB 的日志复用（`992b2cd6b00e`，[CL 8943465](https://chromium-review.googlesource.com/c/chromium/src/+/8943465)，标题 “LevelDB: disable reuse_logs”）。提交说明写的理由：这个“实验性”功能有已知缺陷，在各个系统上都会增加数据损坏，至少等 LevelDB 更新之前先关掉。12-16 合进 M159 分支（`320e043c2711`，[CL 8991657](https://chromium-review.googlesource.com/c/chromium/src/+/8991657)），正是 159.0.8154.112 这个版本的提交。
+- **我们看到的**，与这个版本吻合：
+  - 仍有缺陷：Linux 的 Chrome 159.0.8154.58、macOS 的 Chrome 159.0.8154.108、Playwright 1.63 自带的 Chromium 153；
+  - 不再出现：Linux 的 Chrome 159.0.8154.112、macOS 的 Chrome 159.0.8154.113、Edge 159.0.4402.72。
+- **最小复现在 159.0.8154.113 上**：重开时先把旧日志里的数据落成表、删掉旧日志，再另起新的；补的那半条随旧日志一起没了，后面写的不会接在它后面。连做三轮，数据都在。
+- **平台的做法**：OPFS 的冗余保留（需求方 2026-12-19 决定）。旧版本的浏览器仍会遇到，而且上游说的是“至少等 LevelDB 更新”，以后可能重新打开。崩溃用例里核对恢复的 3 条改用删库的接口造出“库没了”，不再依赖这个缺陷；`crash/indexeddb-log.spec.ts` 仍补半条记录，按日志结尾的状态两种都核对：坏了的照旧删库，完整的数据一条不少（需求方 2026-12-24 决定）。
+
 ## 已有的上游讨论
 
-- 没有检索：本次只用本地资源，不访问网络。【待补充：提交之前检索一次。建议的关键词：`IndexedDB recovering from a corrupted (and deleted) database`、`reuse_logs checksum mismatch`、`leveldb torn log record reuse`、`Internal error opening backing store`、`IndexedDB data loss after crash`】
+- 2026-12-24 检索到：[567653193](https://issuetracker.google.com/issues/567653193)（磁盘写满时的同一种后果：写失败之后再打开两次，整个来源的数据被删）、[335328450](https://issues.chromium.org/issues/335328450)（磁盘写满时 LevelDB 反复损坏）；只看到标题与检索摘要，没有读全文。上面那次改动关联的是 595148355、590196187 与 597378756，没有读到内容。
 - 下面"原因的判断"一节是按 LevelDB 公开源码的记忆写的，没有对照 Chromium 当前的源码核对。【待补充：提交之前核对 `DBImpl::RecoverLogFile` 的复用条件与 Chromium 在各平台上 `reuse_logs` 的取值】
 
 ---

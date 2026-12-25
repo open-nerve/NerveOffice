@@ -10,7 +10,7 @@ import { createUser, revisionOf } from '../../support/database.ts'
 import { currentLocalKey, diskGzip, diskSnapshot, localSaveOrder, observeLocalSaveOrder, readLocalDisk } from '../../support/local-draft.ts'
 import { openOutboxProbe, probeDatabase, probePipeline } from '../../support/outbox-probe.ts'
 import { loginThroughApi } from '../../support/session.ts'
-import { cellOf, createSheetThroughApi, openAndEnterEditing, openReader, savedContent, saveStatus, takeOverHereButton, typeInCell, waitForEditorAccess } from '../../support/sheet.ts'
+import { cellOf, createSheetThroughApi, openAndEnterEditing, openReader, savedContent, saveStatus, takeOverHere, typeInCell, waitForEditorAccess } from '../../support/sheet.ts'
 
 const CONTENT = '真正崩溃前已写成本机的正文'
 let live: { readonly page: Page, readonly userId: string } | undefined
@@ -90,8 +90,7 @@ async function restoreExplicitly(page: Page, h: Editor, acquires: Request[]): Pr
   expect(await revisionOf(h.documentId)).toBe(1)
   const original = (await readLocalDisk(page, h.key)).draft!
   expect(diskSnapshot(original, h.secret)).toBe(diskSnapshot(h.disk, h.secret))
-  await takeOverHereButton(page).click()
-  await waitForEditorAccess(page, 'edit')
+  await takeOverHere(page)
   await expect(saveStatus(page)).toHaveText('已保存到云端')
   expect(acquires).toHaveLength(1)
   const request = acquires[0]!.postDataJSON() as { clientInstanceId: string, takeover: string }

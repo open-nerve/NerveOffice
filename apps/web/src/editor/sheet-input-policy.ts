@@ -1,0 +1,29 @@
+// 表格编辑器页的输入策略（M6-P3 S2 spec §9、§10；DEF-097、DEF-098，需求方 2026-12-11、12-12 决定在 P3 修）。页面上的 docs-ui 编辑器
+// （单元格编辑器、编辑栏，面板里的公式框、范围选择框等）都是内部文档，与文字文档走同一个组字控制器（DocIMEInputController）：WebKit 的
+// 提交顺序下，撤销按拼音的长度多删、重做插回拼音（DEF-013 的 3z2rqh）。这里装上与文字文档同一个输入法事件的归一（ime/ime-normalize.ts），
+// 认全部 docs-ui 编辑器的隐藏输入框：按 id 的前缀与 SDK 的标记现查（internal-api 的 isAnyDocHiddenInput），不按单元 id 逐个列举
+// （面板里的编辑器单元 id 随机，调用方给的不一定带内部编辑器的前缀），装上时不需要它们已经建好。别的元素（页头、对话框里的输入框）原样放行。
+// 只在编辑时装（阅读时不能输入）；在编辑器所在窗口的捕获阶段监听；编辑模式开始切换、页面挂上交互屏障之前收尾（settle，M6-P3 S10）；
+// 随编辑器销毁，先于 Univer 销毁（待发的 compositionend 先补发给还在的 SDK）
+import { normalizeImeEvents } from './ime/ime-normalize.ts'
+import { isAnyDocHiddenInput } from './internal-api/common-ui.ts'
+
+export interface SheetInputPolicyOptions {
+  /** 编辑器所在的窗口 */
+  readonly view: Window
+}
+
+export interface SheetInputPolicy {
+  /**
+   * 收尾（M6-P3 S10，S3 独立审查 I-1）：编辑器开始切换、交互屏障拦下输入之前调用，待发的 compositionend 当即补发（屏障挂着时补发的也到不了 SDK）；
+   * 监听不动，可以重复调用
+   */
+  readonly settle: () => void
+  /** 有待发的 compositionend 先补发，再撤掉监听；可以重复调用 */
+  readonly dispose: () => void
+}
+
+export function installSheetInputPolicy({ view }: SheetInputPolicyOptions): SheetInputPolicy {
+  const normalizer = normalizeImeEvents(view, { isDocInput: isAnyDocHiddenInput })
+  return { settle: () => normalizer.settle(), dispose: () => normalizer.dispose() }
+}

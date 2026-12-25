@@ -10,7 +10,11 @@
 // - 浏览器的刷新（F5、Ctrl+F5、Ctrl/Cmd+R）与 Tab 由浏览器照常处理（不取消默认行为），但同样不传给 SDK：加载卡住时要能刷新，
 //   键盘用户要能离开表格；SDK 的快捷键也挂在窗口上，Ctrl/Cmd+R 在它那里是"向右填充"、Tab 是"选区右移"，
 //   收到了就会改内容，还会取消浏览器的刷新（第二轮复验）。
-// 在窗口的捕获阶段监听，并在创建编辑器之前挂上：排在 SDK 自己挂在窗口上的监听（快捷键）之前，拦下的事件它们都收不到。
+// 在窗口的捕获阶段监听，页面载入时装上一次（editor-page.ts 的 load，创建任何编辑器之前），之后只切开关（setSurface）：总是排在 SDK 自己
+// 挂在窗口上的监听（快捷键）与编辑器的输入策略之前，挂着时拦下的事件它们都收不到。退出编辑、失去编辑权时编辑器早已建好，同样如此
+// （M6-P3 S10，S3 独立审查 I-1，需求方 2026-12-12 定：之前挂上时才注册，这两种时候排在它们之后，SDK 的快捷键与平台接管的 `/` 照样改正文）。
+// 挂着时输入策略补发的事件同样被拦下：编辑模式开始切换时先让编辑器收尾输入（补发待发的组字结束、关上平台的菜单），再通知页面挂上
+// （edit-mode.ts 的 setMode）。没挂上时监听立即返回。
 
 /** 用户的输入：指针与鼠标（含悬停）、触摸、键盘、文本输入与输入法、剪贴板、拖放（滚轮与焦点不拦） */
 const USER_INPUT_EVENTS = [
@@ -56,27 +60,45 @@ function isBrowserNavigationKey(event: Event): boolean {
   return event.key.toLowerCase() === 'r' && (event.ctrlKey || event.metaKey)
 }
 
+/** 装上的屏障：之后只切开关 */
+export interface InteractionBarrier {
+  /** 挂上（true）或撤掉（false）：只切开关，监听不动，先后不变 */
+  readonly setBlocking: (blocking: boolean) => void
+  /** 撤掉监听（卸载时）；可以重复调用，之后再挂上也不拦 */
+  readonly dispose: () => void
+}
+
 /**
- * 挂上屏障：目标不在 interactive（页头）里的用户输入一律取消、不再传递；刷新与 Tab 只是不再传递（浏览器照常处理）。
- * 返回撤掉它的函数（可以重复调用）
+ * 装上屏障（没挂上）：在 target（编辑器所在的窗口）的捕获阶段注册，排在之后注册的监听之前。挂上时，目标不在 interactive（页头）里的
+ * 用户输入一律取消、不再传递；刷新与 Tab 只是不再传递（浏览器照常处理）
  */
-export function blockInteractions(interactive: HTMLElement, target: Pick<Window, 'addEventListener' | 'removeEventListener'> = interactive.ownerDocument.defaultView ?? window): () => void {
+export function installInteractionBarrier(interactive: HTMLElement, target: Pick<Window, 'addEventListener' | 'removeEventListener'> = interactive.ownerDocument.defaultView ?? window): InteractionBarrier {
+  let blocking = false
   const block = (event: Event): void => {
+    if (!blocking)
+      return
     if (event.target instanceof Node && interactive.contains(event.target))
       return
     if (!isBrowserNavigationKey(event))
       event.preventDefault()
     event.stopImmediatePropagation()
   }
-  // passive 显式为 false：挂在窗口上的触摸监听，浏览器默认按 passive 处理，取消不了默认行为
+  // passive 显式为 false：挂在窗口上的触摸监听，浏览器默认按 passive 处理，取消不了默认行为。装上之后一直在（没挂上时立即返回），
+  // 触屏上的滚动因此要等主线程处理完这个监听；首发终端是桌面（计划书），编辑器的画布自己处理指针（M6-P3 S10 spec）
   for (const type of USER_INPUT_EVENTS)
     target.addEventListener(type, block, { capture: true, passive: false })
-  let released = false
-  return () => {
-    if (released)
-      return
-    released = true
-    for (const type of USER_INPUT_EVENTS)
-      target.removeEventListener(type, block, { capture: true })
+  let disposed = false
+  return {
+    setBlocking(next) {
+      blocking = next
+    },
+    dispose() {
+      if (disposed)
+        return
+      disposed = true
+      blocking = false
+      for (const type of USER_INPUT_EVENTS)
+        target.removeEventListener(type, block, { capture: true })
+    },
   }
 }

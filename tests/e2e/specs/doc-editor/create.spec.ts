@@ -8,7 +8,7 @@ import { createUser } from '../../support/database.ts'
 import { focusDoc } from '../../support/doc-probe.ts'
 import { expect, test } from '../../support/fixtures.ts'
 import { loginThroughApi } from '../../support/session.ts'
-import { createDocumentThroughApi, EDITOR_TEST_TIMEOUT, saveAndWait, savedContent, saveStatus, waitForEditorAccess } from '../../support/sheet.ts'
+import { createDocumentThroughApi, createFromList, EDITOR_TEST_TIMEOUT, saveAndWait, savedContent, saveStatus } from '../../support/sheet.ts'
 
 // 打开编辑器的用例：整份 spec 放宽时限（support/sheet.ts 里有实测数字与理由）
 test.describe.configure({ timeout: EDITOR_TEST_TIMEOUT })
@@ -30,8 +30,7 @@ test.describe('US-M6-01 新建文字文档', () => {
     await loginThroughApi(page, await createUser('doc-create'))
     await page.goto('/')
     await expect(page.getByRole('button', { name: '新建表格', exact: true })).toBeVisible()
-    await page.getByRole('button', { name: '新建文字文档', exact: true }).click()
-    await waitForEditorAccess(page, 'edit')
+    await createFromList(page, '新建文字文档')
     // 刚建好的直接进入编辑（?edit=new），进入之后地址里去掉它
     await expect(page).toHaveURL(/\/documents\/[\da-f-]{36}$/)
     const documentId = new URL(page.url()).pathname.split('/').at(-1) ?? ''

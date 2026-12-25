@@ -69,9 +69,11 @@ export default defineConfig(({ mode }) => {
       // 构建清单供产物检查与体积统计使用
       manifest: true,
       sourcemap: false,
-      // 不注入 modulepreload 的补丁：目标浏览器（桌面 Chrome、Edge 的当前与前一个主要版本，Safari 的当前主要版本）都原生支持。
-      // 补丁在只有一个入口时内联进入口块，有多个入口时拆成共用的块，E2E 测的入口块就与生产的不一样了（审查 B19）
-      modulePreload: { polyfill: false },
+      // 不产生模块预加载（入口页里的 <link rel="modulepreload"> 与按需加载时插入的那些）：WebKit 的缺陷（bug 270357，UR-054，正式版 Safari 还没有
+      // 修复）——预加载失败的模块之后在同一个标签页里一直拿失败的结果用，首次打开时网络闪断一下，平台页与编辑器页就整页空白，刷新也没用
+      // （M6-P3，需求方 2026-12-24 决定；代价与恢复的条件见 ADR-008）。按需加载的样式不受影响，照旧提前加载。
+      // 它的补丁随之也不注入：补丁在只有一个入口时内联进入口块，有多个入口时拆成共用的块，E2E 测的入口块就与生产的不一样了（审查 B19）
+      modulePreload: false,
       rolldownOptions: { input: testBuild ? { ...PAGE_INPUTS, ...TEST_ONLY_INPUTS } : PAGE_INPUTS },
     },
     worker: { format: 'es' as const, plugins: () => [licenses.collect(), sources.collect()] },

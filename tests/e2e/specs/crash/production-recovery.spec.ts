@@ -9,7 +9,7 @@ import { createUser, revisionOf } from '../../support/database.ts'
 import { currentLocalKey, diskGzip, diskSnapshot, readLocalDisk } from '../../support/local-draft.ts'
 import { openLogoutPreview } from '../../support/logout.ts'
 import { loginThroughApi } from '../../support/session.ts'
-import { cellOf, createSheetThroughApi, openAndEnterEditing, openReader, savedContent, saveStatus, takeOverHereButton, typeInCell, waitForEditorAccess } from '../../support/sheet.ts'
+import { cellOf, createSheetThroughApi, openAndEnterEditing, openReader, savedContent, saveStatus, takeOverHere, typeInCell, waitForEditorAccess } from '../../support/sheet.ts'
 
 const CONTENT = '生产页面中断前真正保存在本机的正文'
 let live: Page | undefined
@@ -101,8 +101,7 @@ for (const cookies of ['restore', 'clear'] as const) {
     expect(await revisionOf(h.documentId)).toBe(1)
     const retained = (await readLocalDisk(page, h.key)).draft!
     expect(diskSnapshot(retained, h.secret)).toBe(diskSnapshot(h.disk, h.secret))
-    await takeOverHereButton(page).click()
-    await waitForEditorAccess(page, 'edit')
+    await takeOverHere(page)
     await expect(saveStatus(page)).toHaveText('已保存到云端')
     expect(acquires).toHaveLength(1)
     const request = acquires[0]!.postDataJSON() as { clientInstanceId: string, takeover: string }

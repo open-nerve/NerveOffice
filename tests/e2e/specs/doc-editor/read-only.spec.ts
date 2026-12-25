@@ -2,7 +2,7 @@
 // 样本（support/doc-samples.ts）直接写进团队空间，查看者与作者分别打开：
 // - 打开不改动：从就绪到 steady 没有改文档的尝试（被防火墙取消的也没有），没有保存请求；对象权限的资源为空（不配置 objectPermissionTypes，spec §3 第 6 条）；
 // - M0 的 8 个入口（与页面自检共用的清单与预期，editor/testing/doc-read-only-entries.ts；逐项的步骤在 support/doc-read-only.ts）：
-//   查看者与编辑者在阅读时都改不了；进入编辑作对照，能改的确实改了，表格与图片被过渡期守卫取消；退出编辑时保存成功（样本与改动过得了 doc@1 的规则）；
+//   查看者与编辑者在阅读时都改不了；进入编辑作对照，能改的确实改了（表格在 M6-P3 S4 开放，能编辑时插入），图片被过渡期守卫取消；退出编辑时保存成功（样本与改动过得了 doc@1 的规则）；
 // - SDK 拒绝时的提示是只读的说法（平台的语言包，spec §3 第 7 条），不说“保护”；
 // - 查找照常，查找面板里没有“替换 / 高级查找”，打开替换、功能搜索、撤销与重做被只读守卫取消（spec §3 第 3、4 条）；
 // - 粘贴与拖放：网页内容（带格式、链接、图片、表格、标题与列表）、纯文字与图片文件粘贴不进来（SDK 在发出命令之前按权限拒绝），
@@ -11,7 +11,9 @@
 // - 进入再退出编辑：编辑器以只读重建，内容一致，滚动位置与选区恢复（spec §10，阅读时用滚轮滚下去一段），重建之后 8 个入口照样改不了；
 //   打开、进入、退出时交互屏障一撤掉，正文就已排好（UR-044，docs-ui 补丁）。长文档（约三十页）上选区与滚动位置在文末附近时同样恢复
 //   （S11 审查 B 的推测：分帧排版时 SDK 设选区要推迟，恢复时的滚动会把它取消。doc@1 建好文档时同步排完全文，走不到这条路；
-//   这条用例守着以后启用排版 Worker 的情形，见 ADR-028 §3）。
+//   这条用例守着以后启用排版 Worker 的情形，见 ADR-028 §3）；
+// - 退出编辑的过程中（交互屏障挂着）焦点仍在正文：SDK 的快捷键与输入策略都在窗口的捕获阶段监听，屏障在页面载入时注册、排在它们之前，
+//   退格、Delete、回车与 `/` 都改不了正文（M6-P3 S10，S3 独立审查 I-1：原来以只读重建时悄悄丢掉）。
 // 文字文档的 SDK 拦下操作时弹出的是消息（sonner 的 toast），不是对话框：同一个目标 3 秒内只弹一次（ui 1.0.1 的 ErrorController），
 // 所以只在第一次拒绝之后核对提示的说法，逐项的结论按命令日志（确定的信号）判断。
 // 用到探针（只在测试构建里）：标签 @test-build，外部模式测生产镜像时按标签排除（playwright.config.ts）
@@ -29,7 +31,7 @@ import { grantClipboard } from '../../support/read-only-checks.ts'
 import { LOOK_ONCE, nextFrames, watch } from '../../support/read-only.ts'
 import { startTargetServer } from '../../support/servers.ts'
 import { loginThroughApi } from '../../support/session.ts'
-import { EDITOR_SURFACE, EDITOR_TEST_TIMEOUT, enterEditButton, enterEditing, exitEditing, openAndEnterEditing, openReader, savedContent, saveStatus, SHORTCUT_SWEEP_TIMEOUT, waitForEditor } from '../../support/sheet.ts'
+import { EDITOR_SURFACE, EDITOR_TEST_TIMEOUT, editorSurface, enterEditButton, enterEditing, exitEditing, holdLeaseRelease, openAndEnterEditing, openReader, savedContent, saveStatus, SHORTCUT_SWEEP_TIMEOUT, startExitInPlace, waitForEditor, waitForEditorAccess } from '../../support/sheet.ts'
 import { attemptOf, combosOf, dismissNotifications, expectDispatched, expectSkippedOnlyUnreachable, recordKeydowns, sentinelOf, surfaces, TOAST } from '../../support/shortcut-sweep.ts'
 
 // 打开编辑器的用例：整份 spec 放宽时限（support/sheet.ts 里有实测数字与理由）；按遍快捷键的一条另用 SHORTCUT_SWEEP_TIMEOUT
@@ -137,7 +139,7 @@ test.describe('US-M6-12 查看者与阅读中的编辑者只能看文字文档�
     expect(watched.pageErrors).toEqual([])
   })
 
-  test('对照：进入编辑之后，键入、删除、粘贴、加粗、标题与列表都改了内容，表格与图片被过渡期守卫取消；退出编辑时保存成功，对象权限的资源仍为空', async ({ page, context, browserName }) => {
+  test('对照：进入编辑之后，键入、删除、粘贴、加粗、标题、列表与表格都改了内容，图片被过渡期守卫取消；退出编辑时保存成功，对象权限的资源仍为空', async ({ page, context, browserName }) => {
     await grantClipboard(context, browserName)
     const s = await docScene('dro-edit')
     const watched = watch(page, s.documentId)
@@ -279,6 +281,38 @@ test.describe('US-M6-12 查看者与阅读中的编辑者只能看文字文档�
     expect(await docChangeAttempts(page, 0, docUnitIdOf(rebuilt))).toEqual([])
     await expectDocEntriesUnchanged(page, DOC_ENTRIES, rebuilt)
     expect(watched.saves, '没有改动，进入与退出编辑都不保存').toEqual([])
+    expect(watched.pageErrors).toEqual([])
+  })
+
+  test('退出编辑的过程中（交互屏障挂着、释放编辑权的请求在途），焦点仍在正文：退格、Delete、回车与 `/` 都不改正文，平台的 `/` 菜单不出现；以只读重建之后与退出之前一致（M6-P3 S3 独立审查 I-1）', async ({ page }) => {
+    const s = await docScene('dro-exit-keys')
+    const watched = watch(page, s.documentId)
+    await loginThroughApi(page, s.author)
+    await openAndEnterEditing(page, s.documentId, 'steady')
+    await focusDoc(page)
+    await setDocSelection(page, DOC_SAMPLE_TEXT.right, 2)
+    const before = await docSnapshot(page)
+    const release = await holdLeaseRelease(page, s.documentId)
+    try {
+      // 不经指针开始退出：焦点留在正文的隐藏输入框（WebKit 上点按钮不移走焦点；空闲释放、被接管时没有点击）
+      await startExitInPlace(page)
+      await expect(editorSurface(page), '退出已经开始：交互屏障挂着').toHaveAttribute('data-editor-state', 'loading')
+      await expect.poll(release.seen, { message: '没有修改：已经捕获，释放编辑权的请求在途（被扣住）' }).toBe(true)
+      expect(await page.evaluate(() => document.activeElement?.id), '焦点仍在正文的隐藏输入框').toBe(`__editor_${docUnitIdOf(before)}`)
+      // SDK 的快捷键（退格、Delete、回车）与输入策略（`/`）在窗口的捕获阶段监听：屏障要排在它们前面才挡得住
+      for (const key of ['Backspace', 'Delete', 'Enter', '/']) {
+        await page.keyboard.press(key)
+        await nextFrames(page)
+        expect(docContentOf(await docSnapshot(page)), `退出的过程中按 ${key} 不改正文`).toEqual(docContentOf(before))
+      }
+      await expect(page.locator('[data-nerve-slash-menu="menu"]'), '平台的 `/` 菜单不出现').toBeHidden()
+    }
+    finally {
+      release.letGo()
+    }
+    await waitForEditorAccess(page, 'read')
+    expect(docContentOf(await docSnapshot(page)), '以只读重建之后与退出之前一致').toEqual(docContentOf(before))
+    expect(watched.saves, '没有修改，退出不保存').toEqual([])
     expect(watched.pageErrors).toEqual([])
   })
 

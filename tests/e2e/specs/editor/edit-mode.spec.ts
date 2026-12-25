@@ -9,6 +9,8 @@
 //   先提交（等同回车），交给阅读的是提交之后的视图（M6-P2 S11，需求方 2026-12-04 定）；
 // - 公式计算进行中切换：销毁的旧编辑器留下的计时器到点时不再抛出没接住的异常（SDK 的进度计时器调已销毁的语言服务，
 //   internal-api 的 disposalSafeLocaleOverride）；
+// - 退出的过程中（交互屏障挂着）焦点仍在单元格上：Delete、退格不改单元格（M6-P3 S10，S3 独立审查 I-1：SDK 的快捷键原来排在屏障之前，
+//   改动在以只读重建时悄悄丢掉）；
 // - 阅读时页头里一行静态说明"阅读时显示的是已保存的版本，不是实时内容"（M3-P6，A14：已知限制在产品中可见），编辑时没有。
 // 失去编辑权之后另存为副本：上传本页捕获的内容（服务端按快照新建，M3-P2 S2 的接口），本页按服务器上的最新版本回到阅读。
 // 编辑器没能重新打开（以只读重建失败，审查 A3）时留在失去编辑权，焦点交给"另存为副本"；副本之后按最新的内容重建又失败也留着，
@@ -18,17 +20,18 @@
 import type { Page, Request } from '@playwright/test'
 import type { ProbeCommand } from '../../support/editor-probe.ts'
 import { revisionEtag, SHEET_TEMPLATE } from '@nerve-office/contracts'
+import { clickNeedingConnection } from '../../support/connection-click.ts'
 import { archiveSpace, createDocument, createDocumentIn, createTeamSpace, createUser, editLeaseEndReason, withDatabase } from '../../support/database.ts'
-import { commandMark, editorView, probeCommands, runFacade, scrollAndSelect } from '../../support/editor-probe.ts'
+import { commandMark, editorView, probeCommands, runFacade, scrollAndSelect, shownCell } from '../../support/editor-probe.ts'
 import { chooseAutosave, expect, test } from '../../support/fixtures.ts'
 import { blockFormulaWorker, formulaRecoveryNotice } from '../../support/formula-worker-fault.ts'
 import { pressUniverShortcut } from '../../support/keyboard.ts'
 import { firstPage, launchPersistentProfile } from '../../support/persistent-profile.ts'
 import { expectEntriesUnchanged, grantClipboard, OTHER_READ_ONLY_ENTRIES, PROBE_FACADE_ENTRIES, UI_ENTRIES } from '../../support/read-only-checks.ts'
-import { ALERT, closePermissionAlert, OPENED, scene, watch } from '../../support/read-only.ts'
+import { ALERT, closePermissionAlert, nextFrames, OPENED, scene, watch } from '../../support/read-only.ts'
 import { withSaveFirst } from '../../support/save-before-heartbeat.ts'
 import { loginThroughApi } from '../../support/session.ts'
-import { appendSheet, cellOf, createSheetThroughApi, createSheetThroughUi, editingBy, editingNotice, EDITOR_TEST_TIMEOUT, editorSurface, enterEditButton, enterEditing, exitEditButton, exitEditing, isSaveRequest, lostNotice, openAndEnterEditing, openReader, READING_NOTE, readingNote, requestEditButton, saveAndWait, saveButton, savedContent, saveStatus, selectCell, sheetTab, typeInCell, waitForEditorAccess, waitForLostToReading, wouldPromptOnLeave } from '../../support/sheet.ts'
+import { appendSheet, cellOf, clickEditEntry, clickToEdit, createSheetThroughApi, createSheetThroughUi, editingBy, editingNotice, EDITOR_TEST_TIMEOUT, editorSurface, enterEditButton, enterEditing, exitEditButton, exitEditing, holdLeaseRelease, isSaveRequest, lostNotice, openAndEnterEditing, openReader, READING_NOTE, readingNote, requestEditButton, saveAndWait, saveButton, savedContent, saveStatus, selectCell, sheetTab, startExitInPlace, typeInCell, waitForEditorAccess, waitForLostToReading, wouldPromptOnLeave } from '../../support/sheet.ts'
 
 // 打开编辑器的用例：整份 spec 放宽时限（support/sheet.ts 里有实测数字与理由）
 test.describe.configure({ timeout: EDITOR_TEST_TIMEOUT })
@@ -424,6 +427,37 @@ test.describe('US-M3-01 公式计算进行中点"编辑"：销毁的旧编辑器
   })
 })
 
+test.describe('US-M3-01 退出编辑的过程中编辑器收不到输入（M6-P3 S3 独立审查 I-1）', { tag: '@test-build' }, () => {
+  test('US-M3-01 退出编辑的过程中（交互屏障挂着、释放编辑权的请求在途），焦点仍在原处：Delete、退格都不改选中的单元格；以只读重建之后与退出之前一致', async ({ page }) => {
+    await loginThroughApi(page, await createUser('exit-keys-sheet', '作者'))
+    const documentId = await createSheetThroughApi(page)
+    await openAndEnterEditing(page, documentId, 'steady')
+    await typeInCell(page, 'A1', 'keep')
+    await saveAndWait(page)
+    await selectCell(page, 'A1')
+    const focused = await page.evaluate(() => document.activeElement?.id)
+    const release = await holdLeaseRelease(page, documentId)
+    try {
+      // 不经指针开始退出：焦点留在单元格编辑器的隐藏输入框（WebKit 上点按钮不移走焦点；空闲释放、被接管时没有点击）
+      await startExitInPlace(page)
+      await expect(editorSurface(page), '退出已经开始：交互屏障挂着').toHaveAttribute('data-editor-state', 'loading')
+      await expect.poll(release.seen, { message: '没有修改：已经捕获，释放编辑权的请求在途（被扣住）' }).toBe(true)
+      expect(await page.evaluate(() => document.activeElement?.id), '焦点仍在原处').toBe(focused)
+      // SDK 的快捷键（Delete、退格清空选中的单元格）在窗口的捕获阶段监听：屏障要排在它前面才挡得住
+      for (const key of ['Delete', 'Backspace']) {
+        await page.keyboard.press(key)
+        await nextFrames(page)
+        expect(await shownCell(page, 'A1'), `退出的过程中按 ${key} 不改单元格`).toBe('keep')
+      }
+    }
+    finally {
+      release.letGo()
+    }
+    await waitForEditorAccess(page, 'read')
+    await expect.poll(async () => shownCell(page, 'A1'), { message: '以只读重建之后与退出之前一致' }).toBe('keep')
+  })
+})
+
 test.describe('US-M3-12 失去编辑权之后另存为副本（M3-P2 设计 §3.2、§3.4）', () => {
   test('US-M3-12 空间刚被归档（还读得到、不能编辑了）：另存为副本，副本是本页的内容、标题带上失效时的时间、在自己的个人空间；本页按最新的版本回到阅读，链接打开副本', async ({ page }) => {
     const lead = await createUser('copy-lost-lead')
@@ -446,7 +480,7 @@ test.describe('US-M3-12 失去编辑权之后另存为副本（M3-P2 设计 §3.
       await waitForEditorAccess(page, 'read')
 
       // 另存为副本：成功之后本页按服务器上的最新版本回到阅读（只能查看），读屏状态区说明已另存为副本，链接在新标签页打开它
-      await lost.getByRole('button', { name: '另存为副本', exact: true }).click()
+      await clickNeedingConnection(page, lost.getByRole('button', { name: '另存为副本', exact: true }), '另存为副本')
       await waitForLostToReading(page)
       const notice = page.locator('#editor-chrome').getByRole('status').filter({ hasText: '已另存为副本' })
       await expect(notice).toContainText(/已另存为副本《共同的表（冲突副本 \d{4}-\d{2}-\d{2} \d{2}:\d{2}）》。/)
@@ -519,7 +553,7 @@ test.describe('US-M3-12 失去编辑权之后另存为副本（M3-P2 设计 §3.
     expect(await wouldPromptOnLeave(page)).toBe(true)
 
     // 键盘按"另存为副本"：副本建好；按最新的内容重建又失败，留在失去编辑权——说明已另存为副本、链接照旧，可以重新加载，离开不再提示
-    await page.keyboard.press('Enter')
+    await clickNeedingConnection(page, saveCopy, '另存为副本', { press: 'Enter' })
     await expect(lost).toContainText(/已另存为副本《共同的表（冲突副本 \d{4}-\d{2}-\d{2} \d{2}:\d{2}）》。/)
     await expect(lost).toContainText('没能载入最新的版本')
     await expect(page.getByText('编辑器加载失败，请刷新页面重试')).toHaveCount(0)
@@ -576,7 +610,7 @@ test.describe('US-M3-12 失去编辑权之后另存为副本（M3-P2 设计 §3.
       expect(fault.attempts()).toBe(1)
       expect(page.workers().filter(worker => /\/formula\.worker-/.test(new URL(worker.url()).pathname))).toHaveLength(0)
       expect(await wouldPromptOnLeave(page)).toBe(true)
-      await lost.getByRole('button', { name: '另存为副本', exact: true }).click()
+      await clickNeedingConnection(page, lost.getByRole('button', { name: '另存为副本', exact: true }), '另存为副本')
       await waitForLostToReading(page)
       await waitForEditorAccess(page, 'read')
       await expect(saveStatus(page)).toHaveText('只能查看')
@@ -615,13 +649,10 @@ test.describe('US-M3-01 进入、退出编辑没有成功时焦点留在页头�
     await loginThroughApi(page, await createUser('focus-success'))
     const documentId = await createSheetThroughApi(page)
     await openReader(page, documentId)
-    await enterEditButton(page).focus()
-    await page.keyboard.press('Enter')
+    await clickEditEntry(page, enterEditButton(page), '编辑', { press: 'Enter' })
     await waitForEditorAccess(page, 'edit')
     await expect.poll(async () => focusPlace(page)).toBe('editor')
-    await exitEditButton(page).focus()
-    await page.keyboard.press('Enter')
-    await waitForEditorAccess(page, 'read')
+    await exitEditing(page, 'ready', { press: 'Enter' })
     await expect.poll(async () => focusPlace(page)).toBe('editor')
   })
 
@@ -667,8 +698,7 @@ test.describe('US-M3-01 进入、退出编辑没有成功时焦点留在页头�
     // 别人退出编辑；我（手里的持有者还是别人）点"请求编辑"：没人在编辑，随即进入编辑；改一处，断网时键盘按"退出编辑"：保存失败，留在编辑，
     // 焦点还在"退出编辑"上
     await exitEditing(anotherDevice)
-    await requestEditButton(page).click()
-    await waitForEditorAccess(page, 'edit')
+    await clickToEdit(page, requestEditButton(page), '请求编辑')
     await typeInCell(page, 'A1', 'x')
     await expect(saveStatus(page)).toHaveText('有未保存的修改')
     const isContent = (url: URL): boolean => url.pathname === `/api/documents/${documentId}/content`

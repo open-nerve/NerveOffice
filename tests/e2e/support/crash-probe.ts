@@ -14,7 +14,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { expect } from './browser-crash.ts'
 import { e2eOrigin } from './environment.ts'
 import { gotoWithDiagnostics } from './navigation-diagnostics.ts'
-import { probePipeline, removeMirrorOf } from './outbox-probe.ts'
+import { probeDatabase, probePipeline, removeMirrorOf } from './outbox-probe.ts'
 
 /** 每次写的内容：约 5 MiB 的字符（设计 §3.7，与 M0 的大表相当；base64 字符几乎压不动，gzip 之后约 3.8 MiB） */
 export const CRASH_CONTENT_CHARS = 5 * 1024 * 1024
@@ -131,6 +131,14 @@ export interface CrashCheck {
 export interface OpenCrashProbeOptions {
   readonly beforeRegister?: (page: Page) => Promise<void>
   readonly mirrorHeld?: boolean
+}
+
+/**
+ * 登记之前经删库的接口删掉发件箱的库：造出"浏览器崩溃、重开之后库没了"（交给 openCrashProbe 的 beforeRegister）。原来往 IndexedDB 日志结尾补半条
+ * 记录、让 Chromium 自己删库；新版 Chrome 不再接着用旧日志，造不出来了（UR-034，docs/upstream/UR-034-chromium-indexeddb-torn-log-wipe.md）
+ */
+export async function removeOutboxDatabase(page: Page): Promise<void> {
+  expect(await probeDatabase(page, 'remove', 5_000), '登记之前删掉发件箱的库').toBe('deleted')
 }
 
 /** 登记时镜像没拿到句柄（OPFS 的探针 Worker 刚放开，放开是异步的）之后再登记的次数与间隔 */

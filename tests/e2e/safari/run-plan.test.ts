@@ -7,7 +7,7 @@ import type { Received } from './run-plan.ts'
 import { describe, expect, it } from 'vitest'
 import { SELFTEST_REPORT_FORMAT } from '../../../apps/web/src/editor/testing/selftest-report.ts'
 import { DOC_SELFTEST_STEPS, S3_WAITER_STEPS, SELFTEST_STEPS, stepsOf } from '../support/selftest-plan.ts'
-import { chainOf, CLOSE_PATH, DONE_PATH, exitCodeOf, nextAfter, outcomeOf, parseReportRequest, probeReportsOf, REPORT_PATH, reportUrlOf, runStepsFor, selectSteps, serverJudgedOutcome, SHADE_COMMAND_PATH, SHADE_PAGE, SHADE_PATH, STEP_CHOICES, timingLines } from './run-plan.ts'
+import { chainOf, CLOSE_PATH, DONE_PATH, exitCodeOf, failureAnnotations, nextAfter, outcomeOf, parseReportRequest, probeReportsOf, REPORT_PATH, reportUrlOf, runStepsFor, selectSteps, serverJudgedOutcome, SHADE_COMMAND_PATH, SHADE_PAGE, SHADE_PATH, STEP_CHOICES, timingLines } from './run-plan.ts'
 
 const ORIGIN = 'http://127.0.0.1:4100'
 const COLLECTOR = 'http://127.0.0.1:4200'
@@ -123,36 +123,39 @@ function definitionsOf(option: string): ReturnType<typeof stepsOf> {
   return stepsOf(picked.definitions, { author: user('author'), viewer: user('viewer') }, picked.definitions.map(definition => `${definition.id}-doc`))
 }
 
-describe('文字文档的四步（M6-P2 S10 spec §5）', () => {
-  it('不带 --steps 仍是表格的 29 步（原来的运行不变）；带了从文字文档的四步、表格的 29 步与 S3 的两步里选，按选择范围里的先后', () => {
+describe('文字文档的五步（M6-P2 S10 spec §5；M6-P3 S7 加 doc-slash）', () => {
+  it('不带 --steps 仍是表格的 29 步（原来的运行不变）；带了从文字文档的五步、表格的 29 步与 S3 的两步里选，按选择范围里的先后', () => {
     expect(runStepsFor(undefined)).toEqual({ definitions: SELFTEST_STEPS })
     expect(SELFTEST_STEPS).toHaveLength(29)
     expect(STEP_CHOICES.map(definition => definition.id).sort()).toEqual([...DOC_SELFTEST_STEPS, ...SELFTEST_STEPS, ...S3_WAITER_STEPS].map(definition => definition.id).sort())
-    expect(definitionsOf('doc-composition,doc-enter-exit,doc-read-only,doc-format').map(step => step.id)).toEqual(['doc-read-only', 'doc-format', 'doc-enter-exit', 'doc-composition'])
+    expect(definitionsOf('doc-slash,doc-composition,doc-enter-exit,doc-read-only,doc-format').map(step => step.id)).toEqual(['doc-read-only', 'doc-format', 'doc-enter-exit', 'doc-composition', 'doc-slash'])
+    expect(definitionsOf('doc-slash').map(step => step.id)).toEqual(['doc-slash'])
     expect(definitionsOf('request-waiter-expired').map(step => step.id)).toEqual(['request-waiter-expired'])
     expect(runStepsFor('doc-enter-exit')).toEqual({ error: '--steps 选了 doc-enter-exit，它与 doc-format 共用文档，要一起选' })
     expect(runStepsFor('doc-nope')).toHaveProperty('error', expect.stringContaining('不认识的步骤：doc-nope'))
   })
 
-  it('四步都由上一步带过去，依次交回之后去结束页；doc-enter-exit 直接打开 doc-format 那份文档的编辑器页（同一个浏览器里已经以作者登录）', () => {
-    const chain = chainOf(definitionsOf('doc-read-only,doc-format,doc-enter-exit,doc-composition'), ORIGIN, COLLECTOR)
+  it('五步都由上一步带过去，依次交回之后去结束页；doc-enter-exit 直接打开 doc-format 那份文档的编辑器页（同一个浏览器里已经以作者登录）', () => {
+    const chain = chainOf(definitionsOf('doc-read-only,doc-format,doc-enter-exit,doc-composition,doc-slash'), ORIGIN, COLLECTOR)
     expect(chain.map(link => [link.step.id, link.opened, link.after])).toEqual([
       ['doc-read-only', false, 'next'],
       ['doc-format', false, 'next'],
       ['doc-enter-exit', false, 'next'],
-      ['doc-composition', false, 'done'],
+      ['doc-composition', false, 'next'],
+      ['doc-slash', false, 'done'],
     ])
-    expect(chain.map(link => link.url.startsWith(`${ORIGIN}/selftest.html#`))).toEqual([true, true, false, true])
+    expect(chain.map(link => link.url.startsWith(`${ORIGIN}/selftest.html#`))).toEqual([true, true, false, true, true])
     const editor = new URL(chain[2]?.url ?? '')
     expect(editor.pathname).toBe('/documents/doc-format-doc')
     expect(editor.searchParams.get('selftest')).toBe('doc-enter-exit')
     expect(nextAfter(chain, 1, COLLECTOR)).toBe(chain[2]?.url)
-    expect(nextAfter(chain, 3, COLLECTOR)).toBe(`${COLLECTOR}${DONE_PATH}`)
+    expect(nextAfter(chain, 3, COLLECTOR)).toBe(chain[4]?.url)
+    expect(nextAfter(chain, 4, COLLECTOR)).toBe(`${COLLECTOR}${DONE_PATH}`)
   })
 
   /**
    * 驱动脚本按这个顺序编排：先等由上一步带过去的几步（前 chained 步）交回，hidden-save 是其中最后一步，之后另开交接与请求编辑的几步。
-   * 文字文档的四步排在选择范围的最前，任何选法（选择范围的子序列）都保持这个顺序；排在表格另开的几步之后时，它们永远等不到
+   * 文字文档的几步排在选择范围的最前，任何选法（选择范围的子序列）都保持这个顺序；排在表格另开的几步之后时，它们永远等不到
    */
   it('选择范围里由上一步带过去的步骤都在另开的步骤之前，hidden-save 是其中最后一步；与表格的步骤一起选时文字文档的排在前面', () => {
     const chain = chainOf(stepsOf(STEP_CHOICES, { author: user('author'), viewer: user('viewer') }, STEP_CHOICES.map(definition => `${definition.id}-doc`)), ORIGIN, COLLECTOR)
@@ -236,6 +239,27 @@ describe('每步的结论与退出码', () => {
     const base = { scenario: 'formula-timing', documentId: main.documentId, page: { state: 'ready', readOnly: false } } as const
     expect(outcomeOf(main, report({ ...base, checks: [poisoned] }))).toEqual(expect.objectContaining({ status: 'failed', problems: [`formula.rebuild-during-calc：${poisoned.detail}`] }))
     expect(outcomeOf(main, report({ ...base, checks: [poisoned] }))).not.toHaveProperty('known')
+  })
+})
+
+describe('不通过时的注解（failureAnnotations）', () => {
+  const step = firstStep()
+  const passed = outcomeOf(step, report())
+  const failed = outcomeOf(step, report({ checks: [{ id: 'facade.筛选', pass: true, detail: '取消了', ms: 3 }, { id: 'save.button', pass: false, detail: '20 秒内没有存上', ms: 20_001 }], pageErrors: ['TypeError: x'] }))
+
+  it('每个不通过、没有交回的步骤一条，写明步骤、几项通过与每个问题；通过的不写', () => {
+    expect(failureAnnotations([passed, failed, outcomeOf(step, undefined)], [], undefined)).toEqual([
+      '::error title=真实 Safari 自检（read-only）::不通过（1/2 项）：save.button：20 秒内没有存上%0A页面错误：TypeError: x',
+      '::error title=真实 Safari 自检（read-only）::没有结果（0/0 项）：没有交回结果（超时）',
+    ])
+    expect(failureAnnotations([passed], [], undefined)).toEqual([])
+  })
+
+  it('服务器上的核对不对、这一次作废，各另写一条', () => {
+    expect(failureAnnotations([passed], ['doc-format：修订号是 1', 'doc-slash：正文不同'], undefined)).toEqual([
+      '::error title=真实 Safari 自检（服务器上的核对）::doc-format：修订号是 1%0Adoc-slash：正文不同',
+    ])
+    expect(failureAnnotations([passed], [], '用户回来了')).toEqual(['::error title=真实 Safari 自检::这一次作废：用户回来了'])
   })
 })
 

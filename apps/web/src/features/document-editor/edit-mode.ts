@@ -251,9 +251,18 @@ export type OpenCheckFailures = Extract<OpenCheck, { readonly ok: false }>['fail
 
 /**
  * 编辑模式对编辑器的要求（M6-P1 S8 spec §1.3）：会话层的窄接口的并集——保存（EditingSessionEditor）、槽位（SlotEditor：视图状态、销毁与
- * 生命周期）与新建之后的打开自检。编辑器（例如表格编辑器 SheetEditor）是它的超集，各类型的装配把编辑器的类型交给 createEditMode 时由类型检查核对
+ * 生命周期）、新建之后的打开自检与开始切换时的收尾输入。编辑器（例如表格编辑器 SheetEditor）是它的超集，各类型的装配把编辑器的类型交给
+ * createEditMode 时由类型检查核对
  */
-export type ModeEditor<View, Stage extends string> = EditingSessionEditor & SlotEditor<View, Stage> & { readonly openCheck: OpenCheck }
+export type ModeEditor<View, Stage extends string> = EditingSessionEditor & SlotEditor<View, Stage> & {
+  readonly openCheck: OpenCheck
+  /**
+   * 收尾输入（M6-P3 S10，S3 独立审查 I-1）：开始切换时、页面随“模式变了”的通知挂上交互屏障之前调用（setMode）。屏障在页面载入时装上，
+   * 排在编辑器在窗口上的监听之前，挂着时输入策略补发的事件同样被拦下：待发的组字结束要在这之前补发、平台的菜单要在这之前关上。
+   * 阅读时什么也不做
+   */
+  readonly settleInput: () => void
+}
 
 /** 阅读时上一次操作留下的说明 */
 export type ReadingNotice
@@ -1022,21 +1031,36 @@ export function createEditMode<Editor extends ModeEditor<View, Stage>, View, Sta
 
   /**
    * 换上新的状态：离开阅读时停止检查，从别的状态进入阅读时立即检查一次（阅读之内的变化不打断检查的节奏）。
-   * 视图状态在开始切换的那一刻取出（M6-P2 S5，需求方 2026-12-02 定）：进入换编辑器的状态之前（页面随之挂上交互屏障、改页头，
-   * 编辑器的视口可能随版面变），槽位先从现在的编辑器留住它，重建时用这一份；回到不换编辑器的状态时作废（没走到重建，或者已经用过）
+   * 开始切换的那一刻（进入换编辑器的状态、通知页面之前；页面收到通知才挂上交互屏障、改页头）：
+   * - 先让现在的编辑器收尾输入（M6-P3 S10，S3 独立审查 I-1，需求方 2026-12-12 定）：补发待发的组字结束、关上平台的菜单，之后的输入由屏障拦下；
+   * - 再取出视图状态（M6-P2 S5，需求方 2026-12-02 定；编辑器的视口可能随版面变）：槽位从现在的编辑器留住它，重建时用这一份；
+   *   回到不换编辑器的状态时作废（没走到重建，或者已经用过）
    */
   function setMode(next: EditModeState): void {
     const wasReading = mode.kind === 'reading'
-    if (!switchingMode(mode) && switchingMode(next))
+    if (!switchingMode(mode) && switchingMode(next)) {
+      settleInput()
       slot.holdViewState()
-    else if (!switchingMode(next))
+    }
+    else if (!switchingMode(next)) {
       slot.dropHeldViewState()
+    }
     mode = next
     if (next.kind !== 'reading')
       checks.stop()
     else if (!wasReading)
       checks.checkNow()
     notify()
+  }
+
+  /** 让现在的编辑器收尾输入（见 ModeEditor 的 settleInput）：出错时上报，照常切换 */
+  function settleInput(): void {
+    try {
+      slot.editor()?.settleInput()
+    }
+    catch (error) {
+      options.reportError(error)
+    }
   }
 
   /** 开始一件新的事：之前那件事的后续作废。返回这件事的标识 */

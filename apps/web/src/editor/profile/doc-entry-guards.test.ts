@@ -52,15 +52,13 @@ describe('文字文档不支持的命令（M0 的 15 个，spikes/m0/src/harness
 })
 
 describe('文字文档过渡期守卫的命令（每项写明开放的 Phase）', () => {
-  it('图片与链接到 M6-P4、表格到 M6-P3；取消链接只删除数据，不拦（同表格）', () => {
+  it('图片与链接到 M6-P4（表格在 M6-P3 S4 开放，已去掉，改由表格守卫判定位置）；取消链接只删除数据，不拦（同表格）', () => {
     expect(DOC_TRANSITIONAL_COMMANDS.map(guarded => [guarded.id, guarded.opensIn])).toEqual([
       ['doc.command.insert-float-image', 'M6-P4'],
       ['doc.command.insert-doc-image', 'M6-P4'],
       ['doc.operation.show-hyper-link-edit-popup', 'M6-P4'],
       ['docs.command.add-hyper-link', 'M6-P4'],
       ['docs.command.update-hyper-link', 'M6-P4'],
-      ['doc.operation.create-table', 'M6-P3'],
-      ['doc.command.create-table', 'M6-P3'],
     ])
     expect(DOC_TRANSITIONAL_COMMANDS.filter(guarded => guarded.source.trim() === '')).toEqual([])
   })
@@ -99,8 +97,9 @@ describe('装上的文字文档入口守卫', () => {
     const notify = vi.fn<(message: string) => void>()
     installDocEntryGuards(facade.api, { access: 'edit', notify })
     expect(facade.fire(command('doc.command.insert-section-break')).cancel).toBe(true)
-    expect(facade.fire(command('doc.command.create-table')).cancel).toBe(true)
+    expect(facade.fire(command('doc.command.insert-doc-image')).cancel).toBe(true)
     expect(facade.fire(command('doc.command.insert-text')).cancel).toBeUndefined()
+    expect(facade.fire(command('doc.command.create-table')).cancel, '表格已开放（M6-P3 S4），位置由表格守卫判定').toBeUndefined()
     expect(notify.mock.calls).toEqual([[DOC_UNSUPPORTED_MESSAGE], [DOC_LATER_MESSAGE]])
   })
 

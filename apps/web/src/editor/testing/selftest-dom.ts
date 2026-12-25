@@ -81,10 +81,15 @@ function keyboardEvent(type: 'keydown' | 'keyup', combo: KeyCombo): KeyboardEven
   return event
 }
 
+/** 派发一个按键事件（合成事件；按下与松开分开派发时用，例如 Safari 中文标点的序列里按下时的 keyCode 是 229、松开时是这个键的） */
+export function dispatchKey(target: Element, type: 'keydown' | 'keyup', combo: KeyCombo): void {
+  target.dispatchEvent(keyboardEvent(type, combo))
+}
+
 /** 按下再松开一个组合键（合成事件） */
 export function pressKeys(target: Element, combo: KeyCombo): void {
-  target.dispatchEvent(keyboardEvent('keydown', combo))
-  target.dispatchEvent(keyboardEvent('keyup', combo))
+  dispatchKey(target, 'keydown', combo)
+  dispatchKey(target, 'keyup', combo)
 }
 
 // ---- 指针 ----

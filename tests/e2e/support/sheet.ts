@@ -5,6 +5,7 @@ import type { CreatableDocumentType, SaveContentResponse } from '@nerve-office/c
 import type { Locator, Page, Request, Route } from '@playwright/test'
 import { gunzipSync } from 'node:zlib'
 import { EDIT_LEASE_HEARTBEAT_SECONDS, revisionFromEtag, saveContentResponseSchema, SHEET_TEMPLATE } from '@nerve-office/contracts'
+import { clickNeedingConnection } from './connection-click.ts'
 import { editLeaseEndReason } from './database.ts'
 import { e2eOrigin } from './environment.ts'
 import { expect } from './fixtures.ts'
@@ -180,19 +181,130 @@ export async function waitForLostToReading(page: Page): Promise<void> {
   await waitForEditorAccess(page, 'read')
 }
 
+/** 编辑器容器的状态与 access、页头看得见的状态，一次读出：判断点下去的这一下开始了没有（DEF-096，support/connection-click.ts） */
+async function switchSignals(page: Page): Promise<{ readonly state: string | null, readonly access: string | null, readonly status: string }> {
+  return page.evaluate(({ surface, access }) => {
+    const element = document.querySelector(surface)
+    return {
+      state: element?.getAttribute('data-editor-state') ?? null,
+      access: element?.getAttribute(access) ?? null,
+      status: document.querySelector('#editor-chrome [data-slot="header-status"]')?.textContent ?? '',
+    }
+  }, { surface: EDITOR_SURFACE, access: EDITOR_ACCESS })
+}
+
+/** 要先向服务端确认会话时页头的说法（点"编辑""退出编辑""保存"都可能先确认） */
+const CHECKING_SESSION = '正在确认登录状态…'
+
+/**
+ * 阅读时页头里那一个按钮（"编辑""在此编辑""请求编辑"）点下去之后换成的说法：进行中，或者已经有了结果
+ * （那边没能交出时"仍在此编辑"，请求在等时"取消请求"）
+ */
+const ENTER_PROGRESS = /^(?:正在进入编辑…|正在接手…|仍在此编辑|正在请求…|取消请求|正在取消…)$/
+
+/**
+ * 点进入编辑的按钮开始了的样子：点下去的那个事件里挂上交互屏障（容器 loading），或者已经是可编辑的编辑器；页头说正在确认登录状态、
+ * 正在进入编辑；那个按钮换成了进行中的说法
+ */
+async function enteringStarted(page: Page): Promise<boolean> {
+  const { state, access, status } = await switchSignals(page)
+  if (state === 'loading' || access === 'edit' || status === CHECKING_SESSION || status === '正在进入编辑…')
+    return true
+  return chrome(page).getByRole('banner').getByRole('button', { name: ENTER_PROGRESS }).isVisible()
+}
+
+/** 点"退出编辑"开始了的样子：容器 loading，或者已经是只读的编辑器；页头说正在确认登录状态、正在退出编辑 */
+export async function exitingStarted(page: Page): Promise<boolean> {
+  const { state, access, status } = await switchSignals(page)
+  return state === 'loading' || access === 'read' || status === CHECKING_SESSION || status === '正在退出编辑…'
+}
+
+/** 点"保存"开始了的样子：页头的保存状态是正在确认登录状态、保存中、已保存到云端，或只差公式的结果（修改都已存上） */
+const SAVE_STARTED = new Set([CHECKING_SESSION, '保存中…', '已保存到云端', '公式结果尚未保存（算完之后自动保存）'])
+
+async function saveStarted(page: Page): Promise<boolean> {
+  return SAVE_STARTED.has((await switchSignals(page)).status)
+}
+
 /**
  * 点"编辑"，等可编辑的编辑器就绪（M3-P2：申请编辑权、以可编辑重建）。点下去的那个事件里页面就挂上交互屏障
- * （data-editor-state 变成 loading），所以之后等到的就绪是新建的那一个；进不去（被占用、不能编辑了）时等不到 edit，用例失败
+ * （data-editor-state 变成 loading），所以之后等到的就绪是新建的那一个；进不去（被占用、不能编辑了）时等不到 edit，用例失败。
+ * 点击时浏览器短暂离线、这一下被忽略的，等联网恢复之后再点一次（DEF-096）
  */
 export async function enterEditing(page: Page, stage: 'ready' | 'steady' = 'ready'): Promise<void> {
-  await enterEditButton(page).click()
+  await clickToEdit(page, enterEditButton(page), '编辑', stage)
+}
+
+/** 点"在此编辑"（本人接管：那边先保存再交出），等可编辑的编辑器就绪；点击时短暂离线同"编辑"（DEF-096） */
+export async function takeOverHere(page: Page, stage: 'ready' | 'steady' = 'ready'): Promise<void> {
+  await clickToEdit(page, takeOverHereButton(page), '在此编辑', stage)
+}
+
+/**
+ * 点阅读时页头里的那个按钮（name 是它此刻的说法："编辑"，或者同一个位置上的"在此编辑""请求编辑"：持有者是自己、别人已经不在编辑时
+ * 随即进入），等可编辑的编辑器就绪；点击时短暂离线同"编辑"（DEF-096）
+ */
+export async function clickToEdit(page: Page, button: Locator, name: string, stage: 'ready' | 'steady' = 'ready'): Promise<void> {
+  await clickEditEntry(page, button, name)
   await waitForEditorAccess(page, 'edit', stage)
 }
 
-/** 点"退出编辑"，等只读的编辑器就绪（M3-P2：先保存、释放编辑权、以只读重建） */
-export async function exitEditing(page: Page, stage: 'ready' | 'steady' = 'ready'): Promise<void> {
-  await exitEditButton(page).click()
+/**
+ * 只点进入编辑的按钮（阅读时页头里的那一个，或者恢复说明里的"恢复并编辑"），不等结果：之后可能进入编辑、也可能回到阅读，由调用方核对；
+ * 点击时短暂离线同"编辑"（DEF-096）；press 是用键盘按的键（例如 'Enter'），省略时用鼠标点
+ */
+export async function clickEditEntry(page: Page, button: Locator, name: string, options: { readonly press?: string } = {}): Promise<void> {
+  await clickNeedingConnection(page, button, name, { ...options, started: async () => enteringStarted(page) })
+}
+
+/**
+ * 点"退出编辑"，等只读的编辑器就绪（M3-P2：先保存、释放编辑权、以只读重建）；点击时短暂离线同"编辑"（DEF-096）。press 是用键盘按的键
+ * （例如 'Enter'：焦点先移到按钮上），省略时用鼠标点
+ */
+export async function exitEditing(page: Page, stage: 'ready' | 'steady' = 'ready', options: { readonly press?: string } = {}): Promise<void> {
+  await clickNeedingConnection(page, exitEditButton(page), '退出编辑', { ...options, started: async () => exitingStarted(page) })
   await waitForEditorAccess(page, 'read', stage)
+}
+
+/**
+ * 不经指针开始退出编辑（M6-P3 S10）：调用"退出编辑"的 click()——只派发 click，没有 pointerdown、mousedown，焦点也不离开正文或单元格的隐藏输入框，
+ * 同 WebKit 上点按钮不移走焦点，也同空闲释放、被接管这些不经点击的离开。不等退出完成；点击时短暂离线同"退出编辑"（DEF-096）
+ */
+export async function startExitInPlace(page: Page): Promise<void> {
+  await clickNeedingConnection(page, exitEditButton(page), '退出编辑', {
+    started: async () => exitingStarted(page),
+    trigger: async () => exitEditButton(page).evaluate((button) => {
+      if (!(button instanceof HTMLElement))
+        throw new Error('"退出编辑"不是 HTML 元素')
+      button.click()
+    }),
+  })
+}
+
+/** 扣住的释放编辑权的请求：seen 是请求到了没有（被扣住），letGo 放它照常发出 */
+export interface HeldRelease {
+  readonly seen: () => boolean
+  readonly letGo: () => void
+}
+
+/**
+ * 扣住本页释放编辑权的请求（DELETE …/edit-lease）：退出编辑停在释放这一步——已经保存与捕获，交互屏障挂着、还没以只读重建（M6-P3 S10）。
+ * letGo 之后照常发出；别的请求原样放行
+ */
+export async function holdLeaseRelease(page: Page, documentId: string): Promise<HeldRelease> {
+  let letGo: () => void = () => {}
+  const held = new Promise<void>((resolve) => {
+    letGo = resolve
+  })
+  let seen = false
+  await page.route(`**/api/documents/${documentId}/edit-lease`, async (route) => {
+    if (route.request().method() !== 'DELETE')
+      return route.fallback()
+    seen = true
+    await held
+    return route.fallback()
+  })
+  return { seen: () => seen, letGo: () => letGo() }
 }
 
 /**
@@ -230,10 +342,18 @@ export async function reloadAndEnterEditing(page: Page, stage: 'ready' | 'steady
 /** 在列表页点"新建表格"，整页打开编辑器页（?edit=new：刚建好的直接进入编辑，进入之后地址里去掉它）；返回新文档的 id */
 export async function createSheetThroughUi(page: Page): Promise<string> {
   await page.goto('/')
-  await page.getByRole('button', { name: '新建表格' }).click()
-  await waitForEditorAccess(page, 'edit')
+  await createFromList(page, '新建表格')
   await expect(page).toHaveURL(/\/documents\/[\da-f-]{36}$/)
   return new URL(page.url()).pathname.split('/').at(-1) ?? ''
+}
+
+/**
+ * 在已经打开的列表页点"新建表格"或"新建文字文档"，等新文档在编辑器页进入编辑（?edit=new）。
+ * 点击时短暂离线、这一下被忽略的，等联网恢复之后再点一次（DEF-096；开始了的样子是按钮换成"正在新建…"或者整页换了地址）
+ */
+export async function createFromList(page: Page, label: '新建表格' | '新建文字文档', stage: 'ready' | 'steady' = 'ready'): Promise<void> {
+  await clickNeedingConnection(page, page.getByRole('button', { name: label, exact: true }), label)
+  await waitForEditorAccess(page, 'edit', stage)
 }
 
 /** A1 写法 → 从 0 开始的行号与列号（只用到单个字母的列） */
@@ -336,9 +456,20 @@ export async function expectFoundOnce(page: Page, text: string): Promise<void> {
   await expect(find).toBeHidden()
 }
 
-/** 点保存并等到"已保存到云端" */
+/** 点保存并等到"已保存到云端"；点击时浏览器短暂离线、这一下被忽略的，等联网恢复之后再点一次（DEF-096） */
 export async function saveAndWait(page: Page): Promise<void> {
-  await saveButton(page).click()
+  await clickNeedingConnection(page, saveButton(page), '保存', { started: async () => saveStarted(page) })
+  await expect(saveStatus(page)).toHaveText('已保存到云端')
+}
+
+/**
+ * 按保存的快捷键（Cmd/Ctrl+S，编辑器页自己的）并等到"已保存到云端"。快捷键与页头的"保存"是同一个保存：按下的时候离线就不上传，
+ * 页头说已离线、等待同步，测试构建暂停了定时的上传，联网之后不会自己存（DEF-096）。认出这种情形时等联网恢复、"保存"重新可用，再按一次；
+ * 焦点留在原处，不移到按钮上（第一下时可能还在开着的单元格编辑器里：按下时单元格随即提交，这一下被忽略也一样，再按时它已经关了）。
+ * 开始了的样子同 saveAndWait
+ */
+export async function saveByShortcutAndWait(page: Page): Promise<void> {
+  await clickNeedingConnection(page, saveButton(page), '保存（Cmd/Ctrl+S）', { trigger: async () => page.keyboard.press('ControlOrMeta+s'), started: async () => saveStarted(page) })
   await expect(saveStatus(page)).toHaveText('已保存到云端')
 }
 

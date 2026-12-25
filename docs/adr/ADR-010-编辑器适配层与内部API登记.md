@@ -438,3 +438,101 @@ Codex 合并前评审 CX2：文字文档改了“段落设置”的行距之后�
 - **文字文档的接线**：`DocEditor` 的 `settlePanels`、`uncommittedInput`、`onUncommittedInputChange` 不再是固定值，与表格一样接 `watchPanelDebounces`。没有单元格编辑器，所以只会是 `none` 或 `pending`。见 ADR-027 的同日补充。
 - **出口**：`PANEL_DEBOUNCES`、`PANEL_UNCOMMITTED_ATTRIBUTE`、`PANEL_UNCOMMITTED_EVENT` 由表格的出口 `index.ts` 挪到不连带表格的 `common.ts`（`panel-debounces.ts` 只引用同目录的 `dom-markers.ts`，每个符号仍只在一个出口导出），`panel-debounce-watch.ts` 改从那里引用。最初的接线经 `index.ts` 引用，把 `@univerjs/sheets`、`@univerjs/engine-formula` 带进了文字文档编辑器的静态引用，推送前的门禁由 `tools/src/lint/doc-editor-closure.test.ts` 拦下（见 P2 实施记录）。
 - **回归**：单元测试 `panel-debounce-watch.test.ts`（清单与收起、展开）、`doc-editor.test.ts`（接线）；E2E 两条，时间停住时改了之后立即退出编辑，服务器上是改过的：文字文档段落设置的行距、表格图片变换面板的宽度。SDK 改了时长或写法时，这两条先失败。
+
+## M6-P3 S2、S3、S10、S12 的补充：输入策略认 docs-ui 的隐藏输入框（2026-12-11～13，S9 补记）
+
+依据 [S2 spec](../v0.1/M6-文字文档/specs/P3-S2-输入法事件归一与按键判定.md)、[S3 spec](../v0.1/M6-文字文档/specs/P3-S3-斜杠不吞字与平台菜单.md)、[S10 spec](../v0.1/M6-文字文档/specs/P3-S10-交互屏障的先后与收尾输入.md)。输入策略（`editor/doc-input/`、`editor/ime/`、`editor/sheet-input-policy.ts`）要认出 docs-ui 给每份文档建的隐藏输入框、照 SDK 的口径读与清它的文字。这些都是 docs-ui 1.0.1 的 DOM 约定或服务字段，不是公开 API，封装在 `internal-api/doc-input.ts`、`doc-slash-menu.ts`，经不连带表格的界面出口 `common-ui.ts` 导出。来源、用途、证据（安装文件的行号）与回归逐项登记在 `registry.ts`：
+
+- `isDocHiddenInput`（S2、S3）：这份文档的隐藏输入框（`data-u-comp="editor"`、id 为 `__editor_<unitId>`）。文字文档的归一只处理它上面的组字事件；`/` 的接管按它认出这份文档的按键；平台的 `/` 菜单锚在它的位置，读屏属性设在它上面。
+- `isAnyDocHiddenInput`（S12 加，DEF-097、DEF-098；取代 S2 第 5 批按 core 的 `SHEET_EDITOR_UNITS` 逐个用 `isDocHiddenInput` 的认法，不按单元 id）：页面上任一 docs-ui 编辑器的隐藏输入框，表格编辑器页的归一用它，单元格编辑器、编辑栏与面板里的编辑框都在内。
+- `docHiddenInputText`、`clearDocHiddenInput`（S3）：照 SDK 的 `_eventHandle` 读输入框里的文字、拦下之后清空，`/` 的判定与 SDK 同一口径。
+- `isDocHiddenInputScroll`（S3）：输入框容器里的滚动（真实组字时浏览器滚动那个 1px 的父元素），不关平台的 `/` 菜单。
+- `watchDocSlashMenuRequests`（S10，只给测试构建）：数段落菜单服务（`DocParagraphMenuService.slashMenuRequest$`）发出的 `/` 菜单请求，E2E 判断“SDK 开没开 `/` 菜单”按请求数，不靠看一次的时间窗。生产代码不用。
+
+升级 SDK 时按登记表的回归逐项复核；单元测试按真实 SDK 建出的元素核对，DOM 约定一变就先失败。移除条件：上游修复 UR-011（`/` 被吞）之后，评估去掉 `/` 的接管与平台菜单；修复 UR-012（WebKit 顺序组字之后撤销多删）之后，评估去掉归一。去掉之前须通过 `slash.spec.ts`、`ime.spec.ts`（文字文档与表格）与页面自检的 doc-slash、doc-composition 两步。
+
+## M6-P3 S13 的补充：面板编辑框撤销之后焦点留在框里（2026-12-13）
+
+**UR-045 的补丁**（DEF-099，需求方 2026-12-13 选“P3 里修，S4 之前”）：
+
+- 现象：表格面板里的编辑框（数据验证、条件格式的应用范围框与公式框）按撤销、重做之后，键盘焦点到了单元格编辑器的隐藏输入框，接着键入的字写进选中的单元格；范围框另因失去焦点整份重写文档，重做栈被清空。
+- 根因：docs-ui 1.0.1 的 `executeEditorUndoRedoCommand` 为了撤销编辑框自己的栈，先把聚焦的单元切到编辑框的文档，执行完在 `finally` 里切回工作簿。切回时 core 同步把 FOCUSING_SHEET 设回真，sheets-ui 的 `DesktopCellEditRenderController` 随即把 DOM 焦点给单元格编辑器（`_focusCellEditorInput`）。
+- 修正：固定 docs-ui 1.0.1 的 ES/CJS 在切回之前记下 DOM 焦点所在的元素；切回之后焦点若因这一步离开了它、它仍在页面上（不是 body），就还给它（`focus({ preventScroll: true })`）。
+  - 失焦与复焦在同一段同步代码里，编辑框的聚焦状态合并成一次更新、仍为真，范围框不再重写文档。
+  - 单元格编辑器与编辑栏不切换聚焦的单元，不受影响。
+  - 补丁与摘要在 `patches/univer-native-focus.json`（同一个包的补丁另含 UR-039、UR-041、UR-044），上游记录见 `docs/upstream/UR-045-editor-undo-moves-focus-to-cell.md`。
+- 没有选的做法（S13 spec §3.1）：
+  - 切回时暂停表格的自动聚焦（ui 的 `DISABLE_AUTO_FOCUS`）：上下文服务要由调用方传入，公式框在 sheets-formula-ui 里，补丁就要改两个包；
+  - 不切回：功能区、菜单与快捷键会按编辑框的文档走；
+  - 直接撤销编辑框的栈：core 的撤销命令只按聚焦的单元取栈。
+- 测试：
+  - 真实 SDK 的单元测试 `internal-api/editor-undo-redo-focus.test.ts`：替身的实例服务在切回工作簿时照 sheets-ui 挪走焦点。补丁前 3 条失败，补丁后 7 条通过。
+  - E2E：`specs/editor/panel-editor-undo.spec.ts` 两条，与 `ime.spec.ts` 里 DEF-098 范围框补上重做的两条。补丁前在 Chromium 上失败，补丁后三个浏览器通过。面板编辑框的打开与读取挪到 `tests/e2e/support/panel-editors.ts`，两份 spec 共用。
+- 本项目的内部 API 用法不变，登记表不动。
+- 移除条件：上游修复同一处之后，须通过上述单元测试与浏览器用例。
+
+## M6-P3 S4 的补充：表格守卫用的插入位置与六处补丁（2026-12-17，2026-12-18 加一处）
+
+需求方 2026-12-14 定：“表格”按钮的禁用、插入表格的对话框取消之后留下的插入位置，两处都补丁修 SDK。2026-12-17 又定了三处：对话框关上之后的焦点（design、docs-ui）与浮动工具栏的环绕方式（drawing-ui），同样补丁修。2026-12-18 定了第六处：表格上面那一段的末尾按 Delete（docs-ui）。登记表（`registry.ts`）与它的测试已同步。
+
+- **新增的内部 API**（都经不连带表格的出口）：
+  - `peekDocInsertPosition`、`clearDocInsertPosition`（`common.ts`，`internal-api/doc-insert-range.ts`）：docs 的 `DocContentInsertService` 的窄封装。这个服务记的是段落菜单设下的插入位置。
+    - 表格守卫（`profile/doc-table-guards.ts`）按建表格的命令会用的同一个位置判定：不带位置参数时先取它，没有才用选区。
+    - 守卫取消建表格时清掉它；否则之后不带选区的段落样式命令会在那里插入一个空段落。
+    - 只交出“看”与“清掉”两样，服务不在时不抛出。
+  - `docDrawingRect`（`common-ui.ts`，`internal-api/doc-drawing-rect.ts`）：只给测试构建。文字文档的探针读图片对象画在页面上的位置，E2E 拖动图片从这里按下，取消之后核对图片回到原处。生产代码不用。
+- **平台的接线**：
+  - `DocEditor` 只在编辑时装表格守卫，排在入口守卫之后、建文档之前，随编辑器销毁摘掉。
+  - 守卫取消拖动图片之后，经 Facade 执行 `doc.command.move-inline-drawing`，只带 `needRefreshDrawings: true`（SDK 自己“锚点没变时只重画”的那一路，不改文档），请 SDK 重画图片，图片回到原处。命令 id 写在 `DOC_REDRAW_DRAWINGS_COMMAND`。
+- **六处补丁**（docs-ui 与 design 的 ES、CJS 对称修改；drawing-ui 照已有补丁只改 ES）：
+  1. **UR-046（docs-ui）**：`getTableDisabledObservable` 订阅时先按选区服务存着的当前选区（`getSelectionInfo()`）算一次，之后照旧跟着 `textSelection$`。判断本身不变。改前功能区切页签时按钮重新订阅，错过已有的选区，单元格里的“表格”按钮可用。
+  2. **UR-047（docs-ui）**：`DocCreateTableOperation` 打开对话框之前取走当前文档的插入位置（`consumeInsertRange`，服务不在时当作没有）。点“确定”时，在执行建表格的命令之前放回去；点“取消”或关掉就丢掉。改前“取消”留下位置，之后功能区的“标题2”在悬停段落之后插入一个空的标题段落。
+  3. **UR-049（docs-ui）**：同一个函数在打开对话框之前，经 `ILayoutService.focus(当前文档)` 把焦点放回这份文档。段落把手的菜单在命令执行之后才收起，对话框打开得快时焦点已在 body；放回之后三条入口打开之前的焦点都在这份文档的隐藏输入框。
+  4. **UR-048（design，新打补丁的包）**：`Dialog` 给 Radix 的 `DialogContent` 加两个回调。
+     - `onOpenAutoFocus` 记下打开时的焦点元素（body 不记）。
+     - `onCloseAutoFocus`：记下的元素还在页面上、而此时焦点在 body（或没有）时，阻止 Radix 的默认处理，把焦点还给它（`preventScroll`）；别的情形照旧交给 Radix。
+     - 改前 Radix 只把焦点还给触发按钮。SDK 的对话框都由服务打开、没有触发按钮，焦点落在 body，接着键入的字哪儿也不去。
+     - 模态、非模态与 `Confirm` 一并生效。
+  5. **UR-050（drawing-ui）**：`DocImageFloatingToolbar` 的 `updateWrappingStyle` 不再先改显示的值。它执行环绕方式的命令，命令结束（执行了、被取消或失败）之后按文档重新读（`finally`，失败照旧传出去）。改前命令被守卫取消之后，下拉仍标着所选的一项。
+  6. **UR-051（docs-ui，2026-12-18）**：`DeleteRightCommand` 的光标折叠分支里，紧接在“段落结尾之后是分节符”那一条之后加一条：光标处是段落结尾、下一个字符是表格开始时交回 false，不执行合并。
+     - 改前它执行 `MergeTwoParagraphCommand`，删掉表格上面那一段的段落结尾。这一段的内容接在表格开始之前，engine-render 的 `parseDataStreamToTree` 排版时丢掉它：整段从画面上消失，数据里还在，服务端照收，重开仍看不见。
+     - 按 dataStream 判断（表格开始不是字形）；段落为空时也一样，表格上方的空行用退格删。服务端不加“表格之前必须是段落结尾”的检查，P4 开放粘贴含表格的内容时再定（需求方 2026-12-18）。
+  - **说明文件**：
+    - docs-ui 在 `patches/univer-native-focus.json`，同一个包另含 UR-039、UR-041、UR-044、UR-045（S4 的是 UR-046、UR-047、UR-049、UR-051）；
+    - design 在新的 `patches/univer-dialog-focus.json`；
+    - drawing-ui 在 `patches/univer-images.json`，同一个包另含 ADR-022 的浮图加载。
+  - 打补丁的包由 16 个变为 17 个，`pnpm-workspace.yaml` 的 `patchedDependencies` 每项都写明原因。上游记录见 `docs/upstream/UR-046`～`UR-051`。
+- **跨模块**：design 的 `Dialog` 两类编辑器共用，表格编辑器的对话框与确认框关上之后，焦点同样回到打开之前的元素（需求方同意）。
+  - 在单元格里键入被数据验证拒绝时，提示框打开之前焦点在表格的隐藏输入框，关上之后回到它。
+  - 工作表标签的右键菜单是 sheets-ui 自己的，执行命令之前不交回焦点，ADR-022 的 ui 补丁管不到它。所以删除工作表的确认框打开之前，焦点在右键点中的标签上，关上之后回到标签。
+  - 用到 SDK 对话框的表格 E2E 在三个浏览器上串行回归，清单见 P3 实施记录 S4。
+- **测试**：
+  - 真实 SDK 的单元测试，补丁之前有效失败，补丁之后全部通过（共 24 条）：
+    - `internal-api/doc-table-button-disabled.test.ts`：从 `DocsUIMenuSchema` 找到“表格”菜单项的工厂，用真实的选区服务，5 条；
+    - `internal-api/doc-create-table-dialog.test.ts`：真实的 `DocContentInsertService`，替身的确认框、命令与布局服务，7 条；
+    - `internal-api/design-dialog-focus.test.tsx`：真实的 `Dialog` 与 `Confirm` 渲染在测试的 DOM 里，6 条；
+    - `internal-api/doc-delete-before-table.test.ts`：真实的 `DeleteRightCommand`，替身的选区、文档、排版与命令服务，6 条（补丁之前前 3 条失败，后 3 条是回归）。
+  - 浮动工具栏的组件要 SDK 的依赖注入与弹出层，单元测试搭不出真实的现场，按浏览器用例先失败。
+  - E2E：`specs/doc-editor/tables.spec.ts`（US-M6-04）与 `specs/editor/dialog-focus.spec.ts`。补丁之前，按钮、插入位置、三条入口的焦点、浮动工具栏、删除工作表的确认框与表格的四个边界在 Chromium 上失败。
+- **移除条件**：上游修复同一处之后，须通过上述单元测试与浏览器用例，再逐项移除补丁。
+- **SDK 源码的行号**（S4 独立审查 M-1）：登记表与代码注释里写的行号，是写下时安装文件（打着当时的补丁）的 `lib/es/index.js` 的。之后的补丁在前面加行，同一文件里靠后的行号就后移：S4 的 docs-ui 补丁在 `DeleteRightCommand` 一带加了 3 行（UR-051，:6288 之后）、`DocCreateTableOperation` 一带加了 17 行、`getTableDisabledObservable` 一带再加 4 行，此前写下的 docs-ui 行号凡在其后的都差这么多。升级或复核时按函数名、命令 id 与菜单 id 找，行号只作参考；本节新增的两项登记与表格守卫（`profile/doc-table-guards.ts`）引的 docs-ui 行号，已按打上 S4 全部补丁（含 UR-051）之后的安装文件改过。
+
+## M6-P3 S5 的补充：功能区按项判断隐藏、查找框的焦点判定（2026-12-19）
+
+两处都是需求方定的补丁修 SDK：UR-052（2026-12-18）、UR-053（2026-12-19）。
+
+- **问题**：文字文档的功能区没有“查找替换”按钮。docs-find-replace 把它放在“开始 → 其他”，find-replace 给表格把同键（`ui.operation.open-find-dialog`）的一项放在“数据 → 整理”，后者只在表格里显示。ui 的 `DesktopRibbonService._updateRibbon` 先把隐藏的项按键记下，再按键过滤所有页签，“开始”里的那一项被一起拿掉。快捷键照常，所以 P2 没有发现；P3 设计 §2.6 写的“功能区按钮”是读代码得出的。
+- **修正（ui，第七处补丁）**：`_updateRibbon` 记下隐藏的项本身（菜单结构里的节点对象），过滤时按对象判断。拿掉的只是 hidden$ 为真的那一项，别处同键的项照常显示。
+  - 只换了比较的依据与两个变量名，行数不变，此前登记的 ui 行号都不受影响。
+  - 照 ui 已有的补丁（ADR-022 的桌面右键菜单）只改 ES。说明文件是 `patches/univer-images.json` 的 ui 一项，CJS 仍是原件。
+  - 影响范围（2026-12-19 用只读脚本逐个核对 1.0.1 各包登记到功能区的菜单结构）：桌面功能区里登记在两处的项只有这一个键。平台自己不往功能区登记菜单项；菜单配置的隐藏按 id 合进 hidden$，同 id 的几项一起隐藏，前后一样。所以表格的功能区不变，“数据”页签的“查找替换”照旧。
+- **测试**：
+  - 真实 SDK 的单元测试 `internal-api/ui-ribbon-hidden-by-item.test.ts`：真实的菜单管理、功能区与配置服务，5 条。补丁之前 3 条失败（同键的另一处也被拿掉），另 2 条是回归。
+  - E2E：`specs/doc-editor/find-replace.spec.ts`（US-M6-07）用功能区按钮打开查找，补丁之前在 Chromium 上失败。表格的查找替换用例照旧回归。
+- **移除条件**：上游修复同一处之后，须通过上述单元测试与浏览器用例，再移除这一处补丁。上游记录见 `docs/upstream/UR-052-ribbon-hides-same-key-items.md`。
+- **问题（UR-053）**：从查找面板点“替换 / 高级查找”展开之后，查找框里按回车不跳到下一处，表格同样。回车的快捷键要求上下文“查找框有焦点”；find-replace 的 `FindReplaceDialog` 在 focusin 时经当前面板交出的 `focusRef` 判断。展开时新面板的查找框带 `autoFocus`，在新面板交出 `focusRef` 之前就取得焦点，这一刻判成没有焦点；之后焦点一直在框里，不再有 focusin。
+- **修正（find-replace，第八处补丁，新打补丁的包）**：focusin 时不经 `focusRef`，直接看焦点所在的元素是不是对话框里的查找框（与 `selectHasFocus` 认的是同一种元素）。
+  - ES、CJS 对称修改；说明文件是新的 `patches/univer-find-replace-focus.json`。打补丁的包由 17 个变为 18 个，`pnpm-workspace.yaml` 写明原因。
+  - 文字文档与表格共用这个对话框，表格的查找替换一并改好（需求方同意）。直接打开的查找、替换面板不变；桌面的界面没有从替换面板收回查找面板的入口（`hideReplace` 只有移动端的设置调用）。
+- **测试（UR-053）**：对话框组件没有导出，只由插件启动时的 `ComponentsController`（也没有导出）登记，单元测试搭不出真实的对话框，按浏览器用例先失败：`specs/doc-editor/find-replace.spec.ts` 的“替换”与“表格里的文字”两条，补丁之前在 Chromium 上失败。表格的查找替换用例照旧回归。
+- **移除条件（UR-053）**：上游修复同一处之后，须通过上述浏览器用例，再移除本补丁。上游记录见 `docs/upstream/UR-053-find-input-focus-after-advanced.md`。

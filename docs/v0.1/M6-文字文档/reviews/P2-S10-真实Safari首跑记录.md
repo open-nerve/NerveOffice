@@ -38,7 +38,7 @@
 | 跑法 | 探测与自检都经 `run.py` 按 native 登记，由会话保护守着桌面会话 |
 | 探测的命令 | `safari:probe --idle 10 --idle-wait 120 --timeout 120` |
 | 自检的命令 | `safari:selftest --front --idle 10 --idle-wait 120 --timeout 1200 --steps doc-read-only,doc-format,doc-enter-exit,doc-composition` |
-| 结果文件 | 产物 `mac-safari-47327942348`，保留到 2026-12-18：<br>• 探测的 `native-safari-probe/2026-12-04T14-25-17Z.json`<br>• 自检的 `native-safari/2026-12-04T14-26-00Z.json`<br>• 两次运行的台账 |
+| 结果文件 | 产物 `mac-safari-47327942348`，保留到 2026-12-18（过期之前没有取得，见 §3.2）：<br>• 探测的 `native-safari-probe/2026-12-04T14-25-17Z.json`<br>• 自检的 `native-safari/2026-12-04T14-26-00Z.json`<br>• 两次运行的台账 |
 
 ## 2. 探测（14:25:15～14:25:40）
 
@@ -84,7 +84,7 @@
 
 - 检查项的 id 与先后见校准钉住的名单 `PASSED_CHECKS`（`specs/doc-editor/selftest.spec.ts`）。
 - 括号里是这一项的用时（ms）。WebKit 一栏取自本机校准的报告附件 `selftest-report-<步骤>`。
-- 真实 Safari 一栏：结果取自日志，用时取自结果文件。【待补：结果文件（产物 `mac-safari-47327942348`）里每项的用时与说明】
+- 真实 Safari 一栏：结果取自日志。每项的用时在结果文件里（产物 `mac-safari-47327942348`），产物 2026-12-18 过期之前没有取得，这一栏不写用时（M6-P3 设计 §6 的约定，2026-12-19 补记）。
 
 **`doc-format`**
 

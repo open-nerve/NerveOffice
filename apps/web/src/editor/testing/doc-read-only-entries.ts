@@ -4,7 +4,7 @@
 //   （E2E 用 Playwright 真实的键盘，自检派发合成的事件），预期与落笔的地方在这里（DOC_UI_OUTCOMES、DOC_UI_SPOTS）；Facade 4 个（标题、列表、
 //   表格、图片）的调用与预期都在这里（DOC_FACADE_ENTRIES）；
 // - 三种情形：查看者与编辑者在阅读时都按 read 的预期，内容不变；编辑模式作对照，按 edit 的预期，键入、删除、粘贴、加粗、标题、列表确实改了，
-//   表格与图片被过渡期守卫取消、也不改（unchangedWhenEditable）；
+//   图片被过渡期守卫取消、也不改（unchangedWhenEditable）；表格在 M6-P3 S4 开放，能编辑时执行完；
 // - 只读的说法（DOC_READ_ONLY_TEXT）：与 editor/profile/doc-locale.ts 的 DOC_READ_ONLY_MESSAGE 相同，单元测试核对。
 // 这个文件不引用任何模块：E2E 经模块边界的例外引用它（eslint.config.ts 的 SELFTEST_SHARED_FILES），Playwright 的进程里不能带进 Univer
 // 与 web 的其他代码。编辑器的生产代码不引用它。
@@ -116,7 +116,7 @@ export interface DocFacadeEntry extends DocEntryOutcomes {
   readonly name: string
   /** 只能用参数（见文件开头）。调用抛出的错误由调用方接住：被守卫取消的命令在调用方抛出取消的错误 */
   readonly call: (scope: DocEntryScope) => unknown
-  /** 能编辑时也预期不改动：过渡期守卫取消（表格到 M6-P3、图片到 M6-P4 开放） */
+  /** 能编辑时也预期不改动：过渡期守卫取消（图片到 M6-P4 开放；表格在 M6-P3 S4 开放） */
   readonly unchangedWhenEditable?: true
 }
 
@@ -124,7 +124,7 @@ export interface DocFacadeEntry extends DocEntryOutcomes {
  * M0 的 Facade 入口（样本 tests/e2e/support/doc-samples.ts 上；spikes/m0/e2e/v09-read-mode.spec.ts 的 181–193 行）：
  * - 标题：“居中段落”设为二级标题（namedStyleType 5，core 的 NamedStyleType.HEADING_2）；
  * - 列表：光标放在“右对齐段落”的开头，加无序列表；
- * - 表格：光标放在文末的空段落，插入 2×2 的表格（过渡期守卫取消，M6-P3 开放）；
+ * - 表格：光标放在文末的空段落，插入 2×2 的表格（M6-P3 S4 开放：能编辑时插入；阅读时命令照常执行，它的改动被只读防火墙取消，同列表）；
  * - 图片：在文末插入一张同源地址的图片（过渡期守卫取消，M6-P4 开放）。宽与高都给出，SDK 不先读图片的尺寸；万一没取消，地址也是同源的，
  *   不向第三方发请求（spec §8），这个地址上也没有图片
  */
@@ -162,9 +162,8 @@ export const DOC_FACADE_ENTRIES: readonly DocFacadeEntry[] = [
       document.setSelection(end, end)
       return api.executeCommand('doc.command.create-table', { rowCount: 2, colCount: 2 })
     },
-    read: { canceled: 'doc.command.create-table' },
-    edit: { canceled: 'doc.command.create-table' },
-    unchangedWhenEditable: true,
+    read: { canceled: 'doc.mutation.rich-text-editing' },
+    edit: { executed: 'doc.command.create-table' },
   },
   {
     id: 'image',

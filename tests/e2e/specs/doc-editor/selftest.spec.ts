@@ -5,8 +5,8 @@
 //   与计划共用（doc-selftest-edits.ts）；合成的事件、按命令 id 与角色找界面元素的办法、观察真实的自动保存在这里校准过，
 //   真实 Safari 上的不通过才说明 Safari 不同，而不是自检写错了；
 // - 自检不会悄悄地坏掉：CI 每次都跑。
-// 四步：doc-read-only（查看者）、doc-composition（作者，自动保存照常）各一条用例；doc-format 与 doc-enter-exit 共用文档，在同一条用例里接着跑
-// （doc-format 保存、交还编辑权之后，同一个页面直接打开编辑器页跑 doc-enter-exit：已经以作者登录），与驱动脚本的先后相同。
+// 五步：doc-read-only（查看者）、doc-composition（作者，自动保存照常）、doc-slash（作者，M6-P3 S7）各一条用例；doc-format 与 doc-enter-exit
+// 共用文档，在同一条用例里接着跑（doc-format 保存、交还编辑权之后，同一个页面直接打开编辑器页跑 doc-enter-exit：已经以作者登录），与驱动脚本的先后相同。
 // 自动保存：入口页在打开编辑器页之前写下"暂停定时的上传"，自检开始时再暂停一次、组字的场景按自己的需要放开——结果不依赖打开时的状态；
 // 这里显式写明打开时暂停，E2E_AUTOSAVE=running 时打开即照常，两种都要通过（同表格的 editor/selftest.spec.ts）。
 // 用到测试构建（自检的入口页与编辑器页里的自检）：标签 @test-build，外部模式测生产镜像时排除
@@ -101,7 +101,8 @@ const PASSED_CHECKS: Readonly<Record<string, readonly string[]>> = {
   'doc-read-only': ['page.read-only', 'open.server-content', 'open.no-change-attempts', ...READING_CHECKS, 'server.unchanged'],
   'doc-format': ['page.editing', 'chrome.toolbar.present', 'context-menu.mounted', 'format.bold', 'format.italic', 'format.heading', 'format.list', 'format.indent', 'save.button', 'switch.exit'],
   'doc-enter-exit': ['page.reading', 'open.saved-formats', 'switch.enter', 'edit.type', 'switch.exit', 'exit.content', ...READING_CHECKS],
-  'doc-composition': ['page.editing', 'composition.doc-while-composing', 'composition.capture-after-end'],
+  'doc-composition': ['page.editing', 'composition.doc-while-composing', 'composition.capture-after-end', 'composition.undo-redo'],
+  'doc-slash': ['page.editing', 'slash.keydown', 'slash.beforeinput', 'slash.escape', 'slash.heading', 'slash.table', 'slash.cell', 'slash.non-empty', 'save.button'],
 }
 
 /** 按只读打开的场景：查看者的 doc-read-only，与作者的 doc-enter-exit（它从阅读开始，自己点“编辑”“退出编辑”） */
@@ -125,8 +126,13 @@ test.describe('文字文档的页面自检（真实 Safari 复核用，M6-P2 S10
     expect(await summaryOf(await runStep(page, enterExit, testInfo), enterExit)).toEqual(passed(enterExit))
   })
 
-  test('US-M6-10 步骤 doc-composition：组字进行中 SDK 写进正文、自动保存不捕获，选定之后过了静默才捕获、上传，服务器上落笔处是选定的字、没有拼音残留', async ({ page }, testInfo) => {
+  test('US-M6-10 步骤 doc-composition：组字进行中 SDK 写进正文、自动保存不捕获，选定之后过了静默才捕获、上传，服务器上落笔处是选定的字、没有拼音残留；撤销一次回到组字之前、重做一次回到选定的字，再上传存上（M6-P3 S7）', async ({ page }, testInfo) => {
     const step = await stepFor('sd-ime', 'doc-composition')
+    expect(await summaryOf(await runStep(page, step, testInfo), step)).toEqual(passed(step))
+  })
+
+  test('US-M6-09 步骤 doc-slash（M6-P3 S7）：空段落里经 keydown 与 Safari 中文标点的序列键入 `/`，各进一次、平台菜单打开，接着打的第一个字就关上菜单、一个字不丢；Esc 关上；选“标题1”与“插入表格”；单元格与非空段落里只进一次、不开菜单；SDK 的菜单始终不开；点“保存”之后服务器上的内容是这些操作的结果', async ({ page }, testInfo) => {
+    const step = await stepFor('sd-slash', 'doc-slash')
     expect(await summaryOf(await runStep(page, step, testInfo), step)).toEqual(passed(step))
   })
 })

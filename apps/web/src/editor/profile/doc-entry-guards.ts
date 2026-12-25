@@ -31,9 +31,9 @@ export const DOC_UNSUPPORTED_COMMANDS: readonly GuardedCommand[] = [
   { id: 'doc.command.insert-float-shape.ellipse', source: 'docs-drawing-ui :933（插入椭圆：写入 SVG 的 data URL）' },
 ]
 
-/** 过渡期守卫的命令：在写明的 Phase 由正式的入口代替（图片输入与链接地址规范在 M6-P4，表格在 M6-P3），到时从这张表里去掉 */
+/** 过渡期守卫的命令：在写明的 Phase 由正式的入口代替（图片输入与链接地址规范在 M6-P4），到时从这张表里去掉（表格的 2 个在 M6-P3 S4 去掉，位置由表格守卫判定） */
 export interface TransitionalCommand extends GuardedCommand {
-  readonly opensIn: 'M6-P3' | 'M6-P4'
+  readonly opensIn: 'M6-P4'
 }
 
 export const DOC_TRANSITIONAL_COMMANDS: readonly TransitionalCommand[] = [
@@ -42,8 +42,6 @@ export const DOC_TRANSITIONAL_COMMANDS: readonly TransitionalCommand[] = [
   { id: 'doc.operation.show-hyper-link-edit-popup', source: 'docs-hyper-link-ui :643（打开链接的编辑框：插入链接、Ctrl/Cmd+K、已有链接的"编辑"）', opensIn: 'M6-P4' },
   { id: 'docs.command.add-hyper-link', source: 'docs-hyper-link :238（写入链接；地址规范在 M6-P4）', opensIn: 'M6-P4' },
   { id: 'docs.command.update-hyper-link', source: 'docs-hyper-link :239（改链接）', opensIn: 'M6-P4' },
-  { id: 'doc.operation.create-table', source: 'docs-ui :11527（打开插入表格）', opensIn: 'M6-P3' },
-  { id: 'doc.command.create-table', source: 'docs-ui :10897（插入表格）', opensIn: 'M6-P3' },
 ]
 
 const UNSUPPORTED_IDS: ReadonlySet<string> = new Set(DOC_UNSUPPORTED_COMMANDS.map(guarded => guarded.id))

@@ -1,15 +1,17 @@
-// 文字文档保存重开的回归样本（doc-roundtrip.ts，M6-P2 S9 spec §5.1）：原件与 M0 的相同，占位的换上与换回互为逆运算；
-// 收敛的形态与原件逐项对照（基线清单与内容两头核对），合 doc@1 的规则
-import type { DocRoundtripSample } from './doc-roundtrip.ts'
+// 文字文档保存重开的回归样本（doc-roundtrip.ts，M6-P2 S9 spec §5.1；M6-P3 S4 spec §5.3 加了 P3 的 1 份）：原件与 M0 的相同，占位的换上与
+// 换回互为逆运算；P3 的种子是它说的那张表格；收敛的形态与种子（M0 的为原件）逐项对照（基线清单与内容两头核对），合 doc@1 的规则
+import type { DocRegressionSample } from './doc-roundtrip.ts'
 import { readdirSync, readFileSync } from 'node:fs'
-import { checkResources, DOC_MODERN_FLAVOR, docSectionBreaksAllowed, isDeepEmpty } from '@nerve-office/contracts'
+import { checkResources, DOC_MODERN_FLAVOR, DOC_TABLE_TOKENS, docSectionBreaksAllowed, isDeepEmpty } from '@nerve-office/contracts'
 import { describe, expect, it } from 'vitest'
-import { convergedTemplate, DOC_ROUNDTRIP_SAMPLES, instantiate, m0Original, ROUNDTRIP_IMAGES, ROUNDTRIP_UNIT_PLACEHOLDER, seedTemplate, withPlaceholders } from './doc-roundtrip.ts'
+import { convergedTemplate, DOC_REGRESSION_SAMPLES, DOC_ROUNDTRIP_P3_SAMPLES, DOC_ROUNDTRIP_SAMPLES, instantiate, m0Original, p3Seed, ROUNDTRIP_IMAGES, ROUNDTRIP_UNIT_PLACEHOLDER, seedTemplate, withPlaceholders } from './doc-roundtrip.ts'
 
 /** M0 的原件所在的目录（只读，作出处的核对） */
 const M0_DIRECTORY = new URL('../../../spikes/m0/fixtures/doc/', import.meta.url)
 /** 另存的原件所在的目录 */
 const COPY_DIRECTORY = new URL('doc-roundtrip/m0/', import.meta.url)
+/** P3 的种子所在的目录 */
+const P3_DIRECTORY = new URL('doc-roundtrip/p3/', import.meta.url)
 
 /** 一段文字在另一段里出现了几次 */
 function count(text: string, part: string): number {
@@ -29,6 +31,23 @@ describe('保存重开的回归样本：原件', () => {
     const compact = (text: string): string => JSON.stringify(JSON.parse(text))
     expect(compact(m0Original(name))).toBe(compact(readFileSync(new URL(`${name}.json`, M0_DIRECTORY), 'utf8')))
   })
+
+  it('P3 加的 1 份排在 M0 的 7 份之后；P3 的目录里正好是这 1 份', () => {
+    expect(DOC_ROUNDTRIP_P3_SAMPLES).toEqual(['doc-table-text'])
+    expect(DOC_REGRESSION_SAMPLES).toEqual([...DOC_ROUNDTRIP_SAMPLES, 'doc-table-text'])
+    expect(readdirSync(P3_DIRECTORY)).toEqual(['doc-table-text.json'])
+  })
+
+  it('doc-table-text：一张 2 行 2 列的表格，各格是中英文，“中文”加粗、“English”设了颜色（S4 spec §5.3 由编辑器生成的种子）', () => {
+    const body = parsed(p3Seed('doc-table-text')).body as { dataStream: string, tables: unknown[], textRuns: { st: number, ed: number, ts: { bl?: number, cl?: { rgb: string } } }[] }
+    const { tableStart, rowStart, cellStart, cellEnd, rowEnd, tableEnd } = DOC_TABLE_TOKENS
+    const row = (...cells: string[]): string => `${rowStart}${cells.map(text => `${cellStart}${text}\r\n${cellEnd}`).join('')}${rowEnd}`
+    expect(body.dataStream).toBe(`\r${tableStart}${row('中文 abc', 'English 文字')}${row('混排 mixed', '最后一格')}${tableEnd}\r\n`)
+    expect(body.tables).toHaveLength(1)
+    const textOf = (runs: typeof body.textRuns): string[] => runs.map(run => body.dataStream.slice(run.st, run.ed))
+    expect(textOf(body.textRuns.filter(run => run.ts.bl === 1))).toEqual(['中文'])
+    expect(textOf(body.textRuns.filter(run => run.ts.cl?.rgb === '#c81e1e'))).toEqual(['English'])
+  })
 })
 
 describe('保存重开的回归样本：占位', () => {
@@ -46,8 +65,14 @@ describe('保存重开的回归样本：占位', () => {
     expect(JSON.parse(restored)).toEqual(JSON.parse(original))
   })
 
-  it('带图片的两份各有两张图（顶层与图片资源里各一处），其余几份没有图片、unitId 只在顶层', () => {
-    for (const name of DOC_ROUNDTRIP_SAMPLES) {
+  it('doc-table-text（P3）：种子是紧凑的 JSON，与另存的只差空白；unitId 已是占位', () => {
+    const seed = seedTemplate('doc-table-text')
+    expect(seed).toBe(JSON.stringify(JSON.parse(p3Seed('doc-table-text'))))
+    expect(parsed(seed).id).toBe(ROUNDTRIP_UNIT_PLACEHOLDER)
+  })
+
+  it('带图片的两份各有两张图（顶层与图片资源里各一处），其余几份（含 P3 的）没有图片、unitId 只在顶层', () => {
+    for (const name of DOC_REGRESSION_SAMPLES) {
       const seed = seedTemplate(name)
       const withImages = name === 'doc-drawing' || name === 'doc-all'
       for (const image of ROUNDTRIP_IMAGES)
@@ -57,7 +82,7 @@ describe('保存重开的回归样本：占位', () => {
   })
 
   it('换上本次的值、再换回占位，回到原样；两张图片各换各的', () => {
-    for (const name of DOC_ROUNDTRIP_SAMPLES) {
+    for (const name of DOC_REGRESSION_SAMPLES) {
       const seed = seedTemplate(name)
       const instance = instantiate(seed, VALUES)
       // 不留占位（正文里的 paragraphId 本来就有带两个下划线的，只看占位本身）
@@ -118,12 +143,13 @@ function differences(before: unknown, after: unknown, path = '$', out: string[] 
 }
 
 /**
- * 收敛的形态与原件（换成占位之后）的差异，逐条写明（同 M0 的 v03-baselines.ts；资源的 data 展开比较，空值等价的不算）：多一条少一条都失败。
- * SDK 1.0.1 上，经 SDK 保存的 6 份没有差异（紧凑的写法逐字节相同）；手写的种子 minimal 是 SDK 第一次打开时补上的默认项、分节符的 id 与
- * 空的资源，与 M0 记下的 24 条相同（spikes/m0/e2e/v03-baselines.ts 的 doc/minimal）。内容另由下面的逐项对照核对，不靠这份清单：差异落到
- * 内容上就是 SDK 改了数据，停下汇报（A02 的高风险发现），不改基线了事
+ * 收敛的形态与种子（M0 的为原件换成占位之后）的差异，逐条写明（同 M0 的 v03-baselines.ts；资源的 data 展开比较，空值等价的不算）：多一条少一条
+ * 都失败。SDK 1.0.1 上，经 SDK 保存的 7 份（M0 的 6 份与 P3 由编辑器生成的 1 份）没有差异（紧凑的写法逐字节相同）；手写的种子 minimal 是
+ * SDK 第一次打开时补上的默认项、分节符的 id 与空的资源，与 M0 记下的 24 条相同（spikes/m0/e2e/v03-baselines.ts 的 doc/minimal；分节符的 id
+ * 每次打开随机生成，重新生成收敛的形态时这一项的取值会变，内容不变）。内容另由下面的逐项对照核对，不靠这份清单：差异落到内容上就是 SDK 改了
+ * 数据，停下汇报（A02 的高风险发现），不改基线了事
  */
-const BASELINES: Readonly<Record<DocRoundtripSample, readonly string[]>> = {
+const BASELINES: Readonly<Record<DocRegressionSample, readonly string[]>> = {
   'minimal': [
     'added $.body.sectionBreaks[0].sectionId',
     'added $.documentStyle.autoHyphenation',
@@ -156,6 +182,7 @@ const BASELINES: Readonly<Record<DocRoundtripSample, readonly string[]>> = {
   'doc-table': [],
   'doc-drawing': [],
   'doc-all': [],
+  'doc-table-text': [],
 }
 
 /** 深层为空的写成 undefined：没有这一项与它是空的在内容上等价 */
@@ -195,18 +222,18 @@ function parsed(text: string): Json {
   return JSON.parse(text) as Json
 }
 
-describe('保存重开的回归样本：收敛的形态与原件', () => {
-  it.each(DOC_ROUNDTRIP_SAMPLES)('%s：差异正好是基线清单里的几条', (name) => {
+describe('保存重开的回归样本：收敛的形态与种子（M0 的为原件）', () => {
+  it.each(DOC_REGRESSION_SAMPLES)('%s：差异正好是基线清单里的几条', (name) => {
     expect(differences(expanded(parsed(seedTemplate(name))), expanded(parsed(convergedTemplate(name))))).toEqual(BASELINES[name])
   })
 
-  it.each(DOC_ROUNDTRIP_SAMPLES)('%s：内容逐项相同（正文的字符、段落、文字样式、区间、块、表格、分节符的位置、图片与资源）', (name) => {
+  it.each(DOC_REGRESSION_SAMPLES)('%s：内容逐项相同（正文的字符、段落、文字样式、区间、块、表格、分节符的位置、图片与资源）', (name) => {
     expect(contentOf(parsed(convergedTemplate(name)))).toEqual(contentOf(parsed(seedTemplate(name))))
   })
 
-  it('经 SDK 保存的 6 份：收敛的形态与原件的紧凑写法逐字节相同（基线清单为空的就是这几份）', () => {
-    const unchanged = DOC_ROUNDTRIP_SAMPLES.filter(name => BASELINES[name].length === 0)
-    expect(unchanged).toEqual(['doc-text', 'doc-list', 'doc-hyperlink', 'doc-table', 'doc-drawing', 'doc-all'])
+  it('经 SDK 保存的 7 份（M0 的 6 份与 P3 的 1 份）：收敛的形态与种子的紧凑写法逐字节相同（基线清单为空的就是这几份）', () => {
+    const unchanged = DOC_REGRESSION_SAMPLES.filter(name => BASELINES[name].length === 0)
+    expect(unchanged).toEqual(['doc-text', 'doc-list', 'doc-hyperlink', 'doc-table', 'doc-drawing', 'doc-all', 'doc-table-text'])
     for (const name of unchanged)
       expect(convergedTemplate(name), name).toBe(seedTemplate(name))
   })
@@ -217,7 +244,7 @@ describe('保存重开的回归样本：收敛的形态与原件', () => {
       expect(isDeepEmpty(key === 'resources' ? (converged.resources as { data: string }[]).map(item => item.data === '' ? '' : JSON.parse(item.data) as unknown) : converged[key]), key).toBe(true)
   })
 
-  it.each(DOC_ROUNDTRIP_SAMPLES)('%s：收敛的形态合 doc@1 的规则（MODERN、没有页眉页脚、分节符合规、资源是 doc@1 的 5 项）：加载时的规范不改它，打开不算修改', (name) => {
+  it.each(DOC_REGRESSION_SAMPLES)('%s：收敛的形态合 doc@1 的规则（MODERN、没有页眉页脚、分节符合规、资源是 doc@1 的 5 项）：加载时的规范不改它，打开不算修改', (name) => {
     const snapshot = parsed(convergedTemplate(name))
     expect((snapshot.documentStyle as Json).documentFlavor).toBe(DOC_MODERN_FLAVOR)
     expect(isDeepEmpty(snapshot.headers) && isDeepEmpty(snapshot.footers)).toBe(true)
@@ -226,7 +253,7 @@ describe('保存重开的回归样本：收敛的形态与原件', () => {
   })
 
   it('收敛的形态是紧凑的 JSON，只带占位：没有 M0 的 unitId 与图片地址', () => {
-    for (const name of DOC_ROUNDTRIP_SAMPLES) {
+    for (const name of DOC_REGRESSION_SAMPLES) {
       const text = convergedTemplate(name)
       expect(text).toBe(JSON.stringify(JSON.parse(text)))
       expect(parsed(text).id).toBe(ROUNDTRIP_UNIT_PLACEHOLDER)

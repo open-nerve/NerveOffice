@@ -3,7 +3,7 @@
   "type": "module",
   "version": "0.1.0",
   "private": true,
-  "packageManager": "pnpm@12.6.0",
+  "packageManager": "pnpm@12.10.1",
   "description": "自部署、单租户的团队在线文档平台（在线表格 + 文字文档）",
   "license": "Apache-2.0",
   "engines": {

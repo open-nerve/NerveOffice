@@ -3,7 +3,8 @@
 // - 落笔的地方按文字找（uniqueOffset：在正文里只出现一次才算），每项落在样本（tests/e2e/support/doc-samples.ts）里不同的一段，
 //   前一项的改动不影响后一项的定位；与样本的一致性（只出现一次、互不重叠，也不碰只读入口落笔的地方）由 E2E 的单元测试核对；
 // - 写进文档的值按键的子集核对（sameValue）：只看这一项改的键，SDK 另写的键（标题的 headingId、列表的 listId 等）不管；
-// - doc-format 的五项每种入口各一项（spec §3.2 的表）；doc-enter-exit 的打字、doc-composition 的组字各插在一段的开头。
+// - doc-format 的五项每种入口各一项（spec §3.2 的表）；doc-enter-exit 的打字、doc-composition 的组字各插在一段的开头；
+// - doc-slash（M6-P3 S7，P3 设计 §3.9）：落笔的地方、做完之后的正文与“标题1”那一段（DOC_SLASH、docSlashStream、docSlashProblems）。
 // 这个文件不引用任何模块（eslint.config.ts 的 SELFTEST_SHARED_FILES）：E2E 也引用它，Playwright 的进程里不能带进 Univer 与 web 的其他代码。
 
 /** 正文（用到的部分，SDK 保存的形状：段落的 startIndex 是段落结尾 \r 的下标；文字的样式从 st 到 ed 之前） */
@@ -202,3 +203,113 @@ export const DOC_ENTER_EXIT_TYPING = { before: '文档标题', text: '进入、�
  * 在 doc-selftest.ts
  */
 export const DOC_COMPOSITION = { before: '一级标题', steps: ['n', 'ni', 'ni h', 'ni ha', 'ni hao'], commit: '你好' } as const
+
+// ---- doc-slash（M6-P3 S7）----
+
+/** 把 text 插在 dataStream 的偏移 at 处；at 不在正文里时抛错 */
+export function insertedAt(dataStream: string, at: number, text: string): string {
+  if (!Number.isInteger(at) || at < 0 || at > dataStream.length)
+    throw new Error(`插入的偏移 ${at} 不在正文里（正文长 ${dataStream.length}）`)
+  return `${dataStream.slice(0, at)}${text}${dataStream.slice(at)}`
+}
+
+/** anchor（在 dataStream 里只出现一次、不跨段）所在那一段的段落结尾 \r 的下标；anchor 没有或不止一处、之后没有段落结尾时抛错 */
+export function paragraphEndOf(dataStream: string, anchor: string): number {
+  const at = uniqueOffset(dataStream, anchor)
+  if (at === undefined)
+    throw new Error(`锚点找不到：${notFound(dataStream, anchor)}`)
+  const end = dataStream.indexOf('\r', at + anchor.length)
+  if (end < 0)
+    throw new Error(`“${anchor}”之后没有段落结尾`)
+  return end
+}
+
+/** 两份 dataStream 第一处不同的地方（给不通过时的说明）：偏移、从那里起的十几个字（控制字符按 JSON 的转义写出）与两者的长度 */
+export function streamDifference(actual: string, expected: string): string {
+  let at = 0
+  while (at < actual.length && at < expected.length && actual[at] === expected[at])
+    at += 1
+  const from = (text: string): string => JSON.stringify(text.slice(at, at + 12))
+  return `偏移 ${at} 起是 ${from(actual)}，应当是 ${from(expected)}（长度 ${actual.length}，应当是 ${expected.length}）`
+}
+
+/** 表格的标记（与 contracts 的 DOC_TABLE_TOKENS 相同；这个文件不引用模块，另外写出，单元测试核对两者相同） */
+export const DOC_TABLE_MARKS = { tableStart: '\x1A', rowStart: '\x1B', cellStart: '\x1C', cellEnd: '\x1D', rowEnd: '\x0E', tableEnd: '\x0F' } as const
+
+/** 第一格的文字从表格的起点往后第几个字开始：表格、第一行、第一格的起始标记之后 */
+export const DOC_TABLE_FIRST_CELL = 3
+
+/**
+ * rows 行 cols 列的表格的 dataStream：每格是这一格的文字、一个段落的结尾与节的结尾，按行（SDK 新建的空表格，docs-ui 1.0.1 的 genEmptyTable；
+ * 同 E2E 的 support/doc-tables.ts 的 tableStreamOf）。第一格的文字是 first，其余是空的
+ */
+export function docTableStream(rows: number, cols: number, first = ''): string {
+  const { tableStart, rowStart, cellStart, cellEnd, rowEnd, tableEnd } = DOC_TABLE_MARKS
+  const cell = (text: string): string => `${cellStart}${text}\r\n${cellEnd}`
+  const row = (index: number): string => `${rowStart}${Array.from({ length: cols }, (_, column) => cell(index === 0 && column === 0 ? first : '')).join('')}${rowEnd}`
+  return `${tableStart}${Array.from({ length: rows }, (_, index) => row(index)).join('')}${tableEnd}`
+}
+
+/**
+ * doc-slash 落笔的地方（P3 设计 §3.9；同 E2E 的 specs/doc-editor/slash.spec.ts 的几种情形，按页面自检的样子收窄）：
+ * - 空段落在锚点（样本里只出现一次、所在的段落不是标题）那一段的末尾按回车新起，光标在里面；
+ * - keydown 那一路：按下 `/`，平台插入一次、菜单打开；接着打 typed（按下、输入、松开，同真实的按键），字都进正文、菜单关上；
+ * - beforeinput 那一路（Safari 中文标点的序列：insertText 的 beforeinput 被平台取消、插入，之后是 keyCode 229 的按下）：同上；
+ * - Esc：菜单关上，`/` 留在正文里；
+ * - 选“标题1”：样本最后的空段落（after 之后）里，菜单打开时当前项就是它，按回车：`/` 删去，这一段成为标题 1；
+ * - 插入表格：keydown 那一路留下的那一段（anchor）之后新起空段落，按 ↑ 回绕到最后一项、回车，对话框按默认的 rows 行 cols 列确定：
+ *   表格插在这个空段落的位置，光标在第一格；
+ * - 单元格里：第一格里按下 `/`，只进一次、菜单不开；非空段落：text 的第 offset 个字之后按 Safari 中文标点的序列键入 `/`，同样。
+ */
+export const DOC_SLASH = {
+  keydown: { anchor: '检查换行。', typed: 'usr' },
+  beforeinput: { anchor: '居中段落', typed: 'tmp' },
+  escape: { anchor: '右对齐段落' },
+  heading: { after: '五级标题', label: '标题1', namedStyleType: 4 },
+  table: { anchor: '/usr', label: '插入表格', rows: 3, cols: 5 },
+  nonEmpty: { text: '居中段落', offset: 2 },
+} as const
+
+/** doc-slash 做完之后正文的 dataStream（sample 是打开时的；锚点没有或不止一处时抛错） */
+export function docSlashStream(sample: string): string {
+  const { keydown, beforeinput, escape, table, nonEmpty } = DOC_SLASH
+  const afterParagraph = (anchor: string, text: string) => (dataStream: string): string => insertedAt(dataStream, paragraphEndOf(dataStream, anchor), text)
+  const steps: readonly ((dataStream: string) => string)[] = [
+    afterParagraph(keydown.anchor, `\r/${keydown.typed}`),
+    afterParagraph(beforeinput.anchor, `\r/${beforeinput.typed}`),
+    afterParagraph(escape.anchor, '\r/'),
+    // 选“标题1”：`/` 插入又删去，正文不变
+    // 插入表格：回车新起的空段落（段落结尾之后）的位置换成表格，表格之后是这个空段落原来的结尾；第一格里键入了 `/`
+    afterParagraph(table.anchor, `\r${docTableStream(table.rows, table.cols, '/')}\r`),
+    (dataStream) => {
+      const at = uniqueOffset(dataStream, nonEmpty.text)
+      if (at === undefined)
+        throw new Error(`非空段落找不到：${notFound(dataStream, nonEmpty.text)}`)
+      return insertedAt(dataStream, at + nonEmpty.offset, '/')
+    },
+  ]
+  return steps.reduce((dataStream, step) => step(dataStream), sample)
+}
+
+/**
+ * doc-slash 存下的正文有什么问题（空数组就是对的）：dataStream 恰是 docSlashStream(sample)，“标题1”那一段（heading.after 之后的那一段）
+ * 的样式是标题 1
+ */
+export function docSlashProblems(body: DocSelftestBody, sample: string): string[] {
+  const problems: string[] = []
+  const expected = docSlashStream(sample)
+  if (body.dataStream !== expected)
+    problems.push(`正文不是 doc-slash 做完的样子：${streamDifference(body.dataStream, expected)}`)
+  const { after, namedStyleType } = DOC_SLASH.heading
+  const anchor = uniqueOffset(body.dataStream, after)
+  if (anchor === undefined) {
+    problems.push(notFound(body.dataStream, after))
+    return problems
+  }
+  const end = body.dataStream.indexOf('\r', anchor + after.length)
+  const next = end < 0 ? -1 : body.dataStream.indexOf('\r', end + 1)
+  const style = body.paragraphs?.find(paragraph => paragraph.startIndex === next)?.paragraphStyle ?? {}
+  if (style.namedStyleType !== namedStyleType)
+    problems.push(`“${after}”之后的空段落的样式是 ${JSON.stringify(style)}，应当是标题 1（namedStyleType ${namedStyleType}）`)
+  return problems
+}

@@ -118,6 +118,10 @@ interface FakeEditor {
    * （选区下移；跨表引用时回到公式所在的表）
    */
   readonly openCell: (body: string, committed: View) => void
+  /** 收尾输入（settleInput）的次数 */
+  settled: number
+  /** 收尾输入时先调它（核对先后、模拟出错）；默认什么也不做 */
+  onSettle: () => void
 }
 
 function listen(listeners: Set<() => void>) {
@@ -183,6 +187,10 @@ function fakeFactory(events: string[]) {
         lifecycle: () => 'rendered',
         onLifecycle: () => () => {},
         openCheck: check,
+        settleInput: () => {
+          fake.settled += 1
+          fake.onSettle()
+        },
       },
       edit: (body) => {
         content = textOf(body)
@@ -192,6 +200,8 @@ function fakeFactory(events: string[]) {
       moveView: (next) => {
         view = next
       },
+      settled: 0,
+      onSettle: () => {},
       openCell: (body, committed) => {
         cell = { body, committed }
         inputs.forEach(listener => listener())
@@ -257,6 +267,7 @@ afterEach(() => {
 
 function setup(options: Setup = {}) {
   const events: string[] = []
+  const reportError = vi.fn()
   const factory = fakeFactory(events)
   const time = fakeLeaseClock()
   const browser = options.browser ?? fakeBrowser()
@@ -311,11 +322,12 @@ function setup(options: Setup = {}) {
     sameBrowser: sameBrowserFor(DOCUMENT_ID, browser.tab('this')),
     pendingSave: { write: vi.fn(), read: vi.fn(() => undefined), clear: vi.fn() },
     issuedRequest: memoryIssuedRequest(DOCUMENT_ID).marker,
-    reportError: vi.fn(),
+    reportError,
   })
   modes.push(mode)
   return {
     mode,
+    reportError,
     factory,
     time,
     browser,
@@ -479,6 +491,66 @@ describe('编辑模式的通用核心：不带表格成员的编辑器与空扩�
     await context.time.advance(HEARTBEAT_MS * 2)
     expect(context.editLease.renew).not.toHaveBeenCalled()
     expect(listener).not.toHaveBeenCalled()
+  })
+})
+
+// M6-P3 S10（S3 独立审查 I-1，需求方 2026-12-12 定）：页面在“模式变了”的通知里挂上交互屏障，屏障排在编辑器的监听之前，挂着时连
+// 输入策略补发的事件也拦下；所以开始切换时、通知页面之前，先让编辑器收尾输入（补发待发的组字结束、关上菜单）
+describe('开始切换时先让编辑器收尾输入（M6-P3 S10）', () => {
+  it('退出编辑：开始退出、通知页面（页面随之挂上屏障）之前，先让可编辑的编辑器收尾；切换的过程中不再调', async () => {
+    const released = deferred<void>()
+    const context = setup({ editLease: { release: async () => released.promise } })
+    await editing(context)
+    const writer = context.factory.last()
+    const order: string[] = []
+    writer.onSettle = () => order.push(`settle:${modeOf(context).kind}`)
+    context.mode.subscribe(() => order.push(`notify:${modeOf(context).kind}`))
+    const exiting = context.mode.exit()
+    await settle()
+    expect(modeOf(context).kind).toBe('exiting')
+    released.resolve()
+    await exiting
+    expect(modeOf(context).kind).toBe('reading')
+    expect(order.filter(item => item.startsWith('settle'))).toEqual(['settle:editing'])
+    expect(order.indexOf('settle:editing')).toBeLessThan(order.indexOf('notify:exiting'))
+    expect(writer.settled).toBe(1)
+  })
+
+  it('失去编辑权：同样在开始时、通知页面之前收尾', async () => {
+    const context = setup()
+    await editing(context)
+    const writer = context.factory.last()
+    const order: string[] = []
+    writer.onSettle = () => order.push(`settle:${modeOf(context).kind}`)
+    context.mode.subscribe(() => order.push(`notify:${modeOf(context).kind}`))
+    context.editLease.renew.mockRejectedValue(DENIED)
+    await context.time.advance(HEARTBEAT_MS)
+    await settle()
+    expect(modeOf(context).kind).toBe('lost')
+    expect(order.filter(item => item.startsWith('settle'))).toEqual(['settle:editing'])
+    expect(order.indexOf('settle:editing')).toBeLessThan(order.indexOf('notify:losing'))
+  })
+
+  it('进入编辑：开始进入时调的是只读编辑器的（它那边什么也不做）；新建的可编辑的编辑器不调', async () => {
+    const context = setup()
+    await opened(context)
+    const reader = context.factory.last()
+    await context.mode.enter()
+    expect(modeOf(context).kind).toBe('editing')
+    expect(reader.settled).toBe(1)
+    expect(context.factory.last().settled).toBe(0)
+  })
+
+  it('收尾出错：上报，照常切换', async () => {
+    const context = setup()
+    await editing(context)
+    const failure = new Error('收尾出错')
+    context.factory.last().onSettle = () => {
+      throw failure
+    }
+    await context.mode.exit()
+    expect(modeOf(context).kind).toBe('reading')
+    expect(context.reportError).toHaveBeenCalledWith(failure)
   })
 })
 

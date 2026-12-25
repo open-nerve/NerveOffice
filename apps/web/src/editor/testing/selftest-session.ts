@@ -322,6 +322,22 @@ export function describeView(session: SelftestRun): string {
   return `页面 ${view.mode ?? '没有状态'}，编辑器 ${view.surface}，容器上是 ${session.host.surface.getAttribute('data-editor-access') ?? '没有编辑器'}`
 }
 
+/**
+ * 页头里名称恰好是 name 的按钮，等到它能按（M6-P3 S9）。页面不能做的事用 aria-disabled 标成灰的，不用 disabled（焦点不丢，editor-chrome.tsx）：
+ * 合成的点击照样送得到，人却按不了，这时点下去得到的"没做"不是缺陷。常见的一种：页面停顿十几秒之后，心跳到了请求的时限，页面照设计先停住保存、
+ * 约 2 秒之后重新核对编辑权，核对完按钮才恢复（托管 Mac #23 的真实 Safari 正好在这一会儿点了"保存"）。没有这个按钮时不等，一直不能按时不点，都说明页面的样子
+ */
+export async function readyChromeButton(session: SelftestRun, name: string): Promise<HTMLElement> {
+  const usable = (): HTMLElement | undefined => {
+    const button = chromeButton(session, name)
+    return button?.getAttribute('aria-disabled') === 'true' ? undefined : button
+  }
+  if (chromeButton(session, name) === undefined)
+    fail(`页头没有"${name}"（${describeView(session)}）`)
+  await waitFor(() => usable() !== undefined, CHECK_TIMEOUT_MS)
+  return usable() ?? fail(`页头的"${name}" ${CHECK_TIMEOUT_MS / 1000} 秒内一直不能按（${describeView(session)}）`)
+}
+
 /** 元素的简短写法（给不通过时的说明） */
 function describeElement(element: Element | null): string {
   if (element === null)
@@ -375,13 +391,14 @@ export async function untilSwitched(session: SelftestRun, target: 'editing' | 'r
 }
 
 /**
- * 点页头里的按钮（真实的按钮，合成的点击），等切换完、换上新的编辑器（adopt：两类各自换上新的探针，调用方在点之前记下旧的）；
- * 记下这次切换的耗时（./switch-timing.ts），返回说明
+ * 点页头里的按钮（真实的按钮，合成的点击；先等它能按，等的时间不算进这次切换），等切换完、换上新的编辑器（adopt：两类各自换上新的探针，
+ * 调用方在点之前记下旧的）；记下这次切换的耗时（./switch-timing.ts），返回说明
  */
 export async function switchBy(session: SelftestRun, timing: SwitchTimingRecorder, button: string, direction: Extract<SwitchDirection, 'enter' | 'exit'>, adopt: () => void): Promise<string> {
-  const target = chromeButton(session, button)
-  if (target === undefined)
-    fail(`页头没有"${button}"（${describeView(session)}）`)
+  // 退出先保存："保存"还是灰的时候（正在重新核对编辑权）存不上，页面照设计留在编辑
+  if (direction === 'exit')
+    await readyChromeButton(session, '保存')
+  const target = await readyChromeButton(session, button)
   timing.clear()
   target.click()
   await untilSwitched(session, direction === 'enter' ? 'editing' : 'reading', direction === 'enter' ? 'entering' : 'exiting')

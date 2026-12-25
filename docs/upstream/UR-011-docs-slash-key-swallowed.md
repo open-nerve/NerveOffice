@@ -5,7 +5,28 @@
 
 ## 摘要（中文）
 
-在文字文档正文里键入 `/`，SDK 的段落菜单服务在任何位置都会拦下它并弹出 `/` 插入菜单：斜杠本身不进正文，菜单抢走键盘焦点，其后键入的字全部丢失（Chromium 内核里在一个词后面键入 ` a/b 2026/9/25` 只剩 ` a`；WebKit 里斜杠和部分字丢失）。表格单元格里斜杠同样被吞掉，但菜单不弹出。不经过 `/` 键的输入（系统文字替换等，走 input 路径）会把斜杠插进正文，但菜单照样弹出并吞掉其后的字。空段落里弹出菜单是预期行为，可其后键入的字同样丢失，要先按 Esc。影响：日期、网址、路径、"和/或"都无法正常键入，用户会悄悄丢字；SDK 没有配置开关。平台的规避：在捕获阶段拦下 `/` 的 keydown 与数据为 `/` 的 insertText beforeinput，只在表格之外的空段落里放行给 SDK 弹菜单，其他位置由平台执行插入文字的命令插入 `/`（沿用左侧文字的样式与所在链接）；空段落里菜单吞字仍是已知限制，M6 处理。
+在文字文档正文里键入 `/`，SDK 的段落菜单服务在任何位置都会拦下它并弹出 `/` 插入菜单：斜杠本身不进正文，菜单抢走键盘焦点，其后键入的字全部丢失（Chromium 内核里在一个词后面键入 ` a/b 2026/9/25` 只剩 ` a`；WebKit 里斜杠和部分字丢失）。表格单元格里斜杠同样被吞掉，但菜单不弹出。不经过 `/` 键的输入（系统文字替换等，走 input 路径）会把斜杠插进正文，但菜单照样弹出并吞掉其后的字。空段落里弹出菜单是预期行为，可其后键入的字同样丢失，要先按 Esc。影响：日期、网址、路径、"和/或"都无法正常键入，用户会悄悄丢字；SDK 没有配置开关。平台的规避：在捕获阶段拦下 `/` 的 keydown 与数据为 `/` 的 insertText beforeinput，只在表格之外的空段落里放行给 SDK 弹菜单，其他位置由平台执行插入文字的命令插入 `/`（沿用左侧文字的样式与所在链接）；空段落里菜单吞字仍是已知限制。M6-P3 改为平台接管全部 `/`、用自己的菜单，这条限制随之去掉（见下一节）。
+
+## M6-P3 的复核（1.0.1，2026-12-12～19）
+
+在产品的测试构建里，地址带 `inputPolicy=off`（不装平台的输入策略，即 SDK 1.0.1 自己的行为）复核，Chromium、Chrome、WebKit 的结果相同：
+
+- **键入**：空段落里键入 `/`，`/` 被吞掉，SDK 发出开菜单的请求（`DocParagraphMenuService` 的 `slashMenuRequest$`）。
+- **input 那一路**：
+  - Safari 中文标点状态下的 `/`，先是 `insertText` 的 beforeinput 与 input，再补发 keyCode 229 的 keydown。这时 `/` 进了正文，SDK 也要开菜单。
+  - DEF-013 的真实 Safari 记录 `vev6yo`（Safari 27.0.1、系统简体拼音，2026-11-17）也是这样。
+  - input 事件不能取消，SDK 的 `preventDefault` 对它无效。M0 P5 报告 §2.3 原写“input 路径结果相同（被吞）”，已订正。
+- **组字**：以 `/` 起头的组字（`/`、`/f` 之后提交别的字），在两种写 DOM 的时机、两种提交顺序下，SDK 都要开菜单。
+  - compositionupdate 也经 `onInputBefore$` 交给段落菜单服务；判定读的是隐藏输入框当时的文字（`_eventHandle`），不是事件的 data。
+  - Chromium 派发 compositionupdate 时，输入框里还是上一次的组字文字，所以第二次 update 就开菜单。
+- **对照用例**：`tests/e2e/specs/doc-editor/slash.spec.ts` 的“SDK 行为的对照”一组锁定以上行为，上游修好时会报出。
+  - 判定按 SDK 发出的开菜单请求数，不看菜单在不在：菜单可能来不及渲染，也可能渲染之后很快被悬停的重算关上。
+
+平台的做法随之改变（M6-P3，US-M6-09）：
+- 平台在窗口捕获阶段接管各条路径的 `/`：keydown、可以取消的 beforeinput、没有可以取消的 beforeinput 时的 input，以及组字里的 `/`。
+- 接管的 `/` 经公开命令 `doc.command.insert-special-character` 插入，样式与所在链接同键入。
+- 只在表格之外的空段落里打开平台自己的菜单。菜单不抢焦点，接着键入照常插入并关上菜单。
+- SDK 的 `/` 菜单不再出现，“空段落里菜单吞字”的已知限制随之去掉。
 
 ## 已有的上游讨论
 
@@ -23,7 +44,8 @@ The Docs slash menu is triggered by every `/` typed into a collapsed selection, 
 
 - **Middle of a paragraph:** the `/` is not inserted, the slash menu opens and takes keyboard focus, and everything typed after it is lost. Typing ` a/b 2026/9/25` after a word leaves only ` a` (Chromium / Chrome). In WebKit the slashes and some characters are lost (` a 202625`).
 - **Table cell:** the `/` is swallowed and no menu is shown (`a/b` becomes `ab`).
-- **`/` inserted without a `/` keydown** (OS text replacement, `insertText` from assistive tools): the `/` is inserted, but the menu still opens and the next characters are lost.
+- **`/` inserted without a `/` keydown** (OS text replacement, `insertText` from assistive tools, desktop Safari with a Chinese IME in Chinese-punctuation mode — it sends `beforeinput`/`input` `insertText` `/` and only then a keyCode 229 `keydown`): the `/` is inserted, but the menu still opens and the next characters are lost.
+- **Composition starting with `/`**: `compositionupdate` goes through the same `onInputBefore$` check, which reads the hidden input's `textContent` rather than the event's `data`. In Chromium the input still holds the previous composition text when `compositionupdate` is dispatched, so the second update of a composition that starts with `/` opens the menu (observed with synthetic composition events and with CDP-driven composition in our application with our own input handling turned off; not re-run on the minimal setup below).
 - **Empty paragraph** (where the menu is expected): the characters typed right after `/` are lost as well; typing works again only after Esc.
 
 So dates (`2026/9/25`), URLs, paths and "and/or" cannot be typed in normal text, and we found no configuration option to restrict the trigger.
@@ -110,7 +132,7 @@ Line numbers refer to the `v1.0.0` tag (unchanged in the published 1.0.1 and 1.0
 ### Environment
 
 - Univer: 1.0.1 (`@univerjs/*`); first observed on 1.0.0. v1.0.1 and v1.0.2 contain no source changes in this area; on `dev`, `doc-paragraph-menu.service.ts` has no commits after #7696 (2026-09-17).
-- Browsers: Chromium 153.0.8010.12 (Playwright build), Google Chrome 153.0.8010.53, WebKit 26.6 (Playwright build) — headless, driven by Playwright 1.63.0 with real keyboard input. Not checked in desktop Safari yet.
+- Browsers: Chromium 153.0.8010.12 (Playwright build), Google Chrome 153.0.8010.53, WebKit 26.6 (Playwright build) — headless, driven by Playwright 1.63.0 with real keyboard input. Desktop Safari 27.0.1 with the macOS Simplified Pinyin IME (2026-11-17, a harness page with the default SDK behavior): a `/` typed in Chinese-punctuation mode arrives as `beforeinput`/`input` and is inserted, and the menu opens; in English-punctuation mode it arrives as a keyCode 191 `keydown` and is swallowed as described above.
 - OS: macOS 27.0 (Apple M4 Pro) for the 1.0.1 runs on 2026-09-28; macOS 26.5.1 for the earlier 1.0.0 runs.
 
 ### Suggested fix

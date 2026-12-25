@@ -5,6 +5,7 @@ import type { CommandEvent } from '../change-tracking/command-event.ts'
 import type { DocViewState } from '../doc-view-state.ts'
 import { CommandType } from '@univerjs/core'
 import { ContextMenuHostService, IContextMenuHostService } from '@univerjs/ui'
+import { BehaviorSubject } from 'rxjs'
 import { afterEach, describe, expect, it } from 'vitest'
 import { IMenuManagerService, IShortcutService } from '../internal-api/common-ui.ts'
 import { DOC_TRANSITIONAL_COMMANDS, DOC_UNSUPPORTED_COMMANDS } from '../profile/doc-entry-guards.ts'
@@ -137,5 +138,52 @@ describe('文字文档的 E2E 探针（M6-P2 S3 spec §4）', () => {
     ready = true
     expect(window.__nerveDocProbe?.viewState()).toBeUndefined()
     expect(window.__nerveDocProbe?.viewportReady()).toBe(true)
+  })
+
+  it('SDK 的 `/` 菜单请求：装上时开始数这份文档的，每次调用时交回开始之后的次数；移除时不再数（M6-P3 S10）', () => {
+    const requests = new BehaviorSubject<{ readonly nonce: number } | null>({ nonce: 0 })
+    // 取服务的标识由 internal-api/doc-slash-menu.test.ts 核对；这里的假注入器与渲染单元对什么标识都交出同一样
+    const unit = { with: () => ({ slashMenuRequest$: requests.asObservable() }) }
+    const render = { getRenderUnitById: (unitId: string) => unitId === 'doc-1' ? unit : undefined }
+    const real = { __getInjector: () => ({ has: () => true, get: () => render }) } as unknown as Univer
+    const document = { getId: () => 'doc-1' } as unknown as FDocument
+    const remove = installDocProbe({ univer: real, univerAPI: fakeFacade().api, document, changeSeq: () => 0, openCheck: { ok: true }, viewState: () => undefined, viewportReady: () => false })
+    requests.next({ nonce: 1 })
+    requests.next(null)
+    expect(window.__nerveDocProbe?.slashMenuRequests(), '装上之前的那一个不算，装上之后、第一次读之前的算').toBe(1)
+    requests.next({ nonce: 2 })
+    expect(window.__nerveDocProbe?.slashMenuRequests()).toBe(2)
+    remove()
+    expect(requests.observed).toBe(false)
+  })
+
+  it('SDK 的 `/` 菜单请求数不了（没有渲染服务或这份文档的渲染单元）：装上照常，读的时候抛出原因，不当作 0', () => {
+    installDocProbe({ univer, univerAPI: fakeFacade().api, document: {} as FDocument, changeSeq: () => 0, openCheck: { ok: true }, viewState: () => undefined, viewportReady: () => false })
+    expect(window.__nerveDocProbe?.snapshot).toBeTypeOf('function')
+    expect(() => window.__nerveDocProbe?.slashMenuRequests()).toThrow('数不了 SDK 的 `/` 菜单请求')
+  })
+
+  it('图片画在页面上的位置：按这份文档的 id 与图片的 id 现读（M6-P3 S4；换算由 internal-api/doc-drawing-rect.test.ts 核对）', () => {
+    const asked: string[] = []
+    let left = 200
+    // 假注入器对什么标识都交出这个渲染服务；渲染单元只给 doc-1，按键记下取过的对象
+    const unit = {
+      scene: {
+        getViewport: () => ({ getAbsoluteVector: (coord: { x: number, y: number }) => coord }),
+        getObject: (key: string) => {
+          asked.push(key)
+          return { left, top: 40, width: 10, height: 20 }
+        },
+      },
+      engine: { getCanvasElement: () => ({ getBoundingClientRect: () => ({ left: 0, top: 0 }) }) },
+    }
+    const render = { getRenderUnitById: (unitId: string) => unitId === 'doc-1' ? unit : undefined }
+    const real = { __getInjector: () => ({ has: () => true, get: () => render }) } as unknown as Univer
+    const document = { getId: () => 'doc-1' } as unknown as FDocument
+    installDocProbe({ univer: real, univerAPI: fakeFacade().api, document, changeSeq: () => 0, openCheck: { ok: true }, viewState: () => undefined, viewportReady: () => false })
+    expect(window.__nerveDocProbe?.drawingRect('img-1')).toEqual({ x: 200, y: 40, width: 10, height: 20 })
+    left = 260
+    expect(window.__nerveDocProbe?.drawingRect('img-1')?.x, '每次调用时现读').toBe(260)
+    expect(asked.every(key => key.startsWith('doc-1') && key.endsWith('img-1'))).toBe(true)
   })
 })

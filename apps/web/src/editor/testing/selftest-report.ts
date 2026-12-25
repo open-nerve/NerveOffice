@@ -134,9 +134,10 @@ export function isSelftestScenario(value: string): value is SelftestScenario {
  * 文字文档的页面自检场景（M6-P2 S10 spec §3）：表格的名单（SELFTEST_SCENARIOS）由表格的 kit 认领，这份由文字文档的 kit 认领
  * （两类的 kit 在知道文档类型之前按地址里的场景认领，名单不能重叠：S10 spec §2.1）。
  * doc-read-only：查看者阅读；doc-format：作者在编辑时用各入口设格式、撤销重做、保存；doc-enter-exit：与 doc-format 共用文档，
- * 重新打开核对、进入编辑打字、退出保存、阅读的核对与切换耗时；doc-composition：组字期间不捕获、组字结束之后照常保存
+ * 重新打开核对、进入编辑打字、退出保存、阅读的核对与切换耗时；doc-composition：组字期间不捕获、组字结束之后照常保存，之后撤销、重做
+ * （M6-P3 S7）；doc-slash（M6-P3 S7）：作者在编辑时，空段落里 `/` 的两条路、Esc、选“标题1”、经菜单插入表格，单元格里与非空段落里的 `/`，保存
  */
-export const DOC_SELFTEST_SCENARIOS = ['doc-read-only', 'doc-format', 'doc-enter-exit', 'doc-composition'] as const
+export const DOC_SELFTEST_SCENARIOS = ['doc-read-only', 'doc-format', 'doc-enter-exit', 'doc-composition', 'doc-slash'] as const
 
 export type DocSelftestScenario = (typeof DOC_SELFTEST_SCENARIOS)[number]
 

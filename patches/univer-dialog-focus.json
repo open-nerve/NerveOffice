@@ -1,0 +1,20 @@
+{
+  "adr": "docs/adr/ADR-010-编辑器适配层与内部API登记.md",
+  "package": "@univerjs/design",
+  "version": "1.0.1",
+  "reason": "UR-048：Dialog 经 Radix 的 Dialog 渲染、不带触发按钮，Radix 关上时只把焦点还给触发按钮，打开之前在文档或表格隐藏输入框里的焦点于是落在 body，接着键入的字丢失。打开时记下当时的焦点元素（body 不记），关上时它还在页面上、而焦点落空就还给它（preventScroll）；调用方已把焦点移到别处、元素已不在页面上时照旧交给 Radix。模态、非模态与 Confirm 一并生效。",
+  "files": [
+    {
+      "path": "lib/es/index.js",
+      "originalSha256": "3d8842b0af04ef20790d5527f92d194f677c6cc7becd55d6bc8b5a34ce6b6912",
+      "patchedSha256": "9dae238a1cf8a13742e956f3a29e57e7b7866bd0a28616ff6a769b73b28b559e"
+    },
+    {
+      "path": "lib/cjs/index.js",
+      "originalSha256": "b4a93b2cf5135b209a6b1bab508f355d95652aa100a56bccd481700d8c03127d",
+      "patchedSha256": "da35da03872e88cf7335457a3c08944a75a1b8c1134c737e4ed69ea4f48d9bc9"
+    }
+  ],
+  "patch": "patches/@univerjs__design@1.0.1.patch",
+  "patchSha256": "5a61fa838fd8812a166530182fadd0255ccc1c9f437ed676fb685eef32875d82"
+}

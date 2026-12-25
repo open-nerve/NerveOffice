@@ -32,6 +32,8 @@ export interface DocBody {
   readonly dataStream: string
   readonly textRuns?: readonly DocTextRun[]
   readonly paragraphs?: readonly DocParagraph[]
+  /** 图片等块在正文里的位置（\b 的偏移与块的 id） */
+  readonly customBlocks?: readonly { readonly startIndex: number, readonly blockId: string }[]
 }
 
 /** 快照的正文 */

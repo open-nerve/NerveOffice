@@ -326,9 +326,8 @@ def log_digest(directory):
 
 
 def warning(problems):
-    """一行 warning 注解：记录器的问题（工作流里这两步出错不挡检查，靠它报出）。按工作流命令的规则转义 %、CR、LF。"""
-    text = "；".join(problems)
-    return "::warning title=" + WARNING_TITLE + "::" + text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+    """一行 warning 注解：记录器的问题（工作流里这两步出错不挡检查，靠它报出）。"""
+    return probe.annotation("warning", WARNING_TITLE, "；".join(problems))
 
 
 def launch(directory, launched, *, wait, clock, sleep):

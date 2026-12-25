@@ -1,0 +1,72 @@
+diff --git a/lib/cjs/index.js b/lib/cjs/index.js
+index 3027139bb00a27bd3430ba1679f46697a81db8ae..853ae37fbae0cc1911df1db8984c03ab9ed6672f 100644
+--- a/lib/cjs/index.js
++++ b/lib/cjs/index.js
+@@ -2986,6 +2986,10 @@ function useDraggable(options = {}) {
+ function Dialog(props) {
+ 	const { className, overlayClassName, children, style, open = false, title, width, draggable = false, defaultPosition, footer: propFooter, mask = true, keyboard = true, closable = true, maskClosable = true, showOk, showCancel, onOpenChange, onClose, onOk, onCancel } = props;
+ 	const { locale, mountContainer, direction } = (0, react.useContext)(ConfigContext);
++	// The dialog has no Radix trigger, and Radix returns focus on close only to the trigger: focus that was in a document or sheet
++	// before the dialog opened was left on the body, and keys typed next went nowhere. Remember the element focused when the dialog
++	// opens and give focus back to it on close, unless the caller has already moved focus somewhere else (UR-048).
++	const focusBeforeOpenRef = (0, react.useRef)(null);
+ 	const { position, isDragging, setElementRef, handleMouseDown } = useDraggable({
+ 		defaultPosition,
+ 		enabled: draggable
+@@ -3047,6 +3051,20 @@ function Dialog(props) {
+ 				if (maskClosable) handleClickClose();
+ 				e.preventDefault();
+ 			},
++			onOpenAutoFocus: (e) => {
++				const ownerDocument = e.target != null && e.target.ownerDocument != null ? e.target.ownerDocument : document;
++				const active = ownerDocument.activeElement;
++				focusBeforeOpenRef.current = active != null && active !== ownerDocument.body && typeof active.focus === "function" ? active : null;
++			},
++			onCloseAutoFocus: (e) => {
++				const target = focusBeforeOpenRef.current;
++				focusBeforeOpenRef.current = null;
++				if (target == null || !target.isConnected) return;
++				const active = target.ownerDocument.activeElement;
++				if (active != null && active !== target.ownerDocument.body) return;
++				e.preventDefault();
++				target.focus({ preventScroll: true });
++			},
+ 			children: [
+ 				/* @__PURE__ */ (0, react_jsx_runtime.jsxs)(DialogHeader, {
+ 					className: clsx({ "!univer-hidden": !title }),
+diff --git a/lib/es/index.js b/lib/es/index.js
+index bac1a0df1ac297c42c9b4c84ac1b746913374b38..bb35f742373fd57cca21fb3f44b9574a29c0ec7a 100644
+--- a/lib/es/index.js
++++ b/lib/es/index.js
+@@ -2985,6 +2985,10 @@ function useDraggable(options = {}) {
+ function Dialog(props) {
+ 	const { className, overlayClassName, children, style, open = false, title, width, draggable = false, defaultPosition, footer: propFooter, mask = true, keyboard = true, closable = true, maskClosable = true, showOk, showCancel, onOpenChange, onClose, onOk, onCancel } = props;
+ 	const { locale, mountContainer, direction } = useContext(ConfigContext);
++	// The dialog has no Radix trigger, and Radix returns focus on close only to the trigger: focus that was in a document or sheet
++	// before the dialog opened was left on the body, and keys typed next went nowhere. Remember the element focused when the dialog
++	// opens and give focus back to it on close, unless the caller has already moved focus somewhere else (UR-048).
++	const focusBeforeOpenRef = useRef(null);
+ 	const { position, isDragging, setElementRef, handleMouseDown } = useDraggable({
+ 		defaultPosition,
+ 		enabled: draggable
+@@ -3046,6 +3050,20 @@ function Dialog(props) {
+ 				if (maskClosable) handleClickClose();
+ 				e.preventDefault();
+ 			},
++			onOpenAutoFocus: (e) => {
++				const ownerDocument = e.target != null && e.target.ownerDocument != null ? e.target.ownerDocument : document;
++				const active = ownerDocument.activeElement;
++				focusBeforeOpenRef.current = active != null && active !== ownerDocument.body && typeof active.focus === "function" ? active : null;
++			},
++			onCloseAutoFocus: (e) => {
++				const target = focusBeforeOpenRef.current;
++				focusBeforeOpenRef.current = null;
++				if (target == null || !target.isConnected) return;
++				const active = target.ownerDocument.activeElement;
++				if (active != null && active !== target.ownerDocument.body) return;
++				e.preventDefault();
++				target.focus({ preventScroll: true });
++			},
+ 			children: [
+ 				/* @__PURE__ */ jsxs(DialogHeader, {
+ 					className: clsx({ "!univer-hidden": !title }),

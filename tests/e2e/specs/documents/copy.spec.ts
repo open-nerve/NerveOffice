@@ -1,3 +1,4 @@
+import { clickNeedingConnection } from '../../support/connection-click.ts'
 // 复制文档（M2-P4，US-M2-08）：副本与源逐字节一致（A10），之后两份各自编辑、互不影响。
 // 只凭单独授权的人（不在源空间里）同样能复制、编辑者能改名（Codex 对抗评审 CX3）：入口在"与我共享"每一条的"操作"里，
 // 与空间的文档列表同一个行内操作；复制的目标是自己能新建的空间，看不到源空间的目录结构；副本不带上源的授权。
@@ -22,8 +23,8 @@ test.describe('US-M2-08 复制文档', () => {
     // 在列表页复制：默认标题是"源标题 的副本"，说明里给出打开副本的链接
     await page.goto('/')
     await page.getByRole('button', { name: '操作 报价单', exact: true }).click()
-    await page.getByRole('button', { name: '复制', exact: true }).click()
-    await page.getByRole('form', { name: '复制' }).getByRole('button', { name: '复制到这里', exact: true }).click()
+    await clickNeedingConnection(page, page.getByRole('button', { name: '复制', exact: true }), '复制')
+    await clickNeedingConnection(page, page.getByRole('form', { name: '复制' }).getByRole('button', { name: '复制到这里', exact: true }), '复制到这里')
     await expect(page.getByText('已复制出「报价单 的副本」')).toBeVisible()
     const openCopy = page.getByRole('link', { name: '打开副本', exact: true })
     const copyId = (await openCopy.getAttribute('href') ?? '').split('/').at(-1) ?? ''
@@ -69,8 +70,8 @@ test.describe('US-M2-08 复制文档', () => {
     })
     const copyOnce = async (): Promise<void> => {
       await page.getByRole('button', { name: '操作 模板', exact: true }).click()
-      await page.getByRole('button', { name: '复制', exact: true }).click()
-      await page.getByRole('form', { name: '复制' }).getByRole('button', { name: '复制到这里', exact: true }).click()
+      await clickNeedingConnection(page, page.getByRole('button', { name: '复制', exact: true }), '复制')
+      await clickNeedingConnection(page, page.getByRole('form', { name: '复制' }).getByRole('button', { name: '复制到这里', exact: true }), '复制到这里')
     }
     const copies = async (): Promise<number> => withDatabase(async client => Number((await client.query<{ n: string }>('SELECT count(*) AS n FROM documents WHERE space_id = $1 AND title = $2 AND status = \'active\'', [owner.personalSpaceId, '模板 的副本'])).rows[0]?.n))
     await copyOnce()
@@ -97,12 +98,12 @@ test.describe('US-M2-08 复制文档', () => {
     await loginThroughApi(page, owner)
     await page.goto('/')
     await page.getByRole('button', { name: '操作 报价单', exact: true }).click()
-    await page.getByRole('button', { name: '复制', exact: true }).click()
+    await clickNeedingConnection(page, page.getByRole('button', { name: '复制', exact: true }), '复制')
     const form = page.getByRole('form', { name: '复制' })
     await form.getByLabel('目标空间', { exact: true }).selectOption({ label: team.name })
     await form.getByRole('button', { name: '进入 收件', exact: true }).click()
     await expect(form.getByText(`目标位置：${team.name} / 收件`)).toBeVisible()
-    await form.getByRole('button', { name: '复制到这里', exact: true }).click()
+    await clickNeedingConnection(page, form.getByRole('button', { name: '复制到这里', exact: true }), '复制到这里')
     await expect(page.getByText('已复制出「报价单 的副本」')).toBeVisible()
 
     // 源还在原处，我的空间里没有多出副本
@@ -133,7 +134,7 @@ test.describe('US-M2-08 复制文档', () => {
       body: JSON.stringify({ error: { code: 'SERVICE_UNAVAILABLE', message: '服务暂时不可用', requestId: 'e2e' } }),
     }))
     await page.getByRole('button', { name: '操作 报价单', exact: true }).click()
-    await page.getByRole('button', { name: '复制', exact: true }).click()
+    await clickNeedingConnection(page, page.getByRole('button', { name: '复制', exact: true }), '复制')
     const form = page.getByRole('form', { name: '复制' })
     await form.getByLabel('目标空间', { exact: true }).selectOption({ label: team.name })
     const problem = form.getByRole('alert').filter({ hasText: '目标位置加载失败' })
@@ -195,14 +196,14 @@ test.describe('US-M2-08 只凭单独授权在"与我共享"里复制与改名（
     await item.getByRole('button', { name: '操作 部门的报价单', exact: true }).click()
     await expect(item.getByRole('button', { name: '复制', exact: true })).toBeVisible()
     await expect(item.getByRole('button', { name: /^(?:改名|移动|删除|分享)$/ })).toHaveCount(0)
-    await item.getByRole('button', { name: '复制', exact: true }).click()
+    await clickNeedingConnection(page, item.getByRole('button', { name: '复制', exact: true }), '复制')
     // 目标是自己能新建的空间（这里只有我的空间）：源空间不在候选里，它的目录结构也不出现
     const form = page.getByRole('form', { name: '复制' })
     await expect(form.getByText('目标位置：我的空间')).toBeVisible()
     await expect(form.getByText('这里没有子文件夹')).toBeVisible()
     await expect(page.getByText('机密目录')).toHaveCount(0)
     await expect(form.getByText(space.name)).toHaveCount(0)
-    await form.getByRole('button', { name: '复制到这里', exact: true }).click()
+    await clickNeedingConnection(page, form.getByRole('button', { name: '复制到这里', exact: true }), '复制到这里')
     await expect(page.getByText('已复制出「部门的报价单 的副本」')).toBeVisible()
     const openCopy = page.getByRole('link', { name: '打开副本', exact: true })
     const copyId = (await openCopy.getAttribute('href') ?? '').split('/').at(-1) ?? ''
@@ -242,9 +243,9 @@ test.describe('US-M2-08 只凭单独授权在"与我共享"里复制与改名（
     await page.goto('/shared')
     await page.getByRole('button', { name: '操作 要改名的表', exact: true }).click()
     await expect(page.getByRole('button', { name: /^(?:移动|删除|分享)$/ })).toHaveCount(0)
-    await page.getByRole('button', { name: '改名', exact: true }).click()
+    await clickNeedingConnection(page, page.getByRole('button', { name: '改名', exact: true }), '改名')
     await page.getByLabel('要改名的表 的新名称', { exact: true }).fill('改好名的表')
-    await page.getByRole('button', { name: '保存', exact: true }).click()
+    await clickNeedingConnection(page, page.getByRole('button', { name: '保存', exact: true }), '保存（改名）')
     await expect(page.getByRole('button', { name: '操作 改好名的表', exact: true })).toBeFocused()
     await expect(page.getByRole('list', { name: '分享给我的文档' }).getByRole('link', { name: /改好名的表/ })).toBeVisible()
     expect(await titleOf(documentId)).toBe('改好名的表')

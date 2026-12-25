@@ -10,6 +10,7 @@
 // - 结论（conclusionOf）与 GitHub Actions 的步骤输出、注解（githubTargetsOf、githubOutputOf、annotationOf）：在 GitHub Actions 里一定要交给工作流。
 import { parseArgs } from 'node:util'
 import { z } from 'zod'
+import { annotationLine, inGithubActions } from './github-annotation.ts'
 
 /** 探测页的路径 */
 export const PROBE_PATH = '/probe'
@@ -287,7 +288,7 @@ export interface GithubTargets {
  */
 export function githubTargetsOf(env: Readonly<Record<string, string | undefined>>): { readonly targets: GithubTargets } | { readonly problem: string } {
   const output = env.GITHUB_OUTPUT === undefined || env.GITHUB_OUTPUT === '' ? undefined : env.GITHUB_OUTPUT
-  const annotate = env.GITHUB_ACTIONS === 'true'
+  const annotate = inGithubActions(env)
   if (annotate && output === undefined)
     return { problem: '在 GitHub Actions 里却没有 GITHUB_OUTPUT：结论交不给工作流，自检会被悄悄跳过' }
   return { targets: { output, annotate } }
@@ -298,12 +299,7 @@ export function githubOutputOf(conclusion: ProbeConclusion): string {
   return `usable=${String(conclusion.usable)}\nreason=${oneLine(conclusion.reason)}\n`
 }
 
-/** GitHub 的工作流命令里，消息要转义的字符（% 与换行） */
-function escapeData(text: string): string {
-  return text.replaceAll('%', '%25').replaceAll('\r', '%0D').replaceAll('\n', '%0A')
-}
-
 /** 注解：能跑是 notice，不能跑是 warning（job 照常结束，原因写在注解里） */
 export function annotationOf(conclusion: ProbeConclusion): string {
-  return `::${conclusion.usable ? 'notice' : 'warning'} title=${PROBE_TITLE}::${conclusion.usable ? '能跑' : '不能跑'}：${escapeData(conclusion.reason)}`
+  return annotationLine(conclusion.usable ? 'notice' : 'warning', PROBE_TITLE, `${conclusion.usable ? '能跑' : '不能跑'}：${conclusion.reason}`)
 }

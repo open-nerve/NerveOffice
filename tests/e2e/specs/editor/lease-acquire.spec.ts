@@ -14,7 +14,7 @@ import { chooseAutosave, expect, test } from '../../support/fixtures.ts'
 import { logoutThroughUi } from '../../support/logout.ts'
 import { firstPage, launchPersistentProfile } from '../../support/persistent-profile.ts'
 import { loginThroughApi } from '../../support/session.ts'
-import { cellOf, createSheetThroughApi, editingBy, editingNotice, EDITOR_TEST_TIMEOUT, editorSurface, enterEditButton, exitEditing, openAndEnterEditing, openReader, reloadAndEnterEditing, requestEditButton, saveAndWait, saveButton, savedContent, saveStatus, takeOverHereButton, typeInCell, waitForEditorAccess } from '../../support/sheet.ts'
+import { cellOf, clickToEdit, createSheetThroughApi, editingBy, editingNotice, EDITOR_TEST_TIMEOUT, editorSurface, enterEditButton, exitEditing, openAndEnterEditing, openReader, reloadAndEnterEditing, requestEditButton, saveAndWait, saveButton, savedContent, saveStatus, takeOverHere, takeOverHereButton, typeInCell, waitForEditorAccess } from '../../support/sheet.ts'
 
 // 打开编辑器的用例：整份 spec 放宽时限（support/sheet.ts 里有实测数字与理由）
 test.describe.configure({ timeout: EDITOR_TEST_TIMEOUT })
@@ -161,8 +161,7 @@ test.describe('US-M3-04 同一个人在多个标签页：打开、刷新与关�
     // "在此编辑"：前一个先保存再交出、回到阅读，编辑权交到这一页（新的一代）；仍然只有一个标签页在编辑
     await other.unroute('**/api/documents/*/edit-lease')
     await typeInCell(page, 'A1', 'first tab')
-    await takeOverHereButton(other).click()
-    await waitForEditorAccess(other, 'edit')
+    await takeOverHere(other)
     await waitForEditorAccess(page, 'read')
     await expect(saveButton(other)).toBeVisible()
     await expect(saveButton(page)).toHaveCount(0)
@@ -174,8 +173,7 @@ test.describe('US-M3-04 同一个人在多个标签页：打开、刷新与关�
 
     // 这一页退出编辑（放掉编辑权）：前一个就能编辑（它读到的持有者可能还是这一页——"在此编辑"，锁空着立即接手；或者已经读到没人在编辑——"编辑"）
     await exitEditing(other)
-    await enterEditButton(page).or(takeOverHereButton(page)).click()
-    await waitForEditorAccess(page, 'edit')
+    await clickToEdit(page, enterEditButton(page).or(takeOverHereButton(page)), '编辑或在此编辑')
     expect(await editLeaseEpoch(documentId)).toBe(3)
     await expect(saveButton(other)).toHaveCount(0)
   })

@@ -47,7 +47,7 @@ describe('编辑器页的组合：两类的轻 kit 合成一份（M6-P2 S4 spec 
         await expect(docEditorPageKit.selftest?.(scenario), scenario).resolves.toBeUndefined()
         await expect(editorPageKit.selftest?.(scenario), scenario).resolves.toBe(watch)
       }
-      for (const scenario of ['doc-read-only', 'doc-format', 'doc-enter-exit', 'doc-composition']) {
+      for (const scenario of ['doc-read-only', 'doc-format', 'doc-enter-exit', 'doc-composition', 'doc-slash']) {
         const watch = await docEditorPageKit.selftest?.(scenario)
         expect(watch, scenario).toBeTypeOf('function')
         await expect(sheetEditorPageKit.selftest?.(scenario), scenario).resolves.toBeUndefined()

@@ -1,8 +1,10 @@
 // 常用的表格功能照常可用（P4 设计 §3.6.9，ADR-009，审查 B2）：编辑器的身份换成平台"全部允许"的授权服务、SDK 的当前用户保持匿名之后，
 // SDK 的权限检查照常放行：界面入口可用，命令照常执行，结果随保存写到服务器上。每项都经界面操作，按接口取回的快照核对。
 // 另有变更检测的两类（P4 设计 §3.6.5）：只改视图不算修改，改格式算修改。
+// M6-P3 S9 加查找面板展开替换之后在查找框里按回车（find-replace 补丁 UR-053，US-M5-04，测试构建）。
 import type { Page } from '@playwright/test'
 import { createUser } from '../../support/database.ts'
+import { commandMark, waitForCommand } from '../../support/editor-probe.ts'
 import { expect, test } from '../../support/fixtures.ts'
 import { loginThroughApi } from '../../support/session.ts'
 import { appendSheet, cellOf, createSheetThroughApi, EDITOR_TEST_TIMEOUT, openAndEnterEditing, reloadAndEnterEditing, resourceOf, ribbon, saveAndWait, savedContent, saveStatus, selectCell, selectRange, typeInCell } from '../../support/sheet.ts'
@@ -122,6 +124,37 @@ test.describe('US-M1-05 常用的表格功能照常可用并保存（身份替�
     const { snapshot } = await savedContent(page, documentId)
     expect([cellOf(snapshot, 'B1')?.v, cellOf(snapshot, 'B2')?.v]).toEqual(['banana', 'banana pie'])
     expect(resourceOf(snapshot, 'SHEET_NOTE_PLUGIN')).toMatchObject({ [FIRST_SHEET]: { 3: { 3: { note: 'check later', row: 3, col: 3 } } } })
+  })
+})
+
+// 从查找面板展开“替换 / 高级查找”之后，新的查找框在挂载时就取得焦点，SDK 1.0.1 的对话框把这一刻判成“查找框没有焦点”，焦点不离开，回车就一直不跳
+// （find-replace 的补丁 UR-053，M6-P3 S5）。对话框是表格与文字文档共用的；上面的用例在展开之后点“查找”按钮，碰不到这一点
+// （S9 独立审查 C Minor-2、D 观察 5：补丁之前失败的是文字文档的两条，doc-editor/find-replace.spec.ts）
+test.describe('US-M5-04 查找面板展开替换之后，在查找框里按回车跳到下一处（find-replace 补丁 UR-053）', { tag: '@test-build' }, () => {
+  test('US-M5-04 展开“替换 / 高级查找”，焦点留在新的查找框里填上要找的词：回车跳到一处，再按回车跳到另一处', async ({ page }) => {
+    await openNewSheet(page, 'features-find-advanced')
+    await typeInCell(page, 'B1', 'apple')
+    await typeInCell(page, 'B2', 'apple pie')
+    // 选中别处的一格：查找整张表（选中区域时只在区域里查找）
+    await selectCell(page, 'F8')
+    await (await ribbon(page, '数据')).getByRole('button', { name: '查找替换' }).click()
+    const find = page.getByRole('dialog', { name: '查找' })
+    await find.getByText('替换 / 高级查找', { exact: true }).click()
+    await expect(find.getByRole('textbox', { name: '输入替换内容' })).toBeVisible()
+    const input = find.getByRole('textbox', { name: '输入查找内容' })
+    await expect(input, '展开之后焦点在新的查找框里（之后不再移动，对话框收不到新的 focusin）').toBeFocused()
+    await input.fill('apple')
+    /** 面板上“第几处/共 2 处”的第几处；没有显示时为 undefined */
+    const position = async (): Promise<string | undefined> => /(\d+)\/2/.exec(await find.textContent() ?? '')?.[1]
+    let last = await position()
+    for (const round of ['第一次', '第二次']) {
+      const mark = await commandMark(page)
+      await input.press('Enter')
+      await waitForCommand(page, mark, { phase: 'executed', id: 'ui.operation.go-to-next-match' })
+      await expect.poll(position, { message: `${round}按回车跳到了另一处（上一次是 ${last ?? '没有'}）` }).not.toBe(last)
+      last = await position()
+      expect(['1', '2'], `${round}按回车之后面板上是第 1 或第 2 处`).toContain(last)
+    }
   })
 })
 

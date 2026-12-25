@@ -202,6 +202,7 @@ function fakeEditor(stage: SheetEditorLifecycle = 'rendered', formulaMode: Formu
       return () => compositions.delete(listener)
     },
     settlePanels: async () => {},
+    settleInput: () => {},
     capture: () => '{"id":"unit-1"}',
     viewState: () => undefined,
     openCheck: { ok: true },

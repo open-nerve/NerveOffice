@@ -1,5 +1,6 @@
 import { Buffer } from 'node:buffer'
-import { chooseCsv, documentsAt } from '../../support/csv.ts'
+import { clickNeedingConnection } from '../../support/connection-click.ts'
+import { chooseCsv, documentsAt, openCsvImport } from '../../support/csv.ts'
 import { createTeamSpace, createUser } from '../../support/database.ts'
 import { expect, test } from '../../support/fixtures.ts'
 import { actAs, loginThroughApi } from '../../support/session.ts'
@@ -24,7 +25,7 @@ test('US-M5-13 公开 CSV 导入拒绝无效编码、超限矩形和最终快照
     { data: new Uint8Array([0xC3, 0x28]), message: '文件不是有效的 UTF-8 文本' },
     { data: Array.from<string>({ length: 101 }).fill(Array.from<string>({ length: 1000 }).fill('x').join(',')).join('\n'), message: '超过 100,000 个单元格' },
   ]) {
-    await page.getByRole('button', { name: '导入 CSV', exact: true }).click()
+    await openCsvImport(page)
     await chooseCsv(page, invalid.data)
     await expect(dialog.getByRole('alert')).toContainText(invalid.message)
     await expect(dialog.getByRole('button', { name: '确认导入', exact: true })).toBeDisabled()
@@ -35,7 +36,7 @@ test('US-M5-13 公开 CSV 导入拒绝无效编码、超限矩形和最终快照
   }
   const large = snapshotOverflowCsv()
   expect(Buffer.byteLength(large, 'utf8')).toBeLessThan(5 * 1024 * 1024)
-  await page.getByRole('button', { name: '导入 CSV', exact: true }).click()
+  await openCsvImport(page)
   await chooseCsv(page, large)
   await expect(dialog.getByText('共 100 行、1 列', { exact: true })).toBeVisible()
   await dialog.getByRole('button', { name: '确认导入', exact: true }).click()
@@ -50,7 +51,7 @@ test('US-M5-13 CSV 新建在 JSON 膨胀超限时零 POST、零文档', async ({
   const user = await createUser('csv-reject-create')
   await loginThroughApi(page, user)
   await page.goto(`/spaces/${user.personalSpaceId}`)
-  await page.getByRole('link', { name: '从 CSV 新建', exact: true }).click()
+  await clickNeedingConnection(page, page.getByRole('link', { name: '从 CSV 新建', exact: true }), '从 CSV 新建')
   const posts: string[] = []
   page.on('request', request => request.method() === 'POST' && new URL(request.url()).pathname === '/api/documents' && posts.push(request.url()))
   await chooseCsv(page, snapshotOverflowCsv())
@@ -67,7 +68,7 @@ test('US-M5-13 CSV 新建预览后失去创建权限，原 CSRF 不变仍拒绝�
   await loginThroughApi(page, user)
   await loginThroughApi(anotherDevice, lead)
   await page.goto(`/spaces/${space.id}`)
-  await page.getByRole('link', { name: '从 CSV 新建', exact: true }).click()
+  await clickNeedingConnection(page, page.getByRole('link', { name: '从 CSV 新建', exact: true }), '从 CSV 新建')
   await chooseCsv(page, '不应创建')
   await expect(page.getByText('共 1 行、1 列', { exact: true })).toBeVisible()
   const beforeSession = await (await page.request.get('/api/auth/session')).json() as { csrfToken: string }
@@ -91,7 +92,7 @@ test('US-M5-13 CSV 导入预览后登录失效，确认不能插表且另一设�
   await typeInCell(page, 'A1', '会话变化也必须保留')
   await saveAndWait(page)
   const before = await savedContent(anotherDevice, id)
-  await page.getByRole('button', { name: '导入 CSV', exact: true }).click()
+  await openCsvImport(page)
   await chooseCsv(page, '不应插入的新内容')
   const dialog = page.getByRole('dialog', { name: '导入 CSV', exact: true })
   await expect(dialog.getByText('共 1 行、1 列', { exact: true })).toBeVisible()

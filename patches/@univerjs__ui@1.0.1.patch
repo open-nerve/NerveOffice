@@ -1,12 +1,48 @@
 diff --git a/lib/es/index.js b/lib/es/index.js
-index 995bb43079c1108dc53b36d505ea51049ab85f8d..4f82e827d0cde01c7a8964a1574e963603f06bd7 100644
+index 995bb43079c1108dc53b36d505ea51049ab85f8d..721fd720d15e6039d8705fa44066017a1e991b50 100644
 --- a/lib/es/index.js
 +++ b/lib/es/index.js
 @@ -1,3 +1,4 @@
-+// Modified by NerveOffice: restore editor focus before desktop context-menu commands (ADR-022).
++// Modified by NerveOffice: restore editor focus before desktop context-menu commands (ADR-022); the ribbon hides each item by its own hidden$, not every item sharing its key (ADR-010, UR-052).
  import { BaselineOffset, BorderStyleTypes, ColorKit, CommandType, DependentOn, Disposable, DocumentDataModel, DocumentFlavor, EDITOR_ACTIVATED, ErrorService, FOCUSING_FX_BAR_EDITOR, FOCUSING_SHEET, FOCUSING_UNIVER_EDITOR, IAuthzIoService, ICommandService, IConfigService, IConfirmService, IContextService, ILocalStorageService, ILogService, IPermissionService, IUndoRedoService, IUniverInstanceService, Inject, Injector, LifecycleService, LifecycleStages, LifecycleUnreachableError, LocaleService, NAMED_STYLE_MAP, NamedStyleType, ObjectPermissionService, Optional, Plugin, Quantity, RedoCommand, SHEET_EDITOR_UNITS, ThemeService, Tools, UndoCommand, UniverInstanceType, UserManagerService, Workbook, createIdentifier, dedupeBy, generateRandomId, getBorderStyleType, isInternalEditorID, isRealNum, merge, mergeOverrideWithDependencies, registerDependencies, remove, throttle, toDisposable, touchDependencies } from "@univerjs/core";
  import { BehaviorSubject, EMPTY, Observable, ReplaySubject, Subject, Subscription, animationFrameScheduler, combineLatest, debounceTime, distinctUntilChanged, filter, first, fromEvent, isObservable, map, merge as merge$1, of, scan, startWith, switchMap, throttleTime } from "rxjs";
  import { Fragment, cloneElement, createContext, createElement, forwardRef, memo, useCallback, useContext, useDeferredValue, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
+@@ -1686,13 +1687,13 @@ let DesktopRibbonService = class DesktopRibbonService extends Disposable {
+ 		var _this$_hiddenSubscrip;
+ 		const ribbon = this._filterContextualTabs(this._menuManagerService.getMenuByPositionKey("ribbon"));
+ 		const hiddenObservableMap = [];
+-		const hiddenKeyMap = [];
++		const hiddenChildMap = [];
+ 		for (const group of ribbon) if (group.children) {
+ 			for (const item of group.children) if (item.children) for (const child of item.children) {
+ 				var _child$item;
+ 				if ((_child$item = child.item) === null || _child$item === void 0 ? void 0 : _child$item.hidden$) {
+ 					hiddenObservableMap.push(child.item.hidden$);
+-					hiddenKeyMap.push(child.key);
++					hiddenChildMap.push(child);
+ 				}
+ 			}
+ 		}
+@@ -1704,8 +1705,8 @@ let DesktopRibbonService = class DesktopRibbonService extends Disposable {
+ 		}
+ 		this._hiddenSubscription = combineLatest(hiddenObservableMap.map((hidden$) => hidden$.pipe(startWith$1(false)))).pipe(distinctUntilChanged$1(isSameHiddenMap)).subscribe((hiddenMap) => {
+ 			const newRibbon = [];
+-			const hiddenPathMap = hiddenMap.map((hidden, index) => {
+-				if (hidden) return hiddenKeyMap[index];
++			const hiddenChildren = hiddenMap.map((hidden, index) => {
++				if (hidden) return hiddenChildMap[index];
+ 				return null;
+ 			}).filter((item) => !!item);
+ 			for (const group of ribbon) {
+@@ -1723,7 +1724,7 @@ let DesktopRibbonService = class DesktopRibbonService extends Disposable {
+ 					let shouldAddItem = true;
+ 					if ((_item$children = item.children) === null || _item$children === void 0 ? void 0 : _item$children.length) {
+ 						var _newItem$children2;
+-						for (const child of item.children) if (!hiddenPathMap.includes(child.key)) {
++						for (const child of item.children) if (!hiddenChildren.includes(child)) {
+ 							var _newItem$children;
+ 							(_newItem$children = newItem.children) === null || _newItem$children === void 0 || _newItem$children.push(child);
+ 						}
 @@ -6240,8 +6241,8 @@ function DesktopContextMenu() {
  			const { label: id, commandId, value } = params;
  			const rawParams = typeof params.params === "function" ? params.params() : params.params;

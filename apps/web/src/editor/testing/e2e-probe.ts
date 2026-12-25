@@ -24,7 +24,8 @@
 // 以及这个编辑器的打开自检的结果（M3-P4 设计 §3.11）：E2E 据此核对模板、样本与大表无误报，各种损坏的构造得到预期的失败；
 // 捕获时机的复核（M3-P4 设计 §3.15，DEF-003）：命令日志每条带时刻（performance.now()）；露出编辑器的变更检测（本地修改序号）、
 // 公式收齐与进度（与保存、自动保存读的是同一个跟踪器）与公式在哪里计算（测试构建可以选主线程模式，./formula-mode.ts）。
-// 撤销取哪个单元的撤销栈（M6-P2 S11 的诊断，internal-api 的 undoFocusOf）：E2E 撤销没生效时的附件
+// 撤销取哪个单元的撤销栈（M6-P2 S11 的诊断，internal-api 的 undoFocusOf）：E2E 撤销没生效时的附件；M6-P3 S11 起也读给定编辑器的撤销栈，
+// E2E 等键入记进撤销栈再组字（SDK 把连续的修改停 300 毫秒才记作一步）
 import type { CanonicalLink } from '@nerve-office/contracts'
 import type { Univer } from '@univerjs/core'
 import type { FUniver } from '@univerjs/core/facade'
@@ -88,10 +89,12 @@ export interface EditorProbe {
    */
   readonly contextMenus: () => readonly string[]
   /**
-   * 撤销与重做现在取哪个单元的撤销栈（internal-api 的 undoFocusOf，M6-P2 S11 的诊断）：聚焦的单元、三个上下文键与这个工作簿的撤销栈条数。
-   * E2E 在 SDK 处理撤销、重做的按键之后（页面里的键盘监听排到下一个任务，不另加往返）读它：撤销栈的条数是做完之后的；没生效时作为附件
+   * 撤销与重做现在取哪个单元的撤销栈（internal-api 的 undoFocusOf，M6-P2 S11 的诊断）：聚焦的单元、三个上下文键与给定单元（unitId，默认这个工作簿）
+   * 的撤销栈条数。E2E 在 SDK 处理撤销、重做的按键之后（页面里的键盘监听排到下一个任务，不另加往返）读它：撤销栈的条数是做完之后的；没生效时作为附件。
+   * M6-P3 S11 起另给编辑器的单元 id（单元格编辑器、面板里的公式框）：SDK 把连续的修改停 300 毫秒才记作一步（docs 的 DocStateChangeManagerService），
+   * 这期间结束的组字与之前的键入并作一步；E2E 等键入记进撤销栈再组字，结果不随机器快慢变
    */
-  readonly undoFocus: () => ReturnType<typeof undoFocusOf>
+  readonly undoFocus: (unitId?: string) => ReturnType<typeof undoFocusOf>
 }
 
 declare global {
@@ -148,7 +151,7 @@ export function installEditorProbe({ univer, univerAPI, workbook, changes, formu
     formulaMode,
     openCheck,
     contextMenus: () => contextMenuHosts(univer),
-    undoFocus: () => undoFocusOf(univer, workbook.getId()),
+    undoFocus: (unitId = workbook.getId()) => undoFocusOf(univer, unitId),
   }
   window.__nerveEditorProbe = probe
   return () => {

@@ -36,7 +36,7 @@ beforeAll(async () => {
   for (const [name, content] of Object.entries(SOURCES))
     writeFileSync(join(root, name), content)
   const outDir = join(root, 'dist')
-  await build({ configFile: false, root, logLevel: 'silent', build: { outDir, emptyOutDir: true, target: 'es2022', modulePreload: { polyfill: false } } })
+  await build({ configFile: false, root, logLevel: 'silent', build: { outDir, emptyOutDir: true, target: 'es2022', modulePreload: false } })
   files = readdirSync(outDir, { recursive: true, withFileTypes: true })
     .filter(entry => entry.isFile() && /\.(?:js|css|html)$/.test(entry.name))
     .map(entry => ({ path: join(entry.parentPath, entry.name).slice(outDir.length + 1), content: readFileSync(join(entry.parentPath, entry.name), 'utf8') }))

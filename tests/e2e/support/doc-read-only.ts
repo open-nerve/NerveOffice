@@ -68,7 +68,7 @@ async function step(page: Page, mode: DocMode, act: () => Promise<unknown>, outc
 export interface DocEntry {
   readonly name: string
   readonly run: (page: Page, mode: DocMode) => Promise<void>
-  /** 能编辑时也不改动：过渡期守卫取消（表格、图片） */
+  /** 能编辑时也不改动：过渡期守卫取消（图片；表格在 M6-P3 S4 开放） */
   readonly unchangedWhenEditable?: true
 }
 

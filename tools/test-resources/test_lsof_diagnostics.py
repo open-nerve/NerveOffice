@@ -25,7 +25,8 @@ class LsofDiagnosticSampleTests(unittest.TestCase):
         text = str(caught.exception)
         return json.loads(text.split("：", 1)[1]), text
 
-    # Darwin accepts its fileport spelling "fp." (test_short_paths); everywhere else it stays a rejected FD.
+    # Darwin accepts its fileport spelling "fp." and "*" with three digits for a number from 10000 on (test_short_paths);
+    # everywhere else both stay rejected FDs.
     def test_rejected_fd_is_preserved_without_accepting_its_format(self):
         for value in ('fp.', '*123', ' '):
             with self.subTest(value=value), patch("sys.platform", "linux"):

@@ -160,7 +160,8 @@ function deps(run: CommandRunner): GateOutcome {
 
 function licenses(run: CommandRunner): GateOutcome {
   const graph = productionDependencyGraph(run)
-  const report = licenseReportSchema.parse(run('pnpm', ['licenses', 'list', '--json']))
+  // 列全部工作区项目：pnpm 12.7 起不带 --recursive 时只列当前目录的那一个
+  const report = licenseReportSchema.parse(run('pnpm', ['licenses', 'list', '--json', '--recursive']))
   const all = flattenLicenseReport(report)
   const notInstalled = graph.installed.filter(item => !existsSync(item.path)).length
   // 服务端的许可清单随镜像生成（P5 设计 §3.2.1）：这里提前核对依赖图完整、每个包都有许可正文，不必等到构建镜像才失败（审查 A10）
@@ -293,8 +294,9 @@ export function budgetsGate(distDir: string): GateOutcome {
 
 /** today 是当天的日期（YYYY-MM-DD）；exceptions 是登记的漏洞例外（仓库的是 policy.ts 的 AUDIT_EXCEPTIONS，由门禁表传入）。 */
 export function auditGate(run: CommandRunner, today: string, exceptions: readonly AuditException[]): GateOutcome {
-  const production = auditReportSchema.parse(run('pnpm', ['audit', '--prod', '--json']))
-  const all = auditReportSchema.parse(run('pnpm', ['audit', '--json']))
+  // 现在不带 --recursive 也查整个工作区。写明它：默认的范围以后像 licenses list 那样变窄时，不会无声地少查
+  const production = auditReportSchema.parse(run('pnpm', ['audit', '--prod', '--json', '--recursive']))
+  const all = auditReportSchema.parse(run('pnpm', ['audit', '--json', '--recursive']))
   const counts = Object.entries(all.metadata.vulnerabilities).filter(([, n]) => n > 0).map(([level, n]) => `${level} ${n}`).join('、') || '无'
   return { name: 'audit', title: '依赖漏洞', violations: checkAudit(production, exceptions, today), notes: [`全部依赖（含开发依赖）的漏洞：${counts}`] }
 }

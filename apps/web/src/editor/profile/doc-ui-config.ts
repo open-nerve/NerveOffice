@@ -57,9 +57,9 @@ export const DOC_DRAWING_SUBMENU_PARENTS: readonly HiddenMenuItem[] = [
   { id: 'contextMenu.drawing-align', source: 'drawing-ui :405（对齐与分布的父菜单）' },
 ]
 
-/** 过渡期隐藏的菜单项：在写明的 Phase 由正式的入口代替，到时从这张表里去掉 */
+/** 过渡期隐藏的菜单项：在写明的 Phase 由正式的入口代替，到时从这张表里去掉（表格的 3 项在 M6-P3 S4 去掉，位置由表格守卫判定） */
 export interface TransitionalMenuItem extends HiddenMenuItem {
-  readonly opensIn: 'M6-P3' | 'M6-P4'
+  readonly opensIn: 'M6-P4'
 }
 
 export const DOC_TRANSITIONAL_MENU_ITEMS: readonly TransitionalMenuItem[] = [
@@ -67,9 +67,6 @@ export const DOC_TRANSITIONAL_MENU_ITEMS: readonly TransitionalMenuItem[] = [
   { id: 'doc.command.insert-float-image', source: 'docs-drawing-ui :879（子项：插入图片）', opensIn: 'M6-P4' },
   { id: 'doc.command.insert-float-image.below', source: 'docs-drawing-ui :1621（段落菜单的插入图片，id 由模板拼出）', opensIn: 'M6-P4' },
   { id: 'doc.operation.show-hyper-link-edit-popup', source: 'docs-hyper-link-ui :643（插入链接：功能区、浮动工具栏、右键与段落菜单都是这个 id；快捷键 Ctrl/Cmd+K）', opensIn: 'M6-P4' },
-  { id: 'doc.menu.table', source: 'docs-ui :17263（插入表格的父菜单）', opensIn: 'M6-P3' },
-  { id: 'doc.operation.create-table', source: 'docs-ui :11527（子项：插入表格；段落菜单与空段落菜单里的同 id）', opensIn: 'M6-P3' },
-  { id: 'doc.operation.create-table.below', source: 'docs-ui :18482（段落菜单"在下方插入"的表格，id 由模板拼出）', opensIn: 'M6-P3' },
 ]
 
 /** 两种打开方式都隐藏的全部菜单项 */

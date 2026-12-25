@@ -19,7 +19,7 @@
 
 ## 修正与验证
 
-`DocResizeRenderController._initResize` 订阅之后立刻调一次 `_refreshLayoutAndSelection()`：它自带的两道判断不变（已销毁不算，排版还不能画也不算），所以登记得早、引擎还没有尺寸的情况与原来相同，之后的尺寸通知照旧重算。内部编辑器（单元格编辑等）在构造时就返回，不受影响。ES 与 CJS 两份对称修改，补丁与摘要见 `patches/univer-native-focus.json`（docs-ui 1.0.1 的补丁另含 UR-039、UR-041）。
+`DocResizeRenderController._initResize` 订阅之后立刻调一次 `_refreshLayoutAndSelection()`：它自带的两道判断不变（已销毁不算，排版还不能画也不算），所以登记得早、引擎还没有尺寸的情况与原来相同，之后的尺寸通知照旧重算。内部编辑器（单元格编辑等）在构造时就返回，不受影响。ES 与 CJS 两份对称修改，补丁与摘要见 `patches/univer-native-focus.json`（docs-ui 1.0.1 的这份补丁另含的各处，见其中的 `reason`）。
 
 - 真实 SDK 的单元测试（`apps/web/src/editor/internal-api/doc-resize-start.test.ts`）：经插件登记渲染模块的那一步取到真实的类，用替身的上下文构造。补丁之前“登记时补算一次”那条失败（0 次），补丁之后 4 条通过。
 - 浏览器（`tests/e2e/specs/doc-editor/read-only.spec.ts` 的“进入再退出编辑”）：打开、进入编辑、退出编辑时交互屏障一撤掉，探针问 SDK 自己的 `isViewportReady` 就该为真。补丁之前 Chromium 失败在“进入编辑、交互屏障撤掉时正文已排好”；补丁之后 Chromium、Chrome、WebKit 都通过。

@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import patch
 
 import linux_browser_guest as subject
+from linux_browser_evidence import REPO, pinned_pnpm
 from test_linux_browser_evidence import report
 
 
@@ -48,13 +49,14 @@ class GuestTests(unittest.TestCase):
     def test_fresh_gitless_install_does_not_run_prepare_before_pnpm_preflight(self):
         # Regression: pnpm 12 exec installs missing dependencies and runs prepare.
         # Exercise the real pinned pnpm with no external packages or browser.
+        pinned = pinned_pnpm(REPO)
         with tempfile.TemporaryDirectory(prefix='nerve-linux-install-') as directory:
             root = Path(directory).resolve(); repo = root / 'source'; repo.mkdir()
             (repo / 'pnpm-workspace.yaml').write_text('packages: []\n')
             (repo / 'prepare.cjs').write_text("require('node:fs').writeFileSync('prepare-ran', 'unexpected'); process.exit(42);\n")
             (repo / 'package.json').write_text(json.dumps({
                 'name': 'nerve-guest-install-regression', 'version': '1.0.0', 'private': True,
-                'packageManager': 'pnpm@12.6.0', 'scripts': {'prepare': 'node prepare.cjs'},
+                'packageManager': 'pnpm@' + pinned, 'scripts': {'prepare': 'node prepare.cjs'},
             }))
             (root / 'empty.npmrc').write_text('')
             environment = {'XDG_STATE_HOME': str(root / 'state'), 'XDG_CACHE_HOME': str(root / 'cache'),
@@ -64,7 +66,7 @@ class GuestTests(unittest.TestCase):
             probe = root / 'probe.py'
             probe.write_text("from pathlib import Path\nPath('probe-ran').write_text('complete')\n")
             with patch.dict(os.environ, environment), patch.object(subject, '__file__', str(probe)):
-                self.assertEqual(subprocess.check_output(['pnpm', '--version'], text=True).strip(), '12.6.0')
+                self.assertEqual(subprocess.check_output(['pnpm', '--version'], cwd=repo, text=True).strip(), pinned)
                 subprocess.check_call(['pnpm', 'install', '--lockfile-only', '--ignore-scripts',
                                        '--store-dir', str(root / 'pnpm-store')], cwd=repo)
                 lock = (repo / 'pnpm-lock.yaml').read_bytes()

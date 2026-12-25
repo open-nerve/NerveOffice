@@ -7,7 +7,7 @@ import sys
 import time
 
 from lifecycle import Store, open_paths
-from linux_browser_evidence import group_command, installed_patches, linux_profile, read_json, validate_results, verify_source, write_json
+from linux_browser_evidence import group_command, installed_patches, linux_profile, pinned_pnpm, read_json, validate_results, verify_source, write_json
 
 
 def run_groups(repo, root, execute, suite='calibration'):
@@ -83,9 +83,10 @@ def main(suite='calibration'):
     status = 1
     try:
         handle_preflight(root, 'before-install')
-        subprocess.check_call(['npm', 'install', '--global', '--prefix', '/owned/pnpm', 'pnpm@12.6.0'], cwd=repo)
+        pnpm = pinned_pnpm(repo)
+        subprocess.check_call(['npm', 'install', '--global', '--prefix', '/owned/pnpm', 'pnpm@' + pnpm], cwd=repo)
         versions['pnpm'] = subprocess.check_output(['pnpm', '--version'], text=True).strip()
-        if versions['pnpm'] != '12.6.0':
+        if versions['pnpm'] != pnpm:
             raise ValueError('guest-pnpm-mismatch')
         if install_dependencies(repo, root, execute) != 0:
             return 1
@@ -94,7 +95,7 @@ def main(suite='calibration'):
             raise ValueError('guest-playwright-mismatch')
         write_json(evidence / 'versions.json', versions)
         patches = installed_patches(repo)
-        if len(patches) != 16 or patches != read_json(root / 'host-patches.json'):
+        if not patches or patches != read_json(root / 'host-patches.json'):
             raise ValueError('guest-sdk-mismatch')
         write_json(evidence / 'patches-before.json', patches)
         for args in (['pnpm', '--filter', '@nerve-office/api...', 'run', 'build'],

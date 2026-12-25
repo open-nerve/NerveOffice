@@ -5,7 +5,7 @@ import type { SelftestStep, StoredDocument } from './selftest-plan.ts'
 import { sheetSnapshotFor } from '@nerve-office/contracts'
 import { describe, expect, it } from 'vitest'
 import { BIG_SHEET } from '../../../apps/web/src/editor/testing/capture-samples.ts'
-import { DOC_COMPOSITION, DOC_ENTER_EXIT_TYPING, DOC_FORMAT_EDITS, docFormatProblems } from '../../../apps/web/src/editor/testing/doc-selftest-edits.ts'
+import { DOC_COMPOSITION, DOC_ENTER_EXIT_TYPING, DOC_FORMAT_EDITS, DOC_SLASH, docFormatProblems, docSlashStream, streamDifference } from '../../../apps/web/src/editor/testing/doc-selftest-edits.ts'
 import { CAPTURE_SCENARIOS, COMPOSITION_NOTE, DOC_SELFTEST_SCENARIOS, ENTER_EXIT_EDIT, HANDOVER_SCENARIOS, HIDDEN_SAVE_EDITS, isDocSelftestScenario, PAUSED_HOLDER_EDITS, REFRESH_SAVE_EDIT, REQUEST_SCENARIOS, REQUEST_WAITER_EDIT, SELFTEST_REPORT_FORMAT, SELFTEST_SCENARIOS, TAKEOVER_EDITS } from '../../../apps/web/src/editor/testing/selftest-report.ts'
 import { bigSheetFor, formulaSampleFor } from './capture-samples.ts'
 import { docSampleFor } from './doc-samples.ts'
@@ -400,12 +400,13 @@ describe('文字文档的页面自检（M6-P2 S10 spec §4）：步骤、结果�
   }
   const docStep = (scenario: (typeof DOC_SELFTEST_SCENARIOS)[number]): Pick<SelftestStep, 'scenario' | 'documentId'> => ({ scenario, documentId: `${scenario}-doc` })
 
-  it('四个场景各一步、都用文字文档的样本：查看者阅读，作者设格式、进入退出、组字；不混进表格的默认 29 步，标识不重', () => {
+  it('五个场景各一步、都用文字文档的样本：查看者阅读，作者设格式、进入退出、组字、`/`（M6-P3 S7）；不混进表格的默认 29 步，标识不重', () => {
     expect(DOC_STEPS.map(step => [step.id, step.scenario, step.account.username])).toEqual([
       ['doc-read-only', 'doc-read-only', 'viewer'],
       ['doc-format', 'doc-format', 'author'],
       ['doc-enter-exit', 'doc-enter-exit', 'author'],
       ['doc-composition', 'doc-composition', 'author'],
+      ['doc-slash', 'doc-slash', 'author'],
     ])
     expect(DOC_SELFTEST_STEPS.map(definition => definition.scenario)).toEqual([...DOC_SELFTEST_SCENARIOS])
     expect(DOC_SELFTEST_STEPS.every(definition => definition.sample === 'doc' && definition.formula === undefined)).toBe(true)
@@ -420,6 +421,7 @@ describe('文字文档的页面自检（M6-P2 S10 spec §4）：步骤、结果�
       ['doc-format', 'doc-format-doc', 'entry', '—'],
       ['doc-enter-exit', 'doc-format-doc', 'editor', 'doc-format'],
       ['doc-composition', 'doc-composition-doc', 'entry', '—'],
+      ['doc-slash', 'doc-slash-doc', 'entry', '—'],
     ])
     const step = DOC_STEPS.find(item => item.id === 'doc-enter-exit')
     if (step === undefined)
@@ -488,5 +490,29 @@ describe('文字文档的页面自检（M6-P2 S10 spec §4）：步骤、结果�
     // 落笔的这一段对，别处多了拼音
     const elsewhere = withInserted(composed, '居中段落', 'n')
     expect(storedProblems(docStep('doc-composition'), storedDoc(2, elsewhere))).toEqual([`服务器上存下的内容：落笔的这一段是“${wanted}”，正文别处与样本不同`])
+  })
+
+  it('doc-slash（M6-P3 S7）：恰好 2（定时的自动保存暂停，只点“保存”存了一次），正文恰是样本做完 doc-slash 的样子、“五级标题”之后的空段落是标题 1；少存、多存、正文不对、样式不对都算问题', () => {
+    const dataStream = docSlashStream(DOC_SAMPLE.body.dataStream)
+    // 正文是 stream、“五级标题”之后的空段落是标题 1（段落的位置随 stream 走，同 SDK 存下的样子）
+    const titled = (stream: string): SampleBody => {
+      const heading = stream.indexOf(`${DOC_SLASH.heading.after}\r`) + DOC_SLASH.heading.after.length + 1
+      return { dataStream: stream, textRuns: [], paragraphs: [{ startIndex: heading, paragraphStyle: { namedStyleType: DOC_SLASH.heading.namedStyleType } }] }
+    }
+    const slashed = titled(dataStream)
+    expect(storedProblems(docStep('doc-slash'), storedDoc(2, slashed))).toEqual([])
+    const why = '应当都是 2：点“保存”存了一次（定时的自动保存暂停）'
+    expect(storedProblems(docStep('doc-slash'), storedDoc(1, slashed))).toEqual([`文档 doc-slash-doc 的修订号是 1、修订记录 1 条（${why}）`])
+    expect(storedProblems(docStep('doc-slash'), storedDoc(3, slashed))).toEqual([`文档 doc-slash-doc 的修订号是 3、修订记录 3 条（${why}）`])
+    // 样本原样（什么也没存上）：正文不对，“五级标题”之后的空段落也不是标题 1
+    expect(storedProblems(docStep('doc-slash'), storedDoc(2, DOC_SAMPLE.body))).toEqual([
+      `服务器上存下的内容：正文不是 doc-slash 做完的样子：${streamDifference(DOC_SAMPLE.body.dataStream, dataStream)}`,
+      `服务器上存下的内容：“${DOC_SLASH.heading.after}”之后的空段落的样式是 {}，应当是标题 1（namedStyleType 4）`,
+    ])
+    // 正文对，空段落没成标题 1
+    expect(storedProblems(docStep('doc-slash'), storedDoc(2, { ...slashed, paragraphs: [] }))).toEqual([`服务器上存下的内容：“${DOC_SLASH.heading.after}”之后的空段落的样式是 {}，应当是标题 1（namedStyleType 4）`])
+    // 单元格里的 `/` 进了两次
+    const twice = dataStream.replace('\u001C/\r\n', '\u001C//\r\n')
+    expect(storedProblems(docStep('doc-slash'), storedDoc(2, titled(twice)))).toEqual([`服务器上存下的内容：正文不是 doc-slash 做完的样子：${streamDifference(twice, dataStream)}`])
   })
 })

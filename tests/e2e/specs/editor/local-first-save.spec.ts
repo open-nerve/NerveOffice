@@ -3,6 +3,7 @@
 import type { Page, Request } from '@playwright/test'
 import type { Workbook } from '../../support/sheet.ts'
 import { autosaveLog, capturesOf, holdSaves, recordWrites, saveParam, uploadedText } from '../../support/autosave.ts'
+import { clickNeedingConnection } from '../../support/connection-click.ts'
 import { archiveSpace, createDocumentIn, createTeamSpace, createUser, revisionOf } from '../../support/database.ts'
 import { setCellValue } from '../../support/editor-probe.ts'
 import { expect, test } from '../../support/fixtures.ts'
@@ -348,7 +349,7 @@ test.describe('US-M4-01 本地优先的真实页面链路', { tag: '@test-build'
     expect(firstStatus).toBe(201)
     // 服务端已创建副本，但本页没有收到确认，不能提前清理原草稿。
     expect((await readLocalDisk(page, key)).draft).toEqual(retained)
-    await button.click()
+    await clickNeedingConnection(page, button, '另存为副本')
     await waitForLostToReading(page)
     const notice = page.locator('#editor-chrome').getByRole('status').filter({ hasText: '已另存为副本' })
     await expect(notice).toBeVisible()

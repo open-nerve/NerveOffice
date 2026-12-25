@@ -20,7 +20,7 @@ export type { EditorPageApi, EditorPageLoad, EditorPageReady } from './editor-pa
 export { createEditorSlot } from './editor-slot.ts'
 export type { HandoverTrace, HandoverTraceEvent } from './handover-trace.ts'
 export type { IncomingRequest } from './holder-requests.ts'
-export { blockInteractions } from './interaction-barrier.ts'
+export { installInteractionBarrier } from './interaction-barrier.ts'
 export { memoryIssuedRequest } from './issued-request.test-support.ts'
 export { fakeLeaseServer, servedToken } from './lease-server.test-support.ts'
 export type { FakeLeaseServer } from './lease-server.test-support.ts'

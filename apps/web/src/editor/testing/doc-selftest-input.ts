@@ -6,11 +6,13 @@
 //   文字（docs-ui 的 DocIMEInputController._updateContent 等 ime-input 的命令执行完才记），所以每个事件之后清空一次微任务（近似）；同一次提交的
 //   几个事件之间不让出宏任务（原生在同一个任务里派发，M0 P5 审查 G5）。提交的顺序 Chromium 系与 WebKit 不同（各浏览器实测，M0 的 P5）；
 // - 粘贴同 E2E 的 support/doc-read-only.ts（pasteIntoDoc）：派发 ClipboardEvent，剪贴板里是纯文字；
+// - 按键的打字（typeKey）与 Safari 中文标点的序列（safariPunctuation，M6-P3 S7 的 doc-slash；同 E2E 的 support/doc-ime.ts）；
 // - SDK 的消息（ui 的消息与通知都是 sonner 的 toast，每条一个元素，与 E2E 的 support/shortcut-sweep.ts 的 TOAST 相同）：按弹出的先后记下文字；
 // - 功能区的项按 data-u-command（ui 的工具栏项带它，值是菜单项的 id；表格的自检已经这样用），只在看得见的工具栏里找（功能区放不下时
 //   收进“更多”的项看不见），不用 SDK 的 DOM 标记 data-u-comp（它只在 internal-api 登记，lint 拦下）。
+import type { CompositionOrder } from './ime-records.ts'
 import type { KeyCombo } from './selftest-dom.ts'
-import { byRole, isVisible } from './selftest-dom.ts'
+import { byRole, dispatchKey, isVisible } from './selftest-dom.ts'
 
 /** 文字文档的主画布（docs-ui 的 DOC_MAIN_CANVAS_ID，没有单元的后缀；与 E2E 的 support/doc-probe.ts 相同） */
 export const DOC_CANVAS_SELECTOR = 'canvas#univer-doc-main-canvas'
@@ -32,6 +34,10 @@ export const DOC_KEYS = {
   bold: { key: 'b', code: 'KeyB', keyCode: 66, primary: true },
   undo: { key: 'z', code: 'KeyZ', keyCode: 90, primary: true },
   redo: { key: 'y', code: 'KeyY', keyCode: 89, primary: true },
+  slash: { key: '/', code: 'Slash', keyCode: 191 },
+  enter: { key: 'Enter', code: 'Enter', keyCode: 13 },
+  escape: { key: 'Escape', code: 'Escape', keyCode: 27 },
+  arrowUp: { key: 'ArrowUp', code: 'ArrowUp', keyCode: 38 },
 } as const satisfies Readonly<Record<string, KeyCombo>>
 
 // ---- 打字 ----
@@ -50,17 +56,53 @@ export function typeText(input: HTMLElement, text: string): boolean {
   return true
 }
 
-// ---- 组字 ----
-
-/** 组合结束时浏览器派发的顺序 */
-export type CompositionOrder = 'chrome' | 'webkit'
-
-/** Chromium 系（Chrome、Edge）是 chrome，Safari 与 Playwright 的 WebKit 是 webkit；认不出的按 chrome */
-export function compositionOrderOf(userAgent: string): CompositionOrder {
-  if (/Chrome\/|Chromium\/|Edg\//.test(userAgent))
-    return 'chrome'
-  return /AppleWebKit\//.test(userAgent) ? 'webkit' : 'chrome'
+/** 一个小写字母的键：key 是这个字母，code 是 Key 加大写字母，keyCode 是大写字母的码（浏览器的 KeyboardEvent） */
+export function letterKey(letter: string): KeyCombo {
+  if (!/^[a-z]$/.test(letter))
+    throw new Error(`只认小写字母：${JSON.stringify(letter)}`)
+  const upper = letter.toUpperCase()
+  return { key: letter, code: `Key${upper}`, keyCode: upper.charCodeAt(0) }
 }
+
+/**
+ * 按键打一个小写字母（同真实的按键）：按下这个键，派发 beforeinput 与 input（typeText），松开。交回有没有派发 input（beforeinput 被取消时没有）
+ */
+export function typeKey(input: HTMLElement, letter: string): boolean {
+  const key = letterKey(letter)
+  dispatchKey(input, 'keydown', key)
+  const typed = typeText(input, letter)
+  dispatchKey(input, 'keyup', key)
+  return typed
+}
+
+/** 让出一个宏任务（MessageChannel，同 E2E 的 support/doc-ime.ts：真实的事件序列里各组在不同的任务里） */
+async function nextTask(): Promise<void> {
+  return new Promise((resolve) => {
+    const channel = new MessageChannel()
+    channel.port1.onmessage = () => {
+      channel.port1.close()
+      resolve()
+    }
+    channel.port2.postMessage(null)
+  })
+}
+
+/**
+ * Safari 中文标点的序列（M6-P3 S3 spec §1.2，同 E2E 的 support/doc-ime.ts 的 safariPunctuationGroups）：insertText 的 beforeinput 与 input
+ * （beforeinput 被取消时浏览器不插入，也没有 input），下一个任务里是 keyCode 229 的按下（输入法处理过的键），再下一个任务里松开（keyCode 是这个键的）。
+ * 交回 beforeinput 有没有被取消
+ */
+export async function safariPunctuation(input: HTMLElement, text: string, key: KeyCombo): Promise<boolean> {
+  const canceled = !typeText(input, text)
+  await nextTask()
+  dispatchKey(input, 'keydown', { ...key, keyCode: 229 })
+  await nextTask()
+  dispatchKey(input, 'keyup', key)
+  return canceled
+}
+
+// ---- 组字 ----
+// 提交的顺序按浏览器选：判定（compositionOrderOf）在 ./ime-records.ts，DEF-013 记录的转换按同一个判定认出记录的浏览器（M6-P3 S2 spec §4）
 
 /** 要派发的一个事件 */
 export type InputStep

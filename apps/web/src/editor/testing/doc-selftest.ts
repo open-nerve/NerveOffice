@@ -1,7 +1,7 @@
 // 文字文档的页面自检（M6-P2 S10 spec §3，P2 设计 §3.11）：在 Playwright 驱动不了的真实 Safari 里复核文字文档。
 // 编辑器页在测试构建、地址带 selftest=<场景> 时，文字文档的挂接（features/doc-editor/selftest-hook.ts）到 steady 之后动态引入这里：
 // 用文字文档的探针（./doc-probe.ts 装在 window.__nerveDocProbe 上）执行编译进测试构建的检查，跑完把结果（./selftest-report.ts）带到地址里的 next。
-// 四个场景（spec §3.1–3.4）：
+// 五个场景（spec §3.1–3.4；doc-slash 与组字之后的撤销重做是 M6-P3 S7 加的，P3 设计 §3.9）：
 // - doc-read-only（查看者，阅读）：页头只能查看、没有功能区与右键菜单；M0 的 8 个入口按 read 的预期（与 E2E 共用 ./doc-read-only-entries.ts），
 //   SDK 拒绝时的提示是只读的说法、不提保护；撤销、重做的快捷键被取消；内存与服务器上的内容都不变；
 // - doc-format（作者，编辑）：每种入口各设一项格式（./doc-selftest-edits.ts 的五项），每项之后撤销、重做；点“保存”存上，最后退出编辑交还编辑权
@@ -9,45 +9,38 @@
 // - doc-enter-exit（作者，阅读，与 doc-format 共用文档）：重新打开时五项格式都在；点“编辑”、打字、点“退出编辑”（先保存），两次切换的耗时记下；
 //   回到阅读之后 8 个入口、撤销重做、功能区与右键菜单再核对一遍；
 // - doc-composition（作者，编辑，自动保存照常）：组字中 SDK 把拼音写进正文、变更检测认出修改，但自动保存不捕获；选定之后过了捕获的静默才捕获，
-//   上传存上，服务器上的正文在落笔处是选定的字、没有拼音残留。
+//   上传存上，服务器上的正文在落笔处是选定的字、没有拼音残留；之后按快捷键撤销一次回到组字之前、重做一次回到选定的字（提交的顺序按浏览器，
+//   WebKit 与真实 Safari 是 WebKit 的顺序：不装输入策略时 SDK 1.0.1 按拼音的长度撤销，DEF-013），再上传存上；
+// - doc-slash（作者，编辑）：平台的 `/` 在空段落、单元格与非空段落里，菜单的 Esc、“标题1”与“插入表格”，点“保存”之后服务器上的内容；
+//   在 ./doc-selftest-slash.ts。
 // 共用的规矩同表格的自检（./selftest.ts）：合成的指针、按键与输入事件（./selftest-dom.ts、./doc-selftest-input.ts）；等确定的信号（命令执行完、
 // 被取消、被拒绝，选区移过去，菜单出现），不用固定时长；每项有时限，场景有总时限，页面中途被隐藏时余下的不做——都照样把结果交回。
-// 一次运行的共用部分在 ./selftest-session.ts，开始与交回在 ./selftest-run.ts。SDK 拦下操作时弹出的是消息（sonner 的 toast），不是对话框：
+// 一次运行的共用部分在 ./selftest-session.ts，开始与交回在 ./selftest-run.ts，文字文档几个场景共用的在 ./doc-selftest-common.ts。
+// SDK 拦下操作时弹出的是消息（sonner 的 toast），不是对话框：
 // 同一个目标 3 秒内只弹一次（ui 1.0.1 的 ErrorController），所以只在第一次拒绝之后核对说法（同 E2E 的 read-only.spec.ts），不用点“确定”。
 // 只引用文字文档与共用的部分，不连带表格的包（tools/src/lint/doc-editor-closure.test.ts 核对）
 import type { DocEditorProbe } from './doc-probe.ts'
-import type { DocEntryOutcome, DocEntryScope } from './doc-read-only-entries.ts'
-import type { DocFormatEdit, DocSelftestBody } from './doc-selftest-edits.ts'
-import type { ToastWatch } from './doc-selftest-input.ts'
-import type { AutosaveSetup } from './selftest-autosave.ts'
+import type { DocEntryOutcome } from './doc-read-only-entries.ts'
+import type { DocSession } from './doc-selftest-common.ts'
+import type { DocFormatEdit } from './doc-selftest-edits.ts'
 import type { DocSelftestScenario, SelftestCheck, SelftestReport, SelftestTiming } from './selftest-report.ts'
-import type { SelftestPageHost, SelftestRun } from './selftest-session.ts'
+import type { SelftestPageHost } from './selftest-session.ts'
 import type { SwitchTimingRecorder } from './switch-timing.ts'
-import { canonicalJson, contentOf, documentChangeAttemptsIn, documentChangesIn, sameContent } from './content-compare.ts'
+import { documentChangeAttemptsIn, documentChangesIn, sameContent } from './content-compare.ts'
 import { DOC_FACADE_ENTRIES, DOC_PROTECTION_WORDING, DOC_READ_ONLY_TEXT, DOC_UI_OUTCOMES, DOC_UI_SPOTS } from './doc-read-only-entries.ts'
-import { DOC_COMPOSITION, DOC_ENTER_EXIT_TYPING, DOC_FORMAT_EDITS, docFormatProblem, docFormatProblems, insertedBefore, uniqueOffset } from './doc-selftest-edits.ts'
-import { compositionCommitEvents, compositionOrderOf, compositionStartEvents, compositionStepEvents, dispatchInputSteps, DOC_KEYS, docCanvas, docInputOf, pasteText, ribbonItem, ribbonSplitMain, typeText, watchToasts } from './doc-selftest-input.ts'
-import { autosaveControl, capturesIn, holdTimedAutosave, prepareAutosave, triggerText, untilUploaded } from './selftest-autosave.ts'
-import { byExactText, byRole, centerOf, clickAt, isShown, isVisible, nextFrames, pointerDownAt, pressKeys, rightClickAt, waitFor } from './selftest-dom.ts'
+import { bodyOf, checkDocEditing, checkSaveButton, docDifferences, expectRevision, focusDoc, scopeOf, select, streamOf } from './doc-selftest-common.ts'
+import { DOC_COMPOSITION, DOC_ENTER_EXIT_TYPING, DOC_FORMAT_EDITS, docFormatProblem, docFormatProblems, insertedBefore, streamDifference, uniqueOffset } from './doc-selftest-edits.ts'
+import { compositionCommitEvents, compositionStartEvents, compositionStepEvents, dispatchInputSteps, DOC_KEYS, docInputOf, pasteText, ribbonItem, ribbonSplitMain, typeText, watchToasts } from './doc-selftest-input.ts'
+import { slashScenario } from './doc-selftest-slash.ts'
+import { compositionOrderOf } from './ime-records.ts'
+import { autosaveControl, capturesIn, holdTimedAutosave, triggerText, untilUploaded } from './selftest-autosave.ts'
+import { byExactText, byRole, centerOf, isShown, isVisible, nextFrames, pointerDownAt, pressKeys, rightClickAt, waitFor } from './selftest-dom.ts'
 import { isDocSelftestScenario } from './selftest-report.ts'
 import { deliverReport, hiddenFailure, notReadyProblem, selftestReportOf, selftestRunOf, selftestTarget, watchHidden } from './selftest-run.ts'
 import { check, CHECK_TIMEOUT_MS, chromeButton, describe, describeCommand, describeView, fail, fetchServerContent, fetchServerDocument, has, hitTarget, lastSeq, SCENARIO_BUDGET_MS, seenSince, SIGNAL_TIMEOUT_MS, SWITCH_TIMEOUT_MS, switchBy } from './selftest-session.ts'
 import { DOC_SWITCH_TIMING_OPTIONS, installSwitchTiming } from './switch-timing.ts'
 
 export type { SelftestPageHost } from './selftest-session.ts'
-
-/** 文字文档的一次自检：当前编辑器的探针、打开时的快照与弹出的消息 */
-export interface DocSession extends SelftestRun {
-  /** 当前的编辑器（探针）：进入、退出编辑之后换上新的那一个（adoptDocEditor） */
-  probe: DocEditorProbe
-  unitId: string
-  /** 比较的基准：打开时（自检开始时）的内存快照；doc-enter-exit 退出编辑之后换成那时的 */
-  opened: string
-  /** 服务器上的修订号：编辑的场景在开始时、doc-enter-exit 在重新打开时读下（之后保存一次应当多 1） */
-  openedRevision?: number
-  /** 自检开始之后 SDK 弹出的消息 */
-  readonly toasts: ToastWatch
-}
 
 /** 正文右键菜单的宿主（ui 的 DesktopContextMenu 登记的 hostId）：只读档案（contextMenu: false）不挂，能编辑时挂上 */
 const DOC_CONTEXT_MENU_HOST = 'desktop-context-menu'
@@ -57,9 +50,6 @@ const LINE_INSET = 6
 
 /** 一项格式（设、撤销、重做，侧栏那一项另有打开、重建与关上）最多用多久：里面最多等六七个信号 */
 const FORMAT_CHECK_MS = 30_000
-
-/** 点“保存”之后等上传存上最多多久（服务器确认；Playwright 的三个浏览器里一秒以内） */
-const SAVE_UPLOAD_MS = 20_000
 
 /** 组字：每一步之间停多久（同表格的 composition） */
 const COMPOSITION_STEP_MS = 80
@@ -79,29 +69,6 @@ async function sleep(ms: number): Promise<void> {
 }
 
 // ---- 探针与正文 ----
-
-/** Facade 入口拿到的：Facade 与这份文档（真实的 Facade 当作入口清单的声明） */
-function scopeOf(session: DocSession): DocEntryScope {
-  return { api: session.probe.univerAPI, document: session.probe.document } as unknown as DocEntryScope
-}
-
-/** 快照的正文 */
-function bodyOf(snapshotText: string): DocSelftestBody {
-  return (JSON.parse(snapshotText) as { readonly body?: DocSelftestBody }).body ?? { dataStream: '' }
-}
-
-/** 两个对象里取值不同的键 */
-function changedKeys(before: Readonly<Record<string, unknown>>, after: Readonly<Record<string, unknown>>): string[] {
-  return [...new Set([...Object.keys(before), ...Object.keys(after)])].filter(key => canonicalJson(before[key]) !== canonicalJson(after[key]))
-}
-
-/** 内容与 baseline 不同的部分（给不通过时的说明）：顶层的键，正文另按它的键 */
-function docDifferences(baseline: string, current: string): string {
-  const before = contentOf(baseline, 'doc@1') as Readonly<Record<string, unknown>>
-  const after = contentOf(current, 'doc@1') as Readonly<Record<string, unknown>>
-  const body = changedKeys((before.body ?? {}) as Readonly<Record<string, unknown>>, (after.body ?? {}) as Readonly<Record<string, unknown>>)
-  return `${changedKeys(before, after).join('、')}${body.length > 0 ? `（正文的 ${body.join('、')}）` : ''}`
-}
 
 /** mark 之后内存里的内容与打开时相同，也没有改动文档的 mutation 执行 */
 function expectUnchanged(session: DocSession, mark: number): void {
@@ -129,50 +96,6 @@ async function switchDocBy(session: DocSession, timing: SwitchTimingRecorder, bu
 }
 
 // ---- 正文上的操作 ----
-
-/** 焦点现在在哪里（给不通过时的说明） */
-function describeFocus(): string {
-  const active = document.activeElement
-  return active === null || active === document.body ? '页面上' : `${active.tagName.toLowerCase()}${active.id === '' ? '' : `#${active.id}`}`
-}
-
-/**
- * 让 SDK 的输入框拿到键盘焦点（同 E2E 的 support/doc-probe.ts 的 focusDoc）：已经在它上面时不动；否则点画布的水平中间、顶部往下 120 像素
- * （样本的标题一带，SDK 把光标放到最近的文字上；之后另经 Facade 放光标）。交回输入框：按键、打字与粘贴都派发在它上面
- */
-async function focusDoc(session: DocSession): Promise<HTMLElement> {
-  const input = (): HTMLElement | null => docInputOf(session.host.surface, session.unitId)
-  const focused = (): boolean => input() !== null && document.activeElement === input()
-  if (!focused()) {
-    const canvas = docCanvas(session.host.surface)
-    if (canvas === null)
-      fail('找不到文字文档的画布')
-    const box = canvas.getBoundingClientRect()
-    const point = { x: box.left + box.width / 2, y: box.top + Math.min(120, box.height / 2) }
-    clickAt(await hitTarget(point, session.host.surface), point.x, point.y)
-    if (!await waitFor(focused, SIGNAL_TIMEOUT_MS))
-      fail(`点了正文，SDK 的输入框没有拿到焦点（焦点在${describeFocus()}）`)
-  }
-  const found = input()
-  if (found === null)
-    fail('SDK 的输入框不在编辑器的容器里')
-  return found
-}
-
-/** 经 Facade 设选区：text（在正文里只出现一次）往后 from 到 to 个字（相同时是光标），等屏幕上的选区就是它。交回 text 的起点 */
-async function select(session: DocSession, text: string, from: number, to = from): Promise<number> {
-  const at = uniqueOffset(bodyOf(session.probe.snapshot()).dataStream, text)
-  if (at === undefined)
-    fail(`正文里没有“${text}”，或者不止一处`)
-  scopeOf(session).document.setSelection(at + from, at + to)
-  const selected = (): boolean => {
-    const selection = session.probe.viewState()?.selection
-    return selection?.start === at + from && selection.end === at + to
-  }
-  if (!await waitFor(selected, SIGNAL_TIMEOUT_MS))
-    fail(`设了选区（“${text}”的第 ${from} 到 ${to} 个字），屏幕上的选区是 ${JSON.stringify(session.probe.viewState()?.selection ?? null)}`)
-  return at
-}
 
 /** SDK 隐藏输入框的位置（它的容器挪到光标的左上角，docs-ui 的 _updateInputPosition）："x,y"；读不到时 undefined */
 function inputCorner(session: DocSession): string | undefined {
@@ -463,32 +386,6 @@ async function readOnlyScenario(session: DocSession): Promise<void> {
   })
 }
 
-// ---- 编辑时才跑 ----
-
-/** 编辑的场景：挂接没能进入编辑（被占用、不能编辑）时余下的没有意义。同一项里准备自动保存（./selftest-autosave.ts），读下服务器上的修订号 */
-async function checkDocEditing(session: DocSession, autosave: AutosaveSetup): Promise<boolean> {
-  return check(session, 'page.editing', async () => {
-    if (session.host.page.readOnly !== false)
-      fail('页面没有进入编辑（挂接进入编辑没有成功：被别人占用、没有编辑的权限？）')
-    if (chromeButton(session, '保存') === undefined)
-      fail('进入了编辑，页头没有保存按钮')
-    const { revision } = await fetchServerDocument(session.host.documentId)
-    session.openedRevision = revision
-    return `编辑中，服务器上的修订号 ${revision}；${prepareAutosave(autosave)}`
-  })
-}
-
-/** 修订号比开始时多 extra（给说明） */
-async function expectRevision(session: DocSession, extra: number, when: string): Promise<number> {
-  const { revision } = await fetchServerDocument(session.host.documentId)
-  const opened = session.openedRevision
-  if (opened === undefined)
-    fail('开始时没有读到服务器上的修订号')
-  if (revision !== opened + extra)
-    fail(`${when}服务器上的修订号是 ${revision}（开始时 ${opened}，应当是 ${opened + extra}）`)
-  return revision
-}
-
 // ---- doc-format ----
 
 /** 功能区上看得见的一项；没有时不通过 */
@@ -617,25 +514,7 @@ async function formatScenario(session: DocSession): Promise<void> {
   await checkContextMenuMounted(session, true)
   for (const edit of DOC_FORMAT_EDITS)
     await checkFormat(session, edit)
-  await check(session, 'save.button', async () => {
-    const { probe } = session
-    const button = chromeButton(session, '保存')
-    if (button === undefined)
-      fail(`页头没有"保存"（${describeView(session)}）`)
-    const seq = probe.changeSeq()
-    button.click()
-    const { upload } = await untilUploaded(session, seq, { timeoutMs: SAVE_UPLOAD_MS })
-    if (!await waitFor(() => session.host.view().save === 'clean', SIGNAL_TIMEOUT_MS))
-      fail(`存上之后保存状态是 ${session.host.view().save ?? '没有'}（应当是 clean）`)
-    const stored = await fetchServerContent(session.host.documentId)
-    if (!sameContent(stored, probe.snapshot(), 'doc@1'))
-      fail(`服务器上的内容与内存里的不同：${docDifferences(stored, probe.snapshot())}`)
-    const problems = docFormatProblems(bodyOf(stored))
-    if (problems.length > 0)
-      fail(`服务器上的格式不对：${problems.join('；')}`)
-    const revision = await expectRevision(session, 1, '保存之后')
-    return `点“保存”之后上传存上（${triggerText(upload.trigger)}，序号 ${upload.seq ?? '—'}），保存状态 clean；服务器上的内容与内存里的相同，五项格式都在，修订号 ${revision}`
-  }, SAVE_UPLOAD_MS + CHECK_TIMEOUT_MS)
+  await checkSaveButton(session, { problems: docFormatProblems, wrong: '服务器上的格式不对', right: '五项格式都在' })
   // 交还编辑权：下一步 doc-enter-exit 打开同一份文档、进入编辑（见文件开头）。切换的计时到这时才装上（只记这一次切换）
   const timing = installSwitchTiming(DOC_SWITCH_TIMING_OPTIONS)
   await check(session, 'switch.exit', async () => {
@@ -719,10 +598,14 @@ interface CompositionOutcome {
   readonly startAt: number
   readonly endAt: number
   readonly quietMs: number
+  /** 组字之前的正文 */
+  readonly base: string
   /** 选定之后正文该有的样子 */
   readonly expected: string
   /** 落笔处（组字之前“一级标题”在正文里的起点） */
   readonly at: number
+  /** 提交的顺序（按浏览器） */
+  readonly order: string
 }
 
 async function compositionScenario(session: DocSession): Promise<void> {
@@ -753,7 +636,7 @@ async function compositionScenario(session: DocSession): Promise<void> {
     const seqWhileComposing = probe.changeSeq() - baseSeq
     await sleep(quietMs + COMPOSITION_HOLD_EXTRA_MS)
     const endAt = await dispatchInputSteps(input, compositionCommitEvents(order, commit))
-    outcome = { mark, startAt, endAt, quietMs, expected: insertedBefore(base, before, commit), at }
+    outcome = { mark, startAt, endAt, quietMs, base, expected: insertedBefore(base, before, commit), at, order }
     if (writes.length === 0)
       fail(`组字中 SDK 没有把拼音写进正文（没有执行完的 ime-input）；${seenSince(probe, mark)}`)
     if (!written)
@@ -784,6 +667,23 @@ async function compositionScenario(session: DocSession): Promise<void> {
     session.timings.push({ id: 'composition', ms: { compositionEnd: Math.round(endAt - startAt), firstCapture: Math.round(first.at - startAt), uploaded: Math.round(upload.at - startAt) } })
     return `组字中没有捕获；组合结束之后 +${Math.round(first.at - endAt)} ms 捕获（${triggerText(first.trigger)}）、+${Math.round(upload.at - endAt)} ms 上传存上（${triggerText(upload.trigger)}），服务器上的正文在落笔处是选定的“${commit}”（共 ${captures.length} 次捕获）`
   }, COMPOSITION_UPLOAD_MS + CHECK_TIMEOUT_MS)
+  // 组字之后的撤销、重做（M6-P3 S7，P3 设计 §3.9）：上一项等过了上传，组字早已单独进了历史（SDK 合并历史的间隔是 300 毫秒）
+  await check(session, 'composition.undo-redo', async () => {
+    if (outcome === undefined)
+      fail('组字那一项没有做完')
+    const { base, expected, order } = outcome
+    await undoOrRedo(session, 'shortcut', 'undo')
+    if (streamOf(session) !== base)
+      fail(`按 ${order} 的顺序提交之后撤销一次，正文不是组字之前的样子：${streamDifference(streamOf(session), base)}`)
+    await undoOrRedo(session, 'shortcut', 'redo')
+    if (streamOf(session) !== expected)
+      fail(`再重做一次，正文不是在“${before}”前面插入选定的“${commit}”的样子：${streamDifference(streamOf(session), expected)}`)
+    const { upload } = await untilUploaded(session, probe.changeSeq(), { timeoutMs: COMPOSITION_UPLOAD_MS })
+    const stored = bodyOf(await fetchServerContent(session.host.documentId)).dataStream
+    if (stored !== expected)
+      fail(`撤销、重做之后服务器上的正文不是在“${before}”前面插入选定的“${commit}”的样子：${streamDifference(stored, expected)}`)
+    return `按 ${order} 的顺序提交之后，快捷键 Ctrl/Cmd+Z 撤销一次回到组字之前，Ctrl/Cmd+Y 重做一次回到选定的“${commit}”；之后的上传（${triggerText(upload.trigger)}，${upload.outcome.kind === 'deduped' ? '与上一次存上的相同，去重' : '存上'}），服务器上的正文仍是选定的“${commit}”`
+  }, COMPOSITION_UPLOAD_MS + CHECK_TIMEOUT_MS)
 }
 
 // ---- 运行 ----
@@ -793,6 +693,7 @@ const SCENARIOS: Readonly<Record<DocSelftestScenario, (session: DocSession) => P
   'doc-format': formatScenario,
   'doc-enter-exit': enterExitScenario,
   'doc-composition': compositionScenario,
+  'doc-slash': slashScenario,
 }
 
 /** 跑一次文字文档的自检，返回结果（不跳转） */

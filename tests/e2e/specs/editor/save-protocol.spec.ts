@@ -19,7 +19,7 @@ import { e2eOrigin } from '../../support/environment.ts'
 import { expect, test } from '../../support/fixtures.ts'
 import { currentLocalKey, diskGzip, readLocalDisk } from '../../support/local-draft.ts'
 import { loginThroughApi } from '../../support/session.ts'
-import { cellOf, createSheetThroughApi, EDITOR_TEST_TIMEOUT, enterEditButton, enterEditing, openAndEnterEditing, openReader, saveAndCapture, saveAndWait, saveButton, savedContent, saveStatus, typeInCell, waitForEditorAccess } from '../../support/sheet.ts'
+import { cellOf, clickToEdit, createSheetThroughApi, EDITOR_TEST_TIMEOUT, enterEditButton, enterEditing, openAndEnterEditing, openReader, saveAndCapture, saveAndWait, saveButton, savedContent, saveStatus, typeInCell, waitForEditorAccess } from '../../support/sheet.ts'
 
 // 打开编辑器的用例：整份 spec 放宽时限（support/sheet.ts 里有实测数字与理由）
 test.describe.configure({ timeout: EDITOR_TEST_TIMEOUT })
@@ -128,8 +128,7 @@ test.describe('US-M3-16 旧版页面不能把文档写回旧格式', () => {
     }
     expect((await readLocalDisk(page, key)).draft).toEqual(disk)
     expect(await revisionOf(documentId)).toBe(1)
-    await recover.click()
-    await waitForEditorAccess(page, 'edit')
+    await clickToEdit(page, recover, '恢复并编辑')
     await saveAndWait(page)
     const recovered = await savedContent(page, documentId)
     expect(recovered.revision).toBe(2)

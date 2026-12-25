@@ -7,6 +7,16 @@
 
 文字文档的工具栏在光标位于表格里时禁用"插入图片"（源码注释写着单元格暂不支持绘图），但一张浮动图片（例如"四周型"环绕）可以绕进单元格：拖动时 SDK 按图片左上角所在的位置计算新锚点，落在单元格里就把图片的锚点（正文里的 `\b`）移进单元格；再把环绕方式改为"嵌入型"，就得到单元格里的内联图片。段落菜单、`/` 菜单的"插入图片"与粘贴图片文件也能把图片放进单元格，属于同一类不一致，正文里一并说明。对用户与平台：这条路径绕过了 00 号计划书 §4.3 的"单元格里不放图片"；平台在 M0 验证工程里用命令守卫落实这条规则——取消目标在表格里的 `doc.command.transform-non-inline-drawing`、锚点在表格里改为内联的 `doc.command.update-doc-drawing-wrapping-style`，以及在单元格里插入图片、移动内联图片的命令，粘贴清洗去掉粘贴进单元格的图片；这些守卫依赖内部命令 id 与参数（插件档案 v1 §7 已登记），生产实现在 M6。证据状况：入库的是平台配置下的记录——三个浏览器里用真实鼠标拖动后，SDK 发出的 `doc.command.transform-non-inline-drawing` 的 `offset` 落在表格第一个单元格里（被守卫取消）；SDK 默认配置下"拖进单元格 → 改为内联"的完整复现来自审查时的临时探针（审查报告 R3，未入库）。注意：C5b 在 SDK 默认配置下记录的 `anchorInCell: true` 不能当作证据——它的判定是"任一图片的锚点在表格里"，而那次用例里此前已有两张图片经命令与粘贴放进了单元格；那次的快照显示被拖动的浮动图片锚点仍在表格之外（正文"段落乙"之后仍有一个 `\b`，另外两个 `\b` 在单元格里，对应经命令与粘贴放进去的两张内联图片；浮动图片的位置偏移也仍是插入时的 0,0），看起来那次拖动没有作用在浮动图片上（可能抓到了单元格里那张同样是蓝色的图片），报告 §2.3 第 3 条里"SDK 默认下……拖进来的浮动图片，保存重开都一致"这半句同样缺少证据。提交前需要在 SDK 默认配置下重跑并补截图与 StackBlitz 复现链接（待补充）。另外，上游 [#7387](https://github.com/dream-num/univer/pull/7387) 修复了"插入到单元格末尾的图片不渲染"，说明上游在 API 路径上把单元格里的图片当作要支持的数据，所以正文把期望写成"请明确策略，并让各条路径一致"。
 
+## M6-P3 S4 的重跑（1.0.1，2026-12-14）
+
+照跟踪表“证据待补”一节的建议，在单元格里事先没有图片的样本上重跑（Chromium，真实鼠标拖动；平台编辑器里临时去掉表格的隐藏与守卫，即 SDK 1.0.1 自己的行为）。样本是 M0 的 `doc-all`：一张内联图片、一张四周型的浮动图片，都在表格之外；一张 3×3 的空表格。
+
+- 浮动图片拖到第一个单元格上：执行 `doc.command.transform-non-inline-drawing`，锚点（正文里的 `\b`）移进了单元格。
+- 锚点在单元格里的这张图片，在图片面板里改为“嵌入型”：执行 `doc.command.update-doc-drawing-wrapping-style`，版式变成内联、锚点仍在单元格里，即单元格里的内联图片。
+- 内联图片拖进第一个单元格：执行 `doc.command.move-inline-drawing`，`\b` 移进了单元格。
+
+结论在 1.0.1 上成立，M0 用例判定写得宽的问题不影响结论。平台在 M6-P3 S4 用执行前的守卫取消这几条命令并说明（拖动被取消之后请 SDK 重画图片），浏览器用例 `tests/e2e/specs/doc-editor/tables.spec.ts`（US-M6-04）；浮动工具栏在取消之后仍显示所选环绕方式的问题见 UR-050。
+
 ## 已有的上游讨论
 
 没有找到针对"浮动图片拖进单元格、再改为内联"的 issue 或 PR（GitHub issue 检索，关键词：`docs image table cell`、`image in table cell doc`、`image in table`、`drawing in table cell`、`drawing anchor table cell`、`drag image into table`、`drag floating image`、`float image table`、`inline image table cell`、`insert image table disabled`、`wrapping style inline table`、`transform-non-inline-drawing`、`"cell support drawing"`、`文档 表格 图片`、`浮动图片 表格`；另用 WebSearch 检索网页；2026-09-28）。相关：[#7387](https://github.com/dream-num/univer/pull/7387)（fix(docs): render images inserted at table cell tail，2026-07-31 合并：把插入到单元格结构尾部的图片规范到段落终止符之前，使其可以渲染）；[#7388](https://github.com/dream-num/univer/pull/7388)（fix(docs): preserve drawing drag positions across layouts，2026-08-01 提出，已关闭，与表格无关）；[#3719](https://github.com/dream-num/univer/pull/3719)（fix(docs): insert image after table，2024 年，已关闭，无关）。

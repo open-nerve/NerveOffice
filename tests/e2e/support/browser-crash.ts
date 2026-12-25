@@ -14,13 +14,16 @@
 //   会话 Cookie 还没落盘，Linux 的 WebKit（WPE）已经落盘。另有 reopen：正常关闭再打开（浏览器落了盘），给要"浏览器自己留着"前提的用例。
 // - Chromium 系的 IndexedDB 日志（M4-P1 设计 §3.8，./leveldb-log.ts）：每次结束、全部退出之后读各个来源的 LevelDB 日志的结尾，记进报告与附件——
 //   结尾写了一半是之后删库的前兆（S7 的调查）。tearIndexedDbLog：结束之后、重开之前往这个来源的日志结尾补一个只有头的记录，确定地造出删库
-//   （之后的一次会话写过东西，再下一次打开时 Chromium 删掉这个来源的全部 IndexedDB）。
+//   （之后的一次会话写过东西，再下一次打开时 Chromium 删掉这个来源的全部 IndexedDB）。上游从 159.0.8154.112 起不再接着用旧日志，
+//   补了也不删库（UR-034）；要"库没了"的用例改经 crash-probe.ts 的 removeOutboxDatabase。
+// - macOS 的 chrome 渠道：Chrome 启动时给程序包做的克隆，被 SIGKILL 结束时来不及删；每次结束、全部退出之后删掉这次启动留下的（./chrome-clones.ts）。
 //
 // 跑法：崩溃用例单独成项目（每个浏览器一个、workers: 1、等全部浏览器项目跑完，playwright.config.ts）。macOS 上认 WebKit 的 WebContent 与 GPU
 // 要求机器上只有这一个 Playwright WebKit 实例，所以崩溃用例不经共用夹具：共用夹具的 context 会起一个共用的浏览器，在 WebKit 上就是第二个实例。
 import type { BrowserContext, BrowserType, Cookie, Page, TestInfo } from '@playwright/test'
 import type { AutosaveMode } from './autosave.ts'
 import type { CrashPlatform, InstanceProcess, InstanceSpec, ProcessRole, ProcessRow } from './browser-processes.ts'
+import type { ChromeClones } from './chrome-clones.ts'
 import type { CspViolations, PageErrors } from './fixtures.ts'
 import type { IndexedDbLogState, TornLog } from './leveldb-log.ts'
 import { realpathSync } from 'node:fs'
@@ -42,6 +45,7 @@ import {
   stillRunning,
   webkitNetworkingCandidates,
 } from './browser-processes.ts'
+import { installedChromeClones, removeClonesOf } from './chrome-clones.ts'
 import { chooseAutosave, cspViolationCollector, defaultAutosaveMode, pageErrorCollector } from './fixtures.ts'
 import { indexedDbDirName, indexedDbLogStates, tearIndexedDbLog } from './leveldb-log.ts'
 import { profileDirFor } from './persistent-profile.ts'
@@ -54,6 +58,8 @@ export interface PersistentLaunch {
   readonly spec: InstanceSpec
   /** 第几次启动（0 起，重开一次加一） */
   readonly generation: number
+  /** 启动之前已有的 Chrome 程序克隆（macOS 的 chrome 渠道；别的情况是空的）：结束之后据此删掉这次启动留下的 */
+  readonly clonesBefore: ReadonlySet<string>
 }
 
 /** 一次结束的结果 */
@@ -71,7 +77,7 @@ export interface CrashReport {
   readonly missingRoles: readonly ProcessRole[]
   /** 认不准、动错了进程这一类问题（应当为空） */
   readonly problems: readonly string[]
-  /** 只记录的说明：结束之后还打开着资料目录里文件的进程（例如 Spotlight）等 */
+  /** 只记录的说明：结束之后还打开着资料目录里文件的进程（例如 Spotlight）、没有删的 Chrome 程序克隆等 */
   readonly notes: readonly string[]
   /** 准备时存下的 Cookie（重开时 restore 用；带值，不写进附件与日志） */
   readonly cookies: readonly Cookie[]
@@ -131,6 +137,8 @@ interface LaunchEnvironment {
   readonly profileDir: string
   readonly webkitInstallDir: string | undefined
   readonly options: Parameters<BrowserType['launchPersistentContext']>[1]
+  /** Chrome 的程序克隆（macOS 的 chrome 渠道；别的情况没有） */
+  readonly clones: ChromeClones | undefined
   /** 挂上夹具的那几样（CSP 违规、页面错误、自动保存的打开状态） */
   readonly prepareContext: (context: BrowserContext) => Promise<void>
   readonly testInfo: TestInfo
@@ -157,6 +165,11 @@ function describeProcess(item: InstanceProcess): string {
   return `${item.pid} ${item.role}（${item.via}）${item.command.slice(0, 120)}`
 }
 
+/** 结束之后还活着的进程的简短说明 */
+function describeSurvivor(row: ProcessRow): string {
+  return `${row.pid} ${row.command.slice(0, 120)}`
+}
+
 /** macOS 的 WebKit：机器上另有 Playwright WebKit 实例时认不准 XPC，不起、不结束（报错说明，不静默跳过） */
 function assertWebkitAlone(environment: LaunchEnvironment, spec?: InstanceSpec): void {
   if (environment.platform !== 'darwin' || environment.family !== 'webkit')
@@ -170,6 +183,7 @@ function assertWebkitAlone(environment: LaunchEnvironment, spec?: InstanceSpec):
 
 async function launchPersistent(environment: LaunchEnvironment, generation: number): Promise<PersistentLaunch> {
   assertWebkitAlone(environment)
+  const clonesBefore = new Set(environment.clones?.list())
   const launchedAt = Date.now()
   const context = await environment.browserType.launchPersistentContext(environment.profileDir, environment.options)
   try {
@@ -180,7 +194,7 @@ async function launchPersistent(environment: LaunchEnvironment, generation: numb
     assertWebkitAlone(environment, spec)
     await environment.prepareContext(context)
     const page = context.pages()[0] ?? await context.newPage()
-    return { context, page, spec, generation }
+    return { context, page, spec, generation, clonesBefore }
   }
   catch (error) {
     await context.close().catch(() => undefined)
@@ -254,7 +268,12 @@ async function verifyExited(spec: InstanceSpec, killed: readonly InstanceProcess
   return [...alive, ...leftovers]
 }
 
-async function crashNow(launch: PersistentLaunch, planned: readonly InstanceProcess[], holders: ReadonlySet<number>, cookies: readonly Cookie[], realProfileDir: string): Promise<CrashReport> {
+/** 强制结束、全部退出之后，删掉这次启动留下的 Chrome 程序克隆；交回没删的说明 */
+function removeOwnClones(clones: ChromeClones | undefined, launch: PersistentLaunch): string[] {
+  return removeClonesOf(clones, { ...launch.spec, before: launch.clonesBefore }, () => readProcessTable(launch.spec.platform))
+}
+
+async function crashNow(clones: ChromeClones | undefined, launch: PersistentLaunch, planned: readonly InstanceProcess[], holders: ReadonlySet<number>, cookies: readonly Cookie[], realProfileDir: string): Promise<CrashReport> {
   const { spec } = launch
   const problems: string[] = []
   const notes: string[] = []
@@ -264,6 +283,8 @@ async function crashNow(launch: PersistentLaunch, planned: readonly InstanceProc
   const fileHolders = filesHeldIn(realProfileDir, spec.platform)
   if (fileHolders.size > 0)
     notes.push(`结束之后还打开着资料目录里文件的进程（只记录）：${[...fileHolders].join('、')}`)
+  if (survivors.length === 0)
+    notes.push(...removeOwnClones(clones, launch))
   return {
     spec,
     frozenAt,
@@ -295,7 +316,7 @@ function crashRecord(report: CrashReport, generation: number): Record<string, un
     frozenAt: report.frozenAt,
     killed: report.killed.map(describeProcess),
     late: report.late.map(describeProcess),
-    survivors: report.survivors.map(row => `${row.pid} ${row.command.slice(0, 120)}`),
+    survivors: report.survivors.map(describeSurvivor),
     missingRoles: report.missingRoles,
     problems: report.problems,
     notes: report.notes,
@@ -332,7 +353,7 @@ function createCrashTool(environment: LaunchEnvironment, collectors: Pick<CrashT
           throw new Error('一次准备只能结束一次')
         used = true
         live = undefined
-        const report = await crashNow(launch, processes, holders, cookies, realProfileDir())
+        const report = await crashNow(environment.clones, launch, processes, holders, cookies, realProfileDir())
         records.push(crashRecord(report, launch.generation))
         return report
       },
@@ -394,32 +415,31 @@ function createCrashTool(environment: LaunchEnvironment, collectors: Pick<CrashT
         return
       const closed = await Promise.race([launch.context.close().then(() => true, () => true), sleep(CLOSE_TIMEOUT_MS).then(() => false)])
       if (!closed) {
-        // 关不上（例如停住的浏览器）：整组结束，再按进程表认一遍
-        const problems: string[] = []
-        const { processes } = identifyInstance(readProcessTable(launch.spec.platform), launch.spec, new Set())
+        // 关不上（例如停住的浏览器）：整组结束，再按进程表认一遍；上面的附件已经写出去了，这一次另记一个
+        const { processes, problems: unclear } = identifyInstance(readProcessTable(launch.spec.platform), launch.spec, new Set())
+        const problems = [...unclear]
         send(-launch.spec.rootPid, 'SIGKILL', problems)
         for (const item of processes)
           send(item.pid, 'SIGKILL', problems)
+        const survivors = await verifyExited(launch.spec, processes, problems)
+        const notes = survivors.length === 0 ? removeOwnClones(environment.clones, launch) : []
+        const record = { kind: 'forced-close', generation: launch.generation, killed: processes.map(describeProcess), survivors: survivors.map(describeSurvivor), problems, notes }
+        await environment.testInfo.attach('crash-tool-forced-close.json', { body: JSON.stringify(record, null, 2), contentType: 'application/json' })
       }
     },
   }
 }
 
 /**
- * 用例依赖 UR-034（docs/upstream/UR-034-chromium-indexeddb-torn-log-wipe.md）的前提——Chromium 的 IndexedDB 是 LevelDB、复用日志，补的半条记录
- * 之后新写的接在它后面，再下一次打开时删掉整个来源的库——前提不在了时，失败说明以这一句开头；到时的处理写在用到它的用例文件开头
- */
-export const UR034_PREMISE_GONE = 'UR-034 的前提不在了'
-
-/**
  * 结束的报告里被测来源（origin，即 baseURL）的那一条 IndexedDB 日志：只看这一个来源（浏览器可能给内建的来源另建 IndexedDB，不算）。
- * 资料目录里没有这个来源的 LevelDB IndexedDB 时用例失败，说明 UR-034 的前提不在了（浏览器换了后端，例如 Chromium 的 SQLite 后端）
+ * 资料目录里没有这个来源的 LevelDB IndexedDB 时用例失败，说明 UR-034（docs/upstream/UR-034-chromium-indexeddb-torn-log-wipe.md）的前提不在了：
+ * 浏览器换了后端，例如 Chromium 的 SQLite 后端。到时的处理写在 specs/crash/indexeddb-log.spec.ts 的开头
  */
 export function indexedDbLogOf(report: CrashReport, origin: string | undefined): IndexedDbLogState {
   expect(origin, '没有 baseURL，认不出被测的来源').toBeDefined()
   const database = indexedDbDirName(origin ?? '')
   const state = report.indexedDbLogs.find(item => item.database === database)
-  expect(state, `${UR034_PREMISE_GONE}：资料目录里没有这个来源的 LevelDB IndexedDB（${database}；现有：${report.indexedDbLogs.map(item => item.database).join('、') || '无'}）——浏览器换了 IndexedDB 的后端（例如 Chromium 的 SQLite 后端）`).toBeDefined()
+  expect(state, `UR-034 的前提不在了：资料目录里没有这个来源的 LevelDB IndexedDB（${database}；现有：${report.indexedDbLogs.map(item => item.database).join('、') || '无'}）——浏览器换了 IndexedDB 的后端（例如 Chromium 的 SQLite 后端）`).toBeDefined()
   return state as IndexedDbLogState
 }
 
@@ -427,7 +447,7 @@ export function indexedDbLogOf(report: CrashReport, origin: string | undefined):
 export function expectCrashed(report: CrashReport): void {
   expect(report.problems, '结束的过程里认不准或动错了进程').toEqual([])
   expect(report.missingRoles, `要求结束的角色没有都在结束的进程里（结束的：${report.killed.map(describeProcess).join('；')}）`).toEqual([])
-  expect(report.survivors.map(row => `${row.pid} ${row.command.slice(0, 120)}`), '结束之后还活着的进程').toEqual([])
+  expect(report.survivors.map(describeSurvivor), '结束之后还活着的进程').toEqual([])
 }
 
 /** 崩溃用例的 test：不经共用夹具的 context（见文件开头），持久上下文由 crashTool 起 */
@@ -440,9 +460,11 @@ export const test = base.extend<{ autosave: AutosaveMode, crashTool: CrashTool }
     const { baseURL, ignoreHTTPSErrors, locale, timezoneId, channel } = testInfo.project.use
     const csp = cspViolationCollector()
     const errors = pageErrorCollector()
+    const platform = currentPlatform()
     const tool = createCrashTool({
       browserType,
-      platform: currentPlatform(),
+      platform,
+      clones: platform === 'darwin' && channel === 'chrome' ? installedChromeClones() : undefined,
       family: browserName,
       profileDir: profileDirFor(testInfo, 'crash'),
       webkitInstallDir: browserName === 'webkit' ? realpathSync(dirname(browserType.executablePath())) : undefined,

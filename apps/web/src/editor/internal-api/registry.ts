@@ -36,6 +36,13 @@ const READ_ONLY_E2E = 'E2E tests/e2e/specs/editor/read-only.spec.ts（M2-P3 S3�
 const READ_ONLY_GUARD_REGRESSION = `单元测试 read-only/read-only-guard.test.ts；${READ_ONLY_E2E}`
 /** 编辑栏的编辑器被聚焦就放开（P3 审查 A1）：单元测试与 E2E */
 const FORMULA_BAR_RELEASE_REGRESSION = '单元测试 read-only/formula-bar.test.ts（焦点落到编辑栏的编辑器时放开、别的编辑器不管）、read-only-guard.test.ts；E2E tests/e2e/specs/editor/read-only.spec.ts"编辑栏点不进去"（点编辑框、从名称框按下在编辑框上松开之后，查找与方向键照常，编辑栏没有收到输入；本机三个浏览器）'
+/** 表格编辑器页的输入法事件归一（M6-P3 S2 spec §9、§10，DEF-097、DEF-098）：单元测试与三个浏览器的 E2E */
+const SHEET_INPUT_POLICY_REGRESSION = [
+  '单元测试 sheet-input-policy.test.ts（单元格编辑器、编辑栏、面板里的公式框、范围选择框与不带内部编辑器前缀的编辑器，它们的隐藏输入框上 WebKit 的顺序都归成 Chrome 的；不是 docs-ui 隐藏输入框的元素原样放行）、',
+  'sheet-editor.test.ts（编辑时装上、阅读时不装，随编辑器销毁）；',
+  'E2E tests/e2e/specs/editor/ime.spec.ts（本机三个浏览器）：DEF-097——已有内容的单元格在单元格编辑器里、在编辑栏里开头组字，新的单元格里键入之后开头组字，只选中单元格、直接组字（编辑器随之打开），两种提交顺序都是撤销、重做正确，回车之后单元格里是选定的文字；',
+  'DEF-098——条件格式的公式规则、数据验证的自定义公式的公式框里键入之后开头组字，两种提交顺序都是撤销、重做正确，数据验证的应用范围框里同样组字之后撤销正确',
+].join('')
 /** 只读的快捷键回归（M2-P6 复核 F1、F2 之后）：E2E 的探针经它们列出快捷键、读编辑栏 */
 const READ_ONLY_SHORTCUTS_E2E = [
   'E2E tests/e2e/specs/editor/read-only-shortcuts.spec.ts：只读时在三种选区（空单元格、整行、整列）下逐个按遍 SDK 注册的全部快捷键（按页面的平台取修饰键），',
@@ -630,6 +637,20 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
     evidence: '1.0.1 core 的 lib/es/index.js：updateAttributeByDelete 改写 renderedPageBreaks、textRuns、paragraphs、sectionBreaks、customBlocks、docxRawCustomBlocks、docxRawBlocks、docxExportExcludedRanges、tables、columnGroups、blockRanges、customRanges、customDecorations 与 dataStream（:16119-16159）；TextX.apply 的删除一步调用它（textXApply → deleteApply，:16400-16438）；M6-P2 S6 spec §2 的探查：M0 样本插入多余分节符再规范，逐字节回到原样',
     regression: '单元测试 internal-api/doc-body.test.ts（字符与条目去掉、之后各类下标前移）、doc-normalize.test.ts（插入多余分节符再规范逐字节回到原样，真实 SDK 建好之后立即捕获与规范的结果相同）；E2E tests/e2e/specs/doc-editor/normalize.spec.ts（S6 第 3 批）',
   },
+  ...['peekDocInsertPosition', 'clearDocInsertPosition'].map(name => ({
+    name,
+    origin: '@univerjs/docs 的 DocContentInsertService（段落菜单设下的插入位置）的窄封装：只看（取走之后原样放回）与清掉（Facade 之外，经不连带表格的出口 common.ts）',
+    // doc-insert-range.ts：取服务；injector.ts：参数与返回值的类型
+    sdk: { '@univerjs/core': ['Injector', 'Univer'], '@univerjs/docs': ['DocContentInsertService'] },
+    purpose: '文字文档的表格守卫（ED/profile/doc-table-guards.ts，M6-P3 S4 spec §4.2、§4.3）：建表格的命令不带位置参数时先取这个位置、没有才用选区，守卫按同一个位置判定（单元格里段落把手的“插入表格”，选区并不在单元格里）；守卫取消建表格时清掉它，否则留给下一条不带选区的段落样式等命令，在那里插入一个空段落（S4 的诊断）。只交出这两样，不把服务交出去；服务不在时不抛出',
+    evidence: [
+      '1.0.1 docs 的 lib/es/index.js：DocContentInsertService 只有 setInsertRange、consumeInsertRange(unitId)（取走即清；位置属于别的文档时交回 null、留着不动）与 clearInsertRange（:3370-3389）；',
+      'docs-ui 的 lib/es/index.js（打上 M6-P3 S4 的全部补丁、含 UR-051 之后的安装文件）：段落把手的菜单在点项时设下（悬停段落的末尾，“在下方插入”的标题等经 doc.menu.paragraph-t.insert-below.command，:28874-28884；建表格、插入图片与“在下方插入”的各项按 shouldUseInsertBelowRange，:28934、:29191）；',
+      '取走它的命令：水平分割线（:9535）、在下方插入列表（:10371）、段落样式不带 textRanges 时（:10610）、建表格（:10960），docs-drawing 的插入图片（getContentInsertRange，:58、:213）；',
+      'M6-P3 S4 动手之前的诊断（Chromium 真实点击）：单元格里段落把手的“插入表格”静默不建；“在下方插入 → 插入表格”的对话框取消之后，功能区的“标题2”在悬停段落之后插入了一个空的标题段落（P3 实施记录“S4 表格”）',
+    ].join(''),
+    regression: '单元测试 internal-api/doc-insert-range.test.ts（真实的服务：只看之后命令仍取得到同一份、别的文档的不动、清掉之后取不到、服务不在时不抛出）、profile/doc-table-guards.test.ts；E2E tests/e2e/specs/doc-editor/tables.spec.ts（M6-P3 S4，US-M6-04：单元格里段落把手的“插入表格”被拒并说明，之后选“标题2”改的是光标所在的段落）',
+  })),
   ...['docMainSelection', 'docMainViewport'].map(name => ({
     name,
     origin: '平台对文字文档的选区服务（@univerjs/docs 的 DocSelectionManagerService）与主视口（@univerjs/docs-ui 的 VIEWPORT_KEY.VIEW_MAIN，渲染服务 IRenderManagerService 里这份文档的场景）的窄封装（Facade 之外：docs-ui 的 FDocument 只有设选区；经不连带表格的界面出口 common-ui.ts）',
@@ -643,4 +664,77 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
     ].join(''),
     regression: '单元测试 internal-api/doc-view.test.ts（按文档取主选区、页眉页脚里的不算，主视口的读写，画布跟上容器，服务与视口不在时为 undefined）、doc-view-state.test.ts（含等版面稳定）、doc-editor.test.ts（重建时恢复、取出）；E2E tests/e2e/specs/doc-editor/read-only.spec.ts"进入再退出编辑"（交互屏障一撤掉正文就已排好，滚动位置与选区恢复，本机三个浏览器）',
   })),
+  {
+    name: 'isDocHiddenInput',
+    origin: 'docs-ui 的 DocSelectionRenderService 给每份文档建的隐藏输入框的 DOM 约定：contentEditable 的 div，data-u-comp="editor"、id 为 __editor_<unitId>（_initInput）；平台对这个约定的封装（经不连带表格的界面出口 common-ui.ts）',
+    purpose: '文字文档的输入策略（ED/doc-input/，M6-P3 S2 spec §2、§3）：输入法事件归一只处理这份文档的隐藏输入框上的组字事件，别的元素（页头与对话框里的输入框、SDK 的其他编辑器）上的组字原样放行；S3 的 `/` 接管同样按它认出这份文档的按键与输入；平台的 `/` 菜单锚在它的位置（SDK 把它放在光标的左上角），菜单开着时读屏的属性（aria-haspopup、aria-expanded、aria-controls、aria-activedescendant）设在它上面、关上时去掉（S3 spec §4.2、§4.3）。表格编辑器页认全部 docs-ui 编辑器，用的是 isAnyDocHiddenInput 一项',
+    evidence: [
+      '1.0.1 docs-ui 的 lib/es/index.js：_initDOM 建容器 univer-doc-selection-container-<unitId> 与里面的输入框，放进布局服务的根容器、没有时放在 body 下（:3696-3713）；',
+      '_initInput 设 contentEditable、dataset.uComp = "editor" 与 id（:3718-3739）；_positionInput 以 position: fixed 把输入框的容器放到光标的左上角（:3439-3451，_updateInputPosition 取光标的位置，:3901-3916）；_initInputEvents 在这个元素上（目标阶段）收 keydown、input、三种组字事件、paste、focus 与 blur（:4016-4083），',
+      '组字控制器 DocIMEInputController 的文字取自事件的 data（:24997-25040）。M0-P5 的平台策略同样按 id 认出它（spikes/m0/src/harness/doc-policy.ts）；',
+      'DEF-013 的五份真实输入法记录里组字事件的目标都是它（spikes/m0/e2e/results/v13/ime-real/）',
+    ].join(''),
+    regression: `单元测试 internal-api/doc-input.test.ts（真实 SDK 的 _initInput 建出的元素认得出；别的文档的、没有标记的、id 不对的与不是元素的目标都不认）、ime/ime-normalize.test.ts；E2E tests/e2e/specs/doc-editor/ime.spec.ts（M6-P3 S2，本机三个浏览器：WebKit 顺序组字之后撤销、重做正确）、slash.spec.ts（M6-P3 S3，US-M6-09：菜单在光标旁边打开，焦点留在输入框里）`,
+  },
+  {
+    name: 'isAnyDocHiddenInput',
+    origin: '同 isDocHiddenInput 一项的 DOM 约定（docs-ui 的 DocSelectionRenderService 给每份文档建的隐藏输入框：data-u-comp="editor"、id 为 __editor_<unitId>），不论哪一份文档；平台对这个约定的封装（经不连带表格的界面出口 common-ui.ts）',
+    purpose: '表格编辑器页的输入策略（ED/sheet-input-policy.ts，M6-P3 S2 spec §9、§10，DEF-097、DEF-098）：输入法事件的归一按它认出页面上全部 docs-ui 编辑器的隐藏输入框（单元格编辑器、编辑栏，面板里的公式框、范围选择框等），不按单元 id 逐个列举：面板里的编辑器单元 id 随机，调用方给的不一定带内部编辑器的前缀；不是 docs-ui 隐藏输入框的元素（页头、对话框里的输入框）原样放行',
+    evidence: [
+      '1.0.1 docs-ui 的 lib/es/index.js：每份文档的渲染单元各有一个 DocSelectionRenderService，_initInput 给它的输入框设 contentEditable、dataset.uComp = "editor" 与 id（:3718-3739），组字控制器 DocIMEInputController 收这个元素上的组字事件（:24997-25040）；',
+      '表格编辑器页上的 docs-ui 编辑器：单元格编辑器与编辑栏（core 的 DOCS_NORMAL_EDITOR_UNIT_ID_KEY、DOCS_FORMULA_BAR_EDITOR_UNIT_ID_KEY），sheets-formula-ui 的 FormulaEditor（单元 id 为 createInternalEditorID 加 embedding_formula_editor- 与随机串，sheets-formula-ui 的 lib/es/index.js:4198、:6591），',
+      'RangeSelector 画的 docs-ui RichTextEditor（:5286；单元 id 为调用方给的 propsEditorId，没有时 createInternalEditorID 加 RICH_TEXT_EDITOR- 与随机串，docs-ui 的 :30971）；',
+      'M6-P3 S11、S12 改前的 E2E：条件格式的公式规则、数据验证的自定义公式的公式框与数据验证的应用范围框里，按 WebKit 的顺序组字之后撤销一次，按拼音的长度多删（DEF-098）',
+    ].join(''),
+    regression: `单元测试 internal-api/doc-input.test.ts（真实 SDK 的 _initInput 建出的元素不论单元 id 都认得出；没有标记的、id 不以前缀开头或只有前缀的、不是元素的目标与普通输入框都不认）；${SHEET_INPUT_POLICY_REGRESSION}`,
+  },
+  ...['docHiddenInputText', 'clearDocHiddenInput'].map(name => ({
+    name,
+    origin: 'docs-ui 的 DocSelectionRenderService 处理隐藏输入框事件的约定（_eventHandle）：先读输入框的 textContent，再按需把它清空；平台对这个约定的封装（经不连带表格的界面出口 common-ui.ts）',
+    purpose: '文字文档的 `/` 接管（ED/doc-input/slash-input.ts，M6-P3 S3 spec §3.3、§3.4、§7）：SDK 的 `/` 判定读的是输入框当时的文字（input 与 compositionupdate 经 onInputBefore$），平台照同一个口径判定——组字时输入框里恰为 `/` 的 update 不交给 SDK；input 那一路拦下之后照 SDK 的做法清空输入框，免得残留的 `/` 并进下一次输入',
+    evidence: [
+      '1.0.1 docs-ui 的 lib/es/index.js：_eventHandle 读 this._input.textContent || ""，preserveInput 为假时 innerHTML = ""（:4100-4103）；',
+      'keydown、input、compositionend 清空，compositionstart、compositionupdate 保留（_initInputEvents，:4016-4078）；',
+      '段落菜单服务的 _shouldOpenSlashMenuFromInput 取 config.content（即上面读到的文字），恰为 `/`、选区折叠、可以编辑时开菜单（:27688-27694，恰为 `/` 的判定在 :27692；:27682-27687 是 keydown 那一路的 _shouldOpenSlashMenu）；',
+      'M6-P3 S3 的可行性核对：Chromium 派发 compositionupdate 时输入框里还是上一次的组字文字（CDP 记下的 data|textContent，P3 实施记录 S3 一节）',
+    ].join(''),
+    regression: '单元测试 internal-api/doc-input.test.ts（按真实 SDK 的 _eventHandle 核对：读到的文字一致，清空之后一样）、doc-input/slash-input.test.ts；E2E tests/e2e/specs/doc-editor/slash.spec.ts（M6-P3 S3，US-M6-09，本机三个浏览器：input 那一路与组字里的 `/` 只进一次，SDK 的菜单不开）',
+  })),
+  {
+    name: 'isDocHiddenInputScroll',
+    origin: 'docs-ui 的 DocSelectionRenderService 给每份文档建的输入框容器的 DOM 约定：id 为 univer-doc-selection-container-<unitId> 的容器，里面是 1px、overflow: hidden 的父元素，再里面是隐藏输入框（_initDOM、_initInput）；平台对这个约定的封装（经不连带表格的界面出口 common-ui.ts）',
+    purpose: '平台的 `/` 菜单（ED/doc-input/slash-menu.ts，M6-P3 S3 spec §4.5）：菜单开着时别的元素的 scroll 关上菜单（页面或容器滚动，菜单就不在光标旁边了），输入框容器里的 scroll 除外——真实输入法组字时，组字的文字进出隐藏输入框，浏览器随之滚动那个 1px 的父元素，清空时滚回原处；这类滚动不挪动正文在画面上的位置。Chromium 经 CDP 的真实组字在空段落里提交 `/` 时，平台菜单刚打开就被这一次滚回关上（P3 实施记录 S3）',
+    evidence: [
+      '1.0.1 docs-ui 的 lib/es/index.js：_initDOM 建容器（id 为 univer-doc-selection-container-<unitId>）、父元素与输入框，父元素放进容器、输入框放进父元素（:3696-3713）；',
+      '_initInput 把父元素设为 position: absolute、高宽 1px、overflow: hidden（:3718-3724）；_positionInput 以 position: fixed 把容器放到光标的左上角（:3443-3451）；',
+      'M6-P3 S3 的诊断：Chromium 经 CDP 组字时，输入框里有组字的文字之后父元素收到 scroll，平台插入 `/`、提交时 SDK 清空输入框之后父元素又收到一次 scroll（P3 实施记录 S3）',
+    ].join(''),
+    regression: '单元测试 internal-api/doc-input.test.ts（按真实 SDK 的 _initDOM 建出的元素核对：父元素 1px、overflow: hidden，容器里的 scroll 都算，容器之外的、别的文档的与输入框不在容器里的都不算）、doc-input/slash-menu.test.ts（容器里的 scroll 不关菜单，容器之外的照样关上）；E2E tests/e2e/specs/doc-editor/slash.spec.ts（M6-P3 S3，US-M6-09：Chromium 经 CDP 的真实组字在空段落里提交 `/`，平台菜单打开、在光标旁边）',
+  },
+  {
+    name: 'watchDocSlashMenuRequests',
+    origin: '@univerjs/docs-ui 的段落菜单服务（DocParagraphMenuService，渲染服务 IRenderManagerService 里这份文档的渲染单元里取）发出的 `/` 菜单请求（公开字段 slashMenuRequest$）；平台只数请求、不交出服务（经不连带表格的界面出口 common-ui.ts）',
+    // doc-slash-menu.ts：取服务与请求；injector.ts：参数与返回值的类型
+    sdk: { '@univerjs/core': ['Injector', 'Univer'], '@univerjs/docs-ui': ['DocParagraphMenuService'], '@univerjs/engine-render': ['IRenderManagerService'] },
+    purpose: '文字文档的 E2E 探针（只在测试构建里，testing/doc-probe.ts 的 slashMenuRequests）数 SDK 自己的 `/` 菜单请求：slash.spec.ts 判断“SDK 开没开 `/` 菜单”按请求数，是结构上的判定——装了输入策略时整条用例里一次都没有，不装策略的对照用例（地址带 inputPolicy=off）里键入、Safari 的序列与 `/` 起头的组字各自让它增加；不靠“等三帧看一次”的时间窗（1.0.1 的菜单渲染出来之后可能很快被悬停的重算关上，也可能来不及渲染；M6-P3 S10 的对照用例在 Chrome 上因此失败，同 contextMenuHosts 的做法，需求方 2026-11-11 决定“同类写法逐处审查”）。生产代码不用它',
+    evidence: [
+      '1.0.1 docs-ui 的 lib/es/index.js：DocParagraphMenuService 的 _slashMenuRequest$ 是 BehaviorSubject(null)，公开 slashMenuRequest$ 为它的 asObservable，nonce 从 0 起（:27520-27524）；',
+      '_openSlashMenu 同步取消事件的默认行为、showParagraphMenu、setParagraphMenuActive(true)，再发出带 ++nonce 的请求（:27665-27681），keydown 与 onInputBefore$ 两路都经它（:27659、:27663）；hideParagraphMenu 关上时发出 null（:27878 起，:27887）；',
+      '悬停的处理只在段落菜单活动时（_paragraphMenu.active）直接返回，否则 showParagraphMenu 换到悬停的段落、先关上原来的（:27596-27612，悬停按 16 毫秒节流，:27620）；段落菜单组件卸下时把服务当时的菜单标为不活动（:28930-28937），收到请求按 nonce 只处理一次（:28938-28945）。',
+      'M6-P3 S10 的诊断（Chrome，包住服务的方法记调用栈）：`/` 菜单打开时悬停菜单在别的段落上，旧组件卸下把新菜单标为不活动，约 20 毫秒后悬停的重算把它关上（P3 实施记录 S10“对照用例”一节）',
+    ].join(''),
+    regression: '单元测试 internal-api/doc-slash-menu.test.ts（数开始之后的请求，订阅时交出的当前值与关上时的 null 不算；退订之后不再数；没有渲染服务、没有这份文档的渲染单元时抛错）、testing/doc-probe.test.ts；E2E tests/e2e/specs/doc-editor/slash.spec.ts（M6-P3 S3、S10，US-M6-09：装了策略的各条用例里 SDK 的请求一次都没有；对照用例里键入、Safari 的序列与四种组字各自让请求增加）',
+  },
+  {
+    name: 'docDrawingRect',
+    origin: '文字文档里一张图片画在页面上的位置：渲染服务（@univerjs/engine-render 的 IRenderManagerService）里这份文档的场景按 drawing 的键（@univerjs/drawing 的 getDrawingShapeKeyByDrawingSearch）取图片对象，经主视口（@univerjs/docs-ui 的 VIEWPORT_KEY.VIEW_MAIN）的 getAbsoluteVector 换成画布坐标，再加上画布在页面上的位置（经不连带表格的界面出口 common-ui.ts）',
+    // doc-drawing-rect.ts：取渲染单元、视口与对象，Vector2 做换算；injector.ts：参数与返回值的类型
+    sdk: { '@univerjs/core': ['Injector', 'Univer'], '@univerjs/docs-ui': ['VIEWPORT_KEY'], '@univerjs/drawing': ['getDrawingShapeKeyByDrawingSearch'], '@univerjs/engine-render': ['IRenderManagerService', 'Vector2'] },
+    purpose: '文字文档的 E2E 探针（只在测试构建里，testing/doc-probe.ts 的 drawingRect）读图片对象在页面上的位置：tables.spec.ts 拖动图片时从这里按下，表格守卫取消“图片进单元格”之后核对图片回到了原处（M6-P3 S4 spec §5.2 第 8 条）。看的是画上去的对象，不是图片的数据：拖动时对象跟着鼠标走，数据要等命令执行才变。生产代码不用它',
+    evidence: [
+      '1.0.1 drawing 的 lib/es/index.js：getDrawingShapeKeyByDrawingSearch 按 unitId、subUnitId、drawingId 拼出键（:1275）；drawing-ui 的 renderImages 用同一个键在场景里建或找图片对象，按图片数据的 transform 摆放（:809 起）；',
+      'engine-render 的 Viewport.getAbsoluteVector 减去视口的滚动、乘上场景的变换（:39596）；docs-ui 摆隐藏输入框时同样用主视口的 getAbsoluteVector 加上画布的位置（_updateInputPosition，:3901 起；getCanvasOffsetByEngine，:3031）',
+    ].join(''),
+    regression: '单元测试 internal-api/doc-drawing-rect.test.ts（按键取这份文档的对象，换算减去滚动、加上画布的位置；渲染服务、渲染单元、视口、画布或对象不在时为 undefined）；E2E tests/e2e/specs/doc-editor/tables.spec.ts（M6-P3 S4，US-M6-04：拖动内联图片与浮动图片的起点，取消之后回到原处）',
+  },
 ]

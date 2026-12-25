@@ -69,6 +69,7 @@ export function formulaEditor(snapshot: string, mode: FormulaMode) {
     composing: () => composing,
     onCompositionChange: composition.listen,
     settlePanels: vi.fn(async () => {}),
+    settleInput: vi.fn(),
     capture: vi.fn(() => {
       if (disposed || control.failCapture)
         throw new Error(disposed ? '旧模型已销毁' : '模型捕获失败')

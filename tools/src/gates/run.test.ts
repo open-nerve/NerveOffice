@@ -432,6 +432,15 @@ describe('US-M1-11 漏洞门禁的装配', () => {
     expect(outcome.notes[0]).toContain('critical 1')
   })
 
+  it('两次审计都写明查整个工作区：默认的范围以后变窄时，门禁不会无声地少查', () => {
+    const asked: string[][] = []
+    auditGate((_command, args) => {
+      asked.push([...args])
+      return readFixture('pnpm-12/audit-with-advisories.json')
+    }, '2026-09-26', [])
+    expect(asked).toEqual([['audit', '--prod', '--json', '--recursive'], ['audit', '--json', '--recursive']])
+  })
+
   it('pnpm 的输出结构不对时直接报错，不当作没有漏洞', () => {
     expect(() => auditGate(() => ({ advisories: {} }), '2026-09-26', [])).toThrow()
   })

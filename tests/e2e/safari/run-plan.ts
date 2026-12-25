@@ -3,10 +3,10 @@
 //   最后停在结束页；交接的复核（M3-P5）与请求编辑的两条路（M3-P6）的几步由驱动脚本各另开一个标签页打开（opened），交回之后停在结束页，
 //   另开的 B 交回之后去一个关掉自己的页（CLOSE_PATH：B 的标签页关掉，Safari 回到 A）；路 1 让请求方隐藏的那一页（SHADE_PATH）听驱动脚本的话
 //   关掉自己（问 SHADE_COMMAND_PATH）；
-// - 这次跑哪几步（runStepsFor：不带 --steps 是表格的 29 步，带了从 STEP_CHOICES 里选，文字文档的四步排在最前，M6-P2 S10）；
+// - 这次跑哪几步（runStepsFor：不带 --steps 是表格的 29 步，带了从 STEP_CHOICES 里选，文字文档的几步排在最前，M6-P2 S10，M6-P3 S7 起五步）；
 // - 收集端收到的请求（parseReportRequest）；
-// - 每一步的结论与退出码（outcomeOf、exitCodeOf；hidden-save 与交接的几步按库里的证据判定，serverJudgedOutcome；作废的一次另有退出码）；结果文件的名字
-//   （./result-file.ts）；计时的说明（timingLines：切换的耗时，与捕获时机的时间线）；
+// - 每一步的结论与退出码（outcomeOf、exitCodeOf；hidden-save 与交接的几步按库里的证据判定，serverJudgedOutcome；作废的一次另有退出码），没有通过时
+//   写给 GitHub 的注解（failureAnnotations）；结果文件的名字（./result-file.ts）；计时的说明（timingLines：切换的耗时，与捕获时机的时间线）；
 // - 真实浏览器的前置复核（M4-P1 S1）的几步交回的结果交给判定（probeReportsOf → support/probe-verdicts.ts）：第一步由上一步带过去的那一页是这次运行里
 //   第一次打开编辑器页（首屏的冷），之后的是热的。
 import type { SelftestReport, SelftestTiming } from '../../../apps/web/src/editor/testing/selftest-report.ts'
@@ -14,6 +14,7 @@ import type { ProbeReport } from '../support/probe-verdicts.ts'
 import type { SelftestStep, SelftestStepDefinition } from '../support/selftest-plan.ts'
 import { HANDOVER_SCENARIOS, isProbeScenario, REQUEST_SCENARIOS, RESULT_PARAM } from '../../../apps/web/src/editor/testing/selftest-report.ts'
 import { DOC_SELFTEST_STEPS, problemsOf, S3_WAITER_STEPS, SELFTEST_STEPS, selftestPageUrl } from '../support/selftest-plan.ts'
+import { annotationLine } from './github-annotation.ts'
 
 /** 收集端收结果的路径 */
 export const REPORT_PATH = '/report'
@@ -88,8 +89,8 @@ export function selectSteps(all: readonly SelftestStepDefinition[], option: stri
 }
 
 /**
- * --steps 的选择范围：文字文档的四步（M6-P2 S10）、表格的 29 步与 P6-S3 的两步。驱动脚本先等由上一步带过去的几步交回（hidden-save 是其中
- * 最后一步），再另开交接与请求编辑的几步：文字文档的四步都由上一步带过去，所以排在最前——排在表格另开的几步之后就永远等不到。
+ * --steps 的选择范围：文字文档的五步（M6-P2 S10 的四步，M6-P3 S7 加 doc-slash）、表格的 29 步与 P6-S3 的两步。驱动脚本先等由上一步带过去的几步交回（hidden-save 是其中
+ * 最后一步），再另开交接与请求编辑的几步：文字文档的几步都由上一步带过去，所以排在最前——排在表格另开的几步之后就永远等不到。
  * 选法是这个范围的子序列，保持同样的先后。与表格的复核（M4-P1）一起选时，第一次打开编辑器页的是文字文档的那一步，复核的几步都算热的
  */
 export const STEP_CHOICES: readonly SelftestStepDefinition[] = [...DOC_SELFTEST_STEPS, ...SELFTEST_STEPS, ...S3_WAITER_STEPS]
@@ -198,6 +199,29 @@ export function exitCodeOf(outcomes: readonly StepOutcome[], serverProblems: rea
   if (outcomes.some(outcome => outcome.status === 'failed') || serverProblems.length > 0)
     return 1
   return 0
+}
+
+/** 一步的结论怎么说 */
+export const STATUS_TEXT: Readonly<Record<StepStatus, string>> = { passed: '通过', failed: '不通过', missing: '没有结果' }
+
+/** 一步通过了几项、共几项 */
+export function passedText(outcome: StepOutcome): string {
+  const checks = outcome.report?.checks ?? []
+  return `${checks.filter(check => check.pass).length}/${checks.length} 项`
+}
+
+/**
+ * 没有通过时写给 GitHub 的注解（M6-P3，托管 Mac #23）：每个不通过、没有交回的步骤一条，服务器上的核对一条，作废另一条。
+ * 没有它，公开的运行页面上只看得到退出码，哪一项没通过要登录下载产物才知道
+ */
+export function failureAnnotations(outcomes: readonly StepOutcome[], serverProblems: readonly string[], voided: string | undefined): string[] {
+  const title = '真实 Safari 自检'
+  return [
+    ...(voided === undefined ? [] : [annotationLine('error', title, `这一次作废：${voided}`)]),
+    ...outcomes.filter(outcome => outcome.status !== 'passed').map(outcome =>
+      annotationLine('error', `${title}（${outcome.id}）`, `${STATUS_TEXT[outcome.status]}（${passedText(outcome)}）：${outcome.problems.join('\n')}`)),
+    ...(serverProblems.length === 0 ? [] : [annotationLine('error', `${title}（服务器上的核对）`, serverProblems.join('\n'))]),
+  ]
 }
 
 function milliseconds(value: number | null | undefined): string {

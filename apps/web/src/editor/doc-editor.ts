@@ -3,19 +3,23 @@
 // 顺序（S3 spec §3.2）：
 // 1. 解析快照（不合格报 snapshot-invalid，什么都不建）；加载时的规范（doc-normalize.ts，S6：版式改为 MODERN、去掉页眉页脚与多余的分节符，
 //    建文档之前做，阅读与编辑显示的都是规范后的内容，不经命令、不进撤销栈）；容器写上打开方式（editor-instance.ts 的 EDITOR_ACCESS_ATTRIBUTE），销毁时去掉；
-// 2. 资源守卫（只看文字文档的 hook）与 Univer（editor-instance.ts：身份替换、销毁之后不抛错的语言服务、资源守卫；语言包 DOC_ZH_CN）；
+// 2. 资源守卫（只看文字文档的 hook）与 Univer（editor-instance.ts：身份替换、销毁之后不抛错的语言服务、资源守卫；语言包 DOC_ZH_CN）。
+//    编辑时在建 Univer 之前装上输入策略（doc-input/input-policy.ts：M6-P3 S2 输入法事件的归一，S3 `/` 的接管与平台菜单；测试构建里地址带
+//    inputPolicy=off 时不装，testing/input-policy-switch.ts）：它在窗口的捕获阶段监听，要排在 SDK 的快捷键服务之前（S3 spec §1.3、§6.2）。
+//    建 Univer 抛错时当即撤掉；建成之后登记它的销毁，先于 Univer 执行；
 // 3. 本实例的图片服务（images/platform-image-io.ts：读取用页面交来的许可，没有许可时安全关闭，读取与上传都不进行）；
 //    按 doc@1 档案注册插件（图片服务交给 Drawing；测试构建里经档案故障开关 testing/profile-fault.ts，地址点名的组不注册）；FUniver.newAPI；
 // 4. 创建文档之前装上监听：入口守卫（profile/doc-entry-guards.ts，S5：第一个执行前订阅者，取消时说明）、
+//    编辑时的表格守卫（profile/doc-table-guards.ts，M6-P3 S4：排在入口守卫之后；单元格里不嵌套表格、不放图片，取消时说明）、
 //    只读时的只读守卫（read-only/doc-read-only.ts，S5：防火墙、撤销重做的拦截，与变更计数同一份判定）、
 //    变更计数（change-tracking/change-counter.ts；编辑时规范改动了内容就从 1 起，随第一次捕获保存，阅读时只显示、从 0 起）、
 //    生命周期（不装 IMAGE() 的限制：文字文档不注册公式引擎）、
 //    组合输入（页面自己的界面里的不算），加载过程中的命令也看得到；
 // 5. 取出快照里的资源（打开自检的"之前"一侧：SDK 会改动交给它的对象）；createDocument，核对 unitId；
 // 6. 刚建好时第一次打开自检（profile/open-check.ts）；挂上粘贴只收纯文本的钩子（profile/doc-paste-policy.ts，S5）；
-//    只读时整份文档设为只读（没设成报 read-only-failed）；等渲染完成
+//    输入策略接上文档（读正文与选区、按命令的 id 执行，S3 spec §6.2）；只读时整份文档设为只读（没设成报 read-only-failed）；等渲染完成
 //    （READY_TIMEOUT_MS），只读时清空本文档的撤销栈；就绪之后再核对一次 hook 集合与加载问题；
-// 7. 测试构建：装上探针（testing/doc-probe.ts，window.__nerveDocProbe）。探针与故障开关都只能动态引入（lint），生产构建里这两个分支与分块都被去掉。
+// 7. 测试构建：装上探针（testing/doc-probe.ts，window.__nerveDocProbe）。探针、档案故障开关与输入策略开关都只能动态引入（lint），生产构建里这些分支与分块都被去掉。
 // 任何一步失败都按相反的顺序销毁已经创建的一切并抛出（加载的各个阶段抛 DocEditorLoadError，带原因；其余意外的错误原样抛出），
 // 页面显示"编辑器加载失败"。打开自检的失败不是加载失败：编辑器照常返回，结果在 openCheck 上，能不能编辑由编辑器页决定。
 // 建好之后：重建时交来的视图状态（doc-view-state.ts，S5）等主视口排好再恢复选区与滚动位置，不挡创建、不让创建失败，编辑器销毁时停下。
@@ -30,6 +34,7 @@ import type { ChangeClassifierConfig } from './change-tracking/change-classifier
 import type { ChangeCounter } from './change-tracking/change-counter.ts'
 import type { CleanupStack } from './cleanup-stack.ts'
 import type { CompositionWatch } from './composition-watch.ts'
+import type { DocInputPolicy } from './doc-input/input-policy.ts'
 import type { DocViewAccess, DocViewState } from './doc-view-state.ts'
 import type { DocumentSnapshot } from './document-snapshot.ts'
 import type { EditorAccess } from './editor-access.ts'
@@ -45,6 +50,8 @@ import { createChangeCounter } from './change-tracking/change-counter.ts'
 import { createCleanupStack } from './cleanup-stack.ts'
 import { watchComposition } from './composition-watch.ts'
 import { DocEditorLoadError } from './doc-editor-error.ts'
+import { installDocInputPolicy } from './doc-input/input-policy.ts'
+import { REPLACE_SELECTION_COMMAND, replaceSelectionParams, typingDefaultColor } from './doc-input/replace-selection.ts'
 import { normalizeDocSnapshot } from './doc-normalize.ts'
 import { readDocViewState, restoreDocViewStateWhenReady } from './doc-view-state.ts'
 import { parseDocumentSnapshot } from './document-snapshot.ts'
@@ -52,13 +59,14 @@ import { createEditorUniver, EDITOR_ACCESS_ATTRIBUTE, READY_TIMEOUT_MS } from '.
 import { liveAssetPaths } from './images/live-asset-paths.ts'
 import { createPlatformImageIo } from './images/platform-image-io.ts'
 import { closeImagePreview, docMainSelection, docMainViewport, invalidateImageRendering } from './internal-api/common-ui.ts'
-import { createResourceLoadGuard } from './internal-api/common.ts'
+import { clearDocInsertPosition, createResourceLoadGuard, peekDocInsertPosition } from './internal-api/common.ts'
 import { watchLifecycle } from './lifecycle-watch.ts'
 import { watchPanelDebounces } from './panel-debounce-watch.ts'
 import { installDocEntryGuards } from './profile/doc-entry-guards.ts'
 import { DOC_ZH_CN } from './profile/doc-locale.ts'
 import { installDocPastePolicy } from './profile/doc-paste-policy.ts'
 import { DOC_CHANGE_DETECTION_EXCLUDED_MUTATIONS, DOC_PLUGIN_GROUPS, DOC_PROFILE_ID, docPluginEntries } from './profile/doc-profile.ts'
+import { DOC_REDRAW_DRAWINGS_COMMAND, installDocTableGuards } from './profile/doc-table-guards.ts'
 import { checkCreated, recheckReady } from './profile/open-check.ts'
 import { installDocReadOnlyGuard } from './read-only/doc-read-only.ts'
 // Facade 只引用用到的部分（包体积）：createDocument、FDocument.save 在 docs；docs-ui 给 FDocument 补上 setSelection（E2E 经探针用）；
@@ -98,6 +106,11 @@ export interface DocEditor {
   readonly onCompositionChange: (listener: () => void) => () => void
   /** 等调用这一刻侧栏里防抖中的改动写进模型（同表格，panel-debounce-watch.ts 的 settled）：退出编辑、失去编辑权与按保存的捕获之前用 */
   readonly settlePanels: () => Promise<void>
+  /**
+   * 收尾输入（M6-P3 S10，S3 独立审查 I-1）：编辑模式开始切换（退出编辑、失去编辑权等）、页面挂上交互屏障之前调用。输入策略当即补发待发的
+   * 组字结束、关上平台的 `/` 菜单（doc-input/input-policy.ts 的 settle）；阅读时（没有输入策略）与销毁之后什么也不做
+   */
+  readonly settleInput: () => void
   /** 捕获：JSON.stringify(save())。规范化与内容哈希由会话层按页面上报的档案处理（M6-P1）；销毁之后抛错 */
   readonly capture: () => string
   /**
@@ -137,6 +150,8 @@ interface MountedDocEditor {
   readonly composition: CompositionWatch
   readonly panels: PanelDebounceWatch
   readonly openCheck: OpenCheck
+  /** 输入策略（只在编辑时装）：收尾输入用 */
+  readonly inputPolicy: Pick<DocInputPolicy, 'settle'> | undefined
 }
 
 function createDocument(univerAPI: FUniver, snapshot: DocumentSnapshot): FDocument {
@@ -172,16 +187,36 @@ async function mount(options: CreateDocEditorOptions, snapshot: DocumentSnapshot
   const pluginEntries = import.meta.env.MODE === 'e2e'
     ? (await importTesting(async () => import('./testing/profile-fault.ts'))).pluginEntriesUnderFault(location.search, DOC_PLUGIN_GROUPS, docPluginEntries)
     : docPluginEntries
+  // 测试构建：输入策略的开关（testing/input-policy-switch.ts，M6-P3 S2）：地址带 inputPolicy=off 时编辑也不装，给 SDK 默认行为的对照用例。
+  // 同上，在创建任何东西之前看地址（写错了的取值在这里就报错，什么都不建），生产构建里这个分支与开关的分块都被去掉
+  const inputPolicyOn = import.meta.env.MODE === 'e2e'
+    ? (await importTesting(async () => import('./testing/input-policy-switch.ts'))).inputPolicyEnabled(location.search)
+    : true
   const { container, access } = options
   container.setAttribute(EDITOR_ACCESS_ATTRIBUTE, access)
   cleanup.defer(() => container.removeAttribute(EDITOR_ACCESS_ATTRIBUTE))
 
   // 资源守卫（打开自检）：一个编辑器一个，随 Univer 一起销毁（它就是 Univer 里的资源管理服务）
   const resourceGuard = createResourceLoadGuard(UniverInstanceType.UNIVER_DOC)
-  const univer = createEditorUniver({ access, locale: DOC_ZH_CN, resourceGuard })
+  // 输入策略（doc-input/input-policy.ts，M6-P3 S2、S3）：只在编辑时装（阅读时不能输入）。在编辑器所在窗口的捕获阶段监听、按 id 现查这份文档的
+  // 隐藏输入框，不需要它已经建好；装在建 Univer 之前，监听排在 SDK 的快捷键服务（构造时在窗口的捕获阶段监听 keydown）之前（S3 spec §1.3）
+  const inputPolicy = access === 'edit' && inputPolicyOn
+    ? installDocInputPolicy({ unitId: snapshot.unitId, view: container.ownerDocument.defaultView ?? window })
+    : undefined
+  let univer: Univer
+  try {
+    univer = createEditorUniver({ access, locale: DOC_ZH_CN, resourceGuard })
+  }
+  catch (error) {
+    inputPolicy?.dispose()
+    throw error
+  }
   cleanup.defer(() => univer.dispose())
+  // 排在 Univer 的销毁之后登记、先于它执行（cleanup 按相反的顺序）：待发的 compositionend 先补发给还在的 SDK
+  if (inputPolicy !== undefined)
+    cleanup.defer(() => inputPolicy.dispose())
   // 图片刷新只重读文档里仍引用的来源（M5R-M-11）：文档建好之前没有，全部重读；取不到（例如正在销毁）时同样全部重读
-  let liveDocument: Pick<FDocument, 'save'> | undefined
+  let liveDocument: Pick<FDocument, 'save' | 'getBody'> | undefined
   const liveSources = (): ReadonlySet<string> | undefined => {
     try {
       return liveDocument === undefined ? undefined : liveAssetPaths(liveDocument.save(), location.origin)
@@ -208,6 +243,30 @@ async function mount(options: CreateDocEditorOptions, snapshot: DocumentSnapshot
   // 由此排在 SDK 插件就绪时注册的监听之前（同表格 sheet-editor.ts 写明的不变量）。取消之后经 Facade 的提示说明原因
   const guards = installDocEntryGuards(univerAPI, { access, notify: message => univerAPI.showMessage({ content: message }) })
   cleanup.defer(() => guards.dispose())
+  // 表格守卫（profile/doc-table-guards.ts，M6-P3 S4 spec §4.3）：只在编辑时装，紧接着入口守卫订阅（入口守卫已取消的不再判）。判定时现读正文
+  // （文档建好之前为 undefined，放行）、正文里的主选区与段落菜单设下的插入位置（只看不取）；取消之后同样经 Facade 的提示说明；拖动图片被取消时
+  // 请 SDK 重画图片（同一条命令只带 needRefreshDrawings，那一路不改文档）。失败不影响取消，但交给 reportError（S9 审查 C Minor-1：例如 SDK
+  // 升级之后这条命令改了名，图片会停在松手的位置）；编辑器销毁之后 SDK 的命令服务不执行、交回 false，不会走到这里
+  if (access === 'edit') {
+    const tableGuards = installDocTableGuards(univerAPI, {
+      unitId: snapshot.unitId,
+      body: () => {
+        try {
+          return liveDocument?.getBody()
+        }
+        catch {
+          return undefined
+        }
+      },
+      selectionStart: () => docMainSelection(univer, snapshot.unitId)?.start,
+      insertPosition: { peek: () => peekDocInsertPosition(univer, snapshot.unitId), clear: () => clearDocInsertPosition(univer) },
+      notify: message => univerAPI.showMessage({ content: message }),
+      redrawDrawings: () => {
+        univerAPI.executeCommand(DOC_REDRAW_DRAWINGS_COMMAND, { unitId: snapshot.unitId, needRefreshDrawings: true }).catch((error: unknown) => reportError(error))
+      },
+    })
+    cleanup.defer(() => tableGuards.dispose())
+  }
   // 变更计数与只读的防火墙用同一份判定的配置：只读时，变更计数会认作修改的一律取消（同表格，M2-P3 设计 §3.3）
   const classifier: ChangeClassifierConfig = { unitId: snapshot.unitId, excludedMutationIds: DOC_CHANGE_DETECTION_EXCLUDED_MUTATIONS }
   // 只读守卫（read-only/doc-read-only.ts）在创建文档之前装上：防火墙与撤销拦截在打开的过程中也生效；Facade 的执行前监听由此排在
@@ -242,6 +301,28 @@ async function mount(options: CreateDocEditorOptions, snapshot: DocumentSnapshot
   // 粘贴只收纯文本（profile/doc-paste-policy.ts）：剪贴板服务由 docs-ui 在文档插件启动时提供，所以在创建文档之后挂上
   const paste = installDocPastePolicy(univer)
   cleanup.defer(() => paste.dispose())
+  // 输入策略接上文档（S3 spec §6.2）：`/` 的接管现读正文（Facade 的 getBody 交回正文本身，不拷贝）与正文里的主选区，经 Facade 按命令的 id 执行
+  // （入口守卫与只读防火墙照常看得到）。选区不折叠时照键入换掉整个选区（S3 独立审查 M-1）：参数按现读的正文、主选区、文档样式与主题算
+  // （replace-selection.ts），同样经 Facade 执行
+  inputPolicy?.connect({
+    dataStream: () => {
+      try {
+        return fDocument.getBody().dataStream
+      }
+      catch {
+        return undefined
+      }
+    },
+    selection: () => docMainSelection(univer, snapshot.unitId),
+    execute: async (id, params) => univerAPI.executeCommand(id, params),
+    replaceSelection: async (text) => {
+      const selection = docMainSelection(univer, snapshot.unitId)
+      if (selection === undefined)
+        return false
+      const defaultColor = typingDefaultColor(fDocument.getDocumentDataModel().getDocumentStyle().textStyle, univerAPI.getCurrentTheme().gray[900])
+      return univerAPI.executeCommand(REPLACE_SELECTION_COMMAND, replaceSelectionParams({ unitId: snapshot.unitId, body: fDocument.getBody(), selection, text, defaultColor }))
+    },
+  })
   // 整份文档设为只读：只改本地权限点、不写资源，放在资源比较之后（比较的仍是刚创建时的样子）
   if (readOnly !== undefined) {
     try {
@@ -256,7 +337,7 @@ async function mount(options: CreateDocEditorOptions, snapshot: DocumentSnapshot
   readOnly?.clearUndoStack()
   // 就绪之后再核对一次 hook 集合与这之前记下的加载问题：防 SDK 把注册挪到更晚
   const openCheck = recheckReady(created, { profile: DOC_PROFILE_ID, hookNames: resourceGuard.hookNames(), loadFailures: resourceGuard.loadFailures() })
-  return { univer, univerAPI, fDocument, changes, lifecycle, composition, panels, openCheck }
+  return { univer, univerAPI, fDocument, changes, lifecycle, composition, panels, openCheck, inputPolicy }
 }
 
 /**
@@ -305,7 +386,7 @@ export async function createDocEditor(options: CreateDocEditorOptions): Promise<
     cleanup.run()
     throw error
   }
-  const { fDocument, changes, lifecycle, composition, panels, openCheck } = mounted
+  const { fDocument, changes, lifecycle, composition, panels, openCheck, inputPolicy } = mounted
 
   let disposed = false
   /** 这一次销毁（第一次调用 dispose 时完成）：重复调用交回的都是它 */
@@ -346,6 +427,10 @@ export async function createDocEditor(options: CreateDocEditorOptions): Promise<
     composing: () => !disposed && composition.composing(),
     onCompositionChange: composition.onChange,
     settlePanels: async () => panels.settled(),
+    settleInput: () => {
+      if (!disposed)
+        inputPolicy?.settle()
+    },
     capture() {
       if (disposed)
         throw new Error('文字文档编辑器已经销毁')

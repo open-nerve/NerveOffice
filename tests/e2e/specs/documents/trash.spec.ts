@@ -1,6 +1,7 @@
 // 回收站（M2-P4，US-M2-09）：删一个文件夹连同里面的文档进同一个删除单元；回收站里的文档打不开；
 // 原位置不在时恢复回空间的根目录并说明；看得到空间内容的人都看得到这个列表，但只有删除者与空间管理员能动它。
 import type { Page } from '@playwright/test'
+import { clickNeedingConnection } from '../../support/connection-click.ts'
 import { createDocumentIn, createFolderIn, createTeamSpace, createUser } from '../../support/database.ts'
 import { expect, test } from '../../support/fixtures.ts'
 import { loginThroughApi } from '../../support/session.ts'
@@ -12,7 +13,7 @@ async function openActions(page: Page, name: string): Promise<void> {
 /** 在当前位置删掉一个对象（行内操作，删除是可恢复的，所以不另外确认） */
 async function deleteItem(page: Page, name: string): Promise<void> {
   await openActions(page, name)
-  await page.getByRole('button', { name: '删除', exact: true }).click()
+  await clickNeedingConnection(page, page.getByRole('button', { name: '删除', exact: true }), '删除')
   await expect(page.getByText(`已把「${name}」移到回收站`)).toBeVisible()
 }
 

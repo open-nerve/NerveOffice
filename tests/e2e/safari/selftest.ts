@@ -3,7 +3,7 @@
 // 1. 起 E2E 的后端：与 Playwright 同一个服务脚本（support/serve.ts：本次运行专用的库、迁移、托管测试构建），端口按次挑选，
 //    库名带本进程的进程号（服务脚本停下时删库；本进程被强制结束时，下一次 E2E 或自检启动时按进程号清理）；
 // 2. 写库造场景（support/selftest-plan.ts：查看者、作者，每一步一份文档——只读样本、去掉公式缓存值的样本、模板、公式样本与 5 万行的大表；
-//    文字文档的四步用文字文档的样本，M6-P2 S10）；
+//    文字文档的几步用文字文档的样本，M6-P2 S10，M6-P3 S7 起五步）；
 // 3. 起收集端（本机的另一个端口）：每一步做完，页面整页跳到收集端，结果在查询参数里（页面的 CSP 只许同源连接、E2E 的后端是生产的后端，
 //    没有收结果的接口；顶层跳转不受 CSP 限制）。收集端收下这一步的结果，把页面带到下一步的入口页，最后停在结束页；
 // 4. open -g -a Safari 在后台打开第一步的入口页（M0 的做法），--front 时 open -a Safari 把 Safari 带到前台：不改 Safari 的设置，
@@ -11,7 +11,7 @@
 // 5. 等全部的结果（总时限，--timeout 秒），核对服务器上的文档（support/selftest-plan.ts 的 storedProblems：只看不改的几步没有保存过；
 //    enter-exit 恰好保存了一次、内容里有改的那一格；自动保存照常运行的几步至少保存了一次、存下的内容按定义核对），
 //    写 tests/e2e/safari-results/<时间>.json（Safari 与 macOS 的版本、每步每项的结果、页面错误、计时与时间线；不放在 test-results/ 里：
-//    Playwright 每次运行清空它，M3-P6 的复核丢过两次结果），打印汇总；
+//    Playwright 每次运行清空它，M3-P6 的复核丢过两次结果），打印汇总；在 GitHub Actions 里另把没有通过的项写成注解（./github-annotation.ts）；
 //    上一步带过去的最后一步 hidden-save（M3-P4 S1；S7 起由自动保存上传）由这里编排：在库里看到它第一次上传（修订号 2）之后，open -a Safari
 //    另开收集端的空白页（HIDE_PATH），编辑器页随之真的变成隐藏，自动保存在隐藏的那一刻捕获、上传留着的第二格；按库里的证据判定（修订号 3、
 //    内容里有两格）与用时，页面在后台交不回结果也不算超时；
@@ -45,9 +45,10 @@
 // （命令先构建后端与测试构建；--steps 只跑这几步，例如 takeover-holder,takeover-taker,refresh-save——B 要与 A 一起选；request-waiter,paused-holder 是
 // 请求编辑的两条路；perf-worker,perf-main,perf-worker-warm,capture-1m,capture-5m,storage,key-transfer,worker-stall,outbox-stall,outbox-pipeline
 // 是 M4-P1 的复核（后两步调用生产的发件箱，含 OPFS 的镜像；隐私浏览的窗口这里开不了，那里有没有 OPFS 要手工看）；
-// doc-read-only,doc-format,doc-enter-exit,doc-composition 是文字文档的四步（M6-P2 S10；doc-enter-exit 要与 doc-format 一起选），只在带 --steps 时可选，
+// doc-read-only,doc-format,doc-enter-exit,doc-composition,doc-slash 是文字文档的五步（M6-P2 S10 的四步，M6-P3 S7 加 doc-slash；doc-enter-exit 要与
+// doc-format 一起选），只在带 --steps 时可选，
 // 不带时仍是表格的 29 步；--idle 是开始之前用户要空闲多久，--idle-wait 是最多等多久；--runs 是复核的运行次数）。
-// 不进原六项 CI；托管 Mac（.github/workflows/mac.yml 的 safari job）先用 safari:probe（./probe.ts）探测，能跑时跑文字文档的四步。
+// 不进原六项 CI；托管 Mac（.github/workflows/mac.yml 的 safari job）先用 safari:probe（./probe.ts）探测，能跑时跑文字文档的全部五步。
 // 与 Playwright 的 E2E 共用 test-results/ 下的服务日志（e2e-server.log）与控制文件：不要与 pnpm test:e2e 在同一个检出里同时跑。
 // 自检的页面要看得见：Safari 不给隐藏的标签页（窗口被挡住、不在前面的标签页、屏幕锁定）动画帧，几秒之后连计时器也停了
 // （2026-10-04 本机 Safari 27.0 实测：Safari 的窗口不在前面时，open -g 打开的标签页一开始就是 hidden，动画帧 0 帧，计时器约 6 秒之后
@@ -77,8 +78,9 @@ import { selftestScene, serverProblemsOf } from '../support/selftest-plan.ts'
 import { runPausedHolder, runWaiter } from '../support/selftest-request.ts'
 import { runWaiterVariant, waiterVariantReceipt } from '../support/selftest-waiter-variants.ts'
 import { DEFAULT_IDLE_SECONDS, DEFAULT_IDLE_WAIT_SECONDS, hidIdleSeconds, macosVersion, processAlive, safariVersion, screenLocked, startCover, waitForIdle, watchActivity } from './desktop.ts'
+import { annotationLine, inGithubActions } from './github-annotation.ts'
 import { resultFileName } from './result-file.ts'
-import { chainOf, CLOSE_PATH, DONE_PATH, exitCodeOf, HIDE_PATH, nextAfter, outcomeOf, parseReportRequest, probeReportsOf, runStepsFor, serverJudgedOutcome, SHADE_COMMAND_PATH, SHADE_PAGE, SHADE_PATH, timingLines, VOIDED_EXIT_CODE } from './run-plan.ts'
+import { chainOf, CLOSE_PATH, DONE_PATH, exitCodeOf, failureAnnotations, HIDE_PATH, nextAfter, outcomeOf, parseReportRequest, passedText, probeReportsOf, runStepsFor, serverJudgedOutcome, SHADE_COMMAND_PATH, SHADE_PAGE, SHADE_PATH, STATUS_TEXT, timingLines, VOIDED_EXIT_CODE } from './run-plan.ts'
 
 const SERVE_SCRIPT = fileURLToPath(new URL('../support/serve.ts', import.meta.url))
 const SELFTEST_PAGE = fileURLToPath(new URL('../../../apps/web/dist-e2e/selftest.html', import.meta.url))
@@ -535,12 +537,9 @@ async function checkServer(steps: readonly SelftestStep[], pathOf: (step: Selfte
   return { revisions, problems }
 }
 
-const STATUS_TEXT = { passed: '通过', failed: '不通过', missing: '没有结果' } as const
-
 function printSummary(outcomes: readonly StepOutcome[], serverProblems: readonly string[]): void {
   for (const outcome of outcomes) {
-    const checks = outcome.report?.checks ?? []
-    say(`${STATUS_TEXT[outcome.status]}：${outcome.id}（${checks.filter(check => check.pass).length}/${checks.length} 项）`)
+    say(`${STATUS_TEXT[outcome.status]}：${outcome.id}（${passedText(outcome)}）`)
     if (outcome.evidence !== undefined)
       say(`  库里的证据：${outcome.evidence}`)
     for (const problem of outcome.problems)
@@ -738,6 +737,8 @@ async function main(): Promise<number> {
     if (voided !== undefined)
       say(`这一次作废：${voided}`)
     say(`结果写在 ${file}；退出码 ${exitCode}`)
+    if (inGithubActions(process.env))
+      failureAnnotations(outcomes, stored.problems, voided).forEach(line => process.stdout.write(`${line}\n`))
     return exitCode
   }
   finally {
@@ -750,5 +751,7 @@ async function main(): Promise<number> {
 
 main().then(code => process.exit(code), (error: unknown) => {
   say(error instanceof SetupError ? error.message : `出错：${error instanceof Error ? error.stack ?? error.message : String(error)}`)
+  if (inGithubActions(process.env))
+    process.stdout.write(`${annotationLine('error', '真实 Safari 自检', `没有跑起来：${error instanceof Error ? error.message : String(error)}`)}\n`)
   process.exit(SETUP_FAILED)
 })

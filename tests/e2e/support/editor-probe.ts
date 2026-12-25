@@ -17,6 +17,7 @@ import type { SelftestFormulaMode } from '../../../apps/web/src/editor/testing/s
 import type { Workbook } from './sheet.ts'
 import { contextMenusIn } from '../../../apps/web/src/editor/testing/read-only-entries.ts'
 import { expect } from './fixtures.ts'
+import { pressUniverShortcut } from './keyboard.ts'
 import { cellOf, sheetCanvas } from './sheet.ts'
 
 export { contentOf } from '../../../apps/web/src/editor/testing/content-compare.ts'
@@ -102,6 +103,10 @@ export interface FacadeApi extends EntryApi {
     readonly getId: () => string
     readonly save: () => { body?: { dataStream: string, customRanges?: { rangeId: string }[] } }
   } | null
+  /** 公开 Docs Facade：按单元 id 取文档（面板里的公式框等编辑器，M6-P3 S11 读它的正文）；没有这个文档时是 null */
+  readonly getDocument: (unitId: string) => {
+    readonly save: () => { body?: { dataStream: string } }
+  } | null
 }
 
 /** SDK 注册的一个快捷键（与 e2e-probe.ts 的 ProbeShortcut 相同）：各平台的绑定，按页面的平台取其一（support/keyboard.ts） */
@@ -160,8 +165,11 @@ interface EditorProbe {
   readonly formulaProgress: () => ProbeFormulaProgress
   /** SDK 现在挂着的右键菜单（右键菜单宿主服务里登记的 hostId；只读档案不挂，右键不会弹出菜单） */
   readonly contextMenus: () => readonly string[]
-  /** 撤销与重做现在取哪个单元的撤销栈（M6-P2 S11 的诊断，SDK 处理按键之后读；用例失败时的附件，support/sheet-capabilities.ts 的 historyStep） */
-  readonly undoFocus: () => ProbeUndoFocus
+  /**
+   * 撤销与重做现在取哪个单元的撤销栈（M6-P2 S11 的诊断，SDK 处理按键之后读；用例失败时的附件，support/sheet-capabilities.ts 的 historyStep），
+   * 连同给定单元（默认这个工作簿；M6-P3 S11 起可给编辑器的单元 id）的撤销栈条数
+   */
+  readonly undoFocus: (unitId?: string) => ProbeUndoFocus
 }
 
 /** 撤销取哪个单元（与 apps/web/src/editor/internal-api/undo-focus.ts 的 UndoFocus 相同） */
@@ -322,6 +330,35 @@ export async function commandMark(page: Page): Promise<number> {
 /** 等到 mark 之后的命令日志里出现符合 expected 的一条（例如某条命令已被尝试、已被取消、已执行完） */
 export async function waitForCommand(page: Page, mark: number, expected: Partial<ProbeCommand>): Promise<void> {
   await expect.poll(async () => probeCommands(page, mark), { message: `等命令日志里出现 ${JSON.stringify(expected)}` }).toContainEqual(expect.objectContaining(expected))
+}
+
+/** 按 Univer 的快捷键撤销（Z）或重做（两种平台都有的 Ctrl/Cmd+Y），等命令执行完（M6-P3 S2 起 ime.spec.ts，S13 起共用） */
+export async function undoOrRedo(page: Page, key: 'Z' | 'Y'): Promise<void> {
+  const mark = await commandMark(page)
+  await pressUniverShortcut(page, key)
+  await waitForCommand(page, mark, { phase: 'executed', id: key === 'Z' ? 'univer.command.undo' : 'univer.command.redo' })
+}
+
+/** 编辑器（unitId）的撤销栈有几条（探针的 undoFocus） */
+export async function undoDepth(page: Page, unitId: string): Promise<number> {
+  return page.evaluate((id) => {
+    const probe = window.__nerveEditorProbe
+    if (probe === undefined)
+      throw new Error('页面里没有编辑器的探针')
+    return probe.undoFocus(id).history.undos
+  }, unitId)
+}
+
+/**
+ * 在键盘焦点所在的编辑器里一次输入 text（Playwright 的 insertText：一次修改），等编辑器里的文字（read）成为 expected、编辑器（unitId）的
+ * 撤销栈比输入之前多一条。SDK 把连续的修改停 300 毫秒才记作一步（docs 的 DocStateChangeManagerService 的 DEBOUNCE_DELAY），这期间的下一次修改
+ * 与之并作一步：等到记进去，下一次修改单独是一步，撤销、重做的结果不随机器快慢变（M6-P3 S11 查明）
+ */
+export async function insertTextRecorded(page: Page, edit: { readonly unitId: string, readonly text: string, readonly expected: string, readonly read: () => Promise<string> }): Promise<void> {
+  const before = await undoDepth(page, edit.unitId)
+  await page.keyboard.insertText(edit.text)
+  await expect.poll(edit.read, { message: `输入“${edit.text}”之后编辑器里的文字` }).toBe(edit.expected)
+  await expect.poll(async () => undoDepth(page, edit.unitId), { message: `输入“${edit.text}”记进编辑器的撤销栈（单独一步）` }).toBe(before + 1)
 }
 
 /**

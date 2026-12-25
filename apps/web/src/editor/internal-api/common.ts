@@ -6,6 +6,7 @@
 // 表格与公式 Worker 改从这里引用，行为不变）；PANEL_DEBOUNCES、PANEL_UNCOMMITTED_ATTRIBUTE、PANEL_UNCOMMITTED_EVENT 在 M6-P2 的
 // Codex 合并前评审 CX2 由 index.ts 挪来（文字文档的编辑器也接上面板的防抖；panel-debounces.ts 只引用同目录的 dom-markers.ts）
 export { deleteFromDocBody } from './doc-body.ts'
+export { clearDocInsertPosition, peekDocInsertPosition } from './doc-insert-range.ts'
 export { FIND_ADVANCED_LINK_SELECTOR } from './dom-markers.ts'
 export { injectorOf } from './injector.ts'
 export { disposalSafeLocaleOverride } from './locale-service.ts'

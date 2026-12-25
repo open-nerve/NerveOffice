@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto'
 import { createServer, request } from 'node:http'
 import { EDIT_LEASE_HEADER } from '@nerve-office/contracts'
 import { e2eOrigin } from './environment.ts'
+import { relayedHeaders } from './relayed-headers.ts'
 
 export type StallStage = 'headers' | 'body' | 'error-body'
 
@@ -44,12 +45,7 @@ export async function startResponseStall(method: string, path: string, stage: St
       incoming.on('data', (chunk: Buffer) => hash.update(chunk))
       incoming.on('end', () => fingerprints.push(hash.digest('hex')))
     }
-    const headers = { ...incoming.headers, host: upstream.host }
-    if (headers.origin === origin)
-      headers.origin = upstream.origin
-    if (headers.referer?.startsWith(`${origin}/`) === true)
-      headers.referer = `${upstream.origin}${headers.referer.slice(origin.length)}`
-    const sent = request(target, { method: incoming.method, headers }, (answer) => {
+    const sent = request(target, { method: incoming.method, headers: relayedHeaders(incoming.headers, origin, upstream) }, (answer) => {
       if (!stall) {
         response.writeHead(answer.statusCode ?? 502, answer.headers)
         answer.pipe(response)
