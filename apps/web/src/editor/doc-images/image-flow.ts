@@ -40,9 +40,18 @@ export interface DocImageFlow {
   readonly choose: (place: DocImagePlace | DocImagePlaceProblem) => boolean
   /** 插入已经拿到的文件（粘贴、拖放），规则与 choose 相同；离线、没有许可或上一次还没做完时不取位置 */
   readonly insertFiles: (operation: 'paste' | 'insert', files: readonly File[], place: () => DocImagePlace | DocImagePlaceProblem) => boolean
+  /**
+   * 先逐张上传，再由 commit 连同别的内容一起写进文档（粘贴夹带图片的网页内容）。传不上的为 undefined，不因此停下：文字更要紧，少了几张由 commit
+   * 说明；离线时一张也不传。commit 交回 false（没有写进文档）算取消。交回写进去了没有
+   */
+  readonly uploadThen: (files: readonly File[], commit: (uploaded: readonly (UploadedDocImage | undefined)[]) => Promise<boolean>) => Promise<boolean>
   /** 取消还没做完的；已经插进去的保留 */
   readonly cancel: () => void
   readonly dispose: () => void
+}
+
+function imageOf({ url, width, height }: Awaited<ReturnType<PlatformImageIo['upload']>>): UploadedDocImage {
+  return { source: url, width, height }
 }
 
 export function createDocImageFlow(options: DocImageFlowOptions): DocImageFlow {
@@ -68,7 +77,7 @@ export function createDocImageFlow(options: DocImageFlowOptions): DocImageFlow {
           // 上传期间正文可能变了（例如撤销了删表格）：这时位置落在表格里的不插
           if (docImagePlaceInTable(tracking.dataStream() ?? '', spot))
             throw new InputRejected('in-table')
-          if (!insert({ source: uploaded.url, width: uploaded.width, height: uploaded.height }, spot))
+          if (!insert(imageOf(uploaded), spot))
             throw new InputRejected('permission')
           tracker.inserted(spot.at + 1, spot.follow)
           progress.completed += 1
@@ -94,6 +103,24 @@ export function createDocImageFlow(options: DocImageFlowOptions): DocImageFlow {
   return {
     choose: place => begin('insert', () => place, pick),
     insertFiles: (operation, files, place) => begin(operation, place, async () => files),
+    uploadThen: async (files, commit) => runner.perform('paste', target, files.length, async (task, progress) => {
+      const uploaded: (UploadedDocImage | undefined)[] = []
+      for (const file of files) {
+        try {
+          const image = unavailable() === undefined ? await task.run(async () => io.upload(file, task.signal)) : undefined
+          uploaded.push(image === undefined ? undefined : imageOf(image))
+          progress.completed += Number(image !== undefined)
+        }
+        catch (error) {
+          if (task.signal.aborted)
+            throw error
+          uploaded.push(undefined)
+          options.failed(error)
+        }
+      }
+      if (!await commit(uploaded))
+        throw new DOMException('没有写进文档', 'AbortError')
+    }),
     cancel: runner.cancel,
     dispose: runner.dispose,
   }

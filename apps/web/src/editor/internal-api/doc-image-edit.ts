@@ -30,12 +30,12 @@ export interface DocImagePosition {
 /** 用到的快照 */
 export type DocImageTarget = Pick<IDocumentData, 'body' | 'drawings' | 'drawingsOrder'>
 
-function drawingOf({ unitId, drawingId, source, width, height }: DocImageData): object {
+/** SDK 的图片数据：嵌入型，不含图片的 id */
+export function docImageDrawing({ unitId, source, width, height }: Omit<DocImageData, 'drawingId'>): object {
   const docTransform = buildDocTransform(width, height)
   return {
     unitId,
     subUnitId: unitId,
-    drawingId,
     drawingType: DrawingTypeEnum.DRAWING_IMAGE,
     imageSourceType: ImageSourceType.URL,
     source,
@@ -76,7 +76,7 @@ export function insertDocImage(target: DocImageTarget, image: DocImageData, { at
     ...(target.drawings === undefined ? [jsonX.insertOp(['drawings'], {})] : []),
     ...(target.drawingsOrder === undefined ? [jsonX.insertOp(['drawingsOrder'], [])] : []),
     jsonX.editOp(textX, ['body']),
-    jsonX.insertOp(['drawings', drawingId], drawingOf(image)),
+    jsonX.insertOp(['drawings', drawingId], { ...docImageDrawing(image), drawingId }),
     jsonX.insertOp(['drawingsOrder', target.drawingsOrder?.length ?? 0], drawingId),
   ]
   return operations.reduce<JSONXActions>((all, operation) => JSONX.compose(all, operation), null)

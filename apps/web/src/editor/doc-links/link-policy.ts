@@ -13,7 +13,7 @@ import type { DocLink, DocLinkTarget, LinkBody } from './link-model.ts'
 import { createCleanupStack } from '../cleanup-stack.ts'
 import { docTextSelections, focusDoc, replaceDocMenuButton } from '../internal-api/common-ui.ts'
 import { linkDocText, replaceCommand, replaceWithDocLink } from '../internal-api/common.ts'
-import { normalizeLinkInput, openLinkAddress } from '../link-address.ts'
+import { docLinkAddress, openLinkAddress } from '../link-address.ts'
 import { DOC_LINK_TEXTS } from '../profile/doc-locale.ts'
 import { DocLinkDialog } from './link-dialog.tsx'
 import { docLinkTarget, editTarget, findDocLink, linkText } from './link-model.ts'
@@ -47,12 +47,6 @@ export interface DocLinksOptions {
 
 function record(value: unknown): Readonly<Record<string, unknown>> {
   return typeof value === 'object' && value !== null ? value as Readonly<Record<string, unknown>> : {}
-}
-
-/** 文字文档收的地址：规范写法；不合法的与文内锚点（#…，点了无处可去）为 null */
-export function docLinkAddress(value: unknown): string | null {
-  const href = normalizeLinkInput(value)
-  return href === null || href.startsWith('#') ? null : href
 }
 
 /** 装上：插件启动之后（创建文档之后）调用；交回的函数撤掉 */

@@ -60,6 +60,8 @@ export interface DocImages {
    * 不能插时说明原因
    */
   readonly insertFiles: (operation: 'paste' | 'insert', files: readonly File[], point?: ClientPoint) => void
+  /** 先逐张上传，再由 commit 连同别的内容一起写进文档（image-flow.ts） */
+  readonly uploadThen: DocImageFlow['uploadThen']
   /** 取消还没做完的插入；已经插进去的保留 */
   readonly cancel: () => void
   readonly dispose: () => void
@@ -218,6 +220,7 @@ export function installDocImages(univer: Univer, univerAPI: FUniver, options: Do
         return placeAt(undefined)
       })
     },
+    uploadThen: flow.uploadThen,
     cancel: flow.cancel,
     dispose: cleanup.run,
   }

@@ -318,7 +318,7 @@ apps/web/src/
                       加载失败：编辑器页在知道类型之前就要认出它们），表格编辑器仍经 `index.ts`；文字文档编辑器 `doc-editor.ts`、快照的基本核对
                       `document-snapshot.ts`、加载时的规范 `doc-normalize.ts`（S6）、视图状态 `doc-view-state.ts`（S5），两类共用的实例部件
                       `editor-instance.ts` 与只计数的 `change-tracking/change-counter.ts`（S3）；档案 `profile/doc-profile.ts` 与它的隐藏菜单
-                      `doc-ui-config.ts`、入口守卫 `doc-entry-guards.ts`、粘贴只收纯文本 `doc-paste-policy.ts`、语言包 `doc-locale.ts`；只读守卫
+                      `doc-ui-config.ts`、入口守卫 `doc-entry-guards.ts`、语言包 `doc-locale.ts`；只读守卫
                       `read-only/doc-read-only.ts`（ADR-015 的 M6-P2 补充）；internal-api 另有两个不连带表格的出口 `common.ts`、`common-ui.ts`（S3）；
                       testing/ 里文字文档的探针 `doc-probe.ts`（`window.__nerveDocProbe`）、只读入口清单 `doc-read-only-entries.ts` 与页面自检
                       `doc-selftest.ts`（S10）。文字文档编辑器与它静态引用到的都不连带表格与公式的包（`tools/src/lint/doc-editor-closure.test.ts` 核对，
@@ -332,6 +332,14 @@ apps/web/src/
                       只看与清掉，以及测试构建用的 SDK `/` 菜单请求的计数与图片画在页面上的位置（ADR-010 的 M6-P3 补充）；testing/ 加 DEF-013 记录的
                       副本与转换（`def013-records/`、`ime-records.ts`）、不装输入策略的开关 `input-policy-switch.ts`（地址带 `inputPolicy=off`，SDK 行为的
                       对照用例用），页面自检的 `doc-slash` 场景 `doc-selftest-slash.ts` 与几个场景共用的 `doc-selftest-common.ts`
+                      M6-P4 加内容进到文字文档的几条路，接线在 `doc-content.ts`（装哪些、按什么先后；所属的插件没有注册时不接管）：超链接
+                      `doc-links/`（平台自己的对话框与地址规则，按整条编辑、去掉）；图片 `doc-images/`（插入流程 `image-flow.ts`、位置
+                      `image-place.ts`、接管 SDK 命令的 `image-policy.ts`、带着文件的粘贴与拖放 `image-transfer.ts`）；粘贴与复制 `doc-paste/`
+                      （平台的块模型 `paste-blocks.ts`、网页的 HTML 变成块 `html-blocks.ts`、正文变成块 `body-blocks.ts`、清洗 `paste-clean.ts`、
+                      拼回正文 `doc-fragment.ts`、复制时改对下标 `copied-cells.ts`、接线 `paste-policy.ts`）。正文的规则：表格前后保证有段落
+                      `profile/doc-table-paragraph-guard.ts`（判定在 `doc-table-paragraphs.ts`）、浮动图片旁边的删除键 `profile/doc-anchor-delete.ts`。
+                      两类共用的另有链接地址 `link-address.ts`，图片任务的执行、状态与选文件 `images/image-input-runner.ts`、
+                      `image-input-state.ts`、`pick-files.ts`；页头那一行提示的句子在 `features/document-editor/image-input-notice.ts`
   shared/             请求层（api；M2-P6 加带 requestId 的新建共用的请求标识记账 request-ids）、界面组件（ui，改写后的 shadcn/ui：M2-P1 加弹窗、表格、标签、原生选择框；M2-P6 加人名 PersonName、句子里嵌元素的 Phrase、说明条 Notice、输入的文字说明 FieldProblem；M2-P5 加读屏的状态区 StatusRegion（M3-P6 加可选的 keepFocusInView：长列表上方的状态区变高之后把排在它后面、有焦点的元素滚回可视区域，用 lib 的 use-keep-focus-in-view；账户页、成员页、转移页接上）、空间的呈现 SpaceLabel、按需加载失败的说明 ChunkLoadNotice；Codex 评审之后加列表没能刷新的说明 RefreshProblem（M3-P2 加详情的变体 DetailRefreshProblem 与 fallbackFocus）、M3-P2 加第一次就没取到时的重试按钮 RetryButton、说明里"列表还在刷新"的 StillRefreshing）与主题变量、界面文字（i18n：M2-P6 起按范围分文件，只在按需加载的页面用到的不进首屏）、
                       小工具（lib：登录页与管理界面的地址、整页跳转、延时取值、会话复核、渲染之后移焦点等；M2-P6 加焦点兜底 useFocusRescue（M3-P2 加焦点交接 use-focus-hand-off、第一次就没取到时的重试 use-first-load-retry）、页面标题 useDocumentTitle、输入校验的说明 validation、先取消在路上的请求再刷新、可以要求刷新失败时抛出的 refresh-queries，时限之后后台刷新成功时改回说法的 use-outcome-refresh；Codex 评审之后加成功之后的刷新还在后台的 use-still-refreshing、按确定的写入结果改分页列表缓存的 paged-cache；写操作成功之后的有时限的刷新在 api 的 write-outcome（refreshAfterSuccess）；M3-P6 加有焦点的元素上方的内容变高之后把它滚回可视区域的 use-keep-focus-in-view（ResizeObserver 盯一直在的容器，只在变高时滚；状态区的 keepFocusInView 与转移页"有文档已经不在了"的说明用它））
   shared/local-drafts/ 共享恢复判定、只读目录/原件、逐条副本与清理、退出协调和启动维护；无 Univer/React，不反向引用 features（M4-P4）

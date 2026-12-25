@@ -18,3 +18,9 @@ export function openLinkAddress(value: unknown): boolean {
   window.open(href, '_blank', 'noopener,noreferrer')
   return true
 }
+
+/** 文字文档收的地址：规范写法；不合法的与文内锚点（#…，点了无处可去）为 null */
+export function docLinkAddress(value: unknown): string | null {
+  const href = normalizeLinkInput(value)
+  return href === null || href.startsWith('#') ? null : href
+}

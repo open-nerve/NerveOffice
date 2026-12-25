@@ -37,7 +37,7 @@ M0 各 Phase、M1、M2 与 M3 发现、需要报告给 Univer 上游的问题，
 | UR-014（`private/`，不入库） | 复制、导出的 HTML 里属性值不转义（HTML 注入） | M0-P5 §2.3、§4.3；DEF-021 | 下游不清洗时是存储型 XSS；平台存规范写法，样式与 id 的转义在 M3、M6 补 | 安全渠道（与 UR-013 合并） | 草稿 | — |
 | [UR-015](UR-015-docs-plaintext-autolink-url.md) | 纯文本粘贴时自动识别出的链接地址是整段文字 | M0-P5 §4.2、§4.3 | 链接打不开，复制与导出出错；平台的粘贴清洗改用链接文字 | 公开 issue | 草稿 | — |
 | [UR-016](UR-016-docs-paste-html-conversion.md) | HTML 粘贴到文字文档的多处转换偏差 | M0-P5 §4.1、§4.3；DEF-006 | `<br>`、`<em>`、`<h6>`、`<del>`、CSS 下划线、Google Docs 外层 `<b>`、嵌套列表转错；M6 粘贴前规范 HTML | 公开 issue | 草稿 | — |
-| [UR-017](UR-017-docs-paste-table-into-cell.md) | 单元格里粘贴含表格的内容静默失败 | M0-P5 §4.2、§4.3 | 连文字也不粘贴，也不提示；列为已知限制，M6 决定是否拆成文字 | 公开 issue | 草稿 | — |
+| [UR-017](UR-017-docs-paste-table-into-cell.md) | 单元格里粘贴含表格的内容静默失败 | M0-P5 §4.2、§4.3 | 连文字也不粘贴，也不提示；M6-P4 S6 起拆成文字并说明 | 公开 issue | 草稿 | — |
 | [UR-018](UR-018-docs-float-image-into-cell.md) | 浮动图片可以拖进单元格，再改为内联 | M0-P5 §1.2、§2.3 | 绕过"单元格里不放图片"；平台的命令守卫（M6-P3 S4 在 1.0.1 上、单元格里事先没有图片时重跑，结论成立；文字文档的表格守卫取消并说明） | 公开 issue（也可能改为功能请求） | 草稿 | — |
 | [UR-019](UR-019-feature-search-hidden-submenu.md) | 隐藏父菜单之后，子项仍能被功能搜索找到 | M0-P5 §2.3、§5.1 | 按菜单隐藏的功能从搜索露出；平台把子项一并隐藏并守卫命令 | 公开 issue | 草稿 | — |
 | [UR-020](UR-020-layout-worker-table-tab.md) | 排版 Worker 下，单元格里键入后立即按 Tab，Tab 被吞掉 | M0-P5 §5.3；DEF-007 | 快速录入时内容写错格；v0.1 不启用排版 Worker | 公开 issue | 草稿 | — |
@@ -79,6 +79,8 @@ M0 各 Phase、M1、M2 与 M3 发现、需要报告给 Univer 上游的问题，
 | [UR-056](UR-056-first-click-on-image-needs-focus.md) | 文字文档：键盘焦点不在正文时，第一次点图片选不中，要点第二次 | M6-P4（S4） | 不打补丁：平台在按下画布时先把焦点放回正文；单元测试与浏览器用例核对，用例处理之前 Chromium 失败 | 公开 issue | 草稿 | — |
 | [UR-057](UR-057-inline-to-floating-shifts-left.md) | 文字文档：图片由嵌入型改成浮动时，往左跳一个页边距 | M6-P4（S4） | 不打补丁：平台在命令执行前重写水平位置；单元测试与浏览器用例核对，用例处理之前 Chromium 失败 | 公开 issue | 草稿 | — |
 | [UR-058](UR-058-undo-front-behind-drops-image-position.md) | 文字文档：图片没有选中时，撤销“衬于/浮于文字”的切换，图片画在画布左上角，数据是对的 | M6-P4（S4） | 不打补丁：平台在撤销、重做之后请 SDK 重画；单元测试与浏览器用例核对，用例处理之前 Chromium 失败 | 公开 issue | 草稿 | — |
+| [UR-059](UR-059-copied-cells-keep-old-indexes.md) | 文字文档：复制表格里的几格，链接、图片与分节符的位置错位，贴出来的文档存不了 | M6-P4（S6） | 不打补丁：平台在复制的钩子里改对下标，粘贴时把几格并成一张表格；单元测试与浏览器用例核对 | 公开 issue | 草稿 | — |
+| [UR-060](UR-060-pasted-code-block-newlines.md) | 文字文档：粘贴多行的代码块，换行原样进了正文，文档的结构损坏、存不了 | M6-P4（S6） | 不打补丁：平台自己转换 HTML；单元测试与浏览器用例核对 | 公开 issue | 草稿 | — |
 
 ## 提交之前要确认的事
 

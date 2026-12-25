@@ -11,10 +11,11 @@
 //   （doc-view-state.ts 的“等版面稳定”）；
 // - 键盘焦点：ui 的 ILayoutService.focus 按文档调用 docs-ui 登记的处理，聚焦这份文档的隐藏输入框（UR-049 的补丁用的同一个入口）；
 // - 把光标放到页面上的一点（M6-P4 S5，拖放图片用）：docs-ui 的选区渲染服务按画布上的坐标放（SDK 自己在触屏上点一下正文时用的同一个调用），
-//   换算、取最近的一行都由它做；选中的图片一并取消选中，也同它的做法。
+//   换算、取最近的一行都由它做；选中的图片一并取消选中，也同它的做法；
+// - 正文的宽（M6-P4 S6，粘贴的表格与图片按它缩）：排版结果里第一页的页宽减去两边。文档样式里的页边距与它不同，SDK 新建表格时用的也是排版结果。
 // 都不抛出预期之内的“没有”：服务、渲染单元或视口不在时交回 undefined
 import type { Univer } from '@univerjs/core'
-import { DocSelectionManagerService } from '@univerjs/docs'
+import { DocSelectionManagerService, DocSkeletonManagerService } from '@univerjs/docs'
 import { DocBackScrollRenderController, DocSelectionRenderService, VIEWPORT_KEY } from '@univerjs/docs-ui'
 import { IRenderManagerService } from '@univerjs/engine-render'
 import { ILayoutService } from '@univerjs/ui'
@@ -96,6 +97,17 @@ export function placeDocCaretAt(univer: Univer, unitId: string, { clientX, clien
   render.scene.getTransformer()?.clearSelectedObjects()
   render.with(DocSelectionRenderService).setCursorManually(clientX - left, clientY - top, true, true, { strict: false })
   return true
+}
+
+/** 正文的宽（像素）；还没有排版、渲染单元不在时为 undefined */
+export function docContentWidth(univer: Univer, unitId: string): number | undefined {
+  const injector = injectorOf(univer)
+  const render = injector.has(IRenderManagerService) ? injector.get(IRenderManagerService).getRenderUnitById(unitId) : undefined
+  const page = render?.with(DocSkeletonManagerService).getSkeleton()?.getSkeletonData()?.pages[0]
+  if (page === undefined)
+    return undefined
+  const width = page.pageWidth - page.marginLeft - page.marginRight
+  return Number.isFinite(width) && width > 0 ? width : undefined
 }
 
 /** 这份文档的主视口：渲染服务、渲染单元或主视口不在时为 undefined */

@@ -3,7 +3,7 @@
 // - 都在创建文档之后装：要接管的命令、菜单与剪贴板服务由 SDK 的插件在那时登记；
 // - 链接、图片的插件没有注册时不接管（registered）：命令不在，接管会抛错、文档打不开。由打开自检报出，页面以只读打开并说明（A17）；
 //   插件在、命令却不在（SDK 升级改了名）仍然抛错；
-// - 阅读时只接管链接的点击，并拦下拖进来的文件：不拦的话浏览器会打开它、离开这个页面。
+// - 阅读时只接管链接的点击与复制出去的内容，并拦下拖进来的文件：不拦的话浏览器会打开它、离开这个页面。
 // 怎么读这份文档、怎么放光标、怎么说明由 doc-editor.ts 交来
 import type { ProfileResourceName } from '@nerve-office/contracts'
 import type { ITextStyle, Univer } from '@univerjs/core'
@@ -16,9 +16,8 @@ import { createCleanupStack } from './cleanup-stack.ts'
 import { installDocImages } from './doc-images/image-policy.ts'
 import { watchDocImageTransfer } from './doc-images/image-transfer.ts'
 import { installDocLinks } from './doc-links/link-policy.ts'
-import { installDocPasteEntry } from './doc-paste/paste-entry.ts'
+import { installDocPaste } from './doc-paste/paste-policy.ts'
 import { DOC_READ_ONLY_MESSAGE, DOC_UNSUPPORTED_MESSAGE } from './profile/doc-locale.ts'
-import { installDocPastePolicy } from './profile/doc-paste-policy.ts'
 
 export interface DocContentOptions extends DocImagesOptions {
   readonly access: EditorAccess
@@ -39,18 +38,14 @@ export interface DocContent {
 
 /** 装上：创建文档之后调用。交回的 dispose 先取消还没做完的 */
 export function installDocContent(univer: Univer, univerAPI: FUniver, options: DocContentOptions): DocContent {
-  const { unitId, access, container, registered, body, typingStyle, notify } = options
+  const { unitId, access, container, origin, registered, body, typingStyle, notify } = options
   const cleanup = createCleanupStack()
-  // 粘贴只收纯文本（profile/doc-paste-policy.ts），S6 换成粘贴清洗
-  const paste = installDocPastePolicy(univer)
-  cleanup.defer(() => paste.dispose())
   if (registered('DOC_HYPER_LINK_PLUGIN'))
     cleanup.defer(installDocLinks(univer, univerAPI, { unitId, access, body, typingStyle }))
   const images = access === 'edit' && registered('DOC_DRAWING_PLUGIN') ? installDocImages(univer, univerAPI, options) : undefined
-  if (images !== undefined) {
+  if (images !== undefined)
     cleanup.defer(images.dispose)
-    cleanup.defer(installDocPasteEntry(univer, { insertImages: files => images.insertFiles('paste', files) }))
-  }
+  cleanup.defer(installDocPaste(univer, univerAPI, { unitId, access, origin, body, images, notify }))
   cleanup.defer(watchDocImageTransfer({
     unitId,
     container,

@@ -15,7 +15,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { injectorOf, IUndoRedoService } from '../internal-api/common.ts'
 import { DOC_LINK_TEXTS } from '../profile/doc-locale.ts'
 import { DocLinkDialog } from './link-dialog.tsx'
-import { DOC_LINK_COMMANDS, DOC_LINK_DIALOG, docLinkAddress, installDocLinks } from './link-policy.ts'
+import { DOC_LINK_COMMANDS, DOC_LINK_DIALOG, installDocLinks } from './link-policy.ts'
 import '@univerjs/docs/facade'
 
 vi.hoisted(() => {
@@ -137,16 +137,6 @@ function open(options: { readonly data?: IDocumentData, readonly selections?: re
 }
 
 const caretAt = (offset: number): object[] => [expect.objectContaining({ startOffset: offset, endOffset: offset, collapsed: true }) as object]
-
-describe('写进文字文档的地址', () => {
-  it('按平台的规则规范；不合法的与文内锚点都不收', () => {
-    expect(docLinkAddress(' HTTPS://Example.com ')).toBe('https://example.com/')
-    expect(docLinkAddress('mailto:a@example.com')).toBe('mailto:a@example.com')
-    expect(docLinkAddress('/documents/1')).toBe('/documents/1')
-    for (const refused of ['example.com', '#标题', 'javascript:void(0)', '', undefined])
-      expect(docLinkAddress(refused), String(refused)).toBeNull()
-  })
-})
 
 describe('打开对话框', () => {
   it('光标处插入：标题是“插入链接”，文字与地址空着，没有“去掉链接”；打开之前先把焦点放回文档；点到外面不关', () => {

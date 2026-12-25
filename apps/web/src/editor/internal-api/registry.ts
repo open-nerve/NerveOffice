@@ -32,7 +32,7 @@ export interface InternalApiEntry {
 /** doc-view.ts 的几项都列出这个文件用到的全部符号：doc-view.ts 取服务、视口与布局服务，injector.ts 是参数与返回值的类型 */
 const DOC_VIEW_SDK = {
   '@univerjs/core': ['Injector', 'Univer'],
-  '@univerjs/docs': ['DocSelectionManagerService'],
+  '@univerjs/docs': ['DocSelectionManagerService', 'DocSkeletonManagerService'],
   '@univerjs/docs-ui': ['DocBackScrollRenderController', 'DocSelectionRenderService', 'VIEWPORT_KEY'],
   '@univerjs/engine-render': ['IRenderManagerService'],
   '@univerjs/ui': ['ILayoutService'],
@@ -41,6 +41,8 @@ const DOC_VIEW_SDK = {
 const DOC_LINK_REGRESSION = 'doc-links/link-policy.test.ts（真实的 SDK 执行变更与撤销）；E2E tests/e2e/specs/doc-editor/links.spec.ts（US-M6-06，本机三个浏览器）'
 /** 文字文档粘贴与拖放图片（M6-P4 S5）：几项共用的回归 */
 const DOC_TRANSFER_REGRESSION = 'E2E tests/e2e/specs/doc-editor/image-transfer.spec.ts（US-M6-05，本机三个浏览器）'
+/** 文字文档的粘贴与复制（M6-P4 S6）：几项共用的回归 */
+const DOC_PASTE_REGRESSION = '单元测试 doc-paste/（网页与 Word、WPS 的样本、随机拼的内容、接线）；E2E tests/e2e/specs/doc-editor/paste.spec.ts（US-M6-11，本机三个浏览器）'
 /** 文字文档插入图片（M6-P4 S4）：几项共用的回归 */
 const DOC_IMAGE_REGRESSION = 'doc-images/image-policy.test.ts（真实的 SDK 执行变更与撤销）；E2E tests/e2e/specs/doc-editor/images.spec.ts（US-M6-05，本机三个浏览器）'
 const FORMULA_SETTLE_REGRESSION = '单元测试 change-tracking/formula-settle-tracker.test.ts（P4 探针录制的命令序列）、calculation-trigger.test.ts；E2E tests/e2e/specs/editor/save.spec.ts"改了公式的依赖立即保存""跨表引用""计算进行中又改了一处"：服务器上的缓存值与按定义算出的一致'
@@ -621,18 +623,6 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
     regression: FORMULA_SETTLE_REGRESSION,
   },
   {
-    name: 'IDocClipboardService',
-    origin: '@univerjs/docs-ui 的文字文档剪贴板服务（Facade 之外；经不连带表格的界面出口 common-ui.ts）',
-    purpose: '文字文档的粘贴只收纯文本（M6-P2 S5 spec §6，P2 的过渡期，P4 换成粘贴清洗）：addClipboardHook 挂上 profile/doc-paste-policy.ts 的钩子——onBeforePaste 把要粘贴的正文换成只有文字与分段的一份，上下文里的 drawings 一并去掉；onBeforePasteImage 交回 null，不收图片文件。随编辑器销毁时摘掉',
-    evidence: [
-      'M0-P5 的粘贴清洗经同一个钩子（spikes/m0/src/harness/doc-policy.ts:270-316）。',
-      '1.0.1 docs-ui 的 lib/es/index.js：_paste 依次调用各钩子的 onBeforePaste(body, { documentData, targetUnitId })，以返回的正文与 documentData 的其余部分执行 doc.command.inner-paste（:8758-8814）；',
-      '粘贴选项切换方式（changePasteMode）同样经 _pasteWithOptions → _paste；_createImagePasteHtml 对 onBeforePasteImage 交回 null 的文件不建图片（:9036-9040），',
-      '_uploadBase64ImagesInHtml 对它交回 null 的图片原样留下（:8975-8987，随后由 onBeforePaste 去掉）；类型见 lib/types/services/clipboard/clipboard.service.d.ts 的 IDocClipboardHook',
-    ].join(''),
-    regression: '单元测试 profile/doc-paste-policy.test.ts（纯文本的正文、上下文的图片、图片文件、摘掉钩子）、doc-editor.test.ts（创建文档之后装、销毁与加载失败时摘掉）；E2E tests/e2e/specs/doc-editor/guards.spec.ts 的粘贴（M6-P2 S5 第 3 批）',
-  },
-  {
     name: 'IMenuManagerService',
     origin: '@univerjs/ui 的菜单服务（Facade 之外；Facade 的 FMenu 只能新增菜单，列不出已注册的菜单项；经不连带表格的界面出口 common-ui.ts）',
     purpose: '文字文档的 E2E 探针（只在测试构建里，testing/menu-registry.ts）：逐个位置取已注册的菜单，展开子菜单，交回每一项的 id、路径与是否隐藏。隐藏清单的 id 改名之后隐藏会悄悄失效，jsdom 里起不来界面插件，由 E2E 经它核对每个 id 在运行时存在、确实隐藏（M6-P2 S5 spec §9，P2 设计 §3.6）；生产代码不用它',
@@ -705,14 +695,52 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
     evidence: '1.0.1 docs-ui 的 lib/es/index.js：DocSelectionRenderController 在触屏上点一下正文时，先 getTransformer().clearSelectedObjects()，再 setCursorManually(offsetX, offsetY, true, true, { strict: false })，坐标以画布的左上角为准；它当即写进选区服务、键盘焦点回到隐藏输入框',
     regression: `单元测试 internal-api/doc-view.test.ts、doc-images/image-policy.test.ts；${DOC_TRANSFER_REGRESSION}`,
   },
+  ...['interceptDocPaste', 'DocPastePayload', 'replaceDocHtmlConverter', 'hookDocClipboard', 'transformCopiedHtml'].map(name => ({
+    name,
+    origin: '平台对文字文档的剪贴板服务（@univerjs/docs-ui 的 IDocClipboardService）与复制成 HTML 的导出服务（DocHtmlExportService）的窄封装（Facade 之外；经不连带表格的界面出口 common-ui.ts）',
+    sdk: {
+      '@univerjs/core': ['IDisposable', 'IDocumentBody', 'IDocumentData', 'Injector', 'toDisposable', 'Univer'],
+      '@univerjs/docs-ui': ['DocHtmlExportService', 'IDocClipboardHook', 'IDocClipboardService'],
+    },
+    purpose: '文字文档的粘贴与复制（M6-P4 S5 spec §3、S6 spec §2）。interceptDocPaste 在服务实例上包一层 legacyPaste：键盘、右键、段落把手与“粘贴选项”最后都到这一个方法，只有图片文件的交给平台的图片流程，夹带图片的先上传。replaceDocHtmlConverter 换掉服务私有的 HTML 转换器（_htmlToUDM）：SDK 的转换丢内容、编号与链接会错位，多行代码块会让整份文档存不了（P4 设计 §2.4）；字段不在时抛错。hookDocClipboard 挂上钩子：写进文档之前清洗正文与随它的数据，复制时改对片段的下标，SDK 自己带的图片不收。transformCopiedHtml 在复制成 HTML 之前把字体、颜色与地址换成规范的写法（UR-014）',
+    evidence: [
+      '1.0.1 docs-ui 的 lib/es/index.js：DocClipboardController 收到 paste 事件之后、DocClipboardService.pasteFromClipboard 读完剪贴板之后，都经 this 调用 legacyPaste({ html, text, internalJson, files, unitId, mode })；“下一次按纯文本”的标记在它里面同步取走，所以要交给 SDK 的当即就交；',
+      '_genDocDataFromHtmlAndText 的次序是内部片段、HTML 注释里的片段、本页刚复制的那一份，都没有时才用 _htmlToUDM.convert(html, { unitId })，每次现取这个字段；粘贴选项切换方式（changePasteMode）撤销之后重新粘贴，也经过它；',
+      '_paste 依次调用各钩子的 onBeforePaste(body, { documentData, targetUnitId })，以交回的正文与 documentData 的其余部分执行 doc.command.inner-paste，不能取消；onBeforePasteImage 交回 null 的图片不收；',
+      '复制时把选中的几段拼成一份之后调用 onCopyDocData(data, { sourceDocuments })；DocHtmlExportService 先深拷贝再依次经过登记的转换',
+    ].join(''),
+    regression: `单元测试 internal-api/doc-clipboard.test.ts；${DOC_TRANSFER_REGRESSION}；${DOC_PASTE_REGRESSION}`,
+  })),
+  ...['createParagraphId', 'createSectionId', 'generateRandomId', 'validateDocBodyStructure'].map(name => ({
+    name,
+    origin: '@univerjs/core 公开导出的函数（经不连带表格的出口 common.ts）',
+    purpose: '粘贴的内容拼成正文片段（M6-P4 S6 spec §3，doc-paste/doc-fragment.ts）：段落、分节符、图片、表格与链接的 id 照 SDK 的写法给，写进文档之前过一遍 SDK 自己的结构检查',
+    evidence: '1.0.1 core 的 lib/es/index.js：createParagraphId、createSectionId 避开给定的一组 id；validateDocBodyStructure 核对文末、段落与分节符的下标、表格的标记成不成对，要的是整份正文，片段要先补上文末；大纲按段落的 headingId 找标题，SDK 设标题时每段给一个 generateRandomId(6)',
+    regression: `单元测试 doc-paste/doc-fragment.test.ts、${DOC_PASTE_REGRESSION}`,
+  })),
   {
-    name: 'interceptDocPaste',
-    origin: '平台对文字文档的剪贴板服务（@univerjs/docs-ui 的 IDocClipboardService）的窄封装：在服务实例上包一层 legacyPaste（经不连带表格的界面出口 common-ui.ts）',
-    sdk: { '@univerjs/core': ['IDisposable', 'Injector', 'toDisposable', 'Univer'], '@univerjs/docs-ui': ['IDocClipboardService'] },
-    purpose: '粘贴的分流（M6-P4 S5 spec §3，doc-paste/）：只有图片文件的交给平台的图片流程，其余交给 SDK。键盘、右键、段落把手与功能区的“粘贴选项”最后都到这一个方法；服务的钩子要等内容转成正文之后才看得到，也不能取消',
-    evidence: '1.0.1 docs-ui 的 lib/es/index.js：DocClipboardController 收到 paste 事件之后、DocClipboardService.pasteFromClipboard 读完剪贴板之后，都经 this 调用 legacyPaste({ html, text, internalJson, files, unitId, mode })；“下一次按纯文本”的标记在它里面同步取走，所以要交给 SDK 的当即就交',
-    regression: `单元测试 internal-api/doc-clipboard.test.ts、doc-paste/paste-entry.test.ts；${DOC_TRANSFER_REGRESSION}`,
+    name: 'genTableSource',
+    origin: '@univerjs/docs-ui 公开导出的新建表格的数据（经不连带表格的界面出口 common-ui.ts）',
+    purpose: '粘贴的表格（M6-P4 S6 spec §3，doc-paste/doc-fragment.ts）：在 SDK 新建的一份上换成粘贴来的列宽、合并、底色与边框，默认的边框与内边距与直接插入的表格相同',
+    evidence: '1.0.1 docs-ui 的 lib/es/index.js：CreateDocTableCommand 用它与 genEmptyTable 新建表格（每格一个段落结尾、一个分节符，tables 的 endIndex 是表格结束之后的下标）',
+    regression: `单元测试 doc-paste/doc-fragment.test.ts、${DOC_PASTE_REGRESSION}`,
   },
+  {
+    name: 'docContentWidth',
+    origin: '平台对文字文档排版结果（@univerjs/docs 的 DocSkeletonManagerService，经渲染服务取）的窄封装（经不连带表格的界面出口 common-ui.ts）',
+    sdk: DOC_VIEW_SDK,
+    purpose: '粘贴的表格与图片按正文的宽缩（M6-P4 S6 spec §5）：取第一页的页宽减去两边。文档样式里的页边距与新式版面实际用的不同',
+    evidence: '1.0.1 docs-ui 的 lib/es/index.js：新建表格时，SDK 同样按排版结果里这一页的 pageWidth、marginLeft、marginRight 算正文的宽（CreateDocTableCommand）',
+    regression: `单元测试 internal-api/doc-view.test.ts、${DOC_PASTE_REGRESSION}`,
+  },
+  ...['namedColor', 'PASTE_LIST_TYPES', 'pasteListType', 'orderedListType', 'Numbering'].map(name => ({
+    name,
+    origin: '@univerjs/core 公开导出的颜色换算（ColorKit）与预设编号（PRESET_LIST_TYPE）的窄封装（经不连带表格的出口 common.ts）',
+    sdk: { '@univerjs/core': ['ColorKit', 'IDocumentData', 'ListGlyphType', 'PRESET_LIST_TYPE', 'PresetListType'] },
+    purpose: '粘贴清洗用到的取值（M6-P4 S6 spec §4、§5）：有名字的颜色换成 #rrggbb；网页与 Word、WPS 的编号对到 SDK 预设的几种。粘贴只带段落、不带文档自己定义的编号，别的种类画不出来',
+    evidence: '1.0.1 core 的 lib/es/index.js：ColorKit 遇到 rgb(1 2 3 / 50%) 这类写法会抛错，所以只交给它名字；PresetListType 里的 ORDER_LIST_QUICK_5 没有定义（PRESET_LIST_TYPE 里没有），以后者为准；docs-ui 的 InnerPasteCommand 不收 lists',
+    regression: `单元测试 internal-api/paste-values.test.ts、${DOC_PASTE_REGRESSION}`,
+  })),
   {
     name: 'replaceCommand',
     origin: '平台对命令服务（@univerjs/core 的 ICommandService）的窄封装：撤掉 SDK 登记的一条命令，用同一个 id 登记平台的（经不连带表格的出口 common.ts）',
@@ -767,20 +795,20 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
     ].join(''),
     regression: `单元测试 internal-api/doc-image-keys.test.ts、${DOC_IMAGE_REGRESSION}`,
   },
-  {
-    name: 'insertDocImage',
-    origin: '@univerjs/core 公开导出的 TextX、JSONX 与 @univerjs/docs 公开导出的图片位置换算的窄封装：拼出插入图片的变更（Facade 之外，经不连带表格的出口 common.ts）',
+  ...['insertDocImage', 'docImageDrawing'].map(name => ({
+    name,
+    origin: '@univerjs/core 公开导出的 TextX、JSONX 与 @univerjs/docs 公开导出的图片位置换算的窄封装：图片的数据、插入图片的变更（Facade 之外，经不连带表格的出口 common.ts）',
     sdk: {
       '@univerjs/core': ['BooleanNumber', 'createParagraphId', 'DrawingTypeEnum', 'IDocumentData', 'ImageSourceType', 'JSONX', 'JSONXActions', 'PositionedObjectLayoutType', 'TextXAction', 'TextXActionType', 'WrapTextType'],
       '@univerjs/docs': ['buildDocTransform', 'docDrawingPositionToTransform'],
     },
-    purpose: '文字文档插入图片（M6-P4 S4 spec §5）：正文里的占位、图片数据与先后在同一次变更里，一张一步撤销；可以换掉选中的文字、可以单独成段。不用 core 的 BuildTextUtils.drawing.add：空白文档里它把位置 0 改成 1，图片落在第二段、前面留一个空段落，也不能单独成段',
+    purpose: '文字文档插入图片（M6-P4 S4 spec §5）：正文里的占位、图片数据与先后在同一次变更里，一张一步撤销；可以换掉选中的文字、可以单独成段。不用 core 的 BuildTextUtils.drawing.add：空白文档里它把位置 0 改成 1，图片落在第二段、前面留一个空段落，也不能单独成段。粘贴带进来的本平台图片用同一份图片数据（docImageDrawing，S6 spec §4）',
     evidence: [
       '1.0.1 docs-drawing-ui 的 lib/es/index.js：图片数据的字段照 _insertFloatImages（:494 起）写的；SDK 在变更执行之后按路径认出新加、去掉的图片，交给画面（getAddOrRemoveDrawings，:1790，用在 :1859）；',
       'core 的 lib/es/index.js：drawing.add 对折叠的选区取 Math.max(startOffset, 1)',
     ].join(''),
     regression: `单元测试 internal-api/doc-image-edit.test.ts（同一处的结果与 SDK 自己的写法逐项相同）、${DOC_IMAGE_REGRESSION}`,
-  },
+  })),
   ...['platformImage', 'fitImageSize'].map(name => ({
     name,
     origin: '平台对插入图片的地址、尺寸的核对与缩放：上限用 @univerjs/drawing 公开导出的两个常量（经不连带表格的出口 common.ts）',
@@ -789,17 +817,17 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
     evidence: '1.0.1 drawing 导出的 DRAWING_IMAGE_WIDTH_LIMIT、DRAWING_IMAGE_HEIGHT_LIMIT 都是 500，sheets-drawing-ui 与 docs-drawing-ui 插入图片时用它们缩放',
     regression: `单元测试 internal-api/image-size.test.ts、image-input.test.ts、${DOC_IMAGE_REGRESSION}`,
   })),
-  ...['docOffsetAfter', 'docRangesAfter', 'docCellsSelected', 'onDocSelectionChange', 'flushDocHistory'].map(name => ({
+  ...['docOffsetAfter', 'docRangesAfter', 'docCellsSelected', 'docPartialCellsSelected', 'docSelectionKey', 'onDocSelectionChange', 'flushDocHistory'].map(name => ({
     name,
     origin: '@univerjs/docs 公开导出的 transformDocumentTextRanges、选区服务 DocSelectionManagerService 与历史合并的 DocStateChangeManagerService 的窄封装（经不连带表格的出口 common.ts）',
     sdk: { '@univerjs/core': ['Injector', 'JSONXActions', 'Univer'], '@univerjs/docs': ['DocSelectionManagerService', 'DocStateChangeManagerService', 'transformDocumentTextRanges'] },
-    purpose: '文字文档插入图片的位置与光标（M6-P4 S4 spec §4、§5）：上传期间正文每变一次，按那次变更换算插入位置（docOffsetAfter）；插入时光标已经移到别处的，把现在的选区换算之后原样交回（docRangesAfter），不抢光标；看是不是选中了几个单元格（docCellsSelected）；选区变了重算按钮的禁用（onDocSelectionChange）；插入之前把攒着的键入收进历史（flushDocHistory），图片自成一步撤销',
+    purpose: '文字文档插入图片的位置与光标（M6-P4 S4 spec §4、§5）：上传期间正文每变一次，按那次变更换算插入位置（docOffsetAfter）；插入时光标已经移到别处的，把现在的选区换算之后原样交回（docRangesAfter），不抢光标；看是不是选中了几个单元格（docCellsSelected）；选区变了重算按钮的禁用（onDocSelectionChange）；插入之前把攒着的键入收进历史（flushDocHistory），图片自成一步撤销。粘贴（S6 spec §4、§5.4）：选中的是不是一张表格里的一部分（docPartialCellsSelected），上传图片期间选区变了没有（docSelectionKey）',
     evidence: [
       '1.0.1 docs 的 lib/es/index.js：transformDocumentTextRanges（:1267）是 SDK 换算别处来的变更之后的选区用的，第三个参数决定正好在插入处的偏移往哪边走；',
       'getDocRanges 是文字选区与矩形选区合在一起（:127），SDK 的变更自己取选区时也用它（:1396）；',
       'DocStateChangeManagerService 把带 trigger 的变更攒 300 毫秒再推进历史，flushPendingChanges 当即推进（:3438）',
     ].join(''),
-    regression: `单元测试 internal-api/doc-offsets.test.ts、doc-images/image-place.test.ts、${DOC_IMAGE_REGRESSION}`,
+    regression: `单元测试 internal-api/doc-offsets.test.ts、doc-images/image-place.test.ts、${DOC_IMAGE_REGRESSION}；${DOC_PASTE_REGRESSION}`,
   })),
   ...['linkDocText', 'replaceWithDocLink'].map(name => ({
     name,

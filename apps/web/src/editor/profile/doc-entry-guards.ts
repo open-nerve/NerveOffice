@@ -1,7 +1,7 @@
 // 文字文档的入口守卫（M6-P2 S5 spec §5）：隐藏菜单不会停用命令与快捷键，本期不提供的命令、只读时只在编辑时有意义的命令
 // 在执行前取消（Facade 的 BeforeCommandExecute：订阅者把 cancel 设为 true，命令不执行，也不进撤销栈），并说明原因。
 // 与表格档案的守卫（entry-guards.ts）分开：不沿用表格对 doc.command.insert-doc-image 与 doc.command.inner-paste 按参数的拦截
-// （文字文档的粘贴另由 doc-paste-policy.ts 只收纯文本）。
+// （文字文档的粘贴由平台转换与清洗，../doc-paste/）。
 // 判定是纯函数（docGuardMessage：按打开方式给出要说的话）；说明由调用处显示（doc-editor.ts 经 Facade 的 showMessage）。
 // 装的时机（doc-editor.ts）：创建文档之前，作为第一个执行前订阅者，销毁时才退订。Facade 在第一个订阅者出现时才向命令服务注册它的监听，
 // 这样它排在 SDK 插件就绪时注册的监听之前（同表格 sheet-editor.ts 写明的不变量）。

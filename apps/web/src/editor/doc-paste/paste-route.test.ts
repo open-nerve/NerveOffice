@@ -1,6 +1,6 @@
-// 粘贴的分流（paste-route.ts，M6-P4 S5 spec §2）：纯函数，jsdom 里按结构编的 HTML；真实的剪贴板在 E2E 与人工核对
+// 粘贴的分流（paste-route.ts，M6-P4 S5 spec §2、S6 spec §2）：纯函数，jsdom 里按结构编的 HTML；真实的剪贴板在 E2E 与人工核对
 import { describe, expect, it } from 'vitest'
-import { pastesOnlyFiles } from './paste-route.ts'
+import { pasteHtmlWorthReading, pastesOnlyFiles } from './paste-route.ts'
 
 const PNG = new File([new Uint8Array([1])], 'image.png', { type: 'image/png' })
 
@@ -29,5 +29,15 @@ describe('能当正文的交给 SDK', () => {
     ['很大的 HTML 不解析，当作有内容', { files: [PNG], html: `<img src="x">${' '.repeat(1_048_576)}` }],
   ])('%s', (_name, content) => {
     expect(pastesOnlyFiles(content)).toBe(false)
+  })
+})
+
+describe('这份 HTML 要不要转换（M6-P4 S6）', () => {
+  it.each(['<p>字</p>', '<table><tr><td></td></tr></table>', '<img src="https://third.example/a.png">', '<IMG/>', '<hr>'])('要：%s', (html) => {
+    expect(pasteHtmlWorthReading(html)).toBe(true)
+  })
+
+  it.each(['', '<meta charset="utf-8">', '<html><head><title>页面</title><style>p{}</style></head><body><p>\u00A0</p></body></html>', '<image-like></image-like>'])('不要，用纯文本：%s', (html) => {
+    expect(pasteHtmlWorthReading(html)).toBe(false)
   })
 })

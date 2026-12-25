@@ -1,6 +1,5 @@
 // 文字文档的守卫（M6-P2 S5 spec §11，P2 设计 §3.6，US-M6-13 的页面部分）：本期不提供的功能菜单里找不到，命令被取消并说明
-// （表格在 M6-P3 S4 开放，按位置的守卫见 tables.spec.ts；链接与图片在 M6-P4 S3、S4 开放，见 links.spec.ts、images.spec.ts）；
-// 粘贴只收纯文本（P2 的过渡期，M6-P4 换成粘贴清洗）。
+// （表格在 M6-P3 S4 开放，按位置的守卫见 tables.spec.ts；链接、图片与粘贴在 M6-P4 开放，见 links.spec.ts、images.spec.ts、paste.spec.ts）。
 // - 菜单：隐藏清单（探针交回页面实际用的那一份，apps/web/src/editor/profile/doc-ui-config.ts）的每一项在菜单登记里都找得到、都已隐藏，
 //   编辑与阅读相同（P2 设计 §3.6：id 必须在运行时真实存在）；能编辑时功能区的每个页签都点开看，看得见的入口里没有它们；
 // - 功能搜索（UR-019：父菜单隐藏之后子项仍搜得到，所以子项一并隐藏）：M0 的 14 个搜索词在编辑时都“未找到”。
@@ -9,17 +8,15 @@
 //   只在编辑时有意义的三个（打开链接的对话框，M6-P4 S3；选图片插入与写进正文，M6-P4 S4）阅读时同样取消并说只读。
 //   没有注册的命令在执行前的监听之前就报“没有注册”，执行前的记录也没有：调用方拿到 false、日志里有取消的记录，说明它们都已注册。
 //   只读守卫另外取消的两个界面操作在阅读时同样被取消（只读守卫不弹说明，与表格相同）；
-// - 粘贴：带格式、链接、图片、表格、标题与列表的网页内容粘贴进来只剩文字与分段；粘贴之后的“粘贴选项”切换三种方式（SDK 撤销之后重新粘贴，
-//   经过同一个剪贴板钩子，docs-ui 的 _paste）也一样；拖进来的网页内容不改文档；不向第三方发请求，没有上传。
-//   图片文件的粘贴与拖放在 M6-P4 S5 开放，见 image-transfer.spec.ts。
+// - 拖进来的网页内容不改文档，不向第三方发请求（图片文件的拖放在 M6-P4 S5 开放，见 image-transfer.spec.ts）。
 // 说明是 ui 的消息（sonner 的 toast），每条一个元素：从打开之后记下每条弹出的消息，按先后核对每个命令都各说明了一次。
 // 用到探针（只在测试构建里）：标签 @test-build，外部模式测生产镜像时按标签排除（playwright.config.ts）
 import type { Page } from '@playwright/test'
 import type { DocProbeMenuItem } from '../../support/doc-probe.ts'
-import { DOC_READ_ONLY_TEXT, DOC_UI_SPOTS } from '../../../../apps/web/src/editor/testing/doc-read-only-entries.ts'
+import { DOC_READ_ONLY_TEXT } from '../../../../apps/web/src/editor/testing/doc-read-only-entries.ts'
 import { docMessages, recordDocMessages } from '../../support/doc-messages.ts'
-import { docCommandMark, docCommands, docMenus, docPolicy, docSnapshot, executeDocCommand, expectDocUnchanged, focusDoc, setDocSelection, waitForDocCommand } from '../../support/doc-probe.ts'
-import { docScene, dropOntoDoc, pasteIntoDoc, RICH_LINES, richTransfer } from '../../support/doc-read-only.ts'
+import { docCommandMark, docCommands, docMenus, docPolicy, docSnapshot, executeDocCommand, expectDocUnchanged, focusDoc, waitForDocCommand } from '../../support/doc-probe.ts'
+import { docScene, dropOntoDoc, richTransfer } from '../../support/doc-read-only.ts'
 import { expect, test } from '../../support/fixtures.ts'
 import { nextFrames, watch } from '../../support/read-only.ts'
 import { startTargetServer } from '../../support/servers.ts'
@@ -67,74 +64,14 @@ async function visibleRibbonCommands(page: Page): Promise<string[]> {
   return page.locator('[data-u-comp="ribbon-toolbar"] [data-u-command]').evaluateAll(elements => elements.filter(element => element.checkVisibility()).map(element => element.getAttribute('data-u-command') ?? ''))
 }
 
-interface DocParts {
-  readonly body: {
-    readonly dataStream: string
-    readonly textRuns?: readonly { readonly st: number, readonly ed: number }[]
-    readonly paragraphs?: readonly ({ readonly startIndex: number } & Record<string, unknown>)[]
-    readonly customRanges?: readonly unknown[]
-    readonly customBlocks?: readonly unknown[]
-    readonly tables?: readonly unknown[]
-    readonly sectionBreaks?: readonly unknown[]
-  }
-  readonly drawings?: unknown
-  readonly drawingsOrder?: unknown
-}
-
-function partsOf(snapshotText: string): DocParts {
-  return JSON.parse(snapshotText) as DocParts
-}
-
-/** 光标在 at 时粘贴进来的正文（粘贴之前的正文在 at 前后的两部分都原样留着） */
-function insertedAt(before: DocParts, after: DocParts, at: number): string {
-  const head = before.body.dataStream.slice(0, at)
-  const tail = before.body.dataStream.slice(at)
-  expect(after.body.dataStream.startsWith(head) && after.body.dataStream.endsWith(tail), '粘贴进来的在光标处，前后的正文不变').toBe(true)
-  return after.body.dataStream.slice(at, after.body.dataStream.length - tail.length)
-}
-
-/**
- * 粘贴进来的只有文字与段落：没有链接等区间、图片等块、表格、分节与图片，文字不带格式，段落只有 id（没有标题、列表与段落样式）。
- * 样本里本来就没有区间、块、表格、分节与图片（support/doc-samples.test.ts）。交回粘贴进来的各段
- */
-function expectOnlyTextAndParagraphs(before: DocParts, after: DocParts, at: number, label: string): string[] {
-  const inserted = insertedAt(before, after, at)
-  const end = at + inserted.length
-  expect(inserted.length, `${label}：粘贴进来了`).toBeGreaterThan(0)
-  expect([...inserted].filter(char => char !== '\r' && char !== '\t' && char < ' '), `${label}：正文里只有文字与段落的结尾`).toEqual([])
-  const { body } = after
-  expect([body.customRanges ?? [], body.customBlocks ?? [], body.tables ?? [], body.sectionBreaks ?? []], `${label}：没有链接、图片、表格与分节`).toEqual([[], [], [], []])
-  expect([after.drawings, after.drawingsOrder], `${label}：没有图片`).toEqual([before.drawings, before.drawingsOrder])
-  expect((body.textRuns ?? []).filter(run => run.st < end && run.ed > at), `${label}：粘贴进来的文字不带格式`).toEqual([])
-  const paragraphs = (body.paragraphs ?? []).filter(paragraph => paragraph.startIndex >= at && paragraph.startIndex < end)
-  expect(paragraphs.map(paragraph => Object.keys(paragraph).sort()), `${label}：粘贴进来的段落只有 id，没有标题、列表与段落样式`).toEqual(paragraphs.map(() => ['paragraphId', 'startIndex']))
-  return inserted.split('\r').filter(line => line !== '')
-}
-
-/**
- * 粘贴之后的“粘贴选项”（1.0.1 粘贴之后浮在旁边的按钮）切换为 mode：SDK 撤销之后按这种方式重新粘贴（docs-ui 的 changePasteMode，
- * 经过同一个剪贴板钩子）。核对确实重新粘贴了、粘贴进来的只有文字与段落，交回粘贴进来的各段（光标在 at，before 是粘贴之前）
- */
-async function switchPasteMode(page: Page, mode: string, before: DocParts, at: number): Promise<string[]> {
-  await page.locator('[data-u-comp="rect-popup"]').getByRole('button', { name: '粘贴选项' }).click()
-  const option = page.getByRole('menu').getByRole('menuitemcheckbox', { name: mode })
-  await expect(option, `切换之前不是“${mode}”`).toHaveAttribute('aria-checked', 'false')
-  const mark = await docCommandMark(page)
-  await option.click()
-  await waitForDocCommand(page, mark, { phase: 'executed', id: 'doc.command.change-paste-mode' })
-  const executed = (await docCommands(page, mark)).filter(command => command.phase === 'executed').map(command => command.id)
-  expect(executed, `${mode}：确实重新粘贴了（撤销之后再粘贴）`).toEqual(expect.arrayContaining(['univer.command.undo', 'doc.command.inner-paste']))
-  return expectOnlyTextAndParagraphs(before, partsOf(await docSnapshot(page)), at, mode)
-}
-
-/** 粘贴之后按右方向键，等光标移动执行完：拖放在 SDK 里没有处理（没有命令可等），按键按先后处理，这时它已经处理完 */
+/** 按右方向键，等光标移动执行完：拖放在 SDK 里没有处理（没有命令可等），按键按先后处理，这时它已经处理完 */
 async function flush(page: Page): Promise<void> {
   const mark = await docCommandMark(page)
   await page.keyboard.press('ArrowRight')
   await waitForDocCommand(page, mark, { phase: 'executed', id: 'doc.operation.move-cursor' })
 }
 
-test.describe('US-M6-13 文字文档本期不提供的功能：菜单里找不到，命令被取消并说明，粘贴只收纯文本', { tag: '@test-build' }, () => {
+test.describe('US-M6-13 文字文档本期不提供的功能：菜单里找不到，命令被取消并说明', { tag: '@test-build' }, () => {
   test('能编辑时：隐藏的菜单项在菜单登记里都找得到、都已隐藏，功能区的各个页签里看不到；功能搜索找不到它们（M0 的 14 个词）', async ({ page }) => {
     const s = await docScene('dgd-menus')
     const watched = watch(page, s.documentId)
@@ -218,48 +155,14 @@ test.describe('US-M6-13 文字文档本期不提供的功能：菜单里找不�
     expect(watched.pageErrors).toEqual([])
   })
 
-  test('粘贴只收纯文本：带格式、链接、图片、表格、标题与列表的网页内容只剩文字与分段，切换粘贴选项也一样；拖进来的不改文档；不向第三方发请求，没有上传', async ({ page }) => {
+  test('拖进来的网页内容（带格式、链接、图片、表格）不改文档；不向第三方发请求', async ({ page }) => {
     const target = await startTargetServer()
-    const uploads: string[] = []
-    page.on('request', (request) => {
-      if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/assets')
-        uploads.push(request.url())
-    })
     try {
       const s = await docScene('dgd-paste')
       const watched = watch(page, s.documentId)
       await loginThroughApi(page, s.author)
       await openAndEnterEditing(page, s.documentId, 'steady')
       const rich = richTransfer(target.origin)
-
-      // 粘贴在正文段落里不带格式的一处（样本里它前后的文字没有格式）
-      await focusDoc(page)
-      await setDocSelection(page, DOC_UI_SPOTS.typing, 0)
-      const before = partsOf(await docSnapshot(page))
-      const at = before.body.dataStream.indexOf(DOC_UI_SPOTS.typing)
-
-      await test.step('网页内容：只剩文字与分段（默认的“保留源格式”）', async () => {
-        const mark = await docCommandMark(page)
-        await pasteIntoDoc(page, rich)
-        await waitForDocCommand(page, mark, { phase: 'executed', id: 'doc.command.inner-paste' })
-        expect(expectOnlyTextAndParagraphs(before, partsOf(await docSnapshot(page)), at, '保留源格式'), '文字与分段都在').toEqual(RICH_LINES)
-      })
-
-      await test.step('粘贴选项切换为“匹配目标格式”：SDK 撤销之后重新粘贴，仍只有文字与分段', async () => {
-        expect(await switchPasteMode(page, '匹配目标格式', before, at), '分段与网页内容相同').toEqual(RICH_LINES)
-      })
-
-      await test.step('粘贴选项切换为“仅保留文本”：仍只有文字与分段', async () => {
-        // SDK 按纯文本取（docs-ui 的 getClipboardPlainText：表格单元格与后一段连在一起）：文字都在、先后不变，标题与列表项仍各成一段
-        const lines = await switchPasteMode(page, '仅保留文本', before, at)
-        expect(lines.join(''), '文字都在').toBe(RICH_LINES.join(''))
-        expect(lines, '标题与列表项各成一段').toEqual(expect.arrayContaining(['粗体链接', '大标题', '列表项']))
-      })
-
-      await test.step('粘贴选项切换回“保留源格式”：仍只有文字与分段', async () => {
-        expect(await switchPasteMode(page, '保留源格式', before, at), '分段与网页内容相同').toEqual(RICH_LINES)
-      })
-
       for (const where of ['canvas', 'input'] as const) {
         await test.step(`拖进网页内容（${where === 'canvas' ? '画布' : '输入框'}）：不改文档`, async () => {
           await focusDoc(page)
@@ -271,7 +174,6 @@ test.describe('US-M6-13 文字文档本期不提供的功能：菜单里找不�
         })
       }
       expect(target.requests(), '没有发往第三方的请求').toEqual([])
-      expect(uploads, '没有上传').toEqual([])
       expect(watched.pageErrors).toEqual([])
     }
     finally {

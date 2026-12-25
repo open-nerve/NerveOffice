@@ -1,4 +1,4 @@
-// 一次正文变更之后的偏移与选区（M6-P4 S4 spec §4.2、§4.3；doc-images/ 用）：换算用 docs 公开导出的 transformDocumentTextRanges，与 SDK 自己处理
+// 一次正文变更之后的偏移与选区（M6-P4 S4 spec §4.2、§4.3；doc-images/ 用，选区现在的样子也给 doc-paste/ 用）：换算用 docs 公开导出的 transformDocumentTextRanges，与 SDK 自己处理
 // 别处来的变更是同一套规则。它只认 doc.mutation.rich-text-editing 执行之后的 actions，别的内容原样交回偏移
 import type { JSONXActions, Univer } from '@univerjs/core'
 import { DocSelectionManagerService, DocStateChangeManagerService, transformDocumentTextRanges } from '@univerjs/docs'
@@ -25,6 +25,20 @@ export function docRangesAfter(univer: Univer, unitId: string, actions: JSONXAct
 export function docCellsSelected(univer: Univer, unitId: string): boolean {
   const injector = injectorOf(univer)
   return injector.has(DocSelectionManagerService) && (injector.get(DocSelectionManagerService).getRectRanges({ unitId, subUnitId: unitId }) ?? []).length > 0
+}
+
+/** 选中了表格里的几个单元格，又不是整张表格（选中整张时，粘贴换掉的是这张表格） */
+export function docPartialCellsSelected(univer: Univer, unitId: string): boolean {
+  const injector = injectorOf(univer)
+  return injector.has(DocSelectionManagerService) && (injector.get(DocSelectionManagerService).getRectRanges({ unitId, subUnitId: unitId }) ?? []).some(range => range.spanEntireTable !== true)
+}
+
+/** 选区现在的样子（文字选区与选中的单元格），只用来比较变了没有 */
+export function docSelectionKey(univer: Univer, unitId: string): string {
+  const injector = injectorOf(univer)
+  return injector.has(DocSelectionManagerService)
+    ? JSON.stringify(injector.get(DocSelectionManagerService).getDocRanges({ unitId, subUnitId: unitId }).map(({ startOffset, endOffset }) => [startOffset, endOffset]))
+    : ''
 }
 
 /** 正文的选区变了就通知；交回退订 */

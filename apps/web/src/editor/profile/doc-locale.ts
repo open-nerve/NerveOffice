@@ -44,6 +44,17 @@ export const DOC_LINK_TEXTS = {
   failed: '链接没有写进文档，请关上后重试。',
 } as const
 
+/** 粘贴之后的说明（doc-paste/paste-notice.ts，M6-P4 S6 spec §7）：没能照原样带进来的，几句接在一起说 */
+export const DOC_PASTE_TEXTS = {
+  plain: '内容的结构读不出来，只粘贴了文字。',
+  cellTables: '表格里不能再放表格，已换成文字。',
+  cellImages: '表格里不能放图片，已去掉图片。',
+  images: (count: number): string => `有 ${count} 张图片没有带进来，请在原处复制图片再粘贴，或者用“插入图片”。`,
+  nothing: '没有可以粘贴的内容。',
+  failed: '没有粘贴进来，请再试一次。',
+  moved: '上传图片期间正文或光标变了，没有粘贴，请再粘贴一次。',
+} as const
+
 /**
  * SDK 拒绝操作时的提示改成只读的说法（M6-P2 S5 spec §3 第 7 条）。1.0.1 起，整份文档设为只读之后（read-only/doc-read-only.ts），
  * docs 的 DocPermissionController 在执行前拒绝编辑类命令，经 ErrorService 报出；ui 的 ErrorController 弹出这条提示，同一目标

@@ -1,0 +1,391 @@
+// US-M6-11 粘贴，US-M6-04、05、06 的粘贴部分（M6-P4 S6 spec §9）：
+// - 网页、Word、WPS 的内容（样本按真实剪贴板的结构编，与单元测试同一份）：标题、编号、表格、链接与常用格式保留，外站的图片去掉并说明，
+//   一个发往第三方的请求也没有；一步撤销；保存之后重开一致。转换的每条规则在单元测试里，这里看它真的写进文档、画得出来、存得下；
+// - 单元格里：表格换成文字，图片去掉，各说明一次；
+// - 本平台复制的：带链接、图片的段落，表格里的几格，表格编辑器里的几格，整张表格贴在一段的中间，链接的中间；
+// - 夹带 data: 图片的先上传；纯文本里的几行网址各是各的（UR-015）；“粘贴选项”的三种方式。
+// 用到探针与测试构建：标签 @test-build
+import type { Page } from '@playwright/test'
+import type { TestUser } from '../../support/database.ts'
+import { createUser, grantDocument } from '../../support/database.ts'
+import { cellAt, clickAt, inserted, openDoc, QUIET_MS, stream, wait } from '../../support/doc-editing.ts'
+import { bodyOf, expectSavedAndReopened, LINE_INSET, offsetOf, stylesOf } from '../../support/doc-format.ts'
+import { docImages, expectImagePainted, imageOperation, watchUploads } from '../../support/doc-images.ts'
+import { redoByShortcut, undoByShortcut } from '../../support/doc-ime.ts'
+import { docMessages, recordDocMessages } from '../../support/doc-messages.ts'
+import { copySelected, outline, pasteSample, recordClipboard, switchPasteMode } from '../../support/doc-paste.ts'
+import { docSnapshot, focusDoc, setDocSelection } from '../../support/doc-probe.ts'
+import { pasteIntoDoc } from '../../support/doc-read-only.ts'
+import { convergedTemplate } from '../../support/doc-roundtrip.ts'
+import { caretPointAt } from '../../support/doc-tables.ts'
+import { expect, test } from '../../support/fixtures.ts'
+import { pressUniverShortcut } from '../../support/keyboard.ts'
+import { startTargetServer } from '../../support/servers.ts'
+import { loginThroughApi } from '../../support/session.ts'
+import { createSheetThroughApi, EDITOR_TEST_TIMEOUT, openAndEnterEditing, openReader, saveAndWait, selectCell, selectRange, typeInCell } from '../../support/sheet.ts'
+
+// 打开编辑器的用例：整份 spec 放宽时限（support/sheet.ts 里有实测数字与理由）
+test.describe.configure({ timeout: EDITOR_TEST_TIMEOUT })
+
+/** 样本 minimal 只有这一段 */
+const FIRST = 'M0 文字文档样本'
+const LOST = (count: number): string => `有 ${count} 张图片没有带进来，请在原处复制图片再粘贴，或者用“插入图片”。`
+const TABLE_AS_TEXT = '表格里不能再放表格，已换成文字。'
+
+interface Link {
+  readonly startIndex: number
+  readonly endIndex: number
+  readonly properties?: { readonly url?: string }
+}
+
+/** 正文里的链接：文字与地址，按先后 */
+function linksOf(snapshotText: string): string[] {
+  const { dataStream, customRanges = [] } = (JSON.parse(snapshotText) as { readonly body: { readonly dataStream: string, readonly customRanges?: readonly Link[] } }).body
+  return customRanges.toSorted((a, b) => a.startIndex - b.startIndex).map(({ startIndex, endIndex, properties }) => `${dataStream.slice(startIndex, endIndex + 1)} → ${properties?.url}`)
+}
+
+/** 打开只有一段文字的文档，光标放在它下面新的一段里。交回文档 id 与粘贴之前的正文 */
+async function openBlank(page: Page, prefix: string, author?: TestUser): Promise<{ readonly documentId: string, readonly base: string, readonly at: number }> {
+  const documentId = await openDoc(page, prefix, convergedTemplate('minimal'), author)
+  await setDocSelection(page, FIRST, FIRST.length)
+  await page.keyboard.press('Enter')
+  const base = `${FIRST}\r\r\n`
+  await expect.poll(async () => stream(page), { message: '多了一个空段落' }).toBe(base)
+  await wait(page, QUIET_MS)
+  await recordDocMessages(page)
+  return { documentId, base, at: FIRST.length + 1 }
+}
+
+/** 粘贴 html，等它写进正文。交回粘贴之后的快照 */
+async function pasteHtml(page: Page, html: string, text = ''): Promise<string> {
+  const before = await stream(page)
+  await pasteIntoDoc(page, { html, text })
+  await expect.poll(async () => stream(page), { message: '粘贴进来了' }).not.toBe(before)
+  return docSnapshot(page)
+}
+
+/** 一步撤销回到 before，一步重做回到 after */
+async function expectOneStep(page: Page, before: string, after: string): Promise<void> {
+  await wait(page, QUIET_MS)
+  await undoByShortcut(page)
+  expect(await stream(page), '一步撤销').toBe(before)
+  await redoByShortcut(page)
+  expect(await stream(page), '一步重做').toBe(after)
+}
+
+test.describe('US-M6-11 从网页、Word、WPS 粘贴（M6-P4 S6）', { tag: '@test-build' }, () => {
+  test('US-M6-11 网页文章：标题、编号、引用、表格、代码块、链接与格式都保留，外站的图片去掉并说明；没有一个请求发往第三方；一步撤销；保存重开一致', async ({ page }) => {
+    const target = await startTargetServer()
+    try {
+      const { documentId, base, at } = await openBlank(page, 'paste-article')
+      const html = (await pasteSample('web-article')).replaceAll('https://example.com/', `${target.origin}/`)
+      const snapshot = await pasteHtml(page, `${html}<p>配图<img src="${target.origin}/a.png" width="300" height="200"></p>`)
+      const body = bodyOf(snapshot)
+      expect(outline(body, at)).toEqual([
+        'H1 快速开始',
+        '本文介绍如何部署团队文档平台，并说明常见问题。源码见 代码仓库，配置项用 config.yaml。',
+        'H2 准备工作',
+        'ORDER_LIST@0 安装 Node.js 24',
+        'ORDER_LIST@0 准备数据库',
+        'BULLET_LIST@1 PostgreSQL 17',
+        'BULLET_LIST@1 开启 逻辑复制 WAL 归档',
+        'ORDER_LIST@0 配置反向代理',
+        '注意：生产环境必须开启 HTTPS。',
+        '┆|参数',
+        '|默认值',
+        '┆|端口',
+        '|8080',
+        '┆|快照上限',
+        '|5 MiB',
+        '第一行',
+        '第二行（同一段里的换行）',
+        'H5 六级标题',
+        'docker compose up -d',
+        '配图',
+        '',
+      ])
+      expect(stylesOf(body, '团队文档平台').every(style => style.bl === 1), '粗体').toBe(true)
+      expect(stylesOf(body, '常见问题').every(style => style.it === 1 && style.bl === undefined), '斜体，不是粗体').toBe(true)
+      expect(linksOf(snapshot)).toEqual([`代码仓库 → ${target.origin}/repo`])
+      await expect.poll(async () => docMessages(page)).toEqual([LOST(1)])
+      await expectOneStep(page, base, body.dataStream)
+      await expectSavedAndReopened(page, documentId)
+      expect(target.requests(), '没有发往第三方的请求').toEqual([])
+    }
+    finally {
+      await target.close()
+    }
+  })
+
+  test('US-M6-11 从 Word 复制：标题、多级编号、对齐、上下标、高亮、表格与邮箱链接，编号的标记文字不留在正文里；保存重开一致', async ({ page }) => {
+    const { documentId, at } = await openBlank(page, 'paste-word')
+    const snapshot = await pasteHtml(page, await pasteSample('word-win'))
+    const body = bodyOf(snapshot)
+    expect(outline(body, at)).toEqual([
+      'H1 项目周报2026年第39周',
+      '本周完成了文字文档的验证：斜体、下划线、删除线、H2O、x2、红色文字、黄色高亮、四号黑体。',
+      '居中的段落',
+      '右对齐的段落',
+      'H2 一、进展',
+      'ORDER_LIST@0 完成能力矩阵',
+      'ORDER_LIST@0 中文输入法验证',
+      'ORDER_LIST_1@1 拼音',
+      'BULLET_LIST@0 项目符号：第一条',
+      'BULLET_LIST@0 项目符号：第二条',
+      'H2 二、数据',
+      '┆|事项',
+      '|负责人',
+      '|状态',
+      '┆|能力矩阵',
+      '|张三',
+      '|已完成',
+      '详见完整报告，或联系pm@example.com。',
+      '',
+    ])
+    expect(stylesOf(body, '黄色高亮').map(style => style.bg)).toEqual(Array.from({ length: 4 }, () => ({ rgb: '#ffff00' })))
+    expect(linksOf(snapshot)).toEqual(['完整报告 → https://example.com/weekly/39', 'pm@example.com → mailto:pm@example.com'])
+    expect(await docMessages(page), '都带进来了，不用说明').toEqual([])
+    await expectSavedAndReopened(page, documentId)
+  })
+
+  test('US-M6-11 从 WPS 复制：编号里的标记文字去掉，表格与格式保留；保存重开一致', async ({ page }) => {
+    const { documentId, at } = await openBlank(page, 'paste-wps')
+    const body = bodyOf(await pasteHtml(page, await pasteSample('wps')))
+    expect(outline(body, at)).toEqual(['H1 季度总结', '本季度的重点是交付在线文档平台。', 'ORDER_LIST@0 表格与文字文档', 'ORDER_LIST@0 本地优先保存', '┆|指标', '|数值', '┆|用户数', '|100', '', ''])
+    expect(stylesOf(body, '重点').every(style => style.bl === 1 && style.fs === 10.5), '粗体、五号').toBe(true)
+    await expectSavedAndReopened(page, documentId)
+  })
+
+  test('US-M6-11 带脚本、事件与危险链接的网页内容：只留文字，脚本不执行，危险链接去掉；没有一个请求发往第三方', async ({ page }) => {
+    const target = await startTargetServer()
+    try {
+      const { at } = await openBlank(page, 'paste-malicious')
+      const html = `${(await pasteSample('malicious')).replaceAll(/https?:\/\/[^/"'\s]+\//g, `${target.origin}/`)}<img src="${target.origin}/x.png" onerror="window.__ran = true"><script>window.__ran = true</script><p>结尾<a href="javascript:window.__ran = true">点我</a></p>`
+      const snapshot = await pasteHtml(page, html)
+      const text = outline(bodyOf(snapshot), at).join('\n')
+      expect(text).toContain('结尾点我')
+      expect(text).not.toContain('__ran')
+      // 本站相对地址是合法的写法（S3）：本平台复制的内容里就有
+      expect(linksOf(snapshot).filter(link => !/→ (?:https?:|mailto:|\/(?!\/))/.test(link)), '没有危险的链接').toEqual([])
+      await wait(page, QUIET_MS)
+      expect(await page.evaluate(() => '__ran' in window), '脚本没有执行').toBe(false)
+      expect(target.requests(), '没有发往第三方的请求').toEqual([])
+    }
+    finally {
+      await target.close()
+    }
+  })
+
+  test('US-M6-11 夹带 data: 图片的网页内容：先上传再粘贴，图片画得出来；外站的不收，说明少了一张；保存重开一致', async ({ page }) => {
+    const { documentId, base, at } = await openBlank(page, 'paste-inline')
+    const uploads = watchUploads(page)
+    const image = await page.evaluate(() => {
+      const canvas = Object.assign(document.createElement('canvas'), { width: 60, height: 40 })
+      const context = canvas.getContext('2d')
+      for (const [color, x] of [['rgb(200, 20, 30)', 0], ['rgb(20, 40, 200)', 30]] as const) {
+        if (context !== null)
+          context.fillStyle = color
+        context?.fillRect(x, 0, 30, 40)
+      }
+      return canvas.toDataURL('image/png')
+    })
+    const snapshot = await pasteHtml(page, `<h2>配图说明</h2><p>左红右蓝<img src="${image}"></p><p>外站<img src="https://third.example/a.png" width="90" height="90"></p>`)
+    expect(outline(bodyOf(snapshot), at)).toEqual(['H2 配图说明', '左红右蓝[图]', '外站', ''])
+    expect(uploads.count()).toBe(1)
+    const [placed] = docImages(snapshot)
+    expect(placed).toMatchObject({ layoutType: 0, width: 60, height: 40, source: expect.stringMatching(/^\/api\/assets\/[\da-f-]{36}$/) })
+    await expectImagePainted(page, placed?.drawingId ?? '')
+    await expect(imageOperation(page)).toHaveText('粘贴已完成。已插入 1/1 张图片。')
+    await expect.poll(async () => docMessages(page)).toEqual([LOST(1)])
+    await expectOneStep(page, base, bodyOf(snapshot).dataStream)
+    await expectSavedAndReopened(page, documentId)
+  })
+
+  test('US-M6-11 只有外站图片：什么也不粘贴，选中的文字还在，说明原因', async ({ page }) => {
+    const { base } = await openBlank(page, 'paste-nothing')
+    await setDocSelection(page, FIRST, 0, FIRST.length)
+    await pasteIntoDoc(page, { html: '<img src="https://third.example/a.png" width="90" height="90">' })
+    await expect.poll(async () => docMessages(page)).toEqual([`没有可以粘贴的内容。${LOST(1)}`])
+    expect(await stream(page)).toBe(base)
+  })
+})
+
+test.describe('US-M6-04 粘贴进单元格（M6-P4 S6）', { tag: '@test-build' }, () => {
+  test('US-M6-04 单元格里粘贴表格与图片：表格一行一段、格与格之间是制表符，图片去掉，说明；别的格子不变；保存重开一致', async ({ page }) => {
+    const documentId = await openDoc(page, 'paste-cell')
+    await recordDocMessages(page)
+    const base = await stream(page)
+    const at = cellAt(base, 0)
+    await clickAt(page, at)
+    await wait(page, QUIET_MS)
+    const source = docImages(await docSnapshot(page))[0]?.source ?? ''
+    const snapshot = await pasteHtml(page, `<p>说明<img src="${source}" width="30" height="20"></p><table><tr><td>甲</td><td>乙</td></tr><tr><td>丙</td><td>丁</td></tr></table>`)
+    const { dataStream } = bodyOf(snapshot)
+    expect(dataStream).toBe(inserted(base, at, '说明\r甲\t乙\r丙\t丁'))
+    await expect.poll(async () => docMessages(page)).toEqual([`${TABLE_AS_TEXT}表格里不能放图片，已去掉图片。`])
+    await expectOneStep(page, base, dataStream)
+    await expectSavedAndReopened(page, documentId)
+  })
+})
+
+test.describe('US-M6-11 粘贴本平台复制的内容（M6-P4 S6）', { tag: '@test-build' }, () => {
+  test('US-M6-11 带链接与图片的几段：复制到文末，链接、图片与格式都在；保存重开一致', async ({ page }) => {
+    const documentId = await openDoc(page, 'copy-rich')
+    await recordDocMessages(page)
+    await recordClipboard(page)
+    const before = await docSnapshot(page)
+    const { dataStream } = bodyOf(before)
+    const links = linksOf(before)
+    expect(links.length, '前提：样本里有链接').toBeGreaterThan(0)
+    // 从开头到表格之前的一段：标题、格式、链接、编号与嵌入型的图片
+    const end = dataStream.lastIndexOf('\r', dataStream.indexOf('\x1A') - 2) + 1
+    await focusDoc(page)
+    await page.evaluate(end => window.__nerveDocProbe?.document.setSelection(0, end), end)
+    const copied = await copySelected(page)
+    const last = dataStream.length - 2
+    await page.evaluate(at => window.__nerveDocProbe?.document.setSelection(at, at), last)
+    await wait(page, QUIET_MS)
+    const after = await pasteHtml(page, copied.html, copied.text)
+    const body = bodyOf(after)
+    expect(body.dataStream.slice(0, last), '原来的不变').toBe(dataStream.slice(0, last))
+    expect(outline(body, last, last + end)).toEqual(outline(bodyOf(before), 0, end))
+    expect(linksOf(after)).toEqual([...links, ...links])
+    expect(await docMessages(page)).toEqual([])
+    await expectSavedAndReopened(page, documentId)
+  })
+
+  test('US-M6-11 表格里的几格：贴成一张小表格，内容与链接都在原来的格子里；保存重开一致', async ({ page }) => {
+    const { documentId, at } = await openBlank(page, 'copy-cells')
+    await recordClipboard(page)
+    await pasteHtml(page, '<table><tr><td>甲1</td><td>甲2</td><td>甲3</td></tr><tr><td>乙1</td><td><a href="https://example.com/b2">乙2</a></td><td>乙3</td></tr><tr><td>丙1</td><td>丙2</td><td>丙3</td></tr></table>')
+    const table = await stream(page)
+    // 从“甲2”拖到“乙3”：选中 2 行 2 列
+    const cell = async (text: string) => {
+      const { x, y } = await caretPointAt(page, table.indexOf(text) + 1)
+      return { x, y: y + LINE_INSET }
+    }
+    const from = await cell('甲2')
+    const to = await cell('乙3')
+    await page.mouse.move(from.x, from.y)
+    await page.mouse.down()
+    await page.mouse.move((from.x + to.x) / 2, (from.y + to.y) / 2, { steps: 5 })
+    await page.mouse.move(to.x, to.y, { steps: 5 })
+    await page.mouse.up()
+    const copied = await copySelected(page)
+    expect(copied.text, '前提：复制的是这几格').toContain('甲2')
+    expect(copied.text).not.toContain('甲1')
+    await clickAt(page, (await stream(page)).lastIndexOf('\r'))
+    await wait(page, QUIET_MS)
+    const start = (await stream(page)).lastIndexOf('\r')
+    const after = await pasteHtml(page, copied.html, copied.text)
+    // 上面紧挨着原来那张表格：中间留一个空段落（S2）
+    expect(outline(bodyOf(after), start)).toEqual(['', '┆|甲2', '|甲3', '┆|乙2', '|乙3', ''])
+    expect(linksOf(after)).toEqual(['乙2 → https://example.com/b2', '乙2 → https://example.com/b2'])
+    expect(bodyOf(after).dataStream.slice(0, start), '原来的不变').toBe(table.slice(0, start))
+    expect(at).toBeLessThan(start)
+    await expectSavedAndReopened(page, documentId)
+  })
+
+  test('US-M6-11 从本平台的表格里复制几格：贴成一张表格，文字与加粗都在；只复制一格时就是它的文字；保存重开一致', async ({ page }) => {
+    const author = await createUser('paste-sheet', '作者')
+    await loginThroughApi(page, author)
+    await openAndEnterEditing(page, await createSheetThroughApi(page), 'steady')
+    for (const [cell, text] of [['A1', '事项'], ['B1', '数量'], ['A2', '图片'], ['B2', '3']] as const)
+      await typeInCell(page, cell, text)
+    await selectRange(page, 'A1', 'B1')
+    await pressUniverShortcut(page, 'B')
+    await recordClipboard(page)
+    await selectRange(page, 'A1', 'B2')
+    const cells = await copySelected(page)
+    await selectCell(page, 'A2')
+    const single = await copySelected(page)
+    await saveAndWait(page)
+
+    const { documentId, base, at } = await openBlank(page, 'paste-sheet-doc', author)
+    const after = bodyOf(await pasteHtml(page, cells.html, cells.text))
+    expect(outline(after, at)).toEqual(['┆|事项', '|数量', '┆|图片', '|3', ''])
+    expect(stylesOf(after, '数量').every(style => style.bl === 1), '加粗还在').toBe(true)
+    expect(stylesOf(after, '图片').some(style => style.bl === 1), '没有加粗的照旧').toBe(false)
+    expect(await docMessages(page), '都带进来了，不用说明').toEqual([])
+    await expectOneStep(page, base, after.dataStream)
+    await setDocSelection(page, FIRST, FIRST.length)
+    expect(outline(bodyOf(await pasteHtml(page, single.html, single.text)))[0]).toBe(`${FIRST}图片`)
+    await expectSavedAndReopened(page, documentId)
+  })
+
+  test('US-M6-11 把表格贴在一段的中间：这一段分成前后两段，表格前后都有段落；一步撤销；保存重开一致', async ({ page }) => {
+    const { documentId, base } = await openBlank(page, 'paste-middle')
+    await setDocSelection(page, FIRST, 3)
+    const after = bodyOf(await pasteHtml(page, '<table><tr><td>甲</td><td>乙</td></tr></table>'))
+    expect(outline(after)).toEqual(['M0 ', '┆|甲', '|乙', '文字文档样本', ''])
+    await expectOneStep(page, base, after.dataStream)
+    await expectSavedAndReopened(page, documentId)
+  })
+
+  test('US-M6-11 贴在链接的中间：文字进去，存得下；保存重开一致', async ({ page }) => {
+    const { documentId, at } = await openBlank(page, 'paste-in-link')
+    await pasteHtml(page, '<p><a href="https://example.com/outer">外层链接</a></p>')
+    await setDocSelection(page, '外层链接', 2)
+    await wait(page, QUIET_MS)
+    const after = await pasteHtml(page, '<p>甲<a href="https://example.com/inner">乙</a></p>')
+    expect(outline(bodyOf(after), at)[0]).toBe('外层甲乙链接')
+    expect(linksOf(after).length).toBeGreaterThan(0)
+    await expectSavedAndReopened(page, documentId)
+  })
+})
+
+test.describe('US-M6-11 纯文本与粘贴选项（M6-P4 S6）', { tag: '@test-build' }, () => {
+  test('US-M6-11 几行网址：每一行的链接是它自己的地址（UR-015）；保存重开一致', async ({ page }) => {
+    const { documentId, base } = await openBlank(page, 'paste-urls')
+    await pasteIntoDoc(page, { text: 'https://a.example/1\nexample.com\nhttps://b.example/2' })
+    await expect.poll(async () => stream(page)).not.toBe(base)
+    expect(linksOf(await docSnapshot(page))).toEqual(['https://a.example/1 → https://a.example/1', 'https://b.example/2 → https://b.example/2'])
+    await expectSavedAndReopened(page, documentId)
+  })
+
+  test('US-M6-11 粘贴选项：默认保留源格式；匹配目标格式用目标段落的样式，加粗与编号还在；仅保留文本只剩文字与分段；切回来与第一次相同', async ({ page }) => {
+    const { at } = await openBlank(page, 'paste-modes')
+    const html = '<h2>小标题</h2><p>正文<b style="color:red">加粗</b></p><ul><li>一项</li></ul>'
+    const lines = ['H2 小标题', '正文加粗', 'BULLET_LIST@0 一项', '']
+    /** “加粗”两个字：粗不粗、颜色；目标的样式由 SDK 照光标处写全（字体、字号、颜色） */
+    const looks = (snapshot: string) => stylesOf(bodyOf(snapshot), '加粗').map(({ bl, cl }) => [bl ?? 0, cl])
+    const RED = { rgb: '#ff0000' }
+    const TARGET = { rgb: '#1b1c1f' }
+    const first = await pasteHtml(page, html, '小标题\n正文加粗\n一项')
+    expect(outline(bodyOf(first), at)).toEqual(lines)
+    expect(looks(first)).toEqual([[1, RED], [1, RED]])
+
+    await switchPasteMode(page, '匹配目标格式')
+    const matched = await docSnapshot(page)
+    expect(outline(bodyOf(matched), at), '标题用目标段落的样式').toEqual(['小标题', '正文加粗', 'BULLET_LIST@0 一项', ''])
+    expect(looks(matched), '加粗还在，颜色是目标的').toEqual([[1, TARGET], [1, TARGET]])
+
+    await switchPasteMode(page, '仅保留文本')
+    const plain = await docSnapshot(page)
+    expect(outline(bodyOf(plain), at).filter(line => line !== '')).toEqual(['小标题', '正文加粗', '一项'])
+    expect(looks(plain), '不粗，颜色是目标的').toEqual([[0, TARGET], [0, TARGET]])
+
+    await switchPasteMode(page, '保留源格式')
+    const again = await docSnapshot(page)
+    expect(outline(bodyOf(again), at)).toEqual(lines)
+    expect(looks(again)).toEqual(looks(first))
+    expect(offsetOf(bodyOf(again), '小标题')).toBe(at)
+  })
+})
+
+test('US-M6-11 查看者：能复制，粘贴不进来，文档不变', { tag: '@test-build' }, async ({ page }) => {
+  const author = await createUser('paste-author', '作者')
+  const viewer = await createUser('paste-viewer', '查看者')
+  const documentId = await openDoc(page, 'paste-read', undefined, author)
+  await grantDocument(documentId, viewer, 'viewer', author)
+  await loginThroughApi(page, viewer)
+  await openReader(page, documentId, 'steady')
+  await recordClipboard(page)
+  const opened = await docSnapshot(page)
+  await focusDoc(page)
+  await setDocSelection(page, '居中段落', 0, 4)
+  expect((await copySelected(page)).text).toBe('居中段落')
+  await pasteIntoDoc(page, { html: '<p>不该进来</p>', text: '不该进来' })
+  await wait(page, QUIET_MS)
+  expect(await docSnapshot(page)).toBe(opened)
+})

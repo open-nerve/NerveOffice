@@ -304,6 +304,61 @@ describe('插入已经拿到的文件（粘贴、拖放，M6-P4 S5）', () => {
   })
 })
 
+describe('先逐张上传，再连同别的内容写进文档（粘贴夹带图片的网页内容，M6-P4 S6）', () => {
+  const sourceOf = (image: UploadedDocImage | undefined): string | undefined => image?.source
+
+  it('一张一张传完才写进文档，按先后交给它；提示随着更新', async () => {
+    const h = setup()
+    const commit = vi.fn(async () => true)
+    await expect(h.flow.uploadThen([file('one.png'), file('two.png')], commit)).resolves.toBe(true)
+    expect(h.upload.mock.calls.map(([chosen]) => chosen.name)).toEqual(['one.png', 'two.png'])
+    expect(commit).toHaveBeenCalledExactlyOnceWith([{ source: '/api/assets/one.png', width: 120, height: 80 }, { source: '/api/assets/two.png', width: 120, height: 80 }])
+    expect(h.states).toEqual([{ kind: 'busy', operation: 'paste', completed: 0, total: 2 }, { kind: 'complete', operation: 'paste', completed: 2, total: 2 }])
+    expect(h.insert, '不经插入图片的那一步').not.toHaveBeenCalled()
+  })
+
+  it('有一张传不上：不停下，那一张是空的；原因交给页面', async () => {
+    const h = setup()
+    const broken = new NetworkError('断了')
+    h.upload.mockRejectedValueOnce(broken)
+    const commit = vi.fn(async (_uploaded: readonly (UploadedDocImage | undefined)[]) => true)
+    await expect(h.flow.uploadThen([file('one.png'), file('two.png')], commit)).resolves.toBe(true)
+    expect(commit.mock.calls[0]?.[0].map(sourceOf)).toEqual([undefined, '/api/assets/two.png'])
+    expect(h.last()).toEqual({ kind: 'complete', operation: 'paste', completed: 1, total: 2 })
+    expect(h.failed.mock.calls).toEqual([[broken]])
+  })
+
+  it('离线：一张也不传，文字照样写进文档', async () => {
+    const h = setup()
+    h.block('offline')
+    const commit = vi.fn(async (_uploaded: readonly (UploadedDocImage | undefined)[]) => true)
+    await expect(h.flow.uploadThen([file('one.png')], commit)).resolves.toBe(true)
+    expect(h.upload).not.toHaveBeenCalled()
+    expect(commit.mock.calls).toEqual([[[undefined]]])
+  })
+
+  it('没有写进文档：说明已取消', async () => {
+    const h = setup()
+    await expect(h.flow.uploadThen([file('one.png')], async () => false)).resolves.toBe(false)
+    expect(h.last()).toEqual({ kind: 'cancelled', operation: 'paste', completed: 1, total: 1 })
+  })
+
+  it('上传途中取消、换人：不再写进文档', async () => {
+    const h = setup()
+    const commit = vi.fn(async () => true)
+    for (const stop of [() => h.flow.cancel(), () => h.block('permission')]) {
+      const uploading = deferred<Uploaded>()
+      h.upload.mockReturnValueOnce(uploading.promise)
+      const done = h.flow.uploadThen([file('one.png')], commit)
+      stop()
+      uploading.resolve(uploaded('one.png'))
+      await expect(done).resolves.toBe(false)
+      expect(h.last()).toMatchObject({ kind: 'cancelled' })
+    }
+    expect(commit).not.toHaveBeenCalled()
+  })
+})
+
 describe('取消', () => {
   it.each([
     ['编辑模式开始切换', (h: ReturnType<typeof setup>) => h.flow.cancel()],

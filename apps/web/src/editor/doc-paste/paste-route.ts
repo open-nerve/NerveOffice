@@ -10,6 +10,14 @@ export interface DocPasteContent {
   readonly files: readonly File[]
 }
 
+/**
+ * 这份 HTML 要不要转换：有能当正文的内容，或者有图片、分割线。只有元信息的（一些程序在复制纯文字时也放）不要，否则 SDK 有 HTML 就不看纯文本，
+ * 什么也贴不进来
+ */
+export function pasteHtmlWorthReading(html: string): boolean {
+  return /<(?:img|hr)[\s/>]/i.test(html) || htmlHasContent(html)
+}
+
 /** 只能当图片插：有文件，又没有能当正文的内容。随带的纯文本（多半是文件名）不算；文件合不合规由图片流程判定并说明 */
 export function pastesOnlyFiles({ html, internalJson, files }: DocPasteContent): boolean {
   return files.length > 0 && (internalJson ?? '') === '' && !htmlHasContent(html ?? '')

@@ -599,3 +599,23 @@ Codex 合并前评审 CX2：文字文档改了“段落设置”的行距之后�
 - **依赖的 SDK 行为**：`legacyPaste` 经 `this` 调用，“下一次按纯文本”的标记在它里面同步取走，所以要交给 SDK 的当即就交；SDK 的键盘粘贴只收四种图片（没有 GIF），所以键盘的分流在页面的捕获阶段做，不等到这里。
 - **测试**：`internal-api/doc-clipboard.test.ts`、`doc-view.test.ts`，`doc-paste/`、`doc-images/image-transfer.test.ts`，接线在 `doc-content.test.ts`；E2E `specs/doc-editor/image-transfer.spec.ts`。
 - **移除条件**：SDK 的剪贴板服务给出能在转换之前取消的钩子。
+
+## M6-P4 S6 的补充：文字文档的粘贴与复制（2026-12-26）
+
+- **问题**：SDK 把网页的 HTML 转成正文时丢内容（空行、删除线、`h6`），编号与链接会错位，多行代码块会让整份文档存不了（UR-060）；内部片段由任何网页都能伪造，不经清洗就写进文档；复制表格里的几格，贴出来的下标是错的（UR-059）。
+- **决定**：转换与清洗由平台做，SDK 的剪贴板服务只换掉用得到的几处，“粘贴选项”、本页刚复制的内容仍由它处理（[S6 spec](../v0.1/M6-文字文档/specs/P4-S6-粘贴与复制.md) §2）。
+- **新增登记**（`common-ui.ts`）：
+  - `replaceDocHtmlConverter`、`hookDocClipboard`、`transformCopiedHtml`（`internal-api/doc-clipboard.ts`），连同 S5 的 `interceptDocPaste`。其中 `replaceDocHtmlConverter` 换的是服务的**私有字段** `_htmlToUDM`，字段不在时抛错；先例是菜单服务的 `_menuMap`（S3）；
+  - `docContentWidth`（`internal-api/doc-view.ts`）：排版结果里正文的宽；
+  - `genTableSource`：docs-ui 公开导出的新建表格的数据。
+- **新增登记**（`common.ts`）：
+  - `createParagraphId`、`createSectionId`、`generateRandomId`、`validateDocBodyStructure`：core 公开导出，`doc-paste/doc-fragment.ts` 拼正文用；
+  - `namedColor`、`pasteListType`、`orderedListType`、`PASTE_LIST_TYPES`（`internal-api/paste-values.ts`）：有名字的颜色与预设的编号；
+  - `docImageDrawing`（`internal-api/doc-image-edit.ts`）、`docPartialCellsSelected`、`docSelectionKey`（`internal-api/doc-offsets.ts`）。
+- **去掉登记**：`IDocClipboardService` 不再直接交出去，只剩上面几个窄接口；P2 的 `profile/doc-paste-policy.ts` 随过渡期结束删去。
+- **依赖的 SDK 行为**：
+  - 转换器每次粘贴现取；内部片段、HTML 注释里的片段、本页刚复制的那一份都优先于它；
+  - `onBeforePaste` 能改正文与随它的数据，不能取消；`doc.command.inner-paste` 不看正文是不是空的，所以空的在执行前取消；
+  - `inner-paste` 收 `tableSource` 与 `drawings`，不收 `lists`：文档自己定义的编号带不过去，换成预设的。
+- **测试**：`internal-api/` 下 `doc-clipboard`、`paste-values`、`doc-view`、`doc-offsets`；`doc-paste/` 各模块一份，另有随机拼的内容；E2E `specs/doc-editor/paste.spec.ts`。SDK 升级时先看 `replaceDocHtmlConverter` 与这份用例。
+- **移除条件**：SDK 给出替换 HTML 转换的公开接口之后，不再动私有字段；转换与清洗的规则是平台策略，留着。

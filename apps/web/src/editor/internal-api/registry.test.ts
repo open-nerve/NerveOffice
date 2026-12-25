@@ -44,6 +44,7 @@ import linkShortcutSource from './link-shortcut.ts?raw'
 import localeServiceSource from './locale-service.ts?raw'
 import memoryLocalStorageSource from './memory-local-storage.ts?raw'
 import panelDebouncesSource from './panel-debounces.ts?raw'
+import pasteValuesSource from './paste-values.ts?raw'
 import { INTERNAL_API_REGISTRY } from './registry.ts'
 import registrySource from './registry.ts?raw'
 import resourceLoadGuardSource from './resource-load-guard.ts?raw'
@@ -140,6 +141,7 @@ const SOURCES: Readonly<Record<string, string>> = {
   'link-shortcut.ts': linkShortcutSource,
   'memory-local-storage.ts': memoryLocalStorageSource,
   'panel-debounces.ts': panelDebouncesSource,
+  'paste-values.ts': pasteValuesSource,
   'registry.ts': registrySource,
   'resource-load-guard.ts': resourceLoadGuardSource,
   'undo-focus.ts': undoFocusSource,

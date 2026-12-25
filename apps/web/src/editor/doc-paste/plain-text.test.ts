@@ -1,10 +1,7 @@
-// 文字文档富文本粘贴只收纯文本（M6-P2 S5 spec §6，P2 的过渡期）：正文换成只有文字与分段的一份是纯函数；
-// 钩子挂在 docs-ui 的剪贴板服务上（假的服务，jsdom 里起不来界面插件），真实的粘贴与粘贴选项由 E2E 核对（spec §11）
-import type { IDocumentBody, Univer } from '@univerjs/core'
-import type { IDocClipboardHook, IDocClipboardPasteContext } from '@univerjs/docs-ui'
-import { describe, expect, it, vi } from 'vitest'
-import { IDocClipboardService } from '../internal-api/common-ui.ts'
-import { installDocPastePolicy, plainTextBody } from './doc-paste-policy.ts'
+// 正文只留文字与分段的一份（plain-text.ts）
+import type { IDocumentBody } from '@univerjs/core'
+import { describe, expect, it } from 'vitest'
+import { plainTextBody } from './plain-text.ts'
 
 describe('粘贴的正文换成纯文本（纯函数）', () => {
   it('留下文字与分段：段落只带原来的 id（SDK 粘贴时另行分配），不带样式与编号，文字不带格式', () => {
@@ -62,75 +59,5 @@ describe('粘贴的正文换成纯文本（纯函数）', () => {
     const before = structuredClone(body)
     plainTextBody(body)
     expect(body).toStrictEqual(before)
-  })
-})
-
-/** 假的剪贴板服务：记下挂上的钩子；univer 只交出它 */
-function fakeClipboard() {
-  const hooks: IDocClipboardHook[] = []
-  const service = {
-    addClipboardHook: vi.fn((hook: IDocClipboardHook) => {
-      hooks.push(hook)
-      return {
-        dispose: () => {
-          const index = hooks.indexOf(hook)
-          if (index !== -1)
-            hooks.splice(index, 1)
-        },
-      }
-    }),
-  }
-  const univer = {
-    __getInjector: () => ({
-      get: (id: unknown) => {
-        if (id === IDocClipboardService)
-          return service
-        throw new Error('粘贴的处理只取剪贴板服务')
-      },
-    }),
-  } as unknown as Univer
-  return { univer, hooks, service }
-}
-
-function onlyHook(hooks: readonly IDocClipboardHook[]): Required<Pick<IDocClipboardHook, 'onBeforePaste' | 'onBeforePasteImage'>> {
-  expect(hooks).toHaveLength(1)
-  const [hook] = hooks
-  if (hook?.onBeforePaste === undefined || hook.onBeforePasteImage === undefined)
-    throw new Error('钩子应当同时处理粘贴的正文与图片文件')
-  return { onBeforePaste: hook.onBeforePaste, onBeforePasteImage: hook.onBeforePasteImage }
-}
-
-describe('挂在剪贴板服务上的钩子', () => {
-  it('粘贴之前把正文换成纯文本，上下文里的图片一并去掉（不会去读第三方地址，A19）', () => {
-    const clipboard = fakeClipboard()
-    installDocPastePolicy(clipboard.univer)
-    const { onBeforePaste } = onlyHook(clipboard.hooks)
-    const body: IDocumentBody = { dataStream: '图\b\r', paragraphs: [{ startIndex: 2, paragraphId: 'para_a' }], customBlocks: [{ startIndex: 1, blockId: 'image-1' }] }
-    const context: IDocClipboardPasteContext = {
-      targetUnitId: 'doc-1',
-      documentData: {
-        body,
-        drawings: { 'image-1': { drawingId: 'image-1' } } as unknown as NonNullable<IDocClipboardPasteContext['documentData']['drawings']>,
-        drawingsOrder: ['image-1'],
-      },
-    }
-    expect(onBeforePaste(body, context)).toStrictEqual({ dataStream: '图\r', paragraphs: [{ startIndex: 1, paragraphId: 'para_a' }] })
-    expect(context.documentData).not.toHaveProperty('drawings')
-    expect(context.documentData).not.toHaveProperty('drawingsOrder')
-  })
-
-  it('粘贴的图片文件一律不收（交回 null，SDK 就不插入它）', async () => {
-    const clipboard = fakeClipboard()
-    installDocPastePolicy(clipboard.univer)
-    const { onBeforePasteImage } = onlyHook(clipboard.hooks)
-    await expect(onBeforePasteImage(new File(['x'], 'a.png', { type: 'image/png' }))).resolves.toBeNull()
-  })
-
-  it('销毁时摘掉钩子', () => {
-    const clipboard = fakeClipboard()
-    const policy = installDocPastePolicy(clipboard.univer)
-    expect(clipboard.hooks).toHaveLength(1)
-    policy.dispose()
-    expect(clipboard.hooks).toEqual([])
   })
 })

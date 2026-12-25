@@ -7,7 +7,7 @@ import { DocSelectionManagerService, UniverDocsPlugin } from '@univerjs/docs'
 import { UniverRenderEnginePlugin } from '@univerjs/engine-render'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { injectorOf, IUndoRedoService } from './common.ts'
-import { docCellsSelected, docOffsetAfter, docRangesAfter, flushDocHistory, onDocSelectionChange } from './doc-offsets.ts'
+import { docCellsSelected, docOffsetAfter, docPartialCellsSelected, docRangesAfter, docSelectionKey, flushDocHistory, onDocSelectionChange } from './doc-offsets.ts'
 import '@univerjs/docs/facade'
 
 vi.hoisted(() => {
@@ -142,5 +142,31 @@ describe('没有 docs 插件（服务不在）', () => {
     expect(docCellsSelected(univer, UNIT)).toBe(false)
     expect(() => onDocSelectionChange(univer, () => {})()).not.toThrow()
     expect(() => flushDocHistory(univer, UNIT)).not.toThrow()
+  })
+})
+
+describe('选区现在的样子（粘贴用，M6-P4 S6）', () => {
+  it('选中一张表格里的几个单元格，不是整张', () => {
+    const h = open()
+    expect(docPartialCellsSelected(h.univer, UNIT)).toBe(false)
+    h.select([range(1)])
+    expect(docPartialCellsSelected(h.univer, UNIT)).toBe(false)
+    h.select([], [{ ...range(1, 2), spanEntireTable: true }])
+    expect(docPartialCellsSelected(h.univer, UNIT)).toBe(false)
+    h.select([], [{ ...range(1, 2), spanEntireTable: false }])
+    expect(docPartialCellsSelected(h.univer, UNIT)).toBe(true)
+  })
+
+  it('比较用的串：文字选区与选中的单元格变了就不同，没变就相同', () => {
+    const h = open()
+    const none = docSelectionKey(h.univer, UNIT)
+    h.select([range(1)])
+    const caret = docSelectionKey(h.univer, UNIT)
+    h.select([range(1)])
+    expect(docSelectionKey(h.univer, UNIT)).toBe(caret)
+    h.select([range(1, 2)])
+    const text = docSelectionKey(h.univer, UNIT)
+    h.select([], [range(2, 3)])
+    expect(new Set([none, caret, text, docSelectionKey(h.univer, UNIT)]).size).toBe(4)
   })
 })

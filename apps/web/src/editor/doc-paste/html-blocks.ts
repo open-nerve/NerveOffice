@@ -1,0 +1,392 @@
+// 网页的 HTML 变成块（M6-P4 S6 spec §5）。平台自己转换，不经 SDK 的转换器：它把 <em> 当粗体、丢掉 <br>、<del>、<h6> 与空行，按标签的嵌套给列表
+// 编号，Word、WPS 的编号与链接会错位，多行代码块还会让整份文档存不了（设计 §2.4）。
+// - 用 DOMParser 解析：脚本不执行，图片不加载；只读元素，不往页面上挂；
+// - 块级元素、<br> 与保留空白时的换行分段；其余空白照网页的规矩并成一个，不间断空格写成普通空格；
+// - 标题、列表、对齐、缩进与行距读成段落的样式，文字的样式见 html-style.ts，列表见 html-lists.ts，表格见 html-tables.ts；
+// - 图片只收本平台的；表情图片换成它的文字；一两个像素的占位图不算。
+// 出来的东西随后还要经过正文的清洗（body-blocks.ts），这里不重复查
+import type { IParagraphStyle } from '@univerjs/core'
+import type { PasteReading, ReadFragmentOptions } from './body-blocks.ts'
+import type { ListItem, ListLevel } from './html-lists.ts'
+import type { OwnStyle, TextContext } from './html-style.ts'
+import type { PasteBlock, PasteInline, PasteParagraph } from './paste-blocks.ts'
+import { docLinkAddress } from '../link-address.ts'
+import { cssPixels } from './css-values.ts'
+import { docTableSource } from './doc-fragment.ts'
+import { HtmlLists } from './html-lists.ts'
+import { DEFAULT_FONT_PX, isHidden, ownStyle, PLAIN_TEXT_CONTEXT, runStyle, textContextOf } from './html-style.ts'
+import { readHtmlTable } from './html-tables.ts'
+import { EMPTY_PARAGRAPH, flattenPasteBlocks } from './paste-blocks.ts'
+
+/** 连同里面的文字一起去掉的元素：不是正文，或者平台没有对应的内容 */
+const DROPPED: ReadonlySet<string> = new Set(['head', 'title', 'style', 'script', 'noscript', 'template', 'svg', 'annotation', 'annotation-xml', 'iframe', 'frame', 'frameset', 'object', 'embed', 'audio', 'video', 'canvas', 'map', 'button', 'input', 'select', 'datalist', 'textarea', 'progress', 'meter', 'xml', 'rp'])
+/** 自己另起一段的元素 */
+const BLOCKS: ReadonlySet<string> = new Set(['address', 'article', 'aside', 'blockquote', 'body', 'center', 'dd', 'details', 'dialog', 'dir', 'div', 'dl', 'dt', 'fieldset', 'figcaption', 'figure', 'footer', 'form', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'header', 'hgroup', 'legend', 'li', 'main', 'menu', 'nav', 'ol', 'p', 'pre', 'section', 'summary', 'ul'])
+const BLOCK_DISPLAYS: ReadonlySet<string> = new Set(['block', 'flex', 'grid', 'list-item', 'table'])
+/** 网页的空白：不含不间断空格与全角空格 */
+const WHITE_SPACE = /[ \t\r\n\f]+/g
+/** 控制字符（制表符与换行除外）与字节顺序标记 */
+// eslint-disable-next-line no-control-regex -- 要去掉的正是控制字符
+const CONTROL = /[\u0000-\u0008\v\f\u000E-\u001F\u007F-\u009F\uFEFF]/g
+const NBSP = /\u00A0/g
+const EMOJI = /^\p{Extended_Pictographic}/u
+
+/** SDK 的 NamedStyleType：标题一是 4；只有五级，六级当五级 */
+const HEADING_BASE = 3
+const MAX_HEADING = 5
+const TITLE = 2
+const SUBTITLE = 3
+/** SDK 的 HorizontalAlign；靠左是默认的 */
+const ALIGNS: Readonly<Record<string, number | undefined>> = { 'center': 2, '-webkit-center': 2, 'right': 3, 'end': 3, '-webkit-right': 3, 'justify': 4, 'left': undefined, 'start': undefined, '-webkit-left': undefined }
+/** 列表每一级缩进多少（SDK 预设的编号），同一项里后面的段落照它缩进 */
+const LIST_INDENT = 21
+/** 分割线：SDK 的样子（docs-ui 的 HorizontalLineCommand 与 generateParagraphs） */
+const RULE_STYLE: IParagraphStyle = { borderBottom: { padding: 5, color: { rgb: '#CDD0D8' }, width: 1, dashStyle: 1 }, spaceBelow: { v: 10 } }
+const MAX_INDENT = 400
+
+/** 段落的上下文：从外层的块级元素往里传 */
+interface BlockContext {
+  /** SDK 的标题样式 */
+  readonly heading: number | undefined
+  readonly align: number | undefined
+  /** 行距：倍数，或者固定的像素（按字号换成倍数） */
+  readonly line: { readonly multiple: number } | { readonly pixels: number } | undefined
+  /** 首行缩进，CSS 的原文（em 要等知道字号） */
+  readonly firstLine: string
+  readonly indent: number
+  readonly list: ListLevel | undefined
+  readonly item: ListItem | undefined
+}
+
+const PLAIN_BLOCK: BlockContext = { heading: undefined, align: undefined, line: undefined, firstLine: '', indent: 0, list: undefined, item: undefined }
+
+function round(value: number, digits: number): number {
+  return Math.round(value * 10 ** digits) / 10 ** digits
+}
+
+function headingOf(element: Element, style: OwnStyle): number | undefined {
+  const [, tag] = /^h([1-6])$/.exec(element.localName) ?? []
+  const [, named] = /(?:^|\s)MsoHeading([1-9])\b/i.exec(element.className) ?? []
+  const role = element.getAttribute('role') === 'heading' ? element.getAttribute('aria-level') ?? '2' : undefined
+  const [, outline] = /mso-outline-level:\s*([1-9])/i.exec(style.raw) ?? []
+  const level = Number(tag ?? named ?? role ?? outline)
+  if (level >= 1)
+    return HEADING_BASE + Math.min(MAX_HEADING, Math.floor(level))
+  return /(?:^|\s)MsoTitle\b/i.test(element.className) ? TITLE : /(?:^|\s)MsoSubtitle\b/i.test(element.className) ? SUBTITLE : undefined
+}
+
+function lineOf(style: OwnStyle, fontPx: number | undefined): BlockContext['line'] {
+  const own = style.get('line-height')
+  if (/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(own))
+    return { multiple: Number(own) }
+  if (own.endsWith('%'))
+    return { multiple: Number.parseFloat(own) / 100 }
+  const pixels = cssPixels(own, fontPx ?? DEFAULT_FONT_PX)
+  return pixels === undefined || pixels <= 0 ? undefined : { pixels }
+}
+
+/** 正在写的一段 */
+interface OpenParagraph {
+  readonly block: BlockContext
+  readonly inlines: PasteInline[]
+  /** 用到的最大字号（像素），换算行距与首行缩进用 */
+  fontPx: number | undefined
+  /** 最后一个字是可以并掉的空格 */
+  trailingSpace: boolean
+}
+
+/** 一层内容：正文，或者一个单元格 */
+class BlockWriter {
+  readonly blocks: PasteBlock[] = []
+  private open: OpenParagraph | undefined
+  /** 已经写出过编号的列表项：后面的段落只缩进 */
+  private readonly marked = new WeakSet<ListItem>()
+
+  /** 并空白的文字：行首的、接在空格后面的去掉 */
+  collapsed(data: string, context: TextContext, block: BlockContext): void {
+    const text = data.replace(WHITE_SPACE, ' ')
+    this.write(text.startsWith(' ') && this.open?.trailingSpace !== false ? text.slice(1) : text, context, block, text.endsWith(' '))
+  }
+
+  /** 原样的文字：里面没有换行 */
+  exact(data: string, context: TextContext, block: BlockContext): void {
+    this.write(data, context, block, false)
+  }
+
+  image(drawing: object, block: BlockContext): void {
+    this.paragraph(block).inlines.push({ kind: 'image', drawing })
+  }
+
+  /** 换行：结束现在这一行；没有内容时是一个空行 */
+  breakLine(block: BlockContext): void {
+    this.paragraph(block)
+    this.endParagraph()
+  }
+
+  rule(): void {
+    this.endParagraph()
+    this.blocks.push({ ...EMPTY_PARAGRAPH, style: RULE_STYLE })
+  }
+
+  /** 列表项里什么都没有：编号照样占一行 */
+  emptyItem(block: BlockContext): void {
+    if (block.item !== undefined && !this.marked.has(block.item))
+      this.breakLine(block)
+  }
+
+  append(blocks: readonly PasteBlock[]): void {
+    this.endParagraph()
+    this.blocks.push(...blocks)
+  }
+
+  endParagraph(): void {
+    const { open } = this
+    if (open === undefined)
+      return
+    this.open = undefined
+    const last = open.inlines.at(-1)
+    if (open.trailingSpace && last?.kind === 'text')
+      open.inlines.splice(-1, 1, ...(last.text === ' ' ? [] : [{ ...last, text: last.text.slice(0, -1) }]))
+    // 只有空格的一段（Word、WPS 的空行是一个不间断空格）就是空段落
+    const blank = open.inlines.every(inline => inline.kind === 'text' && inline.text.trim() === '')
+    this.blocks.push({ kind: 'paragraph', inlines: blank ? [] : open.inlines, ...this.format(open, blank) })
+  }
+
+  private paragraph(block: BlockContext): OpenParagraph {
+    this.open ??= { block, inlines: [], fontPx: undefined, trailingSpace: true }
+    return this.open
+  }
+
+  private write(data: string, context: TextContext, block: BlockContext, trailingSpace: boolean): void {
+    const text = data.replace(CONTROL, '')
+    if (text === '')
+      return
+    const open = this.paragraph(block)
+    open.trailingSpace = trailingSpace
+    if (context.fontPx !== undefined && !context.script)
+      open.fontPx = Math.max(open.fontPx ?? 0, context.fontPx)
+    open.inlines.push({ kind: 'text', text: text.replace(NBSP, ' '), style: runStyle(context, block.heading !== undefined), link: context.link })
+  }
+
+  /** 段落的样式与编号 */
+  private format({ block, fontPx = DEFAULT_FONT_PX }: OpenParagraph, blank: boolean): Pick<PasteParagraph, 'style' | 'bullet'> {
+    const { item, line } = block
+    let bullet: PasteParagraph['bullet']
+    let indent = Math.min(MAX_INDENT, block.indent)
+    let firstLine = cssPixels(block.firstLine, fontPx) ?? 0
+    if (item !== undefined) {
+      const first = !this.marked.has(item)
+      this.marked.add(item)
+      bullet = first ? item.bullet() : undefined
+      indent = first ? 0 : LIST_INDENT * (item.level + 1)
+      firstLine = 0
+    }
+    const heading = blank ? undefined : block.heading
+    const multiple = line === undefined || heading !== undefined ? undefined : round('multiple' in line ? line.multiple : line.pixels / fontPx, 2)
+    const style: IParagraphStyle = {
+      ...(heading === undefined ? {} : { namedStyleType: heading }),
+      ...(block.align === undefined ? {} : { horizontalAlign: block.align }),
+      ...(multiple === undefined || multiple < 0.5 || multiple > 5 ? {} : { lineSpacing: multiple }),
+      ...(indent > 0 ? { indentStart: { v: round(indent, 1) } } : {}),
+      ...(firstLine > 0 && firstLine <= MAX_INDENT ? { indentFirstLine: { v: round(firstLine, 1) } } : {}),
+      ...(firstLine < 0 && -firstLine <= indent ? { hanging: { v: round(-firstLine, 1) } } : {}),
+    }
+    return { style: Object.keys(style).length === 0 ? undefined : style, bullet }
+  }
+}
+
+class HtmlReader {
+  lostImages = 0
+  private readonly lists = new HtmlLists()
+  private readonly options: ReadFragmentOptions
+  private writer = new BlockWriter()
+
+  constructor(options: ReadFragmentOptions) {
+    this.options = options
+  }
+
+  read(root: Element, text: TextContext, block: BlockContext): readonly PasteBlock[] {
+    const outer = this.writer
+    this.writer = new BlockWriter()
+    this.children(root, text, block)
+    this.writer.endParagraph()
+    const { blocks } = this.writer
+    this.writer = outer
+    return blocks
+  }
+
+  private children(parent: Element, text: TextContext, block: BlockContext): void {
+    for (const node of parent.childNodes) {
+      if (node.nodeType === Node.TEXT_NODE)
+        this.text((node as Text).data, text, block)
+      else if (node.nodeType === Node.ELEMENT_NODE)
+        this.element(node as Element, text, block)
+    }
+  }
+
+  private text(data: string, context: TextContext, block: BlockContext): void {
+    if (context.spaces === 'collapse') {
+      this.writer.collapsed(data, context, block)
+      return
+    }
+    for (const [index, line] of data.split(/\r\n|[\r\n]/).entries()) {
+      if (index > 0)
+        this.writer.breakLine(block)
+      if (context.spaces === 'lines')
+        this.writer.collapsed(line, context, block)
+      else
+        this.writer.exact(line, context, block)
+    }
+  }
+
+  private element(element: Element, text: TextContext, block: BlockContext): void {
+    const name = element.localName
+    const style = ownStyle(element)
+    if (DROPPED.has(name) || isHidden(element, style) || /mso-list:\s*ignore|mso-element:\s*comment/i.test(style.raw))
+      return
+    if (name === 'br') {
+      if (!element.classList.contains('Apple-interchange-newline'))
+        this.writer.breakLine(block)
+      return
+    }
+    if (name === 'hr') {
+      this.writer.rule()
+      return
+    }
+    if (name === 'img') {
+      this.image(element, text, block)
+      return
+    }
+    const tabs = Number(/mso-tab-count:\s*(\d+)/i.exec(style.raw)?.[1] ?? 0)
+    if (tabs > 0) {
+      this.writer.exact('\t'.repeat(Math.min(tabs, 20)), text, block)
+      return
+    }
+    const own = style.get('display')
+    const isBlock = BLOCK_DISPLAYS.has(own) || BLOCKS.has(name)
+    const link = name === 'a' ? docLinkAddress(element.getAttribute('href')) ?? undefined : undefined
+    const inner = textContextOf(element, style, text, { block: isBlock, link })
+    if (name === 'table') {
+      this.table(element as HTMLTableElement, inner, { ...block, ...this.paragraphFormat(element, style, inner, block) })
+      return
+    }
+    if (!isBlock) {
+      this.children(element, inner, block)
+      return
+    }
+    this.block(element, style, inner, block)
+  }
+
+  private block(element: Element, style: OwnStyle, text: TextContext, outer: BlockContext): void {
+    this.writer.endParagraph()
+    const name = element.localName
+    let block: BlockContext = { ...outer, ...this.paragraphFormat(element, style, text, outer) }
+    let marker = ''
+    if (name === 'ol' || name === 'ul' || name === 'menu' || name === 'dir') {
+      block = { ...block, list: this.lists.open(element, style, outer.list), item: undefined, indent: 0, firstLine: '' }
+    }
+    else if (name === 'li' && outer.list !== undefined) {
+      block = { ...block, item: this.lists.item(outer.list, element, checkedOf(element)) }
+    }
+    else if (/mso-list:/i.test(style.raw)) {
+      const item = this.lists.wordItem(style, markerOf(element))
+      if (typeof item === 'string')
+        marker = item
+      else
+        block = { ...block, item }
+    }
+    if (marker !== '')
+      this.writer.exact(marker, text, block)
+    this.children(element, text, block)
+    if (name === 'li' && element.querySelector('ol, ul') === null)
+      this.writer.emptyItem(block)
+    this.writer.endParagraph()
+  }
+
+  private paragraphFormat(element: Element, style: OwnStyle, { fontPx }: TextContext, outer: BlockContext): Pick<BlockContext, 'heading' | 'align' | 'line' | 'firstLine' | 'indent'> {
+    const align = style.get('text-align') || (element.localName === 'center' ? 'center' : (element.getAttribute('align') ?? '').toLowerCase())
+    const margin = cssPixels(style.get('margin-left'), fontPx ?? DEFAULT_FONT_PX) ?? 0
+    return {
+      heading: headingOf(element, style) ?? outer.heading,
+      align: align in ALIGNS ? ALIGNS[align] : outer.align,
+      line: lineOf(style, fontPx) ?? outer.line,
+      firstLine: style.get('text-indent') || outer.firstLine,
+      indent: outer.indent + Math.max(0, margin),
+    }
+  }
+
+  private table(element: HTMLTableElement, text: TextContext, block: BlockContext): void {
+    const inCell: BlockContext = { ...PLAIN_BLOCK, align: block.align }
+    if (element.caption !== null)
+      this.writer.append(this.read(element.caption, text, inCell))
+    const table = readHtmlTable(element, this.options.contentWidth)
+    if (table === undefined) {
+      this.writer.append([...element.rows].flatMap(row => flattenPasteBlocks([{ kind: 'table', rows: [[...row.cells].map(cell => this.cell(cell, text, inCell))] }])))
+      return
+    }
+    const rows = table.rows.map(row => row.map(({ element: cell }) => cell === undefined ? [EMPTY_PARAGRAPH] : this.cell(cell, text, inCell)))
+    // 只有一格：就是它的内容（从表格软件复制一格，剪贴板里也是一张表）
+    if (rows.length === 1 && rows[0]?.length === 1)
+      this.writer.append(rows[0][0] ?? [])
+    else
+      this.writer.append([{ kind: 'table', rows, source: docTableSource(table.rows.map(row => row.map(({ data }) => data)), table.columns) }])
+  }
+
+  private cell(cell: HTMLTableCellElement, text: TextContext, block: BlockContext): readonly PasteParagraph[] {
+    const style = ownStyle(cell)
+    const inner = textContextOf(cell, style, text, { block: true, link: undefined })
+    const format = this.paragraphFormat(cell, style, inner, block)
+    const paragraphs = flattenPasteBlocks(this.read(cell, inner, { ...block, ...format, align: format.align ?? (cell.localName === 'th' && style.get('text-align') === '' ? ALIGNS.center : undefined) }))
+    return paragraphs.length === 0 ? [EMPTY_PARAGRAPH] : paragraphs
+  }
+
+  private image(element: Element, text: TextContext, block: BlockContext): void {
+    const alt = element.getAttribute('alt') ?? ''
+    if (EMOJI.test(alt) && alt.length <= 16) {
+      this.writer.exact(alt, text, block)
+      return
+    }
+    const style = ownStyle(element)
+    const side = (name: 'width' | 'height'): number => cssPixels(style.get(name), DEFAULT_FONT_PX) ?? Number.parseFloat(element.getAttribute(`data-doc-transform-${name}`) ?? element.getAttribute(name) ?? '')
+    const width = side('width')
+    const height = side('height')
+    if (width <= 2 || height <= 2)
+      return
+    const drawing = width > 0 && height > 0 ? this.options.image(element.getAttribute('src'), { width, height }) : undefined
+    if (drawing === undefined)
+      this.lostImages += 1
+    else
+      this.writer.image(drawing, block)
+  }
+}
+
+/** 任务列表的一项：第一个元素是复选框 */
+function checkedOf(item: Element): boolean | undefined {
+  const box = item.querySelector(':scope > input[type="checkbox"], :scope > label > input[type="checkbox"], :scope > p > input[type="checkbox"]')
+  return box === null ? undefined : box.hasAttribute('checked')
+}
+
+/** Word、WPS 写在列表项开头的标记文字 */
+function markerOf(paragraph: Element): string {
+  return [...paragraph.querySelectorAll('[style*="mso-list"]')]
+    .filter(element => /mso-list:\s*ignore/i.test(element.getAttribute('style') ?? ''))
+    .map(element => element.textContent)
+    .join('')
+}
+
+/** 只有一段普通文字：没有结尾，并进目标所在的那一段，段落的样式也用那一段的 */
+function plainPhrase(blocks: readonly PasteBlock[]): PasteParagraph | undefined {
+  const [only] = blocks
+  if (blocks.length !== 1 || only?.kind !== 'paragraph' || only.bullet !== undefined)
+    return undefined
+  const { lineSpacing: _lineSpacing, ...rest } = only.style ?? {}
+  return Object.keys(rest).length === 0 ? { kind: 'paragraph', inlines: only.inlines } : undefined
+}
+
+export function readPasteHtml(html: string, options: ReadFragmentOptions): PasteReading {
+  const { body } = new DOMParser().parseFromString(html, 'text/html')
+  const reader = new HtmlReader(options)
+  const blocks = reader.read(body, PLAIN_TEXT_CONTEXT, PLAIN_BLOCK)
+  const phrase = plainPhrase(blocks)
+  return { content: phrase === undefined ? { blocks, open: false } : { blocks: [phrase], open: true }, lostImages: reader.lostImages }
+}
