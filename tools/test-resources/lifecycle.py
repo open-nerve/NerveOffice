@@ -1,5 +1,6 @@
 """Owned test resources. Never discover ownership from a filename or an age alone."""
 import contextlib
+import errno
 import fcntl
 import hashlib
 import json
@@ -374,6 +375,30 @@ def lsof_exit_sample(count=3, budget=20.0):
     return samples
 
 
+def path_resolver():
+    """结果与 str(Path(name).resolve()) 相同，但同一个目录只解析一次：别的程序（主要是 Docker Desktop）常年开着几万个文件，
+    多数在已删除的目录里，逐个从头解析时一次列举要一秒多，一轮运行核对七八次就超过夹具的时限。
+    目录解析好之后只剩最后一级，逐个确认：存在且不是链接，或者目录与它都不在，就是它本身；其余（链接、目录在而它不在、
+    读不了、“.”“..”与末尾的斜杠）照旧从头解析，失败也照旧抛出。只供一次列举使用，不留到下一次。
+    唯一的差别只会多保留：Python 3.12 上，名字里有循环链接、总长又超过系统上限时，原来不报错，现在按解析失败处理。"""
+    directories = {}
+    def resolve(name):
+        parent, _, leaf = name.rpartition("/")
+        if parent and leaf not in ("", ".", ".."):
+            if parent not in directories:
+                directory = str(Path(parent).resolve())
+                directories[parent] = directory, os.path.lexists(directory)
+            directory, present = directories[parent]
+            candidate = os.path.join(directory, leaf)
+            try:
+                os.readlink(candidate)
+            except OSError as error:
+                if error.errno == (errno.EINVAL if present else errno.ENOENT):
+                    return candidate
+        return str(Path(name).resolve())
+    return resolve
+
+
 def open_paths(root, owner=None, *, export_only=False):
     command = []
     started = time.monotonic()
@@ -464,6 +489,7 @@ def open_paths(root, owner=None, *, export_only=False):
         if name is not None and name.startswith('/'):
             yield pid, descriptor, file_type, name
     found = set()
+    resolve = path_resolver()
     for pid, descriptor, file_type, name in path_records():
         if inside(name):
             found.add(name)
@@ -486,9 +512,8 @@ def open_paths(root, owner=None, *, export_only=False):
             continue
         first_error = None
         for candidate in candidates:
-            path = Path(candidate)
             try:
-                if inside(str(path.resolve())):
+                if inside(resolve(candidate)):
                     found.add(name)
             except (OSError, RuntimeError) as error:
                 first_error = first_error or error
@@ -498,7 +523,7 @@ def open_paths(root, owner=None, *, export_only=False):
                 # An external alias can already enter our root before an
                 # inaccessible or looping descendant. Such a known prefix must
                 # still block export; failure to resolve it proves no absence.
-                for parent in path.parents:
+                for parent in Path(candidate).parents:
                     try:
                         if inside(str(parent.resolve())):
                             found.add(name)
