@@ -510,7 +510,7 @@ test.describe('US-M6-05 选中、环绕与显示（M6-P4 S4）', { tag: '@test-b
     })
   })
 
-  test('US-M6-05 五种环绕：从浮动工具栏逐个选，各一步撤销重做，保存之后在别处打开还是它，工具栏标着现在的；侧栏里没有“层级”', async ({ page, anotherDevice }) => {
+  test('US-M6-05 五种环绕：从浮动工具栏逐个选，各一步撤销重做，保存之后在别处打开还是它，工具栏标着现在的；侧栏里没有“排列”与“位置”', async ({ page, anotherDevice }) => {
     const author = await createUser('images-wrap', '作者')
     const documentId = await openDoc(page, 'images-wrap', undefined, author)
     await loginThroughApi(anotherDevice, author)
@@ -555,7 +555,7 @@ test.describe('US-M6-05 选中、环绕与显示（M6-P4 S4）', { tag: '@test-b
     await selectImage(page, drawingId)
     await imageToolbar(page).locator('button').nth(1).click()
     await expect(imagePanel(page).getByText('文字环绕', { exact: true }), '图片面板打开').toBeVisible()
-    await expect(imagePanel(page).getByText('层级', { exact: true }), '没有“层级”').toHaveCount(0)
+    await expect(imagePanel(page).locator('header').filter({ visible: true }), '只有这两块：没有“排列”（层级）与“位置”').toHaveText(['编辑图片', '裁剪', '文字环绕'])
   })
 
   test('US-M6-05 图片读不出来：说明有图片暂时无法显示，文档照常；“重新加载图片”之后画出来，内容没有变', async ({ page }) => {

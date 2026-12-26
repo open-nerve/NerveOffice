@@ -356,7 +356,6 @@ async function mount(options: CreateDocEditorOptions, snapshot: DocumentSnapshot
     snapshot: liveSnapshot,
     typingStyle: offset => typingStyleAt(fDocument.getBody(), offset, defaultColor()),
     placeCaret,
-    redraw: redrawDrawings,
     identity,
     io: images,
     composition,

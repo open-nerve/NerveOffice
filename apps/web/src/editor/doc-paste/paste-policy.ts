@@ -13,7 +13,7 @@ import type { EditorAccess } from '../editor-access.ts'
 import type { PasteReport } from './paste-clean.ts'
 import { createCleanupStack } from '../cleanup-stack.ts'
 import { docPositionAt } from '../doc-structure.ts'
-import { docContentWidth, docTextSelections, dropDocFragment, hookDocClipboard, interceptDocPaste, replaceDocHtmlConverter, transformCopiedHtml } from '../internal-api/common-ui.ts'
+import { docTextArea, docTextSelections, dropDocFragment, hookDocClipboard, interceptDocPaste, replaceDocHtmlConverter, transformCopiedHtml } from '../internal-api/common-ui.ts'
 import { docImageDrawing, docPartialCellsSelected, docSelectionKey, platformImage } from '../internal-api/common.ts'
 import { DOC_PASTE_TEXTS } from '../profile/doc-locale.ts'
 import { prepareCopiedHtml, shiftCopiedCells } from './copied-cells.ts'
@@ -26,8 +26,8 @@ import { pasteHtmlWorthReading, pastesOnlyFiles } from './paste-route.ts'
 
 /** SDK 把粘贴的正文写进文档（docs-ui 1.0.1） */
 const INNER_PASTE = 'doc.command.inner-paste'
-/** 正文的宽取不到时（还没有排版）用的：平台文字文档的页宽减去两边 */
-const CONTENT_WIDTH = 660
+/** 正文的宽与左边的页边距取不到时（还没有排版）用的：平台文字文档新建时的 */
+const TEXT_AREA = { width: 660, marginLeft: 66.67 }
 
 export interface DocPasteOptions {
   readonly unitId: string
@@ -68,7 +68,10 @@ export function installDocPaste(univer: Univer, univerAPI: FUniver, options: Doc
   const dataStream = (): string => body()?.dataStream ?? ''
   const reading = {
     get contentWidth() {
-      return docContentWidth(univer, unitId) ?? CONTENT_WIDTH
+      return (docTextArea(univer, unitId) ?? TEXT_AREA).width
+    },
+    get marginLeft() {
+      return (docTextArea(univer, unitId) ?? TEXT_AREA).marginLeft
     },
     image: (source: unknown, { width, height }: { readonly width: number, readonly height: number }): object | undefined => {
       const image = typeof source === 'string' ? platformImage({ source, width: Math.round(width), height: Math.round(height) }, origin) : undefined

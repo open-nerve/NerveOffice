@@ -1,34 +1,44 @@
-// 选中的图片跟着文字选区走（M6-P4 S4 spec §6.5，审查 B-1）。
-// SDK 选中图片时让文字选区盖住它的占位，之后两边各管各的：插入、粘贴、撤销、查找把光标放到了别处，或者用输入法打字换掉了它，图片仍算选中。
-// 两个删除键这时删的是图片（可能早就滚出了画面），回车、方向键与格式的快捷键在光标处也不起作用，直到点一下画布。
-// 这里补上：选区变了、又不再盖着选中的图片，就取消选中。选区没变时不管：拖动浮动图片之后占位换了段落，SDK 照旧的选区再通知一次，图片应当仍选中
+// 选中的图片与文字选区一起走（M6-P4 S4 spec §6.5，审查 B-1；S10 spec §4.5）。SDK 选中图片时让文字选区盖住它的占位，之后两边各管各的：
+// - 选区去了别处：插入、粘贴、撤销、查找把光标放到了别处，或者用输入法打字换掉了图片，图片仍算选中。两个删除键这时删的是图片（可能早就滚出了
+//   画面），回车、方向键与格式的快捷键在光标处也不起作用，直到点一下画布。所以选区变了、又不再盖着选中的图片，就取消选中；
+// - 占位搬走了：拖动图片、改环绕方式之后，选区还在原来的偏移上，盖着的是别的字，接着打字会把它换掉（可能正是段落的结尾，两段并成一段）。
+//   所以变更没有另带选区时，把选区重新盖到占位上，图片照旧选中
 import type { Univer } from '@univerjs/core'
-import { deselectDocImages, docTextSelections, selectedDocImages } from '../internal-api/common-ui.ts'
+import { coverDocImages, deselectDocImages, docTextSelections, selectedDocImages } from '../internal-api/common-ui.ts'
 import { docSelectionKey, onDocSelectionChange } from '../internal-api/common.ts'
 
 export interface DocImageSelectionOptions {
   readonly unitId: string
   /** 现在正文里的占位 */
   readonly blocks: () => readonly { readonly startIndex: number, readonly blockId: string }[]
+  /** 正文每变一次（执行完之后）通知，给出变更带的选区；交回退订 */
+  readonly onEdit: (listener: (textRanges: unknown) => void) => () => void
 }
 
 /** 开始看着；交回停下 */
-export function watchDocImageSelection(univer: Univer, { unitId, blocks }: DocImageSelectionOptions): () => void {
+export function watchDocImageSelection(univer: Univer, { unitId, blocks, onEdit }: DocImageSelectionOptions): () => void {
+  const placeOf = (id: string): number | undefined => blocks().find(block => block.blockId === id)?.startIndex
+  const covered = (at: number): boolean => docTextSelections(univer, unitId).some(({ start, end }) => start <= at && at < end)
   let known = docSelectionKey(univer, unitId)
-  return onDocSelectionChange(univer, () => {
+  const stopSelection = onDocSelectionChange(univer, () => {
     const current = docSelectionKey(univer, unitId)
     if (current === known)
       return
     known = current
-    const selected = selectedDocImages(univer, unitId)
-    if (selected.length === 0)
-      return
-    const selections = docTextSelections(univer, unitId)
-    const covered = (id: string): boolean => {
-      const at = blocks().find(block => block.blockId === id)?.startIndex
-      return at !== undefined && selections.some(({ start, end }) => start <= at && at < end)
-    }
-    if (!selected.every(covered))
+    const places = selectedDocImages(univer, unitId).map(placeOf)
+    if (places.some(at => at === undefined || !covered(at)))
       deselectDocImages(univer, unitId)
   })
+  const stopEdits = onEdit((textRanges) => {
+    // 变更自己带了选区的，由 SDK 放
+    if (Array.isArray(textRanges) && textRanges.length > 0)
+      return
+    const places = selectedDocImages(univer, unitId).map(placeOf).filter(at => at !== undefined)
+    if (places.some(at => !covered(at)))
+      coverDocImages(univer, unitId, places)
+  })
+  return () => {
+    stopSelection()
+    stopEdits()
+  }
 }

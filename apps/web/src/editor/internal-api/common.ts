@@ -5,10 +5,10 @@
 // injectorOf、IUndoRedoService、FIND_ADVANCED_LINK_SELECTOR 在 M6-P2 S5 由 index.ts 挪来（文字文档的只读守卫也用；
 // 表格与公式 Worker 改从这里引用，行为不变）；PANEL_DEBOUNCES、PANEL_UNCOMMITTED_ATTRIBUTE、PANEL_UNCOMMITTED_EVENT 在 M6-P2 的
 // Codex 合并前评审 CX2 由 index.ts 挪来（文字文档的编辑器也接上面板的防抖；panel-debounces.ts 只引用同目录的 dom-markers.ts）
-export { replaceCommand } from './commands.ts'
+export { afterCommand, replaceCommand } from './commands.ts'
 export { insertDocParagraphs, previewDocBodyEdit, withDocParagraphs } from './doc-body-edit.ts'
 export { deleteFromDocBody } from './doc-body.ts'
-export { docImageDrawing, insertDocImage } from './doc-image-edit.ts'
+export { changeDocImages, DOC_IMAGE_WRAPS, docImageDrawing, floatingImagePosition, insertDocImage, isDocImageWrapStyle } from './doc-image-edit.ts'
 export { clearDocInsertPosition, peekDocInsertPosition } from './doc-insert-range.ts'
 export { linkDocText, replaceWithDocLink } from './doc-link-edit.ts'
 export { docCellsSelected, docOffsetAfter, docPartialCellsSelected, docRangesAfter, docSelectionKey, flushDocHistory, onDocSelectionChange } from './doc-offsets.ts'

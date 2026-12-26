@@ -14,6 +14,7 @@
 // M6-P2 S10 另加 SDK 挂着的右键菜单（contextMenus，同表格的探针）：页面自检核对只读时不挂正文的右键菜单、能编辑时挂上。
 // M6-P3 S10 另加 SDK 自己的 `/` 菜单请求（slashMenuRequests）：slash.spec.ts 按请求数判断 SDK 开没开 `/` 菜单，不靠等几帧看菜单在不在。
 // M6-P3 S4 另加图片画在页面上的位置（drawingRect）：tables.spec.ts 从那里拖动图片，表格守卫取消之后核对图片回到了原处。
+// M6-P4 S10 另加页面上一个矩形里画着的字（textIn）：image-float.spec.ts 核对浮动图片下面有没有字、一行有没有从中间断开。
 // 只引用文字文档与共用的部分，不连带表格的包
 import type { Univer } from '@univerjs/core'
 import type { FUniver } from '@univerjs/core/facade'
@@ -23,7 +24,7 @@ import type { OpenCheck } from '../profile/open-check.ts'
 import type { ProbeCommand } from './command-log.ts'
 import type { ProbeMenuItem } from './menu-registry.ts'
 import type { ProbeShortcut } from './probe-shortcuts.ts'
-import { contextMenuHosts, docDrawingRect, watchDocSlashMenuRequests } from '../internal-api/common-ui.ts'
+import { contextMenuHosts, docDrawingRect, docTextIn, watchDocSlashMenuRequests } from '../internal-api/common-ui.ts'
 import { DOC_EDIT_ONLY_COMMANDS, DOC_UNSUPPORTED_COMMANDS } from '../profile/doc-entry-guards.ts'
 import { DOC_HIDDEN_MENU_ITEMS } from '../profile/doc-ui-config.ts'
 import { DOC_READ_ONLY_GUARDED_COMMANDS } from '../read-only/doc-read-only.ts'
@@ -85,6 +86,8 @@ export interface DocEditorProbe {
    * 不是图片的数据。没有这张图片的对象时为 undefined（M6-P3 S4）
    */
   readonly drawingRect: (drawingId: string) => ReturnType<typeof docDrawingRect>
+  /** 画在页面上这个矩形里的字（internal-api 的 docTextIn；每次调用时现读，单元格里的不算）；还没有排好版时为 undefined（M6-P4 S10） */
+  readonly textIn: (rect: Parameters<typeof docTextIn>[2]) => string | undefined
   /** 这一页的隐藏与守卫的清单 */
   readonly policy: DocProbePolicy
   /** 屏幕上现在的视图状态（每次调用时现读；不同于 DocEditor.viewState，恢复完成之前也不交回待恢复的那一份） */
@@ -127,6 +130,7 @@ export function installDocProbe({ univer, univerAPI, document, changeSeq, openCh
     contextMenus: () => contextMenuHosts(univer),
     slashMenuRequests: () => slashRequests.count(),
     drawingRect: drawingId => docDrawingRect(univer, document.getId(), drawingId),
+    textIn: rect => docTextIn(univer, document.getId(), rect),
     policy: POLICY,
     viewState,
     viewportReady,

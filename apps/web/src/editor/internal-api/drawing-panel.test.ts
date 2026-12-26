@@ -1,8 +1,12 @@
-// 收起图片侧栏的“层级”（drawing-panel.ts，M6-P4 S4 spec §2.2）：真实的组件登记
+// 收起图片侧栏的“层级”与“位置”（drawing-panel.ts，M6-P4 S4 spec §2.2、S10 spec §4.6）：真实的组件登记，侧栏是照 SDK 写的替身。
+// SDK 的侧栏现在是不是这几块，在 E2E 里核对（images.spec.ts“五种环绕”）
+import type { FunctionComponent } from 'react'
+import { render } from '@testing-library/react'
 import { LogLevel, Univer } from '@univerjs/core'
 import { ComponentManager } from '@univerjs/ui'
+import { createElement, useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { hideDrawingArrange } from './drawing-panel.ts'
+import { hideDocDrawingPosition, hideDrawingArrange } from './drawing-panel.ts'
 import { injectorOf } from './injector.ts'
 
 vi.hoisted(() => {
@@ -11,6 +15,7 @@ vi.hoisted(() => {
 })
 
 const ARRANGE = 'drawing-ui.arrange'
+const DOC_PANEL = 'COMPONENT_DOC_DRAWING_PANEL'
 const univers: Univer[] = []
 
 afterEach(() => {
@@ -45,5 +50,30 @@ describe('收起侧栏的“层级”', () => {
 
   it('SDK 里没有这个名字（升级之后改了名）：抛错', () => {
     expect(() => hideDrawingArrange(setup().univer)).toThrow(ARRANGE)
+  })
+})
+
+describe('去掉侧栏的“位置”', () => {
+  /** 照 SDK 的写：里面有自己的状态；没有选中图片时什么也不画 */
+  const Panel: FunctionComponent<{ readonly selected?: boolean }> = ({ selected = true }) => {
+    const [name] = useState('univer-text-sm')
+    return selected && createElement('div', { className: name }, ...['裁剪', '文字环绕', '位置'].map(text => createElement('p', { key: text }, text)))
+  }
+  const panelOf = (components: ComponentManager): FunctionComponent<{ readonly selected?: boolean }> => components.get(DOC_PANEL) as never
+
+  it('只留前两块，外层照旧；没有选中图片时照旧什么也不画；SDK 不提示重名', () => {
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const { univer, components } = setup()
+    components.register(DOC_PANEL, Panel)
+    hideDocDrawingPosition(univer)
+    const { container, rerender } = render(createElement(panelOf(components)))
+    expect(container.innerHTML).toBe('<div class="univer-text-sm"><p>裁剪</p><p>文字环绕</p></div>')
+    rerender(createElement(panelOf(components), { selected: false }))
+    expect(container.innerHTML).toBe('')
+    expect(warned).not.toHaveBeenCalled()
+  })
+
+  it('SDK 里没有这个名字（升级之后改了名）：抛错', () => {
+    expect(() => hideDocDrawingPosition(setup().univer)).toThrow(DOC_PANEL)
   })
 })

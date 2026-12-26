@@ -1,6 +1,6 @@
 # UR-058 文字文档：图片没有选中时，撤销“衬于/浮于文字”的切换，图片跑到画布左上角
 
-状态：本项目的平台在撤销、重做之后请 SDK 重画图片，没有打补丁；未发送上游。发现于 M6-P4 S4（2026-12-26，浏览器用例与 `@univerjs/docs-drawing-ui` 1.0.1 的代码）。
+状态：平台在图片的数据变了、SDK 没有重新排版时补排一次，图片随之重画，没有打补丁；未发送上游。发现于 M6-P4 S4（2026-12-26，浏览器用例与 `@univerjs/docs-drawing-ui` 1.0.1 的代码）。
 
 ## 现象
 
@@ -22,7 +22,7 @@
 
 ## 本项目的处理与验证
 
-`apps/web/src/editor/doc-images/image-policy.ts`：撤销、重做之后执行 `doc.command.move-inline-drawing`，只带 `needRefreshDrawings`，那一路只重画、不改文档。
+`apps/web/src/editor/doc-images/image-float.ts`（[S10 spec](../v0.1/M6-文字文档/specs/P4-S10-浮动图片的位置与绕排.md) §4.4）：正文每变一次，看排版结果里用的图片数据是不是现在的，不是就重新排一次。撤销、重做也走变更。UR-069 一并解决。S4 当时的做法是撤销、重做之后只请求重画，已经去掉。
 
-- 单元测试：`apps/web/src/editor/doc-images/image-policy.test.ts`；
+- 单元测试：`apps/web/src/editor/doc-images/image-float.test.ts` 的“重新排版”；
 - 浏览器用例：`tests/e2e/specs/doc-editor/images.spec.ts` 的“浮动的图片拖到别处、换成衬于文字下方之后，点一下正文再撤销、重做”，处理之前 Chromium 失败（在 (0, 149)，应在 (487, 1193)）。

@@ -19,6 +19,7 @@ function clean(body: IDocumentBody, { data = {}, intoCell = false }: Given = {})
   const report = newPasteReport()
   const cleaned = cleanPaste(body, data, {
     contentWidth: 600,
+    marginLeft: 60,
     image: (source, size) => source === ASSET ? { source, docTransform: { size } } : undefined,
     intoCell: () => intoCell,
   }, report)

@@ -577,11 +577,10 @@ describe('文字文档编辑器：守卫与粘贴的处理（M6-P2 S5 spec §3�
     }
   })
 
-  it('表格守卫与插入图片请 SDK 重画图片（同一个）：执行这份文档的重画命令（只带 needRefreshDrawings），成功时不报；命令失败（命令不在，同 SDK 升级之后改了名）不抛出，交给 reportError（S9 审查 C Minor-1）', async () => {
+  it('表格守卫请 SDK 重画图片：执行这份文档的重画命令（只带 needRefreshDrawings），成功时不报；命令失败（命令不在，同 SDK 升级之后改了名）不抛出，交给 reportError（S9 审查 C Minor-1）', async () => {
     const { editor, facade } = await open('edit')
     try {
       const redraw = vi.mocked(installDocTableGuards).mock.calls[0]?.[1].redrawDrawings
-      expect(vi.mocked(installDocContent).mock.calls[0]?.[2].redraw).toBe(redraw)
       // jsdom 里没有注册 docs-drawing-ui：重画的命令不在
       expect(() => redraw?.()).not.toThrow()
       await vi.waitFor(() => expect(reported).toHaveBeenCalledTimes(1))

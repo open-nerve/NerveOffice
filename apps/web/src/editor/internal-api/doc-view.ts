@@ -121,15 +121,22 @@ export function docCaretInView(univer: Univer, unitId: string): boolean {
   return bottom > shown.top && bottom - Math.min(height, TYPING_HEIGHT) < shown.bottom && left + width > shown.left && left < shown.right
 }
 
-/** 正文的宽（像素）；还没有排版、渲染单元不在时为 undefined */
-export function docContentWidth(univer: Univer, unitId: string): number | undefined {
+/** 正文的宽与左边的页边距（像素） */
+export interface DocTextArea {
+  readonly width: number
+  readonly marginLeft: number
+}
+
+/** 按现在的排版；还没有排版、渲染单元不在时为 undefined */
+export function docTextArea(univer: Univer, unitId: string): DocTextArea | undefined {
   const injector = injectorOf(univer)
   const render = injector.has(IRenderManagerService) ? injector.get(IRenderManagerService).getRenderUnitById(unitId) : undefined
   const page = render?.with(DocSkeletonManagerService).getSkeleton()?.getSkeletonData()?.pages[0]
   if (page === undefined)
     return undefined
-  const width = page.pageWidth - page.marginLeft - page.marginRight
-  return Number.isFinite(width) && width > 0 ? width : undefined
+  const { pageWidth, marginLeft, marginRight } = page
+  const width = pageWidth - marginLeft - marginRight
+  return Number.isFinite(width) && width > 0 ? { width, marginLeft } : undefined
 }
 
 /** 这份文档的主视口：渲染服务、渲染单元或主视口不在时为 undefined */

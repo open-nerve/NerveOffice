@@ -6,7 +6,7 @@ import { DocBackScrollRenderController, DocSelectionRenderService } from '@unive
 import { IRenderManagerService } from '@univerjs/engine-render'
 import { ILayoutService } from '@univerjs/ui'
 import { describe, expect, it, vi } from 'vitest'
-import { docCaretInView, docContentWidth, docMainSelection, docMainViewport, docTextSelections, focusDoc, placeDocCaretAt } from './doc-view.ts'
+import { docCaretInView, docMainSelection, docMainViewport, docTextArea, docTextSelections, focusDoc, placeDocCaretAt } from './doc-view.ts'
 
 const UNIT = 'doc-1'
 
@@ -148,21 +148,21 @@ describe('光标看不看得见', () => {
   })
 })
 
-describe('正文的宽', () => {
+describe('正文的宽与左边的页边距', () => {
   const withPages = (pages: readonly object[] | undefined): Univer => univerWith(new Map([[IRenderManagerService, { getRenderUnitById: (unitId: string) => unitId === UNIT
     ? { with: (token: unknown) => token === DocSkeletonManagerService ? { getSkeleton: () => ({ getSkeletonData: () => pages === undefined ? null : { pages } }) } : undefined }
     : null }]]))
 
   it('按排版结果：第一页的页宽减去两边', () => {
-    expect(docContentWidth(withPages([{ pageWidth: 794, marginLeft: 67, marginRight: 67 }]), UNIT)).toBe(660)
+    expect(docTextArea(withPages([{ pageWidth: 794, marginLeft: 60, marginRight: 74 }]), UNIT)).toEqual({ width: 660, marginLeft: 60 })
   })
 
   it('还没有排版、宽度算不出来、渲染单元或渲染服务不在：undefined', () => {
-    expect(docContentWidth(withPages(undefined), UNIT)).toBeUndefined()
-    expect(docContentWidth(withPages([]), UNIT)).toBeUndefined()
-    expect(docContentWidth(withPages([{ pageWidth: Number.POSITIVE_INFINITY, marginLeft: 0, marginRight: 0 }]), UNIT)).toBeUndefined()
-    expect(docContentWidth(withPages([{ pageWidth: 794, marginLeft: 67, marginRight: 67 }]), 'other')).toBeUndefined()
-    expect(docContentWidth(univerWith(new Map()), UNIT)).toBeUndefined()
+    expect(docTextArea(withPages(undefined), UNIT)).toBeUndefined()
+    expect(docTextArea(withPages([]), UNIT)).toBeUndefined()
+    expect(docTextArea(withPages([{ pageWidth: Number.POSITIVE_INFINITY, marginLeft: 0, marginRight: 0 }]), UNIT)).toBeUndefined()
+    expect(docTextArea(withPages([{ pageWidth: 794, marginLeft: 67, marginRight: 67 }]), 'other')).toBeUndefined()
+    expect(docTextArea(univerWith(new Map()), UNIT)).toBeUndefined()
   })
 })
 

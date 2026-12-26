@@ -1,10 +1,11 @@
-// 选中的图片（doc-image-selection.ts，M6-P4 S4 spec §6.5）：真实的图片服务；渲染单元是替身，取消选中由 SDK 的 Transformer 做，在浏览器里核对
-// （E2E images.spec.ts、image-transfer.spec.ts）
+// 选中的图片（doc-image-selection.ts，M6-P4 S4 spec §6.5、S10 spec §4.5）：真实的图片服务与选区服务；渲染单元是替身，取消选中由 SDK 的
+// Transformer 做、选区由 docs-ui 画，在浏览器里核对（E2E images.spec.ts、image-transfer.spec.ts、image-float.spec.ts）
 import { Univer, UniverInstanceType } from '@univerjs/core'
+import { DocSelectionManagerService } from '@univerjs/docs'
 import { IDrawingManagerService, UniverDrawingPlugin } from '@univerjs/drawing'
 import { IRenderManagerService } from '@univerjs/engine-render'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { deselectDocImages, selectedDocImages } from './doc-image-selection.ts'
+import { coverDocImages, deselectDocImages, selectedDocImages } from './doc-image-selection.ts'
 import { injectorOf } from './injector.ts'
 
 vi.hoisted(() => {
@@ -52,6 +53,17 @@ describe('选中的图片', () => {
     deselectDocImages(univer, UNIT)
     expect(clearSelectedObjects).toHaveBeenCalledOnce()
     expect(() => deselectDocImages(open(null).univer, UNIT)).not.toThrow()
+  })
+
+  it('把文字选区盖到这几个占位上：同 SDK 选中图片时的写法，画面不跟着滚；选区服务不在时什么也不做', () => {
+    const { univer } = open()
+    expect(() => coverDocImages(univer, UNIT, [4])).not.toThrow()
+    const injector = injectorOf(univer)
+    injector.add([DocSelectionManagerService])
+    const asked: unknown[] = []
+    injector.get(DocSelectionManagerService).refreshSelection$.subscribe(refresh => refresh !== null && asked.push(refresh))
+    coverDocImages(univer, UNIT, [4, 9])
+    expect(asked).toEqual([expect.objectContaining({ unitId: UNIT, subUnitId: UNIT, isEditing: false, docRanges: [{ startOffset: 4, endOffset: 5, segmentId: '' }, { startOffset: 9, endOffset: 10, segmentId: '' }] })])
   })
 
   it('图片与渲染的服务不在：没有选中的，取消选中不抛错', () => {

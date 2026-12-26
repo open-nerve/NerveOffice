@@ -196,13 +196,16 @@ class BlockWriter {
   }
 }
 
+/** 网页里没有浮动图片，用不上页边距 */
+type HtmlOptions = Pick<ReadFragmentOptions, 'contentWidth' | 'image'>
+
 class HtmlReader {
   lostImages = 0
   private readonly lists = new HtmlLists()
-  private readonly options: ReadFragmentOptions
+  private readonly options: HtmlOptions
   private writer = new BlockWriter()
 
-  constructor(options: ReadFragmentOptions) {
+  constructor(options: HtmlOptions) {
     this.options = options
   }
 
@@ -392,7 +395,7 @@ function plainPhrase(blocks: readonly PasteBlock[]): PasteParagraph | undefined 
   return Object.keys(rest).length === 0 ? { kind: 'paragraph', inlines: only.inlines } : undefined
 }
 
-export function readPasteHtml(html: string, options: ReadFragmentOptions): PasteReading {
+export function readPasteHtml(html: string, options: HtmlOptions): PasteReading {
   const { body } = new DOMParser().parseFromString(html, 'text/html')
   const reader = new HtmlReader(options)
   const blocks = reader.read(body, PLAIN_TEXT_CONTEXT, PLAIN_BLOCK)

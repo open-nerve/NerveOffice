@@ -1,4 +1,5 @@
-// 文字文档图片用例的小助手（specs/doc-editor/images.spec.ts，M6-P4 S4；image-transfer.spec.ts，S5；环绕方式的几个原在 tables.spec.ts）：
+// 文字文档图片用例的小助手（specs/doc-editor/images.spec.ts，M6-P4 S4；image-transfer.spec.ts，S5；image-float.spec.ts，S10；环绕方式的几个原在
+// tables.spec.ts）：
 // 选文件、粘贴与拖放文件、上传的个数与扣住上传、页头的一行提示、正文里的图片、画出来的像素，选中图片与之后的浮动工具栏、图片面板
 import type { Locator, Page } from '@playwright/test'
 import { Buffer } from 'node:buffer'
@@ -26,10 +27,14 @@ export async function chooseImages(page: Page, open: () => Promise<void>, names:
 /** 剪贴板或拖进来的一个文件：样本图片按名字取；别的给名字与类型，不给内容时是一小段文字（空文件另有说法） */
 export type TransferFile = SampleImage | { readonly name: string, readonly type: string, readonly content?: Buffer }
 
+/** 一张纯色的图片 */
+export async function plainImage(width: number, height: number, name = 'plain.png'): Promise<TransferFile> {
+  return { name, type: 'image/png', content: await sharp({ create: { width, height, channels: 3, background: '#2f6fde' } }).png().toBuffer() }
+}
+
 /** count 张高的图片（120×400，纯色）：窄，几张排得进一行；高，一张就把光标推到矮的窗口外面去 */
 export async function tallImages(count: number): Promise<TransferFile[]> {
-  const content = await sharp({ create: { width: 120, height: 400, channels: 3, background: '#2f6fde' } }).png().toBuffer()
-  return Array.from({ length: count }, (_, index) => ({ name: `tall-${index + 1}.png`, type: 'image/png', content }))
+  return Promise.all(Array.from({ length: count }, async (_, index) => plainImage(120, 400, `tall-${index + 1}.png`)))
 }
 
 const IMAGE_TYPES: Readonly<Record<string, string>> = { png: 'image/png', webp: 'image/webp', jpg: 'image/jpeg', gif: 'image/gif' }

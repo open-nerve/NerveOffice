@@ -22,8 +22,10 @@ export interface PasteFragment {
 }
 
 export interface ReadFragmentOptions {
-  /** 没有数据的表格建成多宽（像素） */
+  /** 正文的宽（像素）：没有数据的表格建成这么宽 */
   readonly contentWidth: number
+  /** 左边的页边距（像素）：浮动图片的位置按它与正文的宽换算 */
+  readonly marginLeft: number
   /** 一张图片在这份文档里的数据；不是本平台的为 undefined */
   readonly image: (source: unknown, size: { readonly width: number, readonly height: number }) => object | undefined
 }
@@ -116,12 +118,12 @@ class FragmentReader {
   private readonly styles: SpanReader<ITextStyle>
   private readonly links: SpanReader<string>
   private readonly fragment: PasteFragment
-  private readonly image: ReadFragmentOptions['image']
+  private readonly options: ReadFragmentOptions
 
-  constructor(fragment: PasteFragment, image: ReadFragmentOptions['image']) {
+  constructor(fragment: PasteFragment, options: ReadFragmentOptions) {
     const { body } = fragment
     this.fragment = fragment
-    this.image = image
+    this.options = options
     this.paragraphs = new Map((body.paragraphs ?? []).map(paragraph => [paragraph.startIndex, paragraph]))
     this.images = new Map((body.customBlocks ?? []).map(block => [block.startIndex, block.blockId]))
     this.tableIds = new Map((body.tables ?? []).map(table => [table.startIndex, table.tableId]))
@@ -189,15 +191,13 @@ class FragmentReader {
     const { width, height } = record(record(drawing.docTransform).size ?? drawing.transform)
     // 只有图片（DrawingTypeEnum.DRAWING_IMAGE 为 0）；形状、图表等平台没有
     const base = drawing.drawingType === 0 && typeof width === 'number' && typeof height === 'number' && width > 0 && height > 0
-      ? this.image(drawing.source, { width, height })
+      ? this.options.image(drawing.source, { width, height })
       : undefined
     if (base === undefined) {
       this.lostImages += 1
       return
     }
-    // 比正文宽的由平台按比例缩小了
-    const fitted = record(record(record(base).docTransform).size).width
-    this.layer.inlines.push({ kind: 'image', drawing: cleanDrawing(drawing, base, typeof fitted === 'number' && typeof width === 'number' ? fitted / width : 1) })
+    this.layer.inlines.push({ kind: 'image', drawing: cleanDrawing(drawing, base, this.options) })
   }
 
   /** 表格的标记；不成对时交回 false。别的标记不认识，放过 */
@@ -272,8 +272,8 @@ function tableOf({ rows, data }: ReadTable, contentWidth: number): PasteBlock {
   return { kind: 'table', rows: even, source: cleanTable(data, blank) }
 }
 
-export function readPasteFragment(fragment: PasteFragment, { contentWidth, image }: ReadFragmentOptions): PasteReading | undefined {
-  const reader = new FragmentReader(fragment, image)
+export function readPasteFragment(fragment: PasteFragment, options: ReadFragmentOptions): PasteReading | undefined {
+  const reader = new FragmentReader(fragment, options)
   if (!reader.read())
     return undefined
   const { root, lostImages } = reader
@@ -287,5 +287,5 @@ export function readPasteFragment(fragment: PasteFragment, { contentWidth, image
     const [cell = []] = only.rows[0]
     return { content: { blocks: cell, open: mergesIntoTarget(cell) }, lostImages }
   }
-  return { content: { blocks: blocks.map(block => block.kind === 'paragraph' ? block : tableOf(block, contentWidth)), open }, lostImages }
+  return { content: { blocks: blocks.map(block => block.kind === 'paragraph' ? block : tableOf(block, options.contentWidth)), open }, lostImages }
 }

@@ -24,7 +24,7 @@ function image(source: unknown, { width, height }: { readonly width: number, rea
 }
 
 function read(fragment: PasteFragment) {
-  return readPasteFragment(fragment, { contentWidth: 600, image })
+  return readPasteFragment(fragment, { contentWidth: 600, marginLeft: 60, image })
 }
 const readBody = (body: IDocumentBody, rest: Omit<PasteFragment, 'body'> = {}) => read({ body, ...rest })
 function lines(body: IDocumentBody, rest?: Omit<PasteFragment, 'body'>): string[] | undefined {
@@ -81,7 +81,7 @@ describe('链接', () => {
 })
 
 describe('图片', () => {
-  const drawing = { drawingType: 0, source: ASSET, unitId: 'other', docTransform: { size: { width: 80, height: 40 }, positionH: { relativeFrom: 0, posOffset: 12 } }, layoutType: 3, evil: '<script>' }
+  const drawing = { drawingType: 0, source: ASSET, unitId: 'other', docTransform: { size: { width: 80, height: 40 }, positionH: { relativeFrom: 3, posOffset: 40 }, positionV: { relativeFrom: 1, posOffset: 7 } }, layoutType: 3, evil: '<script>' }
 
   it('本平台的留下：归到这份文档，认识的字段照旧，别的去掉', () => {
     const reading = readBody({ dataStream: '\b\r', customBlocks: [{ startIndex: 0, blockId: 'd' }] }, { drawings: { d: drawing } })
@@ -89,7 +89,7 @@ describe('图片', () => {
     const [block] = reading?.content.blocks ?? []
     expect(block?.kind === 'paragraph' ? block.inlines : []).toEqual([{
       kind: 'image',
-      drawing: { unitId: 'target', source: ASSET, layoutType: 3, docTransform: { size: { width: 80, height: 40 }, positionH: { relativeFrom: 0, posOffset: 12 }, positionV: PLACED.positionV, angle: 0 } },
+      drawing: { unitId: 'target', source: ASSET, layoutType: 3, docTransform: { size: { width: 80, height: 40 }, positionH: { relativeFrom: 3, posOffset: 40 }, positionV: { relativeFrom: 1, posOffset: 7 }, angle: 0 } },
     }])
   })
 
@@ -105,10 +105,38 @@ describe('图片', () => {
     expect(cleaned({ transform: { width: 60, height: 30 }, docTransform: { angle: 0 } })).toMatchObject({ docTransform: { size: { width: 60, height: 30 }, ...PLACED } })
   })
 
-  it('位置缺了一样的、环绕不是平台有的、按形状裁剪的：用新建的那一份，或者换成最接近的', () => {
-    const docTransform = { size: { width: 60, height: 30 }, positionH: { posOffset: 5 }, positionV: { relativeFrom: 0 } }
-    expect(cleaned({ docTransform, layoutType: 5, prstGeom: 'ellipse', adjustValues: { source: 1 } })).toEqual({ unitId: 'target', source: ASSET, layoutType: 3, docTransform: { size: { width: 60, height: 30 }, ...PLACED } })
-    expect(cleaned({ docTransform: { ...docTransform, positionH: { relativeFrom: 3, align: 2 } } })).toMatchObject({ docTransform: { positionH: { relativeFrom: 3, align: 2 } } })
+  it('环绕不是平台有的换成最接近的；按形状裁剪的不收；嵌入型的不带位置，用新建的那一份', () => {
+    const docTransform = { size: { width: 60, height: 30 }, positionH: { relativeFrom: 3, posOffset: 5 }, positionV: { relativeFrom: 1, posOffset: 5 } }
+    expect(cleaned({ docTransform, layoutType: 5, prstGeom: 'ellipse', adjustValues: { source: 1 } })).toEqual({ unitId: 'target', source: ASSET, layoutType: 3, docTransform: { ...docTransform, angle: 0 } })
+    expect(cleaned({ docTransform })).toEqual({ unitId: 'target', source: ASSET, layoutType: 0, docTransform: { size: docTransform.size, ...PLACED } })
+  })
+
+  // 正文宽 600，左边的页边距 60；图片宽 60。以页边距为准的偏移比“离正文左边多远”少一个页边距（doc-image-layout.ts）
+  it.each([
+    ['以页边距为准（平台的写法）', { relativeFrom: 3, posOffset: 40 }, 40],
+    ['以页面为准：从页面的左边量', { relativeFrom: 0, posOffset: 100 }, -20],
+    ['以栏为准：从正文的左边量', { relativeFrom: 1, posOffset: 100 }, 40],
+    ['靠左', { relativeFrom: 1, align: 2 }, -60],
+    ['居中', { relativeFrom: 3, align: 0 }, 210],
+    ['靠右', { relativeFrom: 0, align: 4 }, 480],
+    ['没写相对谁', { posOffset: 5 }, -60],
+    ['离多远不是数', { relativeFrom: 1, posOffset: '5' }, -60],
+    ['相对平台算不出来的', { relativeFrom: 7, posOffset: 5 }, -60],
+    ['没有', undefined, -60],
+    ['伸出页面右边：贴着页面的右边', { relativeFrom: 3, posOffset: 9000 }, 540],
+    ['伸出页面左边：贴着页面的左边', { relativeFrom: 0, posOffset: -500 }, -120],
+  ])('浮动图片的水平位置，%s：换成以页边距为准', (_name, positionH, posOffset) => {
+    expect(cleaned({ layoutType: 3, docTransform: { size: { width: 60, height: 30 }, positionH } })).toMatchObject({ docTransform: { positionH: { relativeFrom: 3, posOffset } } })
+  })
+
+  it.each([
+    ['以段落为准（平台的写法）', { relativeFrom: 1, posOffset: 25 }, 25],
+    ['以页面为准', { relativeFrom: 0, posOffset: 300 }, 0],
+    ['以段落为准的对齐', { relativeFrom: 1, align: 4 }, 0],
+    ['离得太远', { relativeFrom: 1, posOffset: 1e9 }, 0],
+    ['没有', undefined, 0],
+  ])('浮动图片的竖直位置，%s：以段落为准，算不出来的放在段落的起点', (_name, positionV, posOffset) => {
+    expect(cleaned({ layoutType: 1, docTransform: { size: { width: 60, height: 30 }, positionV } })).toMatchObject({ docTransform: { positionV: { relativeFrom: 1, posOffset } } })
   })
 
   it.each([

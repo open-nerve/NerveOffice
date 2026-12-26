@@ -579,7 +579,7 @@ Codex 合并前评审 CX2：文字文档改了“段落设置”的行距之后�
   - `platformImage`、`fitImageSize`（`internal-api/image-size.ts`）：插入之前对地址与尺寸的核对与缩放，从表格的 `image-input-insert.ts` 抽出来共用。
 - **新增登记**（`common-ui.ts`）：
   - `installDocImageKeys`（`internal-api/doc-image-keys.ts`）：选中图片之后补上另一个删除键，加上 Esc；
-  - `keepImageLeftOnWrap`（`internal-api/doc-image-wrap.ts`）：图片由嵌入型改成浮动时，按排版结果重写水平位置，留在画面上原来的地方（UR-057）；
+  - `keepImageLeftOnWrap`（`internal-api/doc-image-wrap.ts`）：图片由嵌入型改成浮动时，按排版结果重写水平位置，留在画面上原来的地方（UR-057）。S10 改为接管整条命令，这一项去掉，见下；
   - `hideDrawingArrange`（`internal-api/drawing-panel.ts`）：把 drawing-ui 登记的组件 `drawing-ui.arrange` 换成什么也不画的，收起侧栏的“层级”；
   - `replaceDocMenuButton` 多收三样：与键不同的命令、执行时的参数、平台自己算的禁用（一订阅就先算一次）；
   - `selectedDocImages`、`deselectDocImages`（`internal-api/doc-image-selection.ts`，审查之后加的）：选中的是哪几张图片，取消选中。SDK 选中图片时让文字选区盖住占位，反过来文字选区去了别处图片仍算选中，平台据此取消（S4 spec §6.5）；
@@ -589,9 +589,8 @@ Codex 合并前评审 CX2：文字文档改了“段落设置”的行距之后�
   - `docRangesAfter` 用的换算两端同一个方向，选中了内容的，末端由平台换另一个方向再算一次；
   - 变更执行之后，SDK 按路径认出新加、去掉的图片，再交给画面（`getAddOrRemoveDrawings`）；
   - 焦点在对话框、查找框这类输入框里时，SDK 刷新选区不抢焦点（`_shouldPreserveExternalFocus`）；
-  - 隐藏输入框得到焦点时，SDK 当即让图片响应点击（UR-056）；`doc.command.move-inline-drawing` 只带 `needRefreshDrawings` 时只重画图片（UR-058，P3 起就用）；
-  - SDK 在插件就绪时登记换环绕方式的执行前监听，创建文档之后装上的排在它后面。
-- **测试**：`internal-api/` 下 `doc-image-edit`（与 SDK 自己的写法逐项对照）、`doc-offsets`、`doc-image-keys`、`doc-image-wrap`、`drawing-panel`、`image-size` 各一份，`doc-images/image-policy.test.ts` 用真实的 docs 插件走完整流程；E2E `specs/doc-editor/images.spec.ts`。
+  - 隐藏输入框得到焦点时，SDK 当即让图片响应点击（UR-056）；`doc.command.move-inline-drawing` 只带 `needRefreshDrawings` 时只重画图片（P3 起表格守卫就用；UR-058 起初也用它，S10 起改为补排一次）；
+- **测试**：`internal-api/` 下 `doc-image-edit`（与 SDK 自己的写法逐项对照）、`doc-offsets`、`doc-image-keys`、`drawing-panel`、`image-size` 各一份，`doc-images/image-policy.test.ts` 用真实的 docs 插件走完整流程；E2E `specs/doc-editor/images.spec.ts`。
 - **移除条件**：上游逐张上传、按上传的响应定尺寸、插入那一刻再定位置，并且会用、会清段落把手的位置之后，再评估退回 SDK 的流程。
 
 ## M6-P4 S5 的补充：文字文档粘贴的入口与拖放的位置（2026-12-26）
@@ -611,7 +610,7 @@ Codex 合并前评审 CX2：文字文档改了“段落设置”的行距之后�
 - **新增登记**（`common-ui.ts`）：
   - `replaceDocHtmlConverter`、`hookDocClipboard`、`transformCopiedHtml`（`internal-api/doc-clipboard.ts`），连同 S5 的 `interceptDocPaste`。其中 `replaceDocHtmlConverter` 换的是服务的**私有字段** `_htmlToUDM`。平台此前没有换过 SDK 的私有字段，这是第一处；接受的理由：SDK 没有别的入口，换在这里，同页复制、内部片段与粘贴选项的切换都仍由 SDK 处理；字段不在时打开编辑器就抛错，不会悄悄用回 SDK 的转换；
   - `DOC_FRAGMENT_TYPE`、`dropDocFragment`（同一个文件）：SDK 复制时写进剪贴板的完整片段，一份是自己的类型，一份编码之后放在 HTML 的注释里。两个写法 SDK 都没有导出；
-  - `docContentWidth`（`internal-api/doc-view.ts`）：排版结果里正文的宽；
+  - `docTextArea`（`internal-api/doc-view.ts`）：排版结果里正文的宽与左边的页边距（S10 之前叫 `docContentWidth`，只有宽）；
   - `genTableSource`：docs-ui 公开导出的新建表格的数据。
 - **新增登记**（`common.ts`）：
   - `createParagraphId`、`createSectionId`、`generateRandomId`、`validateDocBodyStructure`：core 公开导出，`doc-paste/doc-fragment.ts` 拼正文用；
@@ -624,3 +623,24 @@ Codex 合并前评审 CX2：文字文档改了“段落设置”的行距之后�
   - `inner-paste` 收 `tableSource` 与 `drawings`，不收 `lists`：文档自己定义的编号带不过去，换成预设的。
 - **测试**：`internal-api/` 下 `doc-clipboard`、`paste-values`、`doc-view`、`doc-offsets`；`doc-paste/` 各模块一份，另有随机拼的内容；E2E `specs/doc-editor/paste.spec.ts`。SDK 升级时先看 `replaceDocHtmlConverter` 与这份用例。
 - **移除条件**：SDK 给出替换 HTML 转换的公开接口之后，不再动私有字段；转换与清洗的规则是平台策略，留着。
+
+## M6-P4 S10 的补充：浮动图片的位置与绕排（2026-12-26）
+
+- **问题**：SDK 1.0.1 的浮动图片在连续版式里，画、绕排、拖动与段落的起点各按各的算法：图片压着字，松手之后跑到别处，拖动之后接着打字还会改坏正文（[S10 spec](../v0.1/M6-文字文档/specs/P4-S10-浮动图片的位置与绕排.md) §2、§3，UR-068～UR-073）。
+- **决定**：不打补丁。平台写进文档的浮动位置只有一种：水平以页边距为准、竖直以段落为准，1.0.1 里只有它几处一致。改环绕方式的命令照 S3 接管；拖动的命令照旧，执行前改写它带的位置与占位；正文每变一次，图片的数据比排版新就补排一次。写的都是绝对的值，上游改好之后不会多算。
+- **新增登记**（`common.ts`）：
+  - `changeDocImages`、`DOC_IMAGE_WRAPS`、`isDocImageWrapStyle`、`floatingImagePosition`（`internal-api/doc-image-edit.ts`）：几张图片的环绕方式、位置与占位在同一次变更里改；
+  - `afterCommand`（`internal-api/commands.ts`）：命令执行完之后通知，排在 SDK 自己的监听后面。Facade 的 `CommandExecuted` 排在前面，那时 SDK 还没有重新排版。
+- **新增登记**（`common-ui.ts`）：
+  - `docImageLayout`、`relayoutChangedImages`（`internal-api/doc-image-layout.ts`）：从排版结果、从画布读图片的位置，段落的起点；补排一次；
+  - `coverDocImages`（`internal-api/doc-image-selection.ts`）：把文字选区盖到图片的占位上；
+  - `hideDocDrawingPosition`（`internal-api/drawing-panel.ts`）：图片侧栏去掉“位置”；
+  - `docTextIn`、`laidOutLines`（`internal-api/doc-drawing-rect.ts`）：一个矩形里画着哪些字，只给测试用。
+- **去掉登记**：`keepImageLeftOnWrap`。
+- **依赖的 SDK 行为**：
+  - 图片的 `aLeft`、`aTop` 与各行的 `top`、`lineHeight` 是排版结果里的字段，不是公开的约定；
+  - 以页边距为准的水平位置在连续版式里多加一个页边距。上游改掉时已有文档要换算（DEF-105）；
+  - 变更之后，SDK 重新排过的图片数据与快照里的是同一个对象，没有排过就不是；
+  - 图片侧栏是一个 `div`，里面依次是三块。
+- **测试**：`internal-api/doc-image-layout.test.ts` 在 jsdom 里跑 SDK 真实的排版，钉住上面几条；`doc-images/image-float.test.ts`；E2E `specs/doc-editor/image-float.spec.ts`。SDK 升级时先看这三份。
+- **移除条件**：上游修好 UR-068～UR-073 之后，退回 SDK 的两条命令；位置的写法与 DEF-105 一起定。

@@ -1,10 +1,10 @@
-// 图片插进文字文档正文的写法（M6-P4 S4 spec §5；doc-images/image-policy.ts 用）：拼出 doc.mutation.rich-text-editing 要的 actions，用 core 公开的
-// TextX、JSONX。正文里一个 \b 加 customBlocks，图片数据进 drawings 与 drawingsOrder 的末尾，都在同一次变更里；SDK 按路径认出新加的图片、画出来
-// （docs-drawing-ui 的 getAddOrRemoveDrawings）。
-// 不用 core 的 BuildTextUtils.drawing.add：空白文档里它把位置 0 改成 1，图片落在第二段；它也不能单独成段。图片数据的字段照 SDK 插入时写的
-// （docs-drawing-ui 的 _insertFloatImages）：嵌入型，位置写 0，改成浮动时 SDK 按画面上的位置重算
-import type { IDocumentData, JSONXActions, TextXAction } from '@univerjs/core'
-import { BooleanNumber, createParagraphId, DrawingTypeEnum, ImageSourceType, JSONX, PositionedObjectLayoutType, TextXActionType, WrapTextType } from '@univerjs/core'
+// 文字文档正文里图片的写法（M6-P4；doc-images/ 用）：拼出 doc.mutation.rich-text-editing 要的 actions，用 core 公开的 TextX、JSONX。
+// - 插入（S4 spec §5）：正文里一个 \b 加 customBlocks，图片数据进 drawings 与 drawingsOrder 的末尾，都在同一次变更里；SDK 按路径认出新加的
+//   图片、画出来（docs-drawing-ui 的 getAddOrRemoveDrawings）。不用 core 的 BuildTextUtils.drawing.add：空白文档里它把位置 0 改成 1，图片落在
+//   第二段；它也不能单独成段。图片数据的字段照 SDK 插入时写的（docs-drawing-ui 的 _insertFloatImages）：嵌入型，位置写 0，改成浮动时再算；
+// - 改环绕方式、位置，把占位往前挪（S10 spec §4）：几张图片在同一次变更里。浮动的位置只有一种写法：水平以页边距为准，竖直以占位所在的段落为准
+import type { ICustomBlock, IDocumentData, JSONXActions, JSONXPath, TextXAction } from '@univerjs/core'
+import { BooleanNumber, createParagraphId, DrawingTypeEnum, ImageSourceType, JSONX, ObjectRelativeFromH, ObjectRelativeFromV, PositionedObjectLayoutType, TextXActionType, WrapTextType } from '@univerjs/core'
 import { buildDocTransform, docDrawingPositionToTransform } from '@univerjs/docs'
 
 export interface DocImageData {
@@ -80,4 +80,93 @@ export function insertDocImage(target: DocImageTarget, image: DocImageData, { at
     jsonX.insertOp(['drawingsOrder', target.drawingsOrder?.length ?? 0], drawingId),
   ]
   return operations.reduce<JSONXActions>((all, operation) => JSONX.compose(all, operation), null)
+}
+
+/** 浮动图片在数据里的位置：离页边距多远、离占位所在的段落的起点多远 */
+export interface FloatingImagePlace {
+  readonly x: number
+  readonly y: number
+}
+
+/** 写成 SDK 的 docTransform 里的两项 */
+export function floatingImagePosition({ x, y }: FloatingImagePlace): { readonly positionH: object, readonly positionV: object } {
+  return { positionH: { relativeFrom: ObjectRelativeFromH.MARGIN, posOffset: x }, positionV: { relativeFrom: ObjectRelativeFromV.PARAGRAPH, posOffset: y } }
+}
+
+/** 环绕方式：SDK 的名字（docs-drawing 的 TextWrappingStyle）与它写进数据的两项；只有衬于、浮于文字写 behindDoc */
+export const DOC_IMAGE_WRAPS = {
+  inline: { layoutType: PositionedObjectLayoutType.INLINE },
+  behindText: { layoutType: PositionedObjectLayoutType.WRAP_NONE, behindDoc: BooleanNumber.TRUE },
+  inFrontOfText: { layoutType: PositionedObjectLayoutType.WRAP_NONE, behindDoc: BooleanNumber.FALSE },
+  wrapSquare: { layoutType: PositionedObjectLayoutType.WRAP_SQUARE },
+  wrapTopAndBottom: { layoutType: PositionedObjectLayoutType.WRAP_TOP_AND_BOTTOM },
+} as const
+
+export type DocImageWrapStyle = keyof typeof DOC_IMAGE_WRAPS
+
+export function isDocImageWrapStyle(value: unknown): value is DocImageWrapStyle {
+  return typeof value === 'string' && Object.hasOwn(DOC_IMAGE_WRAPS, value)
+}
+
+/** 一张图片要改的几样，省略的不动 */
+export interface DocImageChange {
+  readonly drawingId: string
+  readonly wrap?: DocImageWrapStyle
+  readonly place?: FloatingImagePlace
+  /** 占位挪到的偏移，不在它现在的位置后面 */
+  readonly moveTo?: number
+}
+
+/** 图片的数据里要改的一项：没变的不写 */
+function change(path: JSONXPath, old: unknown, value: unknown): JSONXActions[] {
+  if (JSON.stringify(old) === JSON.stringify(value))
+    return []
+  const jsonX = JSONX.getInstance()
+  return [old === undefined ? jsonX.insertOp(path, value) : jsonX.replaceOp(path, old, value)]
+}
+
+/** 占位往前挪：挪到同一处的几个一起插在那里，先后照旧，再逐个删掉原来的 */
+function moveBlocks(moves: readonly { readonly block: ICustomBlock, readonly to: number }[]): TextXAction[] {
+  const actions: TextXAction[] = []
+  let at = 0
+  const skipTo = (offset: number): void => {
+    if (offset > at)
+      actions.push({ t: TextXActionType.RETAIN, len: offset - at })
+    at = offset
+  }
+  for (const to of [...new Set(moves.map(move => move.to))].toSorted((a, b) => a - b)) {
+    const blocks = moves.filter(move => move.to === to).map(move => move.block).toSorted((a, b) => a.startIndex - b.startIndex)
+    skipTo(to)
+    actions.push({ t: TextXActionType.INSERT, len: blocks.length, body: { dataStream: '\b'.repeat(blocks.length), customBlocks: blocks.map((block, startIndex) => ({ ...block, startIndex })) } })
+    for (const { startIndex } of blocks) {
+      skipTo(startIndex)
+      actions.push({ t: TextXActionType.DELETE, len: 1 })
+      at += 1
+    }
+  }
+  return actions
+}
+
+/** 改这几张图片；没有要改的时为 null */
+export function changeDocImages(target: DocImageTarget, images: readonly DocImageChange[]): JSONXActions {
+  const moves = images.flatMap(({ drawingId, moveTo }) => {
+    const block = target.body?.customBlocks?.find(item => item.blockId === drawingId)
+    return block === undefined || moveTo === undefined ? [] : [{ block, to: moveTo }]
+  })
+  const edits = images.flatMap(({ drawingId, wrap, place }) => {
+    const drawing = target.drawings?.[drawingId]
+    if (drawing === undefined)
+      return []
+    const path = ['drawings', drawingId]
+    const wraps = wrap === undefined ? [] : Object.entries(DOC_IMAGE_WRAPS[wrap])
+    const positions = place === undefined ? [] : Object.entries(floatingImagePosition(place))
+    return [
+      ...wraps.flatMap(([key, value]) => change([...path, key], drawing[key as 'layoutType' | 'behindDoc'], value)),
+      ...positions.flatMap(([key, value]) => change([...path, 'docTransform', key], drawing.docTransform[key as 'positionH' | 'positionV'], value)),
+    ]
+  })
+  return [
+    ...(moves.length === 0 ? [] : [JSONX.getInstance().editOp(moveBlocks(moves), ['body'])]),
+    ...edits,
+  ].reduce<JSONXActions>((all, operation) => JSONX.compose(all, operation), null)
 }

@@ -4,8 +4,8 @@ import type { IDocumentBody, IDocumentData } from '@univerjs/core'
 import type { PasteCleaning } from './paste-clean.ts'
 import { DOC_TABLE_TOKENS } from '@nerve-office/contracts'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { canvasStandIn, layOut } from '../testing/doc-layout.test-support.ts'
 import { cleanPaste, newPasteReport } from './paste-clean.ts'
-import { canvasStandIn, layOut } from './paste-layout.test-support.ts'
 
 vi.hoisted(() => {
   // jsdom 没有 Path2D：界面包在模块求值时可能创建它
@@ -18,6 +18,7 @@ const TABLE = `${tableStart}${rowStart}${cellStart}格\r\n${cellEnd}${cellStart}
 
 const CLEANING: PasteCleaning = {
   contentWidth: 660,
+  marginLeft: 67,
   image: (source, { width, height }) => source === ASSET ? { unitId: 'doc', subUnitId: 'doc', drawingType: 0, imageSourceType: 'URL', source, layoutType: 0, docTransform: { size: { width, height }, positionH: { relativeFrom: 0, posOffset: 0 }, positionV: { relativeFrom: 1, posOffset: 0 }, angle: 0 } } : undefined,
   intoCell: () => false,
 }

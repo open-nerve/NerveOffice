@@ -4,12 +4,12 @@ import type { IDocumentBody, IDocumentData } from '@univerjs/core'
 import type { ReadFragmentOptions } from './body-blocks.ts'
 import { checkDocLinkRange, DOC_TABLE_TOKENS } from '@nerve-office/contracts'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { canvasStandIn, layOut } from '../testing/doc-layout.test-support.ts'
 import { readPasteFragment } from './body-blocks.ts'
 import { buildDocFragment, docFragmentSound } from './doc-fragment.ts'
 import { readPasteHtml } from './html-blocks.ts'
 import { contentLines } from './paste-blocks.test-support.ts'
 import { cleanPaste, newPasteReport } from './paste-clean.ts'
-import { canvasStandIn, layOut } from './paste-layout.test-support.ts'
 
 vi.hoisted(() => {
   // jsdom 没有 Path2D：界面包在模块求值时可能创建它
@@ -25,6 +25,7 @@ const ROUNDS = 300
 function cleaning(intoCell: boolean): ReadFragmentOptions & { readonly intoCell: () => boolean } {
   return {
     contentWidth: 660,
+    marginLeft: 67,
     // 与真实的一样（doc-image-edit.ts 的 docImageDrawing）：是图片（DrawingTypeEnum.DRAWING_IMAGE 为 0），尺寸与位置都写全
     image: (source, size) => source === ASSET ? { unitId: 'doc', drawingType: 0, source, layoutType: 0, docTransform: { size, positionH: { relativeFrom: 0, posOffset: 0 }, positionV: { relativeFrom: 1, posOffset: 0 }, angle: 0 } } : undefined,
     intoCell: () => intoCell,

@@ -5,7 +5,7 @@
 //   或者用平台自己新建的那一份里的（complete 与 base；paste-layout.test.ts 真的排一遍）；
 // - 多出来的字段一律不要：平台不开放、SDK 也不会在新式版面里画出来的那些（分页控制、脚注等）随之去掉
 import type { IBullet, IDocumentData, IParagraphStyle, ITable, ITableCell, ITextStyle } from '@univerjs/core'
-import { pasteListType } from '../internal-api/common.ts'
+import { floatingImagePosition, pasteListType } from '../internal-api/common.ts'
 import { cleanColor, cleanFontFamily } from './css-values.ts'
 
 type Values = Readonly<Record<string, unknown>>
@@ -185,12 +185,39 @@ function spansFit(cells: readonly (readonly (ITableCell | undefined)[])[]): bool
   return true
 }
 
-/** 相对谁、离多远（或者怎样对齐）：缺了哪一样都算不出位置 */
-const placement = complete(object({ relativeFrom: integer(0, 7), align: integer(0, 6), posOffset: number(-20_000, 20_000) }), 'relativeFrom')
-const position: Check = (value) => {
-  const placed = placement(value)
-  return record(placed).posOffset === undefined && record(placed).align === undefined ? undefined : placed
+/** 离多远：SDK 按像素写，粘进来的不可信 */
+const offset = number(-20_000, 20_000)
+/** 正文的宽与左边的页边距（像素） */
+interface TextArea {
+  readonly contentWidth: number
+  readonly marginLeft: number
 }
+/** SDK 的 ObjectRelativeFromH、AlignTypeH、ObjectRelativeFromV 里算得出来的几种 */
+const [FROM_PAGE, FROM_COLUMN, FROM_MARGIN] = [0, 1, 3]
+const [CENTER, OUTSIDE, RIGHT] = [0, 3, 4]
+const FROM_PARAGRAPH = 1
+
+/** 宽 width 的浮动图片离正文的左边多远；算不出来的放在左边 */
+function leftOf(value: unknown, width: number, { contentWidth, marginLeft }: TextArea): number {
+  const { relativeFrom, align, posOffset } = record(value)
+  if (align === CENTER)
+    return (contentWidth - width) / 2
+  if (align === RIGHT || align === OUTSIDE)
+    return contentWidth - width
+  const origin = { [FROM_PAGE]: -marginLeft, [FROM_COLUMN]: 0, [FROM_MARGIN]: marginLeft }[Number(relativeFrom)]
+  const from = offset(posOffset)
+  return typeof from === 'number' && origin !== undefined && (align === undefined || align === null) ? origin + from : 0
+}
+
+/** 浮动图片的位置换成平台的写法（S10 spec §4.1、§4.7）：水平以页边距为准，整张留在页面里；竖直以段落为准，算不出来的放在段落的起点 */
+function floatingPlace({ positionH, positionV }: Values, width: number, area: TextArea): object {
+  const { contentWidth, marginLeft } = area
+  const left = Math.max(-marginLeft, Math.min(leftOf(positionH, width, area), contentWidth + marginLeft - width))
+  const { relativeFrom, posOffset } = record(positionV)
+  const top = relativeFrom === FROM_PARAGRAPH ? offset(posOffset) : undefined
+  return floatingImagePosition({ x: left - marginLeft, y: typeof top === 'number' ? top : 0 })
+}
+
 /** SDK 的 PositionedObjectLayoutType：平台有的是嵌入型 0、衬于或浮于文字 1、四周型 3、上下型 6；另外几种环绕按四周型 */
 const WRAPS: Readonly<Record<number, number>> = { 0: 0, 1: 1, 2: 3, 3: 3, 4: 3, 5: 3, 6: 6 }
 const wrap: Check = value => typeof value === 'number' ? WRAPS[value] : undefined
@@ -206,18 +233,24 @@ const DRAWING: Fields = {
   distT: number(0, 1000),
   distB: number(0, 1000),
 }
-const PLACE: Fields = { positionH: position, positionV: position, angle: number(-360, 360), flipX: yes, flipY: yes }
+const TURN: Fields = { angle: number(-360, 360), flipX: yes, flipY: yes }
 const cropped = number(-20_000, 20_000)
 const CROP: Fields = { left: cropped, top: cropped, right: cropped, bottom: cropped }
 
-/** 片段里的一张图片：在 base（按地址与尺寸新建的一份，必需的字段都在）上换成 value 里认识的。scale 是 base 比原来缩了多少，裁掉的边随之缩 */
-export function cleanDrawing(value: unknown, base: object, scale: number): object {
+/**
+ * 片段里的一张图片：在 base（按地址与尺寸新建的一份，必需的字段都在）上换成 value 里认识的。比正文宽的由平台按比例缩小了（base 里的尺寸），
+ * 裁掉的边随之缩；浮动的才有位置
+ */
+export function cleanDrawing(value: unknown, base: object, area: TextArea): object {
   const source = record(value)
+  const { docTransform } = record(base)
+  const width = Number(record(record(docTransform).size).width)
+  const scale = width / Number(record(record(source.docTransform).size ?? source.transform).width)
   const crop = pick(source.srcRect, CROP)
+  const kept = { ...base, ...pick(source, DRAWING) }
   return {
-    ...base,
-    ...pick(source, DRAWING),
+    ...kept,
     ...(crop === undefined ? {} : { srcRect: Object.fromEntries(Object.entries(crop).map(([side, size]) => [side, Number(size) * scale])) }),
-    docTransform: { ...record(record(base).docTransform), ...pick(source.docTransform, PLACE) },
+    docTransform: { ...record(docTransform), ...pick(source.docTransform, TURN), ...((record(kept).layoutType ?? 0) === 0 ? {} : floatingPlace(record(source.docTransform), width, area)) },
   }
 }

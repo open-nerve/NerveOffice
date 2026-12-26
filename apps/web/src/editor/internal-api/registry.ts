@@ -43,6 +43,8 @@ const DOC_LINK_REGRESSION = 'doc-links/link-policy.test.ts（真实的 SDK 执�
 const DOC_TRANSFER_REGRESSION = 'E2E tests/e2e/specs/doc-editor/image-transfer.spec.ts（US-M6-05，本机三个浏览器）'
 /** 文字文档的粘贴与复制（M6-P4 S6）：几项共用的回归 */
 const DOC_PASTE_REGRESSION = '单元测试 doc-paste/（网页与 Word、WPS 的样本、随机拼的内容、接线）；E2E tests/e2e/specs/doc-editor/paste.spec.ts（US-M6-11，本机三个浏览器）'
+/** 文字文档的浮动图片（M6-P4 S10）：几项共用的回归 */
+const DOC_IMAGE_FLOAT_REGRESSION = 'doc-images/image-float.test.ts（真实的排版、命令、变更与撤销）；E2E tests/e2e/specs/doc-editor/image-float.spec.ts（US-M6-05，本机三个浏览器）'
 /** 文字文档插入图片（M6-P4 S4）：几项共用的回归 */
 const DOC_IMAGE_REGRESSION = 'doc-images/image-policy.test.ts（真实的 SDK 执行变更与撤销）；E2E tests/e2e/specs/doc-editor/images.spec.ts（US-M6-05，本机三个浏览器）'
 const FORMULA_SETTLE_REGRESSION = '单元测试 change-tracking/formula-settle-tracker.test.ts（P4 探针录制的命令序列）、calculation-trigger.test.ts；E2E tests/e2e/specs/editor/save.spec.ts"改了公式的依赖立即保存""跨表引用""计算进行中又改了一处"：服务器上的缓存值与按定义算出的一致'
@@ -746,10 +748,10 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
     regression: `单元测试 internal-api/doc-view.test.ts、${DOC_IMAGE_REGRESSION}`,
   },
   {
-    name: 'docContentWidth',
+    name: 'docTextArea',
     origin: '平台对文字文档排版结果（@univerjs/docs 的 DocSkeletonManagerService，经渲染服务取）的窄封装（经不连带表格的界面出口 common-ui.ts）',
     sdk: DOC_VIEW_SDK,
-    purpose: '粘贴的表格与图片按正文的宽缩（M6-P4 S6 spec §5）：取第一页的页宽减去两边。文档样式里的页边距与新式版面实际用的不同',
+    purpose: '粘贴的表格与图片按正文的宽缩（M6-P4 S6 spec §5），浮动图片的水平位置从左边的页边距算起、夹在页面的宽度里（S10 spec §4.7）：取第一页的页宽、两边的页边距。文档样式里的页边距与新式版面实际用的不同',
     evidence: '1.0.1 docs-ui 的 lib/es/index.js：新建表格时，SDK 同样按排版结果里这一页的 pageWidth、marginLeft、marginRight 算正文的宽（CreateDocTableCommand）',
     regression: `单元测试 internal-api/doc-view.test.ts、${DOC_PASTE_REGRESSION}`,
   },
@@ -765,9 +767,17 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
     name: 'replaceCommand',
     origin: '平台对命令服务（@univerjs/core 的 ICommandService）的窄封装：撤掉 SDK 登记的一条命令，用同一个 id 登记平台的（经不连带表格的出口 common.ts）',
     sdk: { '@univerjs/core': ['CommandType', 'ICommandService', 'IDisposable', 'Injector', 'Univer'] },
-    purpose: '接管文字文档的链接命令（M6-P4 S3 spec §2）与插入图片的两条命令（S4 spec §2）：功能区、浮动工具栏、右键、快捷键、悬停弹窗、段落把手与 `/` 菜单都按命令的 id 执行，换掉处理函数就都走平台的流程。做法同表格接管插入图片的两条命令（image-input.ts）。SDK 里没有这条命令时抛错：多半是升级之后改了名，不能悄悄登记成没人执行的命令',
-    evidence: '1.0.1 core 的 lib/es/index.js：CommandService 有 hasCommand、registerCommand、unregisterCommand；docs-hyper-link-ui 的插件在 onStarting 时登记链接的几条（DocHyperLinkUIController._initCommands），docs-drawing-ui 的界面控制器登记开始插入图片的一条、docs-drawing 登记写进文档的一条；文字文档的插件在创建文档时启动，所以创建文档之后接管',
-    regression: `单元测试 internal-api/commands.test.ts、${DOC_LINK_REGRESSION}；${DOC_IMAGE_REGRESSION}`,
+    purpose: '接管文字文档的链接命令（M6-P4 S3 spec §2）、插入图片的两条命令（S4 spec §2）与改图片环绕方式的一条（S10 spec §4.2）：功能区、浮动工具栏、右键、快捷键、悬停弹窗、段落把手与 `/` 菜单都按命令的 id 执行，换掉处理函数就都走平台的流程。做法同表格接管插入图片的两条命令（image-input.ts）。SDK 里没有这条命令时抛错：多半是升级之后改了名，不能悄悄登记成没人执行的命令',
+    evidence: '1.0.1 core 的 lib/es/index.js：CommandService 有 hasCommand、registerCommand、unregisterCommand；docs-hyper-link-ui 的插件在 onStarting 时登记链接的几条（DocHyperLinkUIController._initCommands），docs-drawing-ui 的界面控制器登记开始插入图片的一条、docs-drawing 登记写进文档的与改环绕方式的（UpdateDocDrawingWrappingStyleCommand）；文字文档的插件在创建文档时启动，所以创建文档之后接管',
+    regression: `单元测试 internal-api/commands.test.ts、${DOC_LINK_REGRESSION}；${DOC_IMAGE_REGRESSION}；${DOC_IMAGE_FLOAT_REGRESSION}`,
+  },
+  {
+    name: 'afterCommand',
+    origin: '平台对命令服务（@univerjs/core 的 ICommandService）执行完之后的监听的窄封装（经不连带表格的出口 common.ts）',
+    sdk: { '@univerjs/core': ['ICommandService', 'IDisposable', 'Injector', 'Univer'] },
+    purpose: '文字文档的图片数据比排版新时补排一次（M6-P4 S10 spec §4.4，doc-images/image-float.ts）：要排在 SDK 自己的监听后面，才看得出它排过没有。不用 Facade 的 CommandExecuted：它在第一个订阅者出现时就登记（创建文档之前），排在 SDK 重新排版的前面',
+    evidence: '1.0.1 core 的 lib/es/index.js：CommandService.onCommandExecuted 按登记的先后存下监听、依次通知（_commandExecutedListeners）；Facade 的 registerEventHandler 在第一次 addEvent 时登记；docs-ui 的 DocRenderController 在渲染单元建好时登记（_initCommandListener），变更之后要不要重排由它判断',
+    regression: `单元测试 internal-api/commands.test.ts、${DOC_IMAGE_FLOAT_REGRESSION}`,
   },
   {
     name: 'replaceDocMenuButton',
@@ -786,20 +796,31 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
     regression: `单元测试 internal-api/drawing-panel.test.ts、${DOC_IMAGE_REGRESSION}`,
   },
   {
-    name: 'keepImageLeftOnWrap',
-    origin: '平台对命令服务（@univerjs/core 的 ICommandService）执行前监听与排版结果（@univerjs/docs 的 DocSkeletonManagerService，经渲染服务取）的窄封装（经不连带表格的界面出口 common-ui.ts）',
-    sdk: {
-      '@univerjs/core': ['DocumentDataModel', 'ICommandService', 'IDisposable', 'Injector', 'IUniverInstanceService', 'ObjectRelativeFromH', 'PositionedObjectLayoutType', 'Univer', 'UniverInstanceType'],
-      '@univerjs/docs': ['DocSkeletonManagerService'],
-      '@univerjs/engine-render': ['IRenderManagerService'],
-    },
-    purpose: '文字文档的图片由嵌入型改成浮动时留在画面上原来的水平位置（M6-P4 S4 spec §6.3，UR-057）：SDK 换算以页面为准的水平位置时漏了页边距，图片往左跳 67 像素。排在 SDK 的监听之后，按同一份排版结果重写命令参数里的水平位置；写的是绝对的值，SDK 改好之后也不会多加一次',
-    evidence: [
-      '1.0.1 docs-drawing-ui 的 lib/es/index.js：DocDrawingAddRemoveController 在 doc.command.update-doc-drawing-wrapping-style 执行前换算位置、写回 params.drawings（_preserveWrappingStylePosition，:1907），resolveDrawingAnchorOffsets（:950）里以页面为准的竖直位置加了页边距、水平位置没有加；',
-      '画的时候以页面为准的浮动图片从页面的左边量、嵌入型的从正文的左边量（_collectDrawingPosition，:2965 起）；控制器在插件的 onReady 里建好（:4926），文字文档的插件在创建文档时启动，所以创建文档之后装上的监听排在它后面',
-    ].join(''),
-    regression: `单元测试 internal-api/doc-image-wrap.test.ts、${DOC_IMAGE_REGRESSION}`,
+    name: 'hideDocDrawingPosition',
+    origin: '平台对组件登记（@univerjs/ui 的 ComponentManager）的窄封装：接过 docs-drawing-ui 登记的图片侧栏，去掉它画出来的“位置”一块（经不连带表格的界面出口 common-ui.ts）',
+    sdk: { '@univerjs/core': ['Injector', 'Univer'], '@univerjs/ui': ['ComponentManager'] },
+    purpose: '文字文档的图片侧栏里不给“位置”（M6-P4 S10 spec §4.6）：那里能选的几种“以什么为准”，绕排与画的地方对不上，改了图片就压着字。它没有自己的名字，只能从侧栏里去掉；不照着重拼一份，那要引用 docs-drawing-ui，表格页与历史预览也会带上它（多 26.8 KiB）。SDK 里没有这个名字时抛错；侧栏的几块变了由 E2E 的断言看出来',
+    evidence: '1.0.1 docs-drawing-ui 的 lib/es/index.js：COMPONENT_DOC_DRAWING_PANEL（:1086，没有导出）登记的是 DocDrawingPanel（:5175）：没有选中图片时交回 false，选中时交回一个 div，children 依次是 DrawingCommonPanel、DocDrawingTextWrap、DocDrawingPosition（没有导出）',
+    regression: `单元测试 internal-api/drawing-panel.test.ts、${DOC_IMAGE_REGRESSION}（“五种环绕”核对侧栏里看得见的几块）`,
   },
+  ...['docImageLayout', 'relayoutChangedImages'].map(name => ({
+    name,
+    origin: '平台对文字文档排版结果（@univerjs/docs 的 DocSkeletonManagerService）、画布上的图片（@univerjs/engine-render 的场景与 Documents 的位置）与重新排版（@univerjs/docs-ui 的 DocRenderController.reRender）的窄封装，都经渲染服务取这份文档的渲染单元（经不连带表格的界面出口 common-ui.ts）',
+    sdk: {
+      '@univerjs/core': ['DocumentDataModel', 'Injector', 'IUniverInstanceService', 'ObjectRelativeFromH', 'PositionedObjectLayoutType', 'Univer', 'UniverInstanceType'],
+      '@univerjs/docs': ['DocSkeletonManagerService'],
+      '@univerjs/docs-ui': ['DocRenderController'],
+      '@univerjs/drawing': ['getDrawingShapeKeyByDrawingSearch'],
+      '@univerjs/engine-render': ['Documents', 'IRenderManagerService'],
+    },
+    purpose: '文字文档的浮动图片留在画面上原来的、松手的地方，字绕得开（M6-P4 S10 spec §4，doc-images/image-float.ts；UR-057、UR-058、UR-068～UR-073）：图片现在占着哪里（排版结果里的、画布上的）、一段从哪里算起、换成数据里唯一的一种写法；图片的数据比排版用的新时重新排一次。渲染单元、排版结果不在，或者分了页（连续版式只有一页）时不改写，照 SDK 的',
+    evidence: [
+      '1.0.1 engine-render 的 lib/es/index.js：getPositionHorizon 里以页边距为准的是 posOffset + marginLeft，getPositionVertical 里以段落为准的从 blockAnchorTop 算起，它是上一行的底（_lineOperator 的 lineTop）；记着它的 drawingAnchor 在回头重排时被 resetContext 清空，不能用；',
+      'docs-drawing-ui 的 lib/es/index.js：画的时候 aLeft 再加一次页边距，以页面为准的从页面的左边量（_collectDrawingPosition，:2965）；docs-ui 的 doesDocMutationRequireLayout 认定衬于、浮于文字的图片只改位置时不用重排，docs-drawing-ui 画的却还是排版结果里的 aLeft、aTop；',
+      '排版时用的图片数据（drawingOrigin）与快照里的是同一个对象，变更之后不是了就说明还没有排过；DocRenderController.reRender(unitId) 当即整份重排、刷新图片',
+    ].join(''),
+    regression: `单元测试 internal-api/doc-image-layout.test.ts（真实的排版：画的地方、绕排、段落的起点与这里读到的一致）、${DOC_IMAGE_FLOAT_REGRESSION}`,
+  })),
   {
     name: 'installDocImageKeys',
     origin: '平台对快捷键服务（@univerjs/ui 的 IShortcutService）与图片选中状态（engine-render 场景里的 Transformer）的窄封装（经不连带表格的界面出口 common-ui.ts）',
@@ -816,14 +837,14 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
     ].join(''),
     regression: `单元测试 internal-api/doc-image-keys.test.ts、${DOC_IMAGE_REGRESSION}`,
   },
-  ...['selectedDocImages', 'deselectDocImages'].map(name => ({
+  ...['selectedDocImages', 'deselectDocImages', 'coverDocImages'].map(name => ({
     name,
-    origin: '平台对选中的图片的窄封装：图片服务（@univerjs/drawing 的 IDrawingManagerService）里是哪几张，场景的 Transformer（经 engine-render 的 IRenderManagerService）取消选中（经不连带表格的界面出口 common-ui.ts）',
-    sdk: { '@univerjs/core': ['Injector', 'Univer'], '@univerjs/drawing': ['IDrawingManagerService'], '@univerjs/engine-render': ['IRenderManagerService'] },
-    purpose: '文字文档里选中的图片跟着文字选区走（M6-P4 S4 spec §6.5，doc-images/image-selection.ts）：SDK 选中图片时让文字选区盖住它的占位，之后光标去了别处图片仍算选中，两个删除键删的是图片、回车与方向键不起作用。平台在选区不再盖着它时取消选中；Esc 用的也是它',
+    origin: '平台对选中的图片的窄封装：图片服务（@univerjs/drawing 的 IDrawingManagerService）里是哪几张，场景的 Transformer（经 engine-render 的 IRenderManagerService）取消选中，选区服务（@univerjs/docs 的 DocSelectionManagerService）把文字选区盖到占位上（经不连带表格的界面出口 common-ui.ts）',
+    sdk: { '@univerjs/core': ['Injector', 'Univer'], '@univerjs/docs': ['DocSelectionManagerService'], '@univerjs/drawing': ['IDrawingManagerService'], '@univerjs/engine-render': ['IRenderManagerService'] },
+    purpose: '文字文档里选中的图片跟着文字选区走（M6-P4 S4 spec §6.5，doc-images/image-selection.ts）：SDK 选中图片时让文字选区盖住它的占位，之后光标去了别处图片仍算选中，两个删除键删的是图片、回车与方向键不起作用。平台在选区不再盖着它时取消选中；Esc 用的也是它。拖动、改环绕方式之后占位搬了，选区还在原来的偏移上，接着打字会换掉那里的字：coverDocImages 把它盖到新的地方（S10 spec §4.5）',
     evidence: [
       '1.0.1 docs-drawing-ui 的 lib/es/index.js：选中的图片变了时 DocDrawingUpdateRenderController 设 FOCUSING_COMMON_DRAWINGS、让文字选区盖住占位（_focusDrawingListener :664、_setDrawingSelections :844），反过来选区变了不看图片；取消选中经 Transformer 的 clearControl$ 走到 _handleClearControl（:4571，下一个微任务里 focusDrawing(null)），图片被删时 SDK 自己也调 clearSelectedObjects（:4526、:5401）；',
-      '移动、缩放、换环绕的命令写的 textRanges 是 null（:2346 起），不动选区；drawing 的 getFocusDrawings 只交回数据还在的',
+      '移动、缩放、换环绕的命令写的 textRanges 是 null（:2346 起），不动选区；选中图片时 SDK 盖住占位用的也是 replaceDocRanges；drawing 的 getFocusDrawings 只交回数据还在的',
     ].join(''),
     regression: `单元测试 internal-api/doc-image-selection.test.ts、doc-images/image-selection.test.ts，${DOC_IMAGE_REGRESSION}，E2E image-transfer.spec.ts`,
   })),
@@ -840,6 +861,16 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
       'core 的 lib/es/index.js：drawing.add 对折叠的选区取 Math.max(startOffset, 1)',
     ].join(''),
     regression: `单元测试 internal-api/doc-image-edit.test.ts（同一处的结果与 SDK 自己的写法逐项相同）、${DOC_IMAGE_REGRESSION}`,
+  })),
+  ...['changeDocImages', 'DOC_IMAGE_WRAPS', 'isDocImageWrapStyle', 'floatingImagePosition'].map(name => ({
+    name,
+    origin: '@univerjs/core 公开导出的 TextX、JSONX 的窄封装：改图片的环绕方式、位置与占位（Facade 之外，经不连带表格的出口 common.ts）',
+    sdk: {
+      '@univerjs/core': ['BooleanNumber', 'ICustomBlock', 'IDocumentData', 'JSONX', 'JSONXActions', 'JSONXPath', 'ObjectRelativeFromH', 'ObjectRelativeFromV', 'PositionedObjectLayoutType', 'TextXAction', 'TextXActionType'],
+    },
+    purpose: '文字文档的浮动图片（M6-P4 S10 spec §4.1、§4.2，doc-images/image-float.ts；粘贴带来的浮动图片用同一种位置，doc-paste/clean-styles.ts）：几张图片的环绕方式、位置与占位的先后在同一次变更里，一步撤销。位置只写一种：水平以页边距为准、竖直以占位所在的段落为准，别的写法在连续版式里绕排与画的地方对不上',
+    evidence: '1.0.1 docs-drawing 的 lib/es/index.js：WRAPPING_STYLE_TO_LAYOUT_TYPE 给出五种环绕的 layoutType，UpdateDocDrawingWrappingStyleCommand 只有衬于、浮于文字时写 behindDoc（:555）；它带的位置由 docs-drawing-ui 在执行前换算（_preserveWrappingStylePosition，:1907），占位不动',
+    regression: `单元测试 internal-api/doc-image-edit.test.ts（环绕的名字与取值同 SDK 导出的）、${DOC_IMAGE_FLOAT_REGRESSION}`,
   })),
   ...['platformImage', 'fitImageSize'].map(name => ({
     name,
@@ -930,16 +961,22 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
     ].join(''),
     regression: '单元测试 internal-api/doc-slash-menu.test.ts（数开始之后的请求，订阅时交出的当前值与关上时的 null 不算；退订之后不再数；没有渲染服务、没有这份文档的渲染单元时抛错）、testing/doc-probe.test.ts；E2E tests/e2e/specs/doc-editor/slash.spec.ts（M6-P3 S3、S10，US-M6-09：装了策略的各条用例里 SDK 的请求一次都没有；对照用例里键入、Safari 的序列与四种组字各自让请求增加）',
   },
-  {
-    name: 'docDrawingRect',
-    origin: '文字文档里一张图片画在页面上的位置：渲染服务（@univerjs/engine-render 的 IRenderManagerService）里这份文档的场景按 drawing 的键（@univerjs/drawing 的 getDrawingShapeKeyByDrawingSearch）取图片对象，经主视口（@univerjs/docs-ui 的 VIEWPORT_KEY.VIEW_MAIN）的 getAbsoluteVector 换成画布坐标，再加上画布在页面上的位置（经不连带表格的界面出口 common-ui.ts）',
-    // doc-drawing-rect.ts：取渲染单元、视口与对象，Vector2 做换算；injector.ts：参数与返回值的类型
-    sdk: { '@univerjs/core': ['Injector', 'Univer'], '@univerjs/docs-ui': ['VIEWPORT_KEY'], '@univerjs/drawing': ['getDrawingShapeKeyByDrawingSearch'], '@univerjs/engine-render': ['IRenderManagerService', 'Vector2'] },
-    purpose: '文字文档的 E2E 探针（只在测试构建里，testing/doc-probe.ts 的 drawingRect）读图片对象在页面上的位置：tables.spec.ts 拖动图片时从这里按下，表格守卫取消“图片进单元格”之后核对图片回到了原处（M6-P3 S4 spec §5.2 第 8 条）。看的是画上去的对象，不是图片的数据：拖动时对象跟着鼠标走，数据要等命令执行才变。生产代码不用它',
+  ...['docDrawingRect', 'docTextIn', 'laidOutLines'].map(name => ({
+    name,
+    origin: '文字文档里一张图片、一个个字画在页面上的位置：渲染服务（@univerjs/engine-render 的 IRenderManagerService）里这份文档的场景按 drawing 的键（@univerjs/drawing 的 getDrawingShapeKeyByDrawingSearch）取图片对象，经主视口（@univerjs/docs-ui 的 VIEWPORT_KEY.VIEW_MAIN）的 getAbsoluteVector 换成画布坐标，再加上画布在页面上的位置；字的位置按排版结果（@univerjs/docs 的 DocSkeletonManagerService）算（经不连带表格的界面出口 common-ui.ts）',
+    // doc-drawing-rect.ts：取渲染单元、视口、对象与排版结果，Vector2 做换算；injector.ts：参数与返回值的类型
+    sdk: {
+      '@univerjs/core': ['Injector', 'Univer'],
+      '@univerjs/docs': ['DocSkeletonManagerService'],
+      '@univerjs/docs-ui': ['VIEWPORT_KEY'],
+      '@univerjs/drawing': ['getDrawingShapeKeyByDrawingSearch'],
+      '@univerjs/engine-render': ['Documents', 'IDocumentSkeletonPage', 'IRender', 'IRenderManagerService', 'Vector2'],
+    },
+    purpose: '文字文档的 E2E 探针（只在测试构建里，testing/doc-probe.ts 的 drawingRect）读图片对象在页面上的位置：tables.spec.ts 拖动图片时从这里按下，表格守卫取消“图片进单元格”之后核对图片回到了原处（M6-P3 S4 spec §5.2 第 8 条）。看的是画上去的对象，不是图片的数据：拖动时对象跟着鼠标走，数据要等命令执行才变。docTextIn（探针的 textIn）读一个矩形里画着哪些字，image-float.spec.ts 核对浮动图片下面没有字（M6-P4 S10 spec §7）；laidOutLines 是它按行读的一步，单元测试的真实排版（testing/doc-layout.test-support.ts）也用。生产代码不用它们',
     evidence: [
       '1.0.1 drawing 的 lib/es/index.js：getDrawingShapeKeyByDrawingSearch 按 unitId、subUnitId、drawingId 拼出键（:1275）；drawing-ui 的 renderImages 用同一个键在场景里建或找图片对象，按图片数据的 transform 摆放（:809 起）；',
       'engine-render 的 Viewport.getAbsoluteVector 减去视口的滚动、乘上场景的变换（:39596）；docs-ui 摆隐藏输入框时同样用主视口的 getAbsoluteVector 加上画布的位置（_updateInputPosition，:3901 起；getCanvasOffsetByEngine，:3031）',
     ].join(''),
-    regression: '单元测试 internal-api/doc-drawing-rect.test.ts（按键取这份文档的对象，换算减去滚动、加上画布的位置；渲染服务、渲染单元、视口、画布或对象不在时为 undefined）；E2E tests/e2e/specs/doc-editor/tables.spec.ts（M6-P3 S4，US-M6-04：拖动内联图片与浮动图片的起点，取消之后回到原处）',
-  },
+    regression: '单元测试 internal-api/doc-drawing-rect.test.ts（按键取这份文档的对象，换算减去滚动、加上画布的位置；渲染服务、渲染单元、视口、画布或对象不在时为 undefined）；E2E tests/e2e/specs/doc-editor/tables.spec.ts（M6-P3 S4，US-M6-04：拖动内联图片与浮动图片的起点，取消之后回到原处）；internal-api/doc-drawing-rect.test.ts 的真实排版（字的位置、滚动与缩放）、image-float.spec.ts',
+  })),
 ]

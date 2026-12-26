@@ -8,13 +8,14 @@ import type { PlatformImageIo } from '../images/platform-image-io.ts'
 import type { DocImagesOptions } from './image-policy.ts'
 import { File as NodeFile } from 'node:buffer'
 import { DOC_TABLE_TOKENS } from '@nerve-office/contracts'
-import { BooleanNumber, CommandType, ICommandService, IUniverInstanceService, PositionedObjectLayoutType, Univer } from '@univerjs/core'
+import { BooleanNumber, CommandType, ICommandService, IUniverInstanceService, JSONX, PositionedObjectLayoutType, TextXActionType, Univer } from '@univerjs/core'
 import { FUniver } from '@univerjs/core/facade'
 import { DocContentInsertService, DocSelectionManagerService, UniverDocsPlugin } from '@univerjs/docs'
 import { UniverDocsDrawingPlugin } from '@univerjs/docs-drawing'
 import { UniverDrawingPlugin } from '@univerjs/drawing'
 import { UniverRenderEnginePlugin } from '@univerjs/engine-render'
 import { ComponentManager, ILayoutService, IMenuManagerService, IShortcutService } from '@univerjs/ui'
+import { createElement } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { deferred } from '../async-tools.ts'
 import { deselectDocImages, docCaretInView, placeDocCaretAt, selectedDocImages } from '../internal-api/common-ui.ts'
@@ -40,6 +41,7 @@ const UNIT = 'doc-1'
 const USER = 'user-1'
 const ORIGIN = 'https://nerve.example'
 const MUTATION = 'doc.mutation.rich-text-editing'
+const WRAP = 'doc.command.update-doc-drawing-wrapping-style'
 const ASSETS = ['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222', '33333333-3333-4333-8333-333333333333'] as const
 const { tableStart, rowStart, cellStart, cellEnd, rowEnd, tableEnd } = DOC_TABLE_TOKENS
 const TABLE = `${tableStart}${rowStart}${cellStart}格\r\n${cellEnd}${rowEnd}${tableEnd}`
@@ -95,6 +97,7 @@ function open(dataStream = '甲乙丙\r\n', count = 1) {
   injector.add([ComponentManager])
   const components = injector.get(ComponentManager)
   components.register('drawing-ui.arrange', () => 'arrange')
+  components.register('COMPONENT_DOC_DRAWING_PANEL', () => createElement('div', {}, '裁剪', '文字环绕', '位置'))
   const commands = injector.get(ICommandService)
   const sdk = vi.fn(() => true)
   commands.registerCommand({ id: DOC_IMAGE_COMMANDS.start, type: CommandType.COMMAND, handler: sdk })
@@ -118,8 +121,10 @@ function open(dataStream = '甲乙丙\r\n', count = 1) {
   const upload = vi.fn<DocImagesOptions['io']['upload']>(async () => uploaded(next++))
   const states: ImageInputState[] = []
   const failed = vi.fn()
-  const redraw = vi.fn()
   const placed: number[] = []
+  /** 另外请 SDK 放的选区（由 docs-ui 放，这里没有它） */
+  const asked: unknown[] = []
+  selections.refreshSelection$.subscribe(refresh => refresh && asked.push(refresh.docRanges))
   /** 变更带的选区：SDK 按它放光标；isEditing 为真时把光标滚进画面 */
   const carets: unknown[] = []
   const scrolls: unknown[] = []
@@ -136,7 +141,6 @@ function open(dataStream = '甲乙丙\r\n', count = 1) {
     origin: ORIGIN,
     snapshot: () => document_.getDocumentDataModel().getSnapshot(),
     placeCaret: offset => placed.push(offset),
-    redraw,
     identity: { current: () => user === undefined ? undefined : { user: { id: user } }, subscribe: (listener: () => void) => {
       permission.add(listener)
       return () => {
@@ -168,13 +172,13 @@ function open(dataStream = '甲乙丙\r\n', count = 1) {
     clicked,
     states,
     failed,
-    redraw,
     placed,
     carets,
     scrolls,
     insertPositions: injector.get(DocContentInsertService),
     text: () => snapshot().body?.dataStream,
     snapshot,
+    asked,
     start: (params?: object): boolean => commands.syncExecuteCommand(DOC_IMAGE_COMMANDS.start, params),
     done: async () => vi.waitFor(() => expect(states.at(-1)?.kind).not.toBe('busy')),
     last: () => states.at(-1),
@@ -245,16 +249,26 @@ describe('从光标处插入', () => {
     expect(h.steps).toHaveLength(1)
   })
 
-  it('撤销、重做之后请 SDK 重画图片：图片没有选中时它自己不重画（spec §6.4）；别的命令不请', async () => {
+  it('插进去的图片：改环绕方式由平台写（image-float.ts）；选中期间占位挪了，文字选区跟着走（image-selection.ts）；销毁之后都撤掉', async () => {
     const h = open()
     h.select(1)
     h.start()
     await h.done()
-    expect(h.redraw).not.toHaveBeenCalled()
-    await h.univerAPI.undo()
-    expect(h.redraw).toHaveBeenCalledTimes(1)
-    await h.univerAPI.redo()
-    expect(h.redraw).toHaveBeenCalledTimes(2)
+    const [drawingId = ''] = h.snapshot().drawingsOrder ?? []
+    const wrap = { unitId: UNIT, subUnitId: UNIT, wrappingStyle: 'behindText', drawings: [{ drawingId }] }
+    expect(h.commands.syncExecuteCommand(WRAP, wrap)).toBe(true)
+    expect(h.snapshot().drawings?.[drawingId]).toMatchObject({ layoutType: PositionedObjectLayoutType.WRAP_NONE, behindDoc: BooleanNumber.TRUE })
+
+    vi.mocked(selectedDocImages).mockReturnValue([drawingId])
+    h.select(1, 2)
+    const insertBefore = (): boolean => h.commands.syncExecuteCommand(MUTATION, { unitId: UNIT, segmentId: '', actions: JSONX.getInstance().editOp([{ t: TextXActionType.INSERT, len: 2, body: { dataStream: '开头' } }], ['body']), textRanges: null })
+    h.asked.length = 0
+    insertBefore()
+    expect(h.asked).toEqual([[expect.objectContaining({ startOffset: 3, endOffset: 4 })]])
+    h.images.dispose()
+    insertBefore()
+    expect(h.asked).toHaveLength(1)
+    expect(h.commands.hasCommand(WRAP)).toBe(false)
   })
 
   it('命令当即交回，不等上传；上传期间打的字留在原处，图片仍插在开始时的地方，光标不抢', async () => {
@@ -511,12 +525,18 @@ describe('按钮、按键与侧栏', () => {
     expect(disabledOf(handle)).toBe(false)
   })
 
-  it('Esc 离开图片：光标放到图片后面（选区的末尾）；侧栏的“层级”换成什么也不画的', () => {
+  it('Esc 离开图片：光标放到图片后面（选区的末尾）', () => {
     const h = open()
     h.select(1, 2)
     expect(h.commands.syncExecuteCommand('nerve.operation.leave-doc-image')).toBe(true)
     expect(h.placed).toEqual([2])
-    expect((h.components.get('drawing-ui.arrange') as unknown as () => unknown)()).toBeNull()
+  })
+
+  it('侧栏：“层级”什么也不画，“位置”去掉', () => {
+    const { components } = open()
+    const drawn = (name: string): unknown => (components.get(name) as unknown as () => unknown)()
+    expect(drawn('drawing-ui.arrange')).toBeNull()
+    expect(drawn('COMPONENT_DOC_DRAWING_PANEL')).toMatchObject({ props: { children: ['裁剪', '文字环绕'] } })
   })
 
   it('销毁之后：两条命令都撤掉', () => {

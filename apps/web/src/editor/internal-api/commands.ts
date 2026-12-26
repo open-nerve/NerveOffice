@@ -1,6 +1,9 @@
-// 接管 SDK 的一条普通命令（M6-P4 S3 spec §2）：菜单、快捷键与弹窗都按命令的 id 执行，换掉这个实例里的处理函数，全部入口就都走平台的流程，
-// 不必逐处改菜单。做法同表格接管插入图片的两条命令（image-input.ts 的 installCommands）：先撤掉 SDK 登记的，再用同一个 id 登记平台的。
-// 处理函数里执行的 mutation 照常带上这条命令作 trigger（core 的 _attachMutationTrigger），进撤销栈、设选区都靠它
+// SDK 的命令：
+// - 接管一条普通命令（M6-P4 S3 spec §2）：菜单、快捷键与弹窗都按命令的 id 执行，换掉这个实例里的处理函数，全部入口就都走平台的流程，
+//   不必逐处改菜单。做法同表格接管插入图片的两条命令（image-input.ts 的 installCommands）：先撤掉 SDK 登记的，再用同一个 id 登记平台的。
+//   处理函数里执行的 mutation 照常带上这条命令作 trigger（core 的 _attachMutationTrigger），进撤销栈、设选区都靠它；
+// - 命令执行完之后通知（S10 spec §4.4）：先后要紧时用。Facade 的 CommandExecuted 在第一个订阅者出现时就登记（创建文档之前），排在 SDK 自己的
+//   监听（例如变更之后重新排版）前面
 import type { IDisposable, Univer } from '@univerjs/core'
 import { CommandType, ICommandService } from '@univerjs/core'
 import { injectorOf } from './injector.ts'
@@ -27,5 +30,13 @@ export function replaceCommand(univer: Univer, { id, type, handler }: PlatformCo
     id,
     type: type === 'command' ? CommandType.COMMAND : CommandType.OPERATION,
     handler: (_accessor, params): boolean | Promise<boolean> => handler(params),
+  })
+}
+
+/** id 这条命令执行完之后通知，给出它的参数；排在此前登记的监听后面 */
+export function afterCommand(univer: Univer, id: string, listener: (params: unknown) => void): IDisposable {
+  return injectorOf(univer).get(ICommandService).onCommandExecuted((command) => {
+    if (command.id === id)
+      listener(command.params)
   })
 }

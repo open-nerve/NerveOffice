@@ -1,7 +1,7 @@
-// 接管 SDK 的一条命令（commands.ts，M6-P4 S3 spec §2）：真实的命令服务
+// 接管 SDK 的一条命令、命令执行完之后通知（commands.ts，M6-P4 S3 spec §2、S10 spec §4.4）：真实的命令服务
 import { CommandType, ICommandService, Univer } from '@univerjs/core'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { replaceCommand } from './commands.ts'
+import { afterCommand, replaceCommand } from './commands.ts'
 import { injectorOf } from './injector.ts'
 
 const univers: Univer[] = []
@@ -58,5 +58,21 @@ describe('接管 SDK 的命令', () => {
     const { univer, commands } = sdk('sdk.command.link')
     replaceCommand(univer, { id: 'sdk.command.link', type: 'operation', handler: () => true }).dispose()
     expect(commands.hasCommand('sdk.command.link')).toBe(false)
+  })
+})
+
+describe('命令执行完之后通知', () => {
+  it('只认这条命令，给出它的参数；排在先登记的（SDK 自己的）后面；撤掉之后不再通知', () => {
+    const { univer, commands } = sdk('sdk.command.link')
+    commands.registerCommand({ id: 'sdk.command.other', type: CommandType.COMMAND, handler: () => true })
+    const seen: unknown[] = []
+    commands.onCommandExecuted(({ id }) => seen.push(`SDK ${id}`))
+    const watched = afterCommand(univer, 'sdk.command.link', params => seen.push(params))
+    commands.syncExecuteCommand('sdk.command.link', { at: 3 })
+    commands.syncExecuteCommand('sdk.command.other')
+    commands.syncExecuteCommand('sdk.command.link')
+    watched.dispose()
+    commands.syncExecuteCommand('sdk.command.link', { at: 4 })
+    expect(seen).toEqual(['SDK sdk.command.link', { at: 3 }, 'SDK sdk.command.other', 'SDK sdk.command.link', undefined, 'SDK sdk.command.link'])
   })
 })

@@ -1,11 +1,12 @@
-// 选中的图片跟着文字选区走（image-selection.ts，M6-P4 S4 spec §6.5）：真实的 Univer core 与 docs 插件，选区直接写进选区服务；选中了哪几张、取消选中
-// 用替身（internal-api/doc-image-selection.test.ts）。真实的操作在 E2E（images.spec.ts、image-transfer.spec.ts）
+// 选中的图片与文字选区一起走（image-selection.ts，M6-P4 S4 spec §6.5、S10 spec §4.5）：真实的 Univer core 与 docs 插件，选区直接写进选区服务；
+// 选中了哪几张、取消选中、把选区盖到占位上用替身（internal-api/doc-image-selection.test.ts）。真实的操作在 E2E（images.spec.ts、
+// image-transfer.spec.ts、image-float.spec.ts）
 import { IUniverInstanceService, Univer } from '@univerjs/core'
 import { FUniver } from '@univerjs/core/facade'
 import { DocSelectionManagerService, UniverDocsPlugin } from '@univerjs/docs'
 import { UniverRenderEnginePlugin } from '@univerjs/engine-render'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { deselectDocImages, selectedDocImages } from '../internal-api/common-ui.ts'
+import { coverDocImages, deselectDocImages, selectedDocImages } from '../internal-api/common-ui.ts'
 import { injectorOf } from '../internal-api/common.ts'
 import { watchDocImageSelection } from './image-selection.ts'
 import '@univerjs/docs/facade'
@@ -15,7 +16,7 @@ vi.hoisted(() => {
   globalThis.Path2D ??= class {} as unknown as typeof Path2D
 })
 
-vi.mock('../internal-api/common-ui.ts', async importOriginal => ({ ...await importOriginal<Record<string, unknown>>(), deselectDocImages: vi.fn(), selectedDocImages: vi.fn(() => []) }))
+vi.mock('../internal-api/common-ui.ts', async importOriginal => ({ ...await importOriginal<Record<string, unknown>>(), coverDocImages: vi.fn(), deselectDocImages: vi.fn(), selectedDocImages: vi.fn(() => []) }))
 
 const UNIT = 'doc-1'
 const univers: Univer[] = []
@@ -23,6 +24,7 @@ const univers: Univer[] = []
 afterEach(() => {
   for (const univer of univers.splice(0))
     univer.dispose()
+  vi.mocked(coverDocImages).mockReset()
   vi.mocked(deselectDocImages).mockClear()
   vi.mocked(selectedDocImages).mockReset().mockReturnValue([])
 })
@@ -39,8 +41,15 @@ function open() {
   const selections = injector.get(DocSelectionManagerService)
   const select = (...ranges: readonly (readonly [number, number])[]): void => selections.__replaceTextRangesWithNoRefresh({ textRanges: ranges.map(([startOffset, endOffset]) => ({ startOffset, endOffset, collapsed: startOffset === endOffset, segmentId: '', isActive: true })), rectRanges: [], segmentId: '', segmentPage: -1, isEditing: false, style: undefined } as never, { unitId: UNIT, subUnitId: UNIT })
   let blocks = [{ startIndex: 1, blockId: 'a' }, { startIndex: 3, blockId: 'b' }]
-  const stop = watchDocImageSelection(univer, { unitId: UNIT, blocks: () => blocks })
+  const edits = new Set<(textRanges: unknown) => void>()
+  // SDK 收到之后按它设选区
+  vi.mocked(coverDocImages).mockImplementation((_univer, _unitId, offsets) => select(...offsets.map((at): [number, number] => [at, at + 1])))
+  const stop = watchDocImageSelection(univer, { unitId: UNIT, blocks: () => blocks, onEdit: (listener) => {
+    edits.add(listener)
+    return () => edits.delete(listener)
+  } })
   return {
+    covered: vi.mocked(coverDocImages),
     deselected: vi.mocked(deselectDocImages),
     stop,
     select,
@@ -54,6 +63,12 @@ function open() {
     },
     move: (next: typeof blocks): void => {
       blocks = next
+    },
+    /** 一次变更执行完，占位成了 next；textRanges 是变更带的选区 */
+    edit: (next: typeof blocks, textRanges?: unknown): void => {
+      blocks = next
+      for (const listener of [...edits])
+        listener(textRanges)
     },
   }
 }
@@ -109,5 +124,42 @@ describe('选中图片之后，文字选区去了别处', () => {
     h.stop()
     h.select([0, 0])
     expect(h.deselected).not.toHaveBeenCalled()
+  })
+})
+
+describe('选中图片期间占位搬走了（拖动、改环绕方式，以及它们的重做）', () => {
+  it('变更没有另带选区：选区重新盖到占位上，图片仍选中', () => {
+    const h = open()
+    h.pick('b')
+    h.edit([{ startIndex: 0, blockId: 'b' }, { startIndex: 2, blockId: 'a' }], null)
+    expect(h.covered).toHaveBeenCalledExactlyOnceWith(expect.anything(), UNIT, [0])
+    expect(h.deselected).not.toHaveBeenCalled()
+    h.edit([{ startIndex: 1, blockId: 'a' }, { startIndex: 3, blockId: 'b' }], [])
+    expect(h.covered).toHaveBeenLastCalledWith(expect.anything(), UNIT, [3])
+  })
+
+  it('选中了几张：都盖上', () => {
+    const h = open()
+    h.pick('a', 'b')
+    h.edit([{ startIndex: 0, blockId: 'a' }, { startIndex: 3, blockId: 'b' }], null)
+    expect(h.covered).toHaveBeenCalledExactlyOnceWith(expect.anything(), UNIT, [0, 3])
+  })
+
+  it('变更自己带了选区（打字、插入、撤销）：由 SDK 放，这里不动', () => {
+    const h = open()
+    h.pick('b')
+    h.edit([{ startIndex: 4, blockId: 'b' }], [{ startOffset: 2, endOffset: 2 }])
+    expect(h.covered).not.toHaveBeenCalled()
+  })
+
+  it('仍盖着、图片删掉了、没有选中图片、停下之后：不动', () => {
+    const h = open()
+    h.edit([{ startIndex: 0, blockId: 'b' }], null)
+    h.pick('b')
+    h.edit([{ startIndex: 0, blockId: 'b' }], null)
+    h.edit([], null)
+    h.stop()
+    h.edit([{ startIndex: 4, blockId: 'b' }], null)
+    expect(h.covered).not.toHaveBeenCalled()
   })
 })

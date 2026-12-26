@@ -1,8 +1,9 @@
-// 图片插进正文的变更（doc-image-edit.ts，M6-P4 S4 spec §5）：用 core 真实的 JSONX 执行与撤销，并与 SDK 自己的写法对照
+// 图片插进正文、改图片的变更（doc-image-edit.ts，M6-P4 S4 spec §5、S10 spec §4）：用 core 真实的 JSONX 执行与撤销，并与 SDK 自己的写法对照
 import type { IDocumentData, JSONXActions } from '@univerjs/core'
 import { BuildTextUtils, DocumentDataModel, JSON1, JSONX } from '@univerjs/core'
+import { TextWrappingStyle, WRAPPING_STYLE_TO_LAYOUT_TYPE } from '@univerjs/docs-drawing'
 import { describe, expect, it } from 'vitest'
-import { insertDocImage } from './doc-image-edit.ts'
+import { changeDocImages, DOC_IMAGE_WRAPS, insertDocImage, isDocImageWrapStyle } from './doc-image-edit.ts'
 
 const IMAGE = { unitId: 'doc-1', drawingId: 'new', source: '/api/assets/11111111-1111-4111-8111-111111111111', width: 200, height: 100 }
 
@@ -88,5 +89,67 @@ describe('图片插进正文', () => {
     const actions = BuildTextUtils.drawing.add({ documentDataModel: new DocumentDataModel(structuredClone(data)), drawings: [drawing] as never, selection: { startOffset: 3, endOffset: 3, collapsed: true } })
     const theirs = JSONX.apply(structuredClone(data), actions as JSONXActions) as unknown as IDocumentData
     expect(ours).toEqual(theirs)
+  })
+})
+
+describe('改图片的环绕方式、位置与占位', () => {
+  /** 图片都带着环绕与位置 */
+  function placedIn(dataStream: string): IDocumentData {
+    const data = documentOf(dataStream)
+    const drawings = Object.fromEntries((data.drawingsOrder ?? []).map(drawingId => [drawingId, {
+      drawingId,
+      layoutType: 0,
+      behindDoc: 0,
+      docTransform: { size: { width: 80, height: 40 }, angle: 5, positionH: { relativeFrom: 0, posOffset: 0 }, positionV: { relativeFrom: 1, posOffset: 0 } },
+    }]))
+    return { ...data, drawings: drawings as unknown as IDocumentData['drawings'] }
+  }
+
+  it('环绕的名字与取值同 SDK 的', () => {
+    expect(Object.fromEntries(Object.entries(DOC_IMAGE_WRAPS).map(([name, { layoutType }]) => [name, layoutType]))).toEqual(WRAPPING_STYLE_TO_LAYOUT_TYPE)
+    expect(Object.values(TextWrappingStyle).filter(name => !isDocImageWrapStyle(name))).toEqual([])
+    expect(['toString', '', undefined, 3].filter(isDocImageWrapStyle)).toEqual([])
+  })
+
+  it('改成四周型、换位置、占位挪到段首：尺寸与旋转照旧，别的图片与段落不动', () => {
+    const data = placedIn('甲乙\b丙\r丁\b\r\n')
+    const { body, drawings } = apply(data, changeDocImages(data, [{ drawingId: 'old0', wrap: 'wrapSquare', place: { x: 12.5, y: -3 }, moveTo: 0 }]))
+    expect(body?.dataStream).toBe('\b甲乙丙\r丁\b\r\n')
+    expect(body?.customBlocks).toEqual([{ startIndex: 0, blockId: 'old0' }, { startIndex: 6, blockId: 'old1' }])
+    expect(body?.paragraphs).toEqual(data.body?.paragraphs)
+    expect(drawings?.old0).toEqual({ ...data.drawings?.old0, layoutType: 3, docTransform: { size: { width: 80, height: 40 }, angle: 5, positionH: { relativeFrom: 3, posOffset: 12.5 }, positionV: { relativeFrom: 1, posOffset: -3 } } })
+    expect(drawings?.old1).toEqual(data.drawings?.old1)
+  })
+
+  it('只有衬于、浮于文字动 behindDoc（同 SDK）', () => {
+    const data = placedIn('\b\r\n')
+    const behind = apply(data, changeDocImages(data, [{ drawingId: 'old0', wrap: 'behindText' }]))
+    expect(behind.drawings?.old0).toMatchObject({ layoutType: 1, behindDoc: 1 })
+    expect(apply(behind, changeDocImages(behind, [{ drawingId: 'old0', wrap: 'wrapSquare' }])).drawings?.old0).toMatchObject({ layoutType: 3, behindDoc: 1 })
+  })
+
+  it('一次改几张、挪到两处：先后照旧，占位带着的别的字段也照旧', () => {
+    const data = placedIn('甲\b乙\b丙\r丁\b戊\r\n')
+    const blocks = data.body?.customBlocks ?? []
+    Object.assign(blocks[1] ?? {}, { blockType: 7 })
+    const { body, drawings } = apply(data, changeDocImages(data, [{ drawingId: 'old2', wrap: 'inFrontOfText', moveTo: 6 }, { drawingId: 'old1', moveTo: 0 }, { drawingId: 'old0', wrap: 'inFrontOfText', moveTo: 0 }]))
+    expect(body?.dataStream).toBe('\b\b甲乙丙\r\b丁戊\r\n')
+    expect(body?.customBlocks).toEqual([{ startIndex: 0, blockId: 'old0' }, { startIndex: 1, blockId: 'old1', blockType: 7 }, { startIndex: 6, blockId: 'old2' }])
+    expect(['old0', 'old1', 'old2'].map(id => drawings?.[id]?.layoutType)).toEqual([1, 0, 1])
+  })
+
+  it('链接里的图片挪到段首：链接还在原来的字上，不带走图片', () => {
+    const data = placedIn('甲乙\b丙丁\r\n')
+    const link = { startIndex: 1, endIndex: 3, rangeId: 'link', rangeType: 0, properties: { url: 'https://a.example' } }
+    Object.assign(data.body ?? {}, { customRanges: [link] })
+    const { body } = apply(data, changeDocImages(data, [{ drawingId: 'old0', wrap: 'wrapSquare', moveTo: 0 }]))
+    expect(body?.dataStream).toBe('\b甲乙丙丁\r\n')
+    expect(body?.customRanges).toEqual([{ ...link, startIndex: 2, endIndex: 3 }])
+  })
+
+  it('没有可改的、没有这张图片：null', () => {
+    const data = placedIn('\b\r\n')
+    expect(changeDocImages(data, [{ drawingId: 'old0', wrap: 'inline' }, { drawingId: 'missing', wrap: 'wrapSquare', place: { x: 1, y: 1 }, moveTo: 0 }])).toBeNull()
+    expect(changeDocImages(data, [])).toBeNull()
   })
 })
