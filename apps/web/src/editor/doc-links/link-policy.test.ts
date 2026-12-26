@@ -10,7 +10,7 @@ import { FUniver } from '@univerjs/core/facade'
 import { DocSelectionManagerService, UniverDocsPlugin } from '@univerjs/docs'
 import { UniverDocsHyperLinkPlugin } from '@univerjs/docs-hyper-link'
 import { UniverRenderEnginePlugin } from '@univerjs/engine-render'
-import { ILayoutService, IMenuManagerService } from '@univerjs/ui'
+import { IDialogService, ILayoutService, IMenuManagerService } from '@univerjs/ui'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { injectorOf, IUndoRedoService } from '../internal-api/common.ts'
 import { DOC_LINK_TEXTS } from '../profile/doc-locale.ts'
@@ -46,10 +46,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-interface OpenedDialog {
-  readonly options: { readonly id: string, readonly title: { readonly title: string }, readonly children: { readonly label: { readonly name: string, readonly props: DocLinkDialogProps } }, readonly maskClosable: boolean }
-  readonly dispose: ReturnType<typeof vi.fn>
-}
+interface DialogOptions { readonly id: string, readonly title: { readonly title: string }, readonly children: { readonly label: { readonly name: string, readonly props: DocLinkDialogProps } }, readonly maskClosable: boolean }
 
 function open(options: { readonly data?: IDocumentData, readonly selections?: readonly TextSpan[], readonly access?: 'edit' | 'read' } = {}) {
   const univer = new Univer()
@@ -74,16 +71,21 @@ function open(options: { readonly data?: IDocumentData, readonly selections?: re
   // 选区由用例给：没有界面，选区服务里没有
   let selections = options.selections ?? []
   vi.spyOn(DocSelectionManagerService.prototype, 'getTextRanges').mockImplementation(() => selections.map(({ start, end }, index) => ({ startOffset: start, endOffset: end, collapsed: start === end, isActive: index === 0, segmentId: '' })))
-  const dialogs: OpenedDialog[] = []
+  /** 打开过的对话框（同一份内容会交给 SDK 两次，doc-dialog.ts），与关上过的 */
+  const dialogs: DialogOptions[] = []
+  const closed: string[] = []
+  injector.add([IDialogService, { useValue: {
+    open: (dialog: DialogOptions) => {
+      if (dialogs.at(-1) === dialog)
+        return
+      steps.push('open')
+      dialogs.push(dialog)
+    },
+    close: (id: string) => closed.push(id),
+  } as never }])
   const messages: string[] = []
   const components = new Map<string, unknown>()
   Object.assign(univerAPI, {
-    openDialog: (dialog: OpenedDialog['options']) => {
-      steps.push('open')
-      const dispose = vi.fn()
-      dialogs.push({ options: dialog, dispose })
-      return { dispose }
-    },
     registerComponent: (name: string, component: unknown) => {
       components.set(name, component)
       return { dispose: () => components.delete(name) }
@@ -111,13 +113,14 @@ function open(options: { readonly data?: IDocumentData, readonly selections?: re
     const opened = dialogs.at(-1)
     if (opened === undefined)
       throw new Error('没有打开对话框')
-    return opened.options.children.label.props
+    return opened.children.label.props
   }
   return {
     univerAPI,
     commands,
     components,
     dialogs,
+    closed,
     messages,
     mergeMenu,
     steps,
@@ -142,7 +145,7 @@ describe('打开对话框', () => {
   it('光标处插入：标题是“插入链接”，文字与地址空着，没有“去掉链接”；打开之前先把焦点放回文档；点到外面不关', () => {
     const f = open({ selections: [{ start: 0, end: 0 }] })
     expect(f.dialog()).toMatchObject({ initialText: '', initialAddress: '', remove: undefined })
-    expect(f.dialogs[0]?.options).toMatchObject({ id: DOC_LINK_DIALOG, title: { title: DOC_LINK_TEXTS.insertTitle }, children: { label: { name: DOC_LINK_DIALOG } }, maskClosable: false })
+    expect(f.dialogs[0]).toMatchObject({ id: DOC_LINK_DIALOG, title: { title: DOC_LINK_TEXTS.insertTitle }, children: { label: { name: DOC_LINK_DIALOG } }, maskClosable: false })
     expect(f.components.get(DOC_LINK_DIALOG)).toBe(DocLinkDialog)
     expect(f.steps).toEqual([`focus ${UNIT}`, 'open'])
     expect(f.sdk, 'SDK 自己的表单不再打开').not.toHaveBeenCalled()
@@ -160,7 +163,7 @@ describe('打开对话框', () => {
     const props = f.dialog()
     expect(props).toMatchObject({ initialText: '链接文字', initialAddress: URL_A })
     expect(props.remove).toBeTypeOf('function')
-    expect(f.dialogs[0]?.options.title.title).toBe(DOC_LINK_TEXTS.editTitle)
+    expect(f.dialogs[0]?.title.title).toBe(DOC_LINK_TEXTS.editTitle)
   })
 
   it('从悬停弹窗点“编辑”：改弹窗里的那条，不看光标在哪儿', () => {
@@ -191,7 +194,7 @@ describe('在对话框里点“确定”', () => {
     expect(submit({ text: '字', address: '  ' })).toBe(DOC_LINK_TEXTS.addressMissing)
     expect(submit({ text: '字', address: 'example.com' })).toBe(DOC_LINK_TEXTS.addressInvalid)
     expect(f.text()).toBe(TEXT)
-    expect(f.dialogs[0]?.dispose).not.toHaveBeenCalled()
+    expect(f.closed).toEqual([])
     expect(f.messages, '说明在对话框里，不另外弹提示').toEqual([])
   })
 
@@ -202,7 +205,7 @@ describe('在对话框里点“确定”', () => {
     expect(f.links()).toEqual([[2, 4, 'https://example.com/'], [5, 9, URL_A]])
     expect(f.runs()).toEqual([{ st: 2, ed: 4, ts: { bl: BooleanNumber.TRUE } }])
     expect(f.carets.at(-1)).toEqual(caretAt(4))
-    expect(f.dialogs[0]?.dispose).toHaveBeenCalledTimes(1)
+    expect(f.closed).toEqual([DOC_LINK_DIALOG])
     await f.univerAPI.undo()
     expect(f.text()).toBe(TEXT)
     expect(f.links()).toEqual([[3, 7, URL_A]])
@@ -252,7 +255,7 @@ describe('在对话框里点“确定”', () => {
     const f = open({ selections: [{ start: 5, end: 5 }] })
     expect(f.dialog().submit({ text: '链接文字', address: URL_A })).toBeUndefined()
     expect(f.carets).toEqual([])
-    expect(f.dialogs[0]?.dispose).toHaveBeenCalledTimes(1)
+    expect(f.closed).toEqual([DOC_LINK_DIALOG])
   })
 
   it('要改的那条已经不在了（例如这期间内容变了）：交回“没有写进文档”，对话框还开着', () => {
@@ -260,18 +263,18 @@ describe('在对话框里点“确定”', () => {
     const props = f.dialog()
     expect(f.run(DOC_LINK_COMMANDS.remove, { unitId: UNIT, linkId: 'a' })).toBe(true)
     expect(props.submit({ text: '链接文字', address: URL_B })).toBe(DOC_LINK_TEXTS.failed)
-    expect(f.dialogs[0]?.dispose).not.toHaveBeenCalled()
+    expect(f.closed).toEqual([])
   })
 
   it('“去掉链接”去掉整条，文字留着；“取消”只关上', () => {
     const f = open({ data: documentOf([link('a', 3, 4), link('a', 4, 7)]), selections: [{ start: 5, end: 5 }] })
     f.dialog().cancel()
     expect(f.links()).toHaveLength(2)
-    expect(f.dialogs[0]?.dispose).toHaveBeenCalledTimes(1)
+    expect(f.closed).toEqual([DOC_LINK_DIALOG])
     f.dialog().remove?.()
     expect(f.links()).toEqual([])
     expect(f.text()).toBe(TEXT)
-    expect(f.dialogs[1]?.dispose).toHaveBeenCalledTimes(1)
+    expect(f.closed).toEqual([DOC_LINK_DIALOG, DOC_LINK_DIALOG])
   })
 })
 
@@ -332,7 +335,7 @@ describe('装与摘', () => {
     const f = open({ selections: [{ start: 0, end: 0 }] })
     f.dialog()
     f.uninstall()
-    expect(f.dialogs[0]?.dispose).toHaveBeenCalledTimes(1)
+    expect(f.closed).toEqual([DOC_LINK_DIALOG])
     expect(f.components.size).toBe(0)
     for (const id of Object.values(DOC_LINK_COMMANDS))
       expect(f.commands.hasCommand(id), id).toBe(false)

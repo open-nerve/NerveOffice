@@ -11,8 +11,8 @@
 import type { ImeTakeover } from '../ime/ime-normalize.ts'
 import type { SlashItem } from './slash-items.ts'
 import type { SlashMenu } from './slash-menu.ts'
+import { imeHandledKey } from '../../shared/lib/ime-key.ts'
 import { docPositionAt } from '../doc-structure.ts'
-import { imeHandledKey } from '../ime/ime-key.ts'
 import { clearDocHiddenInput, docHiddenInputText } from '../internal-api/common-ui.ts'
 
 const SLASH = '/'

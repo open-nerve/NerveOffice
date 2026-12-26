@@ -324,7 +324,7 @@ apps/web/src/
                       `doc-selftest.ts`（S10）。文字文档编辑器与它静态引用到的都不连带表格与公式的包（`tools/src/lint/doc-editor-closure.test.ts` 核对，
                       门禁 `budgets` 再按构建产物核对文字文档编辑器页的首屏）。
                       M6-P3 加输入的部分（只在编辑时装，建 Univer 之前装上）：两类共用的输入法事件归一 `ime/ime-normalize.ts` 与按键判定
-                      `ime/ime-key.ts`；文字文档的输入策略 `doc-input/`（装配 `input-policy.ts`：窗口捕获阶段的一组监听，先归一、再判定、再接管；
+                      `shared/lib/ime-key.ts`；文字文档的输入策略 `doc-input/`（装配 `input-policy.ts`：窗口捕获阶段的一组监听，先归一、再判定、再接管；
                       `/` 的接管 `slash-input.ts`、平台的 `/` 菜单 `slash-menu.ts` 与菜单项 `slash-items.ts`、选区不折叠时以 `/` 提交组字的替换
                       `replace-selection.ts`）；表格编辑器页的输入策略 `sheet-input-policy.ts`（同一个归一，认页面上全部 docs-ui 编辑框的隐藏输入框，
                       DEF-097、DEF-098）；位置判定 `doc-structure.ts`（空段落、表格的内部，`/` 菜单与表格守卫共用）；表格守卫
@@ -896,7 +896,7 @@ M5 整体独立审查（[报告](../v0.1/M5-表格能力与资源/reviews/P6-M5�
 **输入法事件归一（S2，[S2 spec](../v0.1/M6-文字文档/specs/P3-S2-输入法事件归一与按键判定.md)，US-M6-10）**
 - SDK 1.0.1 的缺陷（UR-012）：组字按 WebKit 的顺序提交（真实 Safari，DEF-013 已证实）时，撤销按拼音的长度多删、重做插回拼音。
 - 归一（`ime/ime-normalize.ts`）：这份文档的隐藏输入框上，文字与最后一次 update 不同的 compositionend 拦下；当即补发携带最终文字的 compositionupdate，一个宏任务之后补发文字相同的 compositionend。待发期间来了按键、输入、指针、失焦、粘贴、隐藏页面等事件，先同步补发再放行。前提是 SDK 记下组字的文字只经过微任务，按 1.0.1 的代码核对成立。
-- 按键判定（`ime/ime-key.ts`）：keyCode 229 或 `isComposing` 的按键已由输入法处理，不当普通按键。Safari 中文标点状态下先给 beforeinput、再补发 keyCode 229 的 keydown，`/` 只插一次。
+- 按键判定（`shared/lib/ime-key.ts`，平台的弹窗也用）：keyCode 229 或 `isComposing` 的按键已由输入法处理，不当普通按键。Safari 中文标点状态下先给 beforeinput、再补发 keyCode 229 的 keydown，`/` 只插一次。
 - DEF-013 的五份真实记录（Safari 27.0.1、Chrome 156）复制进 `testing/def013-records/`，由 `ime-records.ts` 转换并按两种节奏回放；单元测试与三个浏览器的 E2E（`specs/doc-editor/ime.spec.ts`）核对。组字进行中照旧不捕获（M3-P4 的组合观察只看到补发的结束）。
 - 表格编辑器页（DEF-097，需求方 12-11 定；S12 扩到全部编辑框，DEF-098）：`sheet-input-policy.ts` 用同一个归一，认页面上全部 docs-ui 编辑框的隐藏输入框（单元格编辑器、编辑栏、面板里的公式框与范围选择框等），别的元素原样放行。E2E `specs/editor/ime.spec.ts`。
 - 对照用例：测试构建里地址带 `inputPolicy=off` 时不装策略，E2E 据此锁定 SDK 1.0.1 的缺陷仍在，上游修好时报出。

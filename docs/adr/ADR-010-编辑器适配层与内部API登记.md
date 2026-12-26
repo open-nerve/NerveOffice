@@ -560,6 +560,7 @@ Codex 合并前评审 CX2：文字文档改了“段落设置”的行距之后�
   - `replaceDocMenuButton`（`common-ui.ts`，`internal-api/doc-menu.ts`）：按键换掉一个菜单按钮的工厂，先后与宫格位置不变。SDK 的工厂自己决定禁用，菜单配置只能给固定值，去不掉。
   - `linkDocText`、`replaceWithDocLink`（`common.ts`，`internal-api/doc-link-edit.ts`）：用 core 公开的 TextX、JSONX 拼出链接的变更。
   - `docTextSelections`、`focusDoc`（`common-ui.ts`，`internal-api/doc-view.ts`）：读正文里的全部文字选区；把键盘焦点放回这份文档（`ILayoutService.focus`，与 UR-049 的补丁同一个入口）。
+  - `openDocDialog`（`common-ui.ts`，`internal-api/doc-dialog.ts`，审查之后加的）：平台自己的对话框直接用 ui 的 `IDialogService`。Facade 的 `openDialog` 在查找面板开着时第一次画不出来，关上时又把查找面板一起清掉（UR-066）。
 - **依赖的 SDK 行为**：
   - 处理函数里执行的 mutation 带上这条命令的 id 作 `trigger`（core 的 `_attachMutationTrigger`），撤销栈与选区靠它，所以变更必须在 COMMAND 里执行；
   - 保留动作带 `customRanges` 时，SDK 先在两端把区间拆开，再把落在里面的整个换掉，给空的就是去掉；

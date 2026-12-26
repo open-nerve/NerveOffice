@@ -11,7 +11,7 @@ import type { EditorAccess } from '../editor-access.ts'
 import type { DocLinkValues } from './link-dialog.tsx'
 import type { DocLink, DocLinkTarget, LinkBody } from './link-model.ts'
 import { createCleanupStack } from '../cleanup-stack.ts'
-import { docTextSelections, focusDoc, replaceDocMenuButton } from '../internal-api/common-ui.ts'
+import { docTextSelections, focusDoc, openDocDialog, replaceDocMenuButton } from '../internal-api/common-ui.ts'
 import { linkDocText, replaceCommand, replaceWithDocLink } from '../internal-api/common.ts'
 import { docLinkAddress, openLinkAddress } from '../link-address.ts'
 import { DOC_LINK_TEXTS } from '../profile/doc-locale.ts'
@@ -164,15 +164,12 @@ export function installDocLinks(univer: Univer, univerAPI: FUniver, options: Doc
     }
     // 从悬停弹窗或功能区点过来时焦点可能已经不在正文：先放回去，对话框记下它，关上时才还得回来（同 UR-049）
     focusDoc(univer, unitId)
-    const dialog = univerAPI.openDialog({
+    close = openDocDialog(univer, {
       id: DOC_LINK_DIALOG,
-      title: { title: link === undefined ? DOC_LINK_TEXTS.insertTitle : DOC_LINK_TEXTS.editTitle },
-      children: { label: { name: DOC_LINK_DIALOG, props } },
+      title: link === undefined ? DOC_LINK_TEXTS.insertTitle : DOC_LINK_TEXTS.editTitle,
+      component: { name: DOC_LINK_DIALOG, props },
       width: 400,
-      // 点到外面不关：填了一半的内容不能就这么没了
-      maskClosable: false,
     })
-    close = () => dialog.dispose()
   }
   const open = (params: unknown): boolean => {
     const { linkId, startIndex } = record(record(params).link)

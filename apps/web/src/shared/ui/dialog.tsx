@@ -1,5 +1,5 @@
 // 取自 shadcn/ui 4.21.0 的 radix-nova 风格，按项目规范改写（ADR-008）。M2-P1 加入：危险操作的确认、一次性链接的显示。
-// 焦点困在弹窗里、Esc 关闭由 Radix 处理；关闭按钮的读屏文字取自界面文字。
+// 焦点困在弹窗里、Esc 关闭由 Radix 处理，取消组字的 Esc 除外；关闭按钮的读屏文字取自界面文字。
 // 不经 shared/ui 的桶文件导出：Radix Dialog 约 12 KiB（gzip），只有按需加载的管理界面用它，用到的地方直接引用这个文件（M2-P1 审查 B2）。
 import type { ComponentProps } from 'react'
 import { XIcon } from 'lucide-react'
@@ -7,6 +7,7 @@ import { Dialog as DialogPrimitive } from 'radix-ui'
 import { useRef } from 'react'
 import { messages } from '../i18n/index.ts'
 import { cn } from '../lib/cn.ts'
+import { imeHandledKey } from '../lib/ime-key.ts'
 
 export const Dialog = DialogPrimitive.Root
 export const DialogTrigger = DialogPrimitive.Trigger
@@ -31,8 +32,16 @@ type DialogContentProps = ComponentProps<typeof DialogPrimitive.Content> & {
  * 交还焦点是在 Radix 的 onCloseAutoFocus 里：内容卸下之后（FocusScope 卸下时延后一个任务派发），这时弹窗之外的 aria-hidden
  * 已经撤销（DialogContent 卸下时 hideOthers 的撤销）。交还之后再告诉使用方弹窗关掉了（onClosed）
  */
-export function DialogContent({ className, children, onOpenAutoFocus, onCloseAutoFocus, fallbackFocus, onClosed, portalContainer, ...props }: DialogContentProps) {
+export function DialogContent({ className, children, onOpenAutoFocus, onCloseAutoFocus, onEscapeKeyDown, fallbackFocus, onClosed, portalContainer, ...props }: DialogContentProps) {
   const openerRef = useRef<HTMLElement | null>(null)
+
+  /** Radix 只看按的是不是 Esc：在输入框里用它取消组字时不关（M6-P4 审查 A-2） */
+  function keepOnImeEscape(event: KeyboardEvent): void {
+    if (imeHandledKey(event))
+      event.preventDefault()
+    else
+      onEscapeKeyDown?.(event)
+  }
 
   function rememberOpener(event: Event): void {
     const active = document.activeElement
@@ -64,6 +73,7 @@ export function DialogContent({ className, children, onOpenAutoFocus, onCloseAut
         className={cn('fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl border bg-background p-6 shadow-lg outline-none sm:max-w-lg', className)}
         onOpenAutoFocus={rememberOpener}
         onCloseAutoFocus={restoreFocus}
+        onEscapeKeyDown={keepOnImeEscape}
         {...props}
       >
         {children}

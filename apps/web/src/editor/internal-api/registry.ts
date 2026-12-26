@@ -688,6 +688,17 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
     regression: `单元测试 internal-api/doc-view.test.ts、${DOC_LINK_REGRESSION}`,
   })),
   {
+    name: 'openDocDialog',
+    origin: '平台对 ui 的对话框服务（@univerjs/ui 的 IDialogService）的窄封装（经不连带表格的界面出口 common-ui.ts）',
+    sdk: {
+      '@univerjs/core': ['generateRandomId', 'Injector', 'Univer'],
+      '@univerjs/ui': ['IDialogPartMethodOptions', 'IDialogService'],
+    },
+    purpose: '平台自己的对话框（M6-P4 S3 spec §3，doc-links/link-policy.ts 的链接表单）。不经 Facade 的 openDialog：清单里已经有别的对话框（查找面板）时，它第一次画不出来，关上时又清掉全部（UR-066）。这里打开之后让 SDK 交出一份新的清单，关上只关自己',
+    evidence: '1.0.1 ui 的 lib/es/index.js：DesktopDialogService.open 遇到新的 id 就地 push、再发出同一个数组，已有的 id 走 map、交出新数组；它交回的 dispose 把清单换成空的；close(id) 只把这一个的 open 改成 false。DialogPart 用 useMemo 按数组的引用重算，children 里的 key 取走当 React 的 key。Facade 的 openDialog 把 onClose 接到 dispose 上',
+    regression: `单元测试 internal-api/doc-dialog.test.ts（SDK 真实的服务，连同上面两处行为）、${DOC_LINK_REGRESSION}`,
+  },
+  {
     name: 'placeDocCaretAt',
     origin: '平台对文字文档的选区渲染服务（@univerjs/docs-ui 的 DocSelectionRenderService，经渲染服务取这份文档的渲染单元）的窄封装（经不连带表格的界面出口 common-ui.ts）',
     sdk: DOC_VIEW_SDK,

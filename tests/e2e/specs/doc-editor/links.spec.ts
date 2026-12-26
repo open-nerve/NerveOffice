@@ -2,11 +2,13 @@
 // - 入口：功能区“插入 → 链接”、Ctrl/Cmd+K、信息弹窗里的“编辑”“取消链接”、Ctrl/Cmd+单击；浮动工具栏与右键菜单执行同一条命令；
 // - 三种情形：选中文字（加上）、只有光标（插入带链接的文字）、光标或选区在链接里（编辑）；
 // - 地址与服务端同一份规则：存的是规范写法，不合法的说明原因、留着输入；
+// - 对话框与查找面板互不影响；用拼音时取消组字的 Esc 不关对话框；
 // - 链接中间按回车之后，SDK 把后一截的 id 写成“原 id$1”，照样能保存。
 // 文档是回归样本 doc-all 的收敛形态，“链接：外部网页、发邮件”一段里有两条链接。用到探针与测试构建：标签 @test-build
 import type { Locator, Page } from '@playwright/test'
 import type { DocLinkText } from '../../support/doc-links.ts'
 import { cellAt, centerOf, clickAt, drawingRect, expectCaret, expectTypingAt, inserted, openDoc, QUIET_MS, stream, wait } from '../../support/doc-editing.ts'
+import { closeFind, findDialog, findInput } from '../../support/doc-find.ts'
 import { bodyOf, docRibbonItem, expectSavedAndReopened, LINE_INSET, offsetOf, stylesOf } from '../../support/doc-format.ts'
 import { composeInDoc, redoByShortcut, undoByShortcut } from '../../support/doc-ime.ts'
 import { confirmLink, linkDialog, linkFields, linkPopup, linkTexts, popupEdit, popupUnlink } from '../../support/doc-links.ts'
@@ -74,6 +76,20 @@ async function hoverLink(page: Page, at: number, url: string): Promise<Locator> 
   const popup = linkPopup(page, url)
   await expect(popup, `悬停在链接上：信息弹窗显示 ${url}`).toBeVisible()
   return popup
+}
+
+/**
+ * 在输入框里组字之后按 Esc 取消。Safari 先结束组字、再发这个 Esc，keyCode 是 229 而 isComposing 已经为假（真实记录见 ED/testing/def013-records）；
+ * SDK 只认 isComposing
+ */
+async function cancelComposition(input: Locator): Promise<void> {
+  await input.evaluate((element) => {
+    element.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+    element.dispatchEvent(new CompositionEvent('compositionend', { data: '', bubbles: true }))
+    const escape = new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true })
+    Object.defineProperty(escape, 'keyCode', { get: () => 229 })
+    element.dispatchEvent(escape)
+  })
 }
 
 test.describe('US-M6-06 插入链接（M6-P4 S3）@test-build', () => {
@@ -161,6 +177,80 @@ test.describe('US-M6-06 插入链接（M6-P4 S3）@test-build', () => {
     await confirmLink(third)
     expect((await links(page))[0]).toEqual({ text: '示例', url: 'https://example.com/' })
     expect(await stream(page)).toBe(inserted(base, at, '甲乙示例'))
+  })
+
+  test('US-M6-06 选中文字之后，浮动工具栏与右键菜单里的“添加链接”打开同一个对话框', async ({ page }) => {
+    await openDoc(page, 'links-menus')
+    const at = (await stream(page)).indexOf('居中段落')
+    const from = await caretPointAt(page, at)
+    const to = await caretPointAt(page, at + 2)
+    await page.mouse.move(from.x + 1, from.y + LINE_INSET)
+    await page.mouse.down()
+    await page.mouse.move(to.x + 1, to.y + LINE_INSET, { steps: 5 })
+    await page.mouse.up()
+    await page.locator('[data-doc-float-toolbar]').locator('.univerjs-icon-link-icon').click()
+    const dialog = await opened(page, '插入链接')
+    await dialog.getByRole('button', { name: '取消', exact: true }).click()
+    await expect(dialog).toHaveCount(0)
+
+    await page.mouse.click(from.x + 5, from.y + LINE_INSET, { button: 'right' })
+    // 右键菜单的面板（ui 的 ContextMenuPanel，tabIndex -1 的根）
+    await page.locator('div[tabindex="-1"]').filter({ has: page.getByText('段落设置', { exact: true }) }).last().getByText('添加链接', { exact: true }).click()
+    const again = await opened(page, '插入链接')
+    await linkFields(again).address.fill('https://example.com')
+    await confirmLink(again)
+    expect((await links(page))[0]).toEqual({ text: '居中', url: 'https://example.com/' })
+  })
+
+  test('US-M6-06 查找面板开着时加链接：对话框一次就打开；确定、按 Esc 之后查找面板都还在、还能接着找，关上之后能再打开', async ({ page }) => {
+    await openDoc(page, 'links-with-find')
+    const base = await stream(page)
+    const at = base.indexOf('居中段落')
+    await pressUniverShortcut(page, 'F')
+    await findInput(page).fill('居中段落')
+    await expect(findDialog(page)).toContainText('1/1')
+    await clickAt(page, at + 1)
+    await setDocSelection(page, '居中段落', 2, 4)
+    const dialog = await openByShortcut(page, '插入链接')
+    const { address } = linkFields(dialog)
+    await address.click()
+    await address.fill('https://example.com')
+    await confirmLink(dialog)
+    expect((await links(page))[0]).toEqual({ text: '段落', url: 'https://example.com/' })
+    await expect(findDialog(page), '确定之后查找面板还在').toBeVisible()
+    await findInput(page).fill(WEB.text)
+    await expect(findDialog(page), '还能接着找').toContainText('1/1')
+
+    await clickAt(page, at + 3)
+    const again = await openByShortcut(page, '编辑链接')
+    // 点进地址栏再按：对话框刚画出来的十几毫秒里，Radix 还没有把它记成最上面的一层，Esc 会关掉查找面板（点击等它停稳）
+    await linkFields(again).address.click()
+    await page.keyboard.press('Escape')
+    await expect(again).toHaveCount(0)
+    await expect(findDialog(page), 'Esc 只关对话框').toBeVisible()
+    await closeFind(page)
+    await pressUniverShortcut(page, 'F')
+    await expect(findDialog(page), '关上之后还能再打开').toBeVisible()
+  })
+
+  test('US-M6-06 在对话框与查找面板里用拼音时按 Esc：只取消这一段拼音，不关上，填了的还在；普通的 Esc 照旧关上', async ({ page }) => {
+    await openDoc(page, 'links-ime-escape')
+    await clickAt(page, (await stream(page)).indexOf('居中段落') + 2)
+    const dialog = await openByShortcut(page, '插入链接')
+    const { text } = linkFields(dialog)
+    await text.fill('示例')
+    await cancelComposition(text)
+    await expect(dialog, '取消拼音：对话框还在').toBeVisible()
+    await expect(text).toHaveValue('示例')
+    await page.keyboard.press('Escape')
+    await expect(dialog, '普通的 Esc 关上').toHaveCount(0)
+
+    await pressUniverShortcut(page, 'F')
+    await findInput(page).fill('段落')
+    await cancelComposition(findInput(page))
+    await expect(findInput(page), '取消拼音：查找面板还在').toHaveValue('段落')
+    await findInput(page).press('Escape')
+    await expect(findDialog(page)).toBeHidden()
   })
 
   test('US-M6-06 选中的是几个单元格或图片时：不打开对话框，说明先选中文字；文档不变', async ({ page }) => {

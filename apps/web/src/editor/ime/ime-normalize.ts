@@ -21,7 +21,7 @@
 // 不记录输入的内容：上报只带异常本身
 // 认哪些隐藏输入框由装配的一方给出（isDocInput）：文字文档是这份文档的（doc-input/input-policy.ts）；表格编辑器页是页面上全部 docs-ui
 // 编辑器的（sheet-input-policy.ts，DEF-097、DEF-098：同一个组字控制器、同一个缺陷）。下文的“这份文档”指认得的隐藏输入框。两类编辑器共用，放在中性的
-// editor/ime/（S2 独立审查 Minor 6；按键判定 ime-key.ts 同）
+// editor/ime/（S2 独立审查 Minor 6；按键判定 shared/lib/ime-key.ts 平台的弹窗也用，放在共用的一侧）
 // 接管点（M6-P3 S3 spec §3.4，可选，文字文档的 `/` 用，表格编辑器页不给）：SDK 在组字时读隐藏输入框的文字判定开不开它的 `/` 菜单
 // （docs-ui 的段落菜单服务，compositionupdate 经 onInputBefore$；Chromium 派发 update 时输入框里还是上一次的组字文字）。
 // - withholdUpdate：这份文档的输入框上、不是自己补发的 update 交给 SDK 之前问一次，回答 true 就拦下：SDK 收不到，也不记作它见过的文字；

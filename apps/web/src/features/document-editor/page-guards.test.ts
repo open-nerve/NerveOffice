@@ -59,6 +59,29 @@ describe('快捷键与离开提示的监听', () => {
     expect(page.save).not.toHaveBeenCalled()
   })
 
+  it('输入框里取消组字的 Esc 到不了页面上别的监听（SDK 的对话框、查找面板会当成“关掉”）；普通的 Esc 与隐藏输入框的不管', () => {
+    install()
+    const heard = vi.fn((event: KeyboardEvent) => void event)
+    document.addEventListener('keydown', heard, true)
+    uninstalls.push(() => document.removeEventListener('keydown', heard, true))
+    const [input, textarea, hidden] = ['input', 'textarea', 'div'].map(name => document.body.appendChild(document.createElement(name)))
+    hidden?.setAttribute('contenteditable', 'true')
+    const press = (target: Element | undefined, keyCode: number, isComposing = false): void => {
+      const event = new KeyboardEvent('keydown', { key: 'Escape', isComposing, bubbles: true, cancelable: true })
+      Object.defineProperty(event, 'keyCode', { get: () => keyCode })
+      target?.dispatchEvent(event)
+    }
+    press(input, 229)
+    press(textarea, 229)
+    press(input, 27, true)
+    expect(heard).not.toHaveBeenCalled()
+    press(input, 27)
+    press(hidden, 229)
+    expect(heard).toHaveBeenCalledTimes(2)
+    for (const element of [input, textarea, hidden])
+      element?.remove()
+  })
+
   it('有未保存的修改：离开时由浏览器提示；没有时不提示', () => {
     install(true)
     const leaving = new Event('beforeunload', { cancelable: true })

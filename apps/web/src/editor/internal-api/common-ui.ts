@@ -3,6 +3,7 @@
 export { contextMenuHosts } from './context-menu.ts'
 export type { DocPastePayload } from './doc-clipboard.ts'
 export { DOC_FRAGMENT_TYPE, dropDocFragment, hookDocClipboard, interceptDocPaste, replaceDocHtmlConverter, transformCopiedHtml } from './doc-clipboard.ts'
+export { openDocDialog } from './doc-dialog.ts'
 export { docDrawingRect } from './doc-drawing-rect.ts'
 export { installDocImageKeys } from './doc-image-keys.ts'
 export { keepImageLeftOnWrap } from './doc-image-wrap.ts'

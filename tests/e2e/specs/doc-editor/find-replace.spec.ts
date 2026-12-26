@@ -12,10 +12,11 @@
 // - 撤销：SDK 把 300 毫秒之内的编辑合成一步（docs 的 DEBOUNCE_DELAY），要分开的两步之间等 QUIET_MS。
 // - 页面错误由夹具在每条用例结束时核对一条也没有。
 // 用到探针与测试构建：标签 @test-build
-import type { Locator, Page } from '@playwright/test'
+import type { Page } from '@playwright/test'
 import type { DocBody } from '../../support/doc-format.ts'
 import { DOC_TABLE_TOKENS, HYPERLINK_RANGE_TYPE } from '@nerve-office/contracts'
 import { createUser } from '../../support/database.ts'
+import { closeFind, findDialog, findInput, replaceInput } from '../../support/doc-find.ts'
 import { bodyOf, docRibbonItem, expectSavedAndReopened } from '../../support/doc-format.ts'
 import { docChanges, docCommandMark, docContentOf, docSnapshot, docUnitIdOf, docViewState, expectDocUnchanged, focusDoc, setDocSelection, waitForDocCommand } from '../../support/doc-probe.ts'
 import { docScene } from '../../support/doc-read-only.ts'
@@ -132,19 +133,6 @@ async function wait(page: Page, ms: number): Promise<void> {
   await page.evaluate(async ms => new Promise(resolve => setTimeout(resolve, ms)), ms)
 }
 
-/** 查找面板（替换面板是同一个对话框，也叫“查找”） */
-function findDialog(page: Page): Locator {
-  return page.getByRole('dialog', { name: '查找' })
-}
-
-function findInput(page: Page): Locator {
-  return findDialog(page).getByRole('textbox', { name: '输入查找内容' })
-}
-
-function replaceInput(page: Page): Locator {
-  return findDialog(page).getByRole('textbox', { name: '输入替换内容' })
-}
-
 /** 点功能区的“查找替换”，等查找面板打开 */
 async function openFindFromRibbon(page: Page): Promise<void> {
   const mark = await docCommandMark(page)
@@ -194,11 +182,6 @@ async function replaceAll(page: Page, count: number): Promise<number> {
   await waitForDocCommand(page, mark, { phase: 'executed', id: 'ui.command.replace-all-matches' })
   await expect(page.getByText(`已全部替换 ${count} 个匹配项`)).toBeVisible()
   return (await docChanges(page, mark, unitId)).length
-}
-
-async function closeFind(page: Page): Promise<void> {
-  await findDialog(page).getByRole('button', { name: 'Close' }).click()
-  await expect(findDialog(page)).toBeHidden()
 }
 
 /** 正文连同链接等区间（SDK 保存的 ICustomRange） */
