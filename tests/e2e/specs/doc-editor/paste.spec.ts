@@ -4,7 +4,7 @@
 // - 单元格里：表格换成文字，图片去掉，各说明一次；整张表格贴进正文时，它的单元格里同样不放图片；
 // - 本平台复制的：带链接、图片的段落，表格里的几格，表格编辑器里的几格，整张表格贴在一段的中间，链接的中间；数据不齐全的片段；
 // - 夹带 data: 图片的先上传；纯文本里的几行网址各是各的（UR-015）；“粘贴选项”的三种方式；
-// - SDK 写到一半出错：正文退回粘贴之前。
+// - SDK 写到一半出错：正文退回粘贴之前；换一种粘贴方式时出错，先前贴的还在。
 // 用到探针与测试构建：标签 @test-build
 import type { Page } from '@playwright/test'
 import type { TestUser } from '../../support/database.ts'
@@ -15,7 +15,7 @@ import { bodyOf, expectSavedAndReopened, LINE_INSET, offsetOf, stylesOf } from '
 import { docImages, expectImagePainted, imageOperation, watchUploads } from '../../support/doc-images.ts'
 import { redoByShortcut, undoByShortcut } from '../../support/doc-ime.ts'
 import { docMessages, recordDocMessages } from '../../support/doc-messages.ts'
-import { copySelected, fragmentHtml, outline, pasteSample, recordClipboard, switchPasteMode } from '../../support/doc-paste.ts'
+import { choosePasteMode, copySelected, fragmentHtml, outline, pasteSample, recordClipboard, switchPasteMode } from '../../support/doc-paste.ts'
 import { docSnapshot, focusDoc, setDocSelection } from '../../support/doc-probe.ts'
 import { pasteIntoDoc } from '../../support/doc-read-only.ts'
 import { convergedTemplate } from '../../support/doc-roundtrip.ts'
@@ -34,6 +34,9 @@ const FIRST = 'M0 文字文档样本'
 const LOST = (count: number): string => `有 ${count} 张图片没有带进来，请在原处复制图片再粘贴，或者用“插入图片”。`
 const TABLE_AS_TEXT = '表格里不能再放表格，已换成文字。'
 const NO_CELL_IMAGE = '表格里不能放图片，已去掉图片。'
+const UNDONE = '这段内容排不出来，没有粘贴，正文没有变。'
+/** 有的网页这样写懒加载的占位图：SDK 自己拆不开，遇到它整段都不粘贴 */
+const UNREADABLE_IMAGE = `<img src="data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='600' height='400'></svg>" width="600" height="400">`
 
 interface Link {
   readonly startIndex: number
@@ -193,18 +196,18 @@ test.describe('US-M6-11 从网页、Word、WPS 粘贴（M6-P4 S6）', { tag: '@t
     }
   })
 
-  test('US-M6-11 夹带 data: 图片的网页内容：先上传再粘贴，图片画得出来；外站的不收，说明少了一张；保存重开一致', async ({ page }) => {
+  test('US-M6-11 夹带 data: 图片的网页内容：先上传再粘贴，图片画得出来；外站的与读不出数据的不收，说明少了几张；保存重开一致', async ({ page }) => {
     const { documentId, base, at } = await openBlank(page, 'paste-inline')
     const uploads = watchUploads(page)
     const image = await inlineImage(page)
-    const snapshot = await pasteHtml(page, `<h2>配图说明</h2><p>左红右蓝<img src="${image}" style="max-width: 100%; height: auto"></p><p>外站<img src="https://third.example/a.png" width="90" height="90"></p>`)
-    expect(outline(bodyOf(snapshot), at)).toEqual(['H2 配图说明', '左红右蓝[图]', '外站', ''])
+    const snapshot = await pasteHtml(page, `<h2>配图说明</h2><p>左红右蓝<img src="${image}" style="max-width: 100%; height: auto"></p><p>外站<img src="https://third.example/a.png" width="90" height="90"></p><p>占位${UNREADABLE_IMAGE}</p>`)
+    expect(outline(bodyOf(snapshot), at)).toEqual(['H2 配图说明', '左红右蓝[图]', '外站', '占位', ''])
     expect(uploads.count()).toBe(1)
     const [placed] = docImages(snapshot)
     expect(placed).toMatchObject({ layoutType: 0, width: 60, height: 40, source: expect.stringMatching(/^\/api\/assets\/[\da-f-]{36}$/) })
     await expectImagePainted(page, placed?.drawingId ?? '')
     await expect(imageOperation(page)).toHaveText('粘贴已完成。已插入 1/1 张图片。')
-    await expect.poll(async () => docMessages(page)).toEqual([LOST(1)])
+    await expect.poll(async () => docMessages(page)).toEqual([LOST(2)])
     await expectOneStep(page, base, bodyOf(snapshot).dataStream)
     await expectSavedAndReopened(page, documentId)
   })
@@ -407,21 +410,25 @@ test.describe('US-M6-11 粘贴本平台复制的内容（M6-P4 S6）', { tag: '@
   })
 })
 
-test('US-M6-11 SDK 写到一半出错（排不出来）：正文退回粘贴之前并说明，重做也带不回来，接着能编辑、能撤销；保存重开一致', { tag: '@test-build' }, async ({ page }) => {
-  const { documentId, base, at } = await openBlank(page, 'paste-broken')
-  // SDK 在变更执行之后的监听里排版：在同一处抛一次错
+/** 接下来的一次粘贴，写进去之后排不出来：SDK 在变更执行之后的监听里排版，在同一处抛一次错 */
+async function breakNextPaste(page: Page): Promise<void> {
   await page.evaluate(() => {
-    const { _commandService: commands } = window.__nerveDocProbe?.univerAPI as unknown as { readonly _commandService: { readonly onCommandExecuted: (listener: (command: { readonly id: string }) => void) => void } }
+    const { _commandService: commands } = window.__nerveDocProbe?.univerAPI as unknown as { readonly _commandService: { readonly onCommandExecuted: (listener: (command: { readonly id: string, readonly params?: unknown }) => void) => void } }
     let broken = false
-    commands.onCommandExecuted(({ id }) => {
-      if (broken || id !== 'doc.mutation.rich-text-editing')
+    commands.onCommandExecuted(({ id, params }) => {
+      if (broken || id !== 'doc.mutation.rich-text-editing' || (params as { readonly trigger?: string }).trigger !== 'doc.command.inner-paste')
         return
       broken = true
       throw new Error('排不出来')
     })
   })
+}
+
+test('US-M6-11 SDK 写到一半出错（排不出来）：正文退回粘贴之前并说明，重做也带不回来，接着能编辑、能撤销；保存重开一致', { tag: '@test-build' }, async ({ page }) => {
+  const { documentId, base, at } = await openBlank(page, 'paste-broken')
+  await breakNextPaste(page)
   await pasteIntoDoc(page, { html: '<h2>小标题</h2><p>内容</p>' })
-  await expect.poll(async () => docMessages(page)).toEqual(['这段内容排不出来，没有粘贴，正文没有变。'])
+  await expect.poll(async () => docMessages(page)).toEqual([UNDONE])
   expect(await stream(page)).toBe(base)
   await redoByShortcut(page)
   expect(await stream(page), '没有可以重做的').toBe(base)
@@ -430,6 +437,17 @@ test('US-M6-11 SDK 写到一半出错（排不出来）：正文退回粘贴之�
   await expectOneStep(page, base, inserted(base, at, 'abc'))
   const after = bodyOf(await pasteHtml(page, '<h2>小标题</h2><p>内容</p>'))
   expect(outline(after, at), '再粘贴一次就好了').toEqual(['H2 abc小标题', '内容', ''])
+  await expectSavedAndReopened(page, documentId)
+})
+
+test('US-M6-11 粘贴选项换过去的那一种排不出来：先前贴的还在，说明；撤销一步回到粘贴之前，重做回来；保存重开一致', { tag: '@test-build' }, async ({ page }) => {
+  const { documentId, base } = await openBlank(page, 'paste-broken-mode')
+  const pasted = await pasteHtml(page, '<h2>小标题</h2><p>内容</p>', '小标题\n内容')
+  await breakNextPaste(page)
+  await choosePasteMode(page, '匹配目标格式')
+  await expect.poll(async () => docMessages(page)).toEqual([UNDONE])
+  await expect.poll(async () => outline(bodyOf(await docSnapshot(page)))).toEqual(outline(bodyOf(pasted)))
+  await expectOneStep(page, base, bodyOf(pasted).dataStream)
   await expectSavedAndReopened(page, documentId)
 })
 

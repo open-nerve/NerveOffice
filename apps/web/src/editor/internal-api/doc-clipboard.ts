@@ -6,13 +6,14 @@
 //   粘贴选项从“仅保留文本”换回来时也经过它。换掉它，别的都照 SDK 原来的走；没有这个字段（SDK 升级改了）时抛错，不悄悄用回 SDK 的；
 // - 写进文档的 _paste（私有方法，同步，每条路都经过）：排版抛出来的错误它自己接住、只交回 false，那时正文已经改了，会照常自动保存。包一层，
 //   这时把正文退回去；没有这个方法时同样抛错；
-// - 钩子：onBeforePaste 能改正文与随它的数据、不能取消；onCopyDocData 能改复制出去的片段；
+// - 钩子：onBeforePaste 能改正文与随它的数据、不能取消；onCopyDocData 能改复制出去的片段。不登记 onBeforePasteImage：有它，SDK 会先自己拆一遍
+//   HTML 里的 data: 图片，遇到不认的写法（例如有的网页懒加载的占位图）就抛错，整段都粘贴不进来。没有它就跳过，图片由平台的流程上传；
 // - 复制成 HTML 之前的转换：DocHtmlExportService.registerTransformer，拿到的是复制用的副本；
 // - 复制时写进剪贴板的完整片段（DOC_INTERNAL_FRAGMENT_MIME 与 DOC_INTERNAL_FRAGMENT_COMMENT_PREFIX，都没有导出）：一份是自己的类型，
 //   浏览器多半不收；一份编码之后放在 HTML 开头的注释里。粘贴时 SDK 有片段就不看 HTML 本身
-import type { DocumentDataModel, IDisposable, IDocumentBody, IDocumentData, Univer } from '@univerjs/core'
+import type { IDisposable, IDocumentBody, IDocumentData, Univer } from '@univerjs/core'
 import type { IDocClipboardHook } from '@univerjs/docs-ui'
-import { IUndoRedoService, IUniverInstanceService, toDisposable, UniverInstanceType } from '@univerjs/core'
+import { IUndoRedoService, toDisposable } from '@univerjs/core'
 import { DocHtmlExportService, IDocClipboardService } from '@univerjs/docs-ui'
 import { flushDocHistory } from './doc-offsets.ts'
 import { injectorOf } from './injector.ts'
@@ -61,9 +62,11 @@ interface PasteWriter {
 }
 
 /**
- * 粘贴写到一半出错时，把正文退回粘贴之前（用 SDK 历史的 rollback，不留重做），再通知 undone。写进文档是同步的，前后一比就知道是这一次改的，
- * 不会把用户的键入一起退掉。命令抛错之后，SDK 的命令服务把它一直留在执行栈上，接着执行的变更都算到它名下、记进历史，所以退回的那次写明不进
- * 历史。交回的 dispose 还原
+ * 粘贴写到一半出错时，把正文退回粘贴之前（用 SDK 历史的 rollback，不留重做），再通知 undone。
+ * - 写进文档是同步的，当即记进历史：历史多了一项才是写过，退回的就是这一项，不会动用户的上一步。写进去之后没有过 SDK 自己的结构检查的，它已经退了；
+ * - 命令抛错之后，SDK 的命令服务把它一直留在执行栈上，接着执行的变更都算到它名下、记进历史，所以退回的那次写明不进历史；
+ * - 写进去的那一次清空了重做。粘贴选项换一种方式时，SDK 先撤销先前贴的，没有贴成就重做它：把那一项放回去。
+ * 交回的 dispose 还原
  */
 export function undoBrokenDocPaste(univer: Univer, unitId: string, undone: () => void): IDisposable {
   const injector = injectorOf(univer)
@@ -71,20 +74,25 @@ export function undoBrokenDocPaste(univer: Univer, unitId: string, undone: () =>
   const sdk = service._paste
   if (typeof sdk !== 'function')
     throw new Error('剪贴板服务里没有写进文档的方法')
-  const text = (): string | undefined => injector.get(IUniverInstanceService).getUnit<DocumentDataModel>(unitId, UniverInstanceType.UNIVER_DOC)?.getBody()?.dataStream
   service._paste = (data, target) => {
-    const before = text()
+    const history = injector.get(IUndoRedoService)
+    // 还攒着的键入先收进来，不然它会算成粘贴多出来的一项
+    flushDocHistory(univer, unitId)
+    const last = history.pitchTopUndoElement() ?? null
+    const next = history.pitchTopRedoElement() ?? null
     if (sdk.call(service, data, target))
       return true
-    if (text() === before)
+    const written = history.pitchTopUndoElement() ?? null
+    if (written === null || written === last)
       return false
-    flushDocHistory(univer, unitId)
-    const history = injector.get(IUndoRedoService)
-    const written = history.pitchTopUndoElement()
-    for (const { params } of written?.undoMutations ?? [])
+    for (const { params } of written.undoMutations)
       Object.assign(params ?? {}, { noHistory: true })
     // 文档的历史没有 id，rollback 按它核对最后一项
-    history.rollback(written?.id as string, unitId)
+    history.rollback(written.id as string, unitId)
+    if (next !== null) {
+      history.pushUndoRedo(next)
+      history.popUndoToRedo()
+    }
     undone()
     return false
   }
@@ -100,9 +108,9 @@ export interface DocPasteHooks {
   readonly copied?: ((data: Partial<IDocumentData>, sources: readonly IDocumentData[]) => Partial<IDocumentData>) | undefined
 }
 
-/** 挂上剪贴板的钩子。SDK 粘贴时自己带的图片一律不收：图片由平台的流程上传 */
+/** 挂上剪贴板的钩子 */
 export function hookDocClipboard(univer: Univer, { beforePaste, copied }: DocPasteHooks): IDisposable {
-  const hook: IDocClipboardHook = { onBeforePasteImage: async () => null }
+  const hook: IDocClipboardHook = {}
   if (beforePaste !== undefined)
     hook.onBeforePaste = (body, { documentData }) => beforePaste(body, documentData)
   if (copied !== undefined)

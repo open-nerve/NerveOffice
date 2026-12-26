@@ -2,6 +2,8 @@
 // doc.mutation.rich-text-editing，在它执行之前看执行之后的 dataStream；表格前后缺段落结尾时（规则见 doc-table-paragraphs.ts：SDK 排版会丢掉
 // 表格之前没结束的文字，两张表格紧挨着时先后颠倒），把缺的接进同一次变更。
 // 这样一处盖住全部的路：段落把手的删除、选区的删除、选中之后键入与组字、粘贴、插入图片、拖动。因为是同一次变更，撤销一步就回到原样。
+// - 执行之后正文不再以段落结尾加分节符结束的，不执行：落在末尾之后的内容看不见，服务端也不收，这份文档就再也存不上，SDK 的结构检查不管这一种。
+//   见过的一处是选中整张表格再键入、粘贴，SDK 把位置算到了末尾之后（UR-075）；
 // - 不看撤销与重做：它们重放的是补过的变更；页眉页脚在产品里没有开放（入口守卫取消），不看；
 // - 段落结尾被删掉的那段文字，补上的沿用它原来的段落样式与列表；标题换一个新的 headingId（原来那一段可能还在）。表格之后补的是普通空段落；
 // - 光标等偏移一并换算，正好在补的位置上的留在新的段落结尾之前；
@@ -13,6 +15,8 @@ import { previewDocBodyEdit, withDocParagraphs } from '../internal-api/common.ts
 
 /** docs 的 RichTextEditingMutation：文字文档正文的改动都经它执行 */
 const RICH_TEXT_EDITING = 'doc.mutation.rich-text-editing'
+/** 正文的结束：最后一段的段落结尾与分节符 */
+const BODY_END = '\r\n'
 /** 撤销与重做重放历史里的变更时，参数的 trigger 是它们的 id（core 的 UndoCommand、RedoCommand） */
 const HISTORY_REPLAY: ReadonlySet<unknown> = new Set(['univer.command.undo', 'univer.command.redo'])
 
@@ -48,14 +52,16 @@ function isOffsetRange(value: unknown): value is OffsetRange {
   return typeof value === 'object' && value !== null && 'startOffset' in value && 'endOffset' in value && typeof value.startOffset === 'number' && typeof value.endOffset === 'number'
 }
 
-/** 就地改写一次变更的参数：表格前后缺段落时接上，不缺时什么也不动 */
-function completeTableParagraphs(params: EditParams, body: DocParagraphGuardBody): void {
+/** 就地改写一次变更的参数：表格前后缺段落时接上，不缺时什么也不动。交回能不能执行 */
+function completeTableParagraphs(params: EditParams, body: DocParagraphGuardBody): boolean {
   const preview = previewDocBodyEdit(body.dataStream, params.actions)
   if (preview === undefined)
-    return
+    return true
+  if (body.dataStream.endsWith(BODY_END) && !preview.dataStream.endsWith(BODY_END))
+    return false
   const missing = missingTableParagraphs(preview.dataStream)
   if (missing.length === 0)
-    return
+    return true
   const paragraphs = body.paragraphs ?? []
   const insertions = missing.map(({ at, side }) => {
     if (side === 'after')
@@ -70,6 +76,7 @@ function completeTableParagraphs(params: EditParams, body: DocParagraphGuardBody
       ? { ...range, startOffset: shift(range.startOffset), endOffset: shift(range.endOffset) }
       : range)
   }
+  return true
 }
 
 /** 装上守卫：交回的 dispose 退订，可以重复调用 */
@@ -81,7 +88,7 @@ export function installDocTableParagraphGuard(univerAPI: FUniver, { unitId, body
     if (params.unitId !== unitId || (params.segmentId ?? '') !== '' || HISTORY_REPLAY.has(params.trigger))
       return
     const current = body()
-    if (current !== undefined)
-      completeTableParagraphs(params, current)
+    if (current !== undefined && !completeTableParagraphs(params, current))
+      event.cancel = true
   })
 }

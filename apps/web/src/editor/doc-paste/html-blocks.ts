@@ -5,7 +5,7 @@
 // - 标题、列表、对齐、缩进与行距读成段落的样式，文字的样式见 html-style.ts，列表见 html-lists.ts，表格见 html-tables.ts；
 // - 图片只收本平台的，表格的单元格里一张也不放；表情图片换成它的文字；占位图（一两个像素、数据很小的）不算。
 // 出来的东西随后还要经过正文的清洗（body-blocks.ts），这里不重复查
-import type { IParagraphStyle } from '@univerjs/core'
+import type { IParagraphStyle, ITableCell } from '@univerjs/core'
 import type { PasteReading } from './body-blocks.ts'
 import type { ListItem, ListLevel } from './html-lists.ts'
 import type { OwnStyle, TextContext } from './html-style.ts'
@@ -348,17 +348,20 @@ class HtmlReader {
     if (outer === 'body')
       this.place = table === undefined || alone ? 'taken-apart' : 'cell'
     if (table === undefined) {
-      this.writer.append(visibleRows(element).flatMap(({ cells }) => flattenPasteBlocks([{ kind: 'table', rows: [cells.map(cell => this.cell(cell, text, inCell, false))] }])))
+      this.writer.append(visibleRows(element).flatMap(({ cells }) => flattenPasteBlocks([{ kind: 'table', rows: [cells.map(cell => this.cell(cell, text, inCell))] }])))
     }
     else {
-      const rows = table.rows.map(row => row.map(({ element: cell, data }) => cell === undefined ? [EMPTY_PARAGRAPH] : this.cell(cell, text, inCell, !alone && data.backgroundColor !== undefined)))
-      this.writer.append(alone ? rows.flat(2) : [{ kind: 'table', rows, source: docTableSource(table.rows.map(row => row.map(({ data }) => data)), table.columns) }])
+      // 底色只跟着放进正文的表格进来。别的都要拆成文字，不带底色：看不看得清由文字自己的颜色与底色定（html-style.ts）
+      const kept = outer === 'body' && !alone
+      const cells = kept ? table.rows : table.rows.map(row => row.map(({ element: cell, data }) => ({ element: cell, data: withoutBackground(data) })))
+      const rows = cells.map(row => row.map(({ element: cell, data }) => cell === undefined ? [EMPTY_PARAGRAPH] : this.cell(cell, text, inCell, data.backgroundColor?.rgb ?? undefined)))
+      this.writer.append(alone ? rows.flat(2) : [{ kind: 'table', rows, source: docTableSource(cells.map(row => row.map(({ data }) => data)), table.columns) }])
     }
     this.place = outer
   }
 
-  /** 一格的内容；background 为真时它的底色跟着表格进来 */
-  private cell(cell: HTMLTableCellElement, outerText: TextContext, outer: BlockContext, background: boolean): readonly PasteParagraph[] {
+  /** 一格的内容；background 是它跟着表格进来的底色 */
+  private cell(cell: HTMLTableCellElement, outerText: TextContext, outer: BlockContext, background?: string): readonly PasteParagraph[] {
     let text = outerText
     let block = outer
     for (const element of [...aroundCell(cell), cell]) {
@@ -368,7 +371,7 @@ class HtmlReader {
     }
     // 表头的格子默认居中
     const align = block.align ?? (cell.localName === 'th' && ownStyle(cell).get('text-align') === '' ? ALIGNS.center : undefined)
-    const paragraphs = flattenPasteBlocks(this.read(cell, background ? onKeptBackground(text) : text, { ...block, align }))
+    const paragraphs = flattenPasteBlocks(this.read(cell, background === undefined ? text : onKeptBackground(text, background), { ...block, align }))
     return paragraphs.length === 0 ? [EMPTY_PARAGRAPH] : paragraphs
   }
 
@@ -395,6 +398,10 @@ class HtmlReader {
     else
       this.writer.image(drawing, block)
   }
+}
+
+function withoutBackground({ backgroundColor: _lost, ...data }: ITableCell): ITableCell {
+  return data
 }
 
 /** 任务列表的一项：第一个元素是复选框 */

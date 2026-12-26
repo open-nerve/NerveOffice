@@ -17,7 +17,7 @@ export interface DocImageSelection {
 export interface DocImagePlace {
   /** 正文里的偏移 */
   readonly at: number
-  /** 从 at 往后要一起换掉的字数：选中了一段之内的文字时才有 */
+  /** 从 at 往后要一起换掉的字数：选中的只有一段之内的文字时才有 */
   readonly replaced: number
   /** 单独成段 */
   readonly ownParagraph: boolean
@@ -38,7 +38,7 @@ export interface DocImagePlaceSource {
   readonly insertPosition: number | undefined
   /** 正文里的文字选区，当前的排在最前 */
   readonly selections: readonly DocImageSelection[]
-  /** 选中的是几个单元格：这时没有文字选区 */
+  /** 选中了几个单元格；从表格外面选进去时，外面的一段另在 selections 里 */
   readonly cellsSelected: boolean
 }
 
@@ -54,20 +54,21 @@ export function docImagePlaceInTable(dataStream: string, { at }: Pick<DocImagePl
   return docPositionAt(dataStream, at)?.inTable === true
 }
 
-function placeOf({ dataStream, insertPosition, selections }: DocImagePlaceSource): DocImagePlace | undefined {
+function placeOf({ dataStream, insertPosition, selections, cellsSelected }: DocImagePlaceSource): DocImagePlace | undefined {
   if (insertPosition !== undefined) {
     // 所指的段落是空的：插在它里面；有内容：在它下面单独成段
     return docPositionAt(dataStream, insertPosition - 1)?.emptyParagraph === true
       ? { at: insertPosition - 1, replaced: 0, ownParagraph: false }
       : { at: insertPosition, replaced: 0, ownParagraph: true }
   }
-  const [selection] = selections
+  const [selection, ...others] = selections
   if (selection === undefined)
     return undefined
   const { start } = selection
   // 选区末尾带着段落结尾时不算进来：换掉文字时段落留着，不换时图片留在这一段、不跑到下一段去
   const end = selection.end > start && dataStream.charAt(selection.end - 1) === PARAGRAPH ? selection.end - 1 : selection.end
-  return PLAIN_TEXT.test(dataStream.slice(start, end))
+  // 另外还选着别的（单元格、别处的文字）时不换：只删掉其中一截，剩下的还在
+  return others.length === 0 && !cellsSelected && PLAIN_TEXT.test(dataStream.slice(start, end))
     ? { at: start, replaced: end - start, ownParagraph: false }
     : { at: end, replaced: 0, ownParagraph: false }
 }

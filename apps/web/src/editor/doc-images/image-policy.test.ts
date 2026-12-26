@@ -129,9 +129,15 @@ function open(dataStream = '甲乙丙\r\n', count = 1) {
   /** 变更带的选区：SDK 按它放光标；isEditing 为真时把光标滚进画面 */
   const carets: unknown[] = []
   const scrolls: unknown[] = []
+  /** 接下来的一次变更，正文改完之后排版抛错：排在平台的监听之前，与 SDK 相同 */
+  let broken = false
   commands.onCommandExecuted(({ id, params }) => {
     if (id !== MUTATION)
       return
+    if (broken) {
+      broken = false
+      throw new Error('排不出来')
+    }
     const { textRanges, isEditing } = params as { textRanges?: unknown, isEditing?: unknown }
     carets.push(textRanges)
     scrolls.push(isEditing)
@@ -179,6 +185,9 @@ function open(dataStream = '甲乙丙\r\n', count = 1) {
     carets,
     scrolls,
     insertPositions: injector.get(DocContentInsertService),
+    breakLayout: () => {
+      broken = true
+    },
     text: () => snapshot().body?.dataStream,
     snapshot,
     asked,
@@ -292,6 +301,24 @@ describe('从光标处插入', () => {
     expect(h.carets, '光标在图片后面的文字里，跟着后移一位').toEqual([[expect.objectContaining({ startOffset: 6, endOffset: 6 })]])
     await h.univerAPI.undo()
     expect(h.text(), '图片自成一步').toBe('开头甲乙丙\r\n')
+  })
+
+  it('上传期间在前面粘贴的内容排不出来、又退了回去：图片仍插在开始时的地方', async () => {
+    const h = open()
+    const slow = deferred<Uploaded>()
+    h.upload.mockReturnValueOnce(slow.promise)
+    h.select(3)
+    h.start()
+    await vi.waitFor(() => expect(h.upload).toHaveBeenCalled())
+    const pasted = JSONX.getInstance().editOp([{ t: TextXActionType.INSERT, len: 2, body: { dataStream: '粘贴' } }], ['body'])
+    const undo = JSONX.invertWithDoc(pasted, h.snapshot())
+    h.breakLayout()
+    expect(() => h.commands.syncExecuteCommand(MUTATION, { unitId: UNIT, segmentId: '', actions: pasted, textRanges: null })).toThrow('排不出来')
+    h.commands.syncExecuteCommand(MUTATION, { unitId: UNIT, segmentId: '', actions: undo, textRanges: null, noHistory: true })
+    expect(h.text()).toBe('甲乙丙\r\n')
+    slow.resolve(uploaded(0))
+    await h.done()
+    expect(h.text()).toBe('甲乙丙\b\r\n')
   })
 
   it('几张一起：先后不变，都在一段里，每张一步撤销', async () => {

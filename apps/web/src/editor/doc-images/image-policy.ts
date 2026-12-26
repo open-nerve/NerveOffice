@@ -16,7 +16,7 @@ import type { ClientPoint } from './image-transfer.ts'
 import { createCleanupStack } from '../cleanup-stack.ts'
 import { pickFiles } from '../images/pick-files.ts'
 import { docCaretInView, docMainSelection, docTextSelections, focusDoc, hideDocDrawingPosition, hideDrawingArrange, installDocImageKeys, placeDocCaretAt, replaceDocMenuButton } from '../internal-api/common-ui.ts'
-import { afterCommand, clearDocInsertPosition, docCellsSelected, docRangesAfter, fitImageSize, flushDocHistory, insertDocImage, onDocSelectionChange, peekDocInsertPosition, platformImage, replaceCommand } from '../internal-api/common.ts'
+import { afterCommand, clearDocInsertPosition, docCellsSelected, docRangesAfter, fitImageSize, flushDocHistory, insertDocImage, onDocBodyChange, onDocSelectionChange, peekDocInsertPosition, platformImage, replaceCommand } from '../internal-api/common.ts'
 import { focusDocBeforeClick } from './image-click-focus.ts'
 import { installFloatingImages } from './image-float.ts'
 import { createDocImageFlow } from './image-flow.ts'
@@ -101,8 +101,8 @@ export function installDocImages(univer: Univer, univerAPI: FUniver, options: Do
   const offline = (): boolean => !navigator.onLine
   const dataStream = (): string | undefined => snapshot()?.body?.dataStream
   const selections = (): ReturnType<typeof docTextSelections> => docTextSelections(univer, unitId)
-  /** 正文每变一次（执行完之后）通知，给出变更的参数 */
-  const onEdit = (listener: (params: Values) => void): (() => void) => {
+  /** 正文每变一次、排完版之后通知，给出变更的参数 */
+  const onLaidOut = (listener: (params: Values) => void): (() => void) => {
     const subscription = afterCommand(univer, MUTATION, (params) => {
       const edit = record(params)
       if (edit.unitId === unitId && (edit.segmentId ?? '') === '')
@@ -149,7 +149,7 @@ export function installDocImages(univer: Univer, univerAPI: FUniver, options: Do
     tracking: {
       dataStream,
       selections,
-      onEdit: listener => onEdit(({ actions }) => listener(actions)),
+      onEdit: listener => onDocBodyChange(univer, unitId, listener),
     },
     idle: async signal => compositionEnd(composition, signal),
     insert: (image, spot) => Boolean(univerAPI.syncExecuteCommand(DOC_IMAGE_COMMANDS.insert, { image, spot })),
@@ -212,7 +212,7 @@ export function installDocImages(univer: Univer, univerAPI: FUniver, options: Do
   cleanup.defer(() => keys.dispose())
   // 先重新排版，再把选区盖到搬走的占位上
   cleanup.defer(installFloatingImages(univer, univerAPI, { unitId, snapshot, redraw }))
-  cleanup.defer(watchDocImageSelection(univer, { unitId, blocks: () => snapshot()?.body?.customBlocks ?? [], onEdit: listener => onEdit(({ textRanges }) => listener(textRanges)) }))
+  cleanup.defer(watchDocImageSelection(univer, { unitId, blocks: () => snapshot()?.body?.customBlocks ?? [], onEdit: listener => onLaidOut(({ textRanges }) => listener(textRanges)) }))
   hideDrawingArrange(univer)
   hideDocDrawingPosition(univer)
 

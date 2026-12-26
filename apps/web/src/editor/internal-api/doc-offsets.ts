@@ -1,7 +1,8 @@
 // 一次正文变更之后的偏移与选区（M6-P4 S4 spec §4.2、§4.3；doc-images/ 用，选区现在的样子也给 doc-paste/ 用）：换算用 docs 公开导出的 transformDocumentTextRanges，与 SDK 自己处理
 // 别处来的变更是同一套规则。它只认 doc.mutation.rich-text-editing 执行之后的 actions，别的内容原样交回偏移
 import type { JSONXActions, Univer } from '@univerjs/core'
-import { DocSelectionManagerService, DocStateChangeManagerService, transformDocumentTextRanges } from '@univerjs/docs'
+import { DocSelectionManagerService, DocStateChangeManagerService, DocStateEmitService, transformDocumentTextRanges } from '@univerjs/docs'
+import { skip } from 'rxjs'
 import { injectorOf } from './injector.ts'
 
 /** 变更之后的偏移：正好在这里插入的内容排在它后面 */
@@ -45,6 +46,22 @@ export function docSelectionKey(univer: Univer, unitId: string): string {
   return injector.has(DocSelectionManagerService)
     ? JSON.stringify(injector.get(DocSelectionManagerService).getDocRanges({ unitId, subUnitId: unitId }).map(({ startOffset, endOffset }) => [startOffset, endOffset]))
     : ''
+}
+
+/**
+ * 正文每变一次就通知，带着那次变更的 actions；交回退订。变更执行之后的事件（onCommandExecuted）不能代替它：SDK 的排版也听那个事件、排在前面，
+ * 排版抛错时后面的都收不到，却收得到接着退回的那一次，跟着换算的偏移就错开了。这里在正文刚改完、排版之前通知
+ */
+export function onDocBodyChange(univer: Univer, unitId: string, listener: (actions: unknown) => void): () => void {
+  const injector = injectorOf(univer)
+  if (!injector.has(DocStateEmitService))
+    return () => {}
+  // 订阅时先交回最近的那一次，跳过
+  const subscription = injector.get(DocStateEmitService).docStateChangeParams$.pipe(skip(1)).subscribe((change) => {
+    if (change?.unitId === unitId && (change.segmentId ?? '') === '')
+      listener(change.redoState.actions)
+  })
+  return () => subscription.unsubscribe()
 }
 
 /** 正文的选区变了就通知；交回退订 */

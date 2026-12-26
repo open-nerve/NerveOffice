@@ -546,7 +546,7 @@ Codex 合并前评审 CX2：文字文档改了“段落设置”的行距之后�
   - `insertDocParagraphs`：直接在一份正文里补，给加载时的规范用。
 - **依赖的 SDK 行为**：执行前的监听拿到的 `params` 与命令自己拿到的是同一个对象（core 的 `syncExecuteCommand`），所以改 `params.actions` 就改了要执行的内容；docs 的 `RichTextEditingMutation` 从它算撤销、交给历史。撤销与重做执行变更时，`params.trigger` 是它们的命令 id，守卫据此放行。
 - **平台的接线**（只在编辑时装，随编辑器销毁）：
-  - `profile/doc-table-paragraph-guard.ts`：规则在 `doc-table-paragraphs.ts`，与加载时的规范共用；
+  - `profile/doc-table-paragraph-guard.ts`：规则在 `doc-table-paragraphs.ts`，与加载时的规范共用。审查之后另加一条：执行之后正文不再以段落结尾加分节符结束的，取消这次变更（UR-075 的兜底，[S2 spec](../v0.1/M6-文字文档/specs/P4-S2-表格前后的段落与图片旁的删除.md) §3）；
   - `profile/doc-anchor-delete.ts`：两条删除命令执行之前，经 Facade 把光标挪到零宽锚点的另一边。只用公开的接口，不在登记之列。
 - **不打补丁**：UR-051 保留，段末按 Delete 什么也不做；没有它，守卫也不会丢内容，只是会多出一次等于没做的修改。
 - **测试**：`internal-api/doc-body-edit.test.ts` 用随机的变更核对预览与真实的 `JSONX.apply` 逐次相同；`profile/doc-table-paragraph-guard.test.ts` 用真实的 SDK 执行、撤销；E2E `specs/doc-editor/table-edges.spec.ts`。
@@ -576,6 +576,7 @@ Codex 合并前评审 CX2：文字文档改了“段落设置”的行距之后�
   - `insertDocImage`（`internal-api/doc-image-edit.ts`）：拼出插入一张图片的变更，占位、图片数据与先后在同一次里。不用 core 的 `BuildTextUtils.drawing.add`：它把位置 0 改成 1，也不能单独成段；
   - `docOffsetAfter`、`docRangesAfter`（`internal-api/doc-offsets.ts`）：用 docs 公开的 `transformDocumentTextRanges` 换算一次变更之后的偏移与选区；
   - `docCellsSelected`、`onDocSelectionChange`、`flushDocHistory`（同一个文件）：选中的是不是几个单元格；选区变了的通知；把攒着的键入先收进历史；
+  - `onDocBodyChange`（同一个文件，审查之后加的）：正文每变一次的通知，换算插入位置用。原来听命令执行之后的事件：SDK 的排版也听它、排在前面，排版抛错时平台收不到这一次，却收得到接着退回的那一次，记着的位置就偏了；
   - `platformImage`、`fitImageSize`（`internal-api/image-size.ts`）：插入之前对地址与尺寸的核对与缩放，从表格的 `image-input-insert.ts` 抽出来共用。
 - **新增登记**（`common-ui.ts`）：
   - `installDocImageKeys`（`internal-api/doc-image-keys.ts`）：选中图片之后补上另一个删除键，加上 Esc；
@@ -609,7 +610,7 @@ Codex 合并前评审 CX2：文字文档改了“段落设置”的行距之后�
 - **决定**：转换与清洗由平台做，SDK 的剪贴板服务只换掉用得到的几处，“粘贴选项”、本页刚复制的内容仍由它处理（[S6 spec](../v0.1/M6-文字文档/specs/P4-S6-粘贴与复制.md) §2）。
 - **新增登记**（`common-ui.ts`）：
   - `replaceDocHtmlConverter`、`hookDocClipboard`、`transformCopiedHtml`（`internal-api/doc-clipboard.ts`），连同 S5 的 `interceptDocPaste`。其中 `replaceDocHtmlConverter` 换的是服务的**私有字段** `_htmlToUDM`。平台此前没有换过 SDK 的私有字段，这是第一处；接受的理由：SDK 没有别的入口，换在这里，同页复制、内部片段与粘贴选项的切换都仍由 SDK 处理；字段不在时打开编辑器就抛错，不会悄悄用回 SDK 的转换；
-  - `undoBrokenDocPaste`（同一个文件，审查之后加的）：包一层服务的**私有方法** `_paste`，方法不在时同样抛错。它自己接住排版抛出的错误、只交回 false，正文却已经改了；平台看到正文变了、它又说没成，就取历史的最后一项退回去（`rollback`）。退回的变更写明 `noHistory`：抛错的命令留在执行栈上（UR-005），不写的话这次退回也会记成一步历史，撤销一次又把它带回来；
+  - `undoBrokenDocPaste`（同一个文件，审查之后加的）：包一层服务的**私有方法** `_paste`，方法不在时同样抛错。它自己接住排版抛出的错误、只交回 false，正文却已经改了；平台看到它说没成、历史却多了一项，就退回这一项（`rollback`），用户的上一步不动。它写的时候清空了重做，“粘贴选项”换一种方式时 SDK 正要重做先前贴的那一次，平台把那一项放回去。退回的变更写明 `noHistory`：抛错的命令留在执行栈上（UR-005），不写的话这次退回也会记成一步历史，撤销一次又把它带回来；
   - `docLayoutFailed`（`internal-api/doc-view.ts`，审查之后加的）：打开之后 SDK 排出来了没有。SDK 创建文档时排版抛错，渲染单元没有登记上，生命周期却照样走到渲染完成；
   - `DOC_FRAGMENT_TYPE`、`dropDocFragment`（同一个文件）：SDK 复制时写进剪贴板的完整片段，一份是自己的类型，一份编码之后放在 HTML 的注释里。两个写法 SDK 都没有导出；
   - `docTextArea`（`internal-api/doc-view.ts`）：排版结果里正文的宽与左边的页边距（S10 之前叫 `docContentWidth`，只有宽）；

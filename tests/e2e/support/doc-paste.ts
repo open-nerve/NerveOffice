@@ -70,13 +70,18 @@ export function fragmentHtml(doc: object): string {
 /** 粘贴的方式（粘贴之后浮在旁边的“粘贴选项”） */
 export type PasteMode = '保留源格式' | '匹配目标格式' | '仅保留文本'
 
-/** 切换粘贴的方式：SDK 撤销之后按这种方式重新粘贴，等它做完 */
-export async function switchPasteMode(page: Page, mode: PasteMode): Promise<void> {
+/** 点开“粘贴选项”，选另一种方式 */
+export async function choosePasteMode(page: Page, mode: PasteMode): Promise<void> {
   await page.locator('[data-u-comp="rect-popup"]').getByRole('button', { name: '粘贴选项' }).click()
   const option = page.getByRole('menu').getByRole('menuitemcheckbox', { name: mode })
   await expect(option, `切换之前不是“${mode}”`).toHaveAttribute('aria-checked', 'false')
-  const mark = await docCommandMark(page)
   await option.click()
+}
+
+/** 切换粘贴的方式：SDK 撤销之后按这种方式重新粘贴，等它做完 */
+export async function switchPasteMode(page: Page, mode: PasteMode): Promise<void> {
+  const mark = await docCommandMark(page)
+  await choosePasteMode(page, mode)
   await waitForDocCommand(page, mark, { phase: 'executed', id: 'doc.command.change-paste-mode' })
   const executed = (await docCommands(page, mark)).filter(command => command.phase === 'executed').map(command => command.id)
   expect(executed, `${mode}：撤销之后重新粘贴了`).toEqual(expect.arrayContaining(['univer.command.undo', 'doc.command.inner-paste']))

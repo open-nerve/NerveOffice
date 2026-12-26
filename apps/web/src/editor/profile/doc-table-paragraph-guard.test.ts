@@ -48,9 +48,12 @@ function guarded(body: IDocumentBody) {
     },
   } as unknown as FUniver
   const guard = installDocTableParagraphGuard(univerAPI, { unitId: UNIT, body: () => data.body })
-  const send = (id: string, params: unknown): void => {
+  /** 执行前的事件；交回有没有被取消 */
+  const send = (id: string, params: unknown): boolean => {
+    const event = { id, type: CommandType.MUTATION, params, cancel: false }
     for (const listener of listeners)
-      listener({ id, type: CommandType.MUTATION, params, cancel: false })
+      listener(event)
+    return event.cancel
   }
   return {
     guard,
@@ -160,6 +163,29 @@ describe('正文的变更执行之前补上表格前后缺的段落', () => {
     }
     // 四段空档里的字符数是 6、4、5、2：各自的范围数是 21、10、15、3
     expect(checked).toBe(49)
+  })
+})
+
+describe('正文末尾', () => {
+  const insert = (at: number): JSONXActions => edit([{ t: RETAIN, len: at }, { t: INSERT, len: 1, body: { dataStream: 'x' } }])
+
+  // SDK 选中整张表格再替换时算错过位置（UR-075）：写进去的话，打的字看不见，服务端也不收，这份文档就再也存不上
+  it.each<[string, JSONXActions]>([
+    ['内容落在分节符之后', insert(5)],
+    ['位置超出正文', insert(9)],
+    ['内容落在最后的段落结尾与分节符之间', insert(4)],
+    ['整张表格落在分节符之后', edit([{ t: RETAIN, len: 5 }, { t: INSERT, len: TABLE.length, body: bodyOf(TABLE) }])],
+    ['最后的段落结尾删掉了', edit([{ t: RETAIN, len: 3 }, { t: DELETE, len: 1 }])],
+  ])('变更之后正文不以段落结尾加分节符结束（%s）：不执行', (_name, actions) => {
+    const params: EditParams = { unitId: UNIT, actions, textRanges: null }
+    expect(guarded(bodyOf('甲\r乙\r\n')).send(MUTATION, params)).toBe(true)
+  })
+
+  it('在最后一段里增删照常；正文本来就不是这样结束的不拦', () => {
+    const { send } = guarded(bodyOf('甲\r乙\r\n'))
+    expect(send(MUTATION, { unitId: UNIT, actions: insert(3), textRanges: null })).toBe(false)
+    expect(send(MUTATION, { unitId: UNIT, actions: edit([{ t: RETAIN, len: 1 }, { t: DELETE, len: 2 }]), textRanges: null })).toBe(false)
+    expect(guarded(bodyOf('甲\r乙')).send(MUTATION, { unitId: UNIT, actions: insert(3), textRanges: null })).toBe(false)
   })
 })
 

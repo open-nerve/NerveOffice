@@ -14,9 +14,9 @@ vi.hoisted(() => {
 const { tableStart, rowStart, cellStart, cellEnd, rowEnd, tableEnd } = DOC_TABLE_TOKENS
 const TABLE = `${tableStart}${rowStart}${cellStart}格\r\n${cellEnd}${rowEnd}${tableEnd}`
 
-function place(dataStream: string, source: { readonly insertPosition?: number, readonly selection?: readonly [number, number], readonly cellsSelected?: boolean }) {
-  const { insertPosition, selection, cellsSelected = false } = source
-  return docImagePlace({ dataStream, insertPosition, selections: selection === undefined ? [] : [{ start: selection[0], end: selection[1] }], cellsSelected })
+function place(dataStream: string, source: { readonly insertPosition?: number, readonly selection?: readonly [number, number], readonly others?: readonly DocImageSelection[], readonly cellsSelected?: boolean }) {
+  const { insertPosition, selection, others = [], cellsSelected = false } = source
+  return docImagePlace({ dataStream, insertPosition, selections: selection === undefined ? [] : [{ start: selection[0], end: selection[1] }, ...others], cellsSelected })
 }
 
 describe('开始时的位置', () => {
@@ -43,6 +43,14 @@ describe('开始时的位置', () => {
     expect(place(text, { selection: [0, text.length - 3] })).toEqual({ at: text.length - 3, replaced: 0, ownParagraph: false })
     // 只选中了一个段落结尾
     expect(place('甲\r\r乙\r\n', { selection: [2, 3] })).toEqual({ at: 2, replaced: 0, ownParagraph: false })
+  })
+
+  it('选中的不止这一段文字（从表格上面选到下面、连同几个单元格、另选了一处）：插在这一段的末尾，什么也不删', () => {
+    const text = `前面\r${TABLE}后面\r\n`
+    const after = text.indexOf('后')
+    const own = { at: after + 1, replaced: 0, ownParagraph: false }
+    expect(place(text, { selection: [after, after + 1], cellsSelected: true })).toEqual(own)
+    expect(place(text, { selection: [after, after + 1], others: [{ start: 1, end: 3 }] })).toEqual(own)
   })
 
   it('落在表格里、选中的是几个单元格：不插；没有光标：不插，说法不同', () => {

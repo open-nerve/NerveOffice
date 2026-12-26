@@ -1,12 +1,14 @@
-// 文字文档的剪贴板服务里平台接的几处（doc-clipboard.ts，M6-P4 S5 spec §3、S6 spec §2）：假的服务（docs-ui 的界面插件在 jsdom 里起不来），
-// 写到一半退回去的，正文、命令与历史是真的；真实的粘贴在 E2E
+// 文字文档的剪贴板服务里平台接的几处（doc-clipboard.ts，M6-P4 S5 spec §3、S6 spec §2）：接得对不对用假的服务核对；写到一半退回去的，
+// 剪贴板服务、正文、命令与历史都是 SDK 真的（testing/doc-clipboard.test-support.ts）。真实的粘贴在 E2E
 import type { IDocumentBody, IDocumentData, Univer } from '@univerjs/core'
 import type { IDocClipboardHook } from '@univerjs/docs-ui'
 import type { DocPastePayload } from './doc-clipboard.ts'
 import { CommandType, ICommandService, JSONX, TextX, TextXActionType } from '@univerjs/core'
 import { DocHtmlExportService, IDocClipboardService } from '@univerjs/docs-ui'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { openDocClipboard } from '../testing/doc-clipboard.test-support.ts'
 import { canvasStandIn, docOf, openLaidOutDoc, UNIT } from '../testing/doc-layout.test-support.ts'
+import { IUndoRedoService } from './common.ts'
 import { dropDocFragment, hookDocClipboard, interceptDocPaste, replaceDocHtmlConverter, transformCopiedHtml, undoBrokenDocPaste } from './doc-clipboard.ts'
 import { injectorOf } from './injector.ts'
 
@@ -111,42 +113,46 @@ describe('粘贴写到一半出错时退回去', () => {
     return JSONX.getInstance().editOp(textX.serialize())
   }
 
-  /** 照 SDK 的 _paste：执行写进文档的命令，出错时接住、交回 false。fails 为真时，正文改完之后的排版抛错 */
+  /** 光标在甲与乙之间；breakLayout 之后的那一次变更，正文改完之后的排版抛错 */
   function opened() {
     const doc = openLaidOutDoc(docOf('甲乙\r\n'))
-    const commands = injectorOf(doc.univer).get(ICommandService)
-    const state = { fails: false }
+    cleanups.push(() => doc.dispose())
+    const injector = injectorOf(doc.univer)
+    const commands = injector.get(ICommandService)
+    let broken = false
     commands.registerCommand({ id: 'test.command.insert', type: CommandType.COMMAND, handler: (_accessor, params) => {
       const { at, text } = params as { readonly at: number, readonly text: string }
       return commands.syncExecuteCommand(MUTATION, { unitId: UNIT, segmentId: '', actions: insertion(at, text), textRanges: null })
     } })
     commands.onCommandExecuted(({ id }) => {
-      if (id !== MUTATION || !state.fails)
+      if (id !== MUTATION || !broken)
         return
-      state.fails = false
+      broken = false
       throw new Error('排不出来')
     })
-    const insert = (at: number, text: string): boolean => commands.syncExecuteCommand('test.command.insert', { at, text })
-    const service = { _paste(text: string): boolean {
-      try {
-        return text !== '' && insert(1, text)
-      }
-      catch {
-        return false
-      }
-    } }
-    injectorOf(doc.univer).add([IDocClipboardService, { useValue: service as never }])
+    const writer = openDocClipboard(doc.univer).service as unknown as { readonly _paste: (data: Partial<IDocumentData>, unitId: string) => boolean }
     const undone = vi.fn()
     const installed = undoBrokenDocPaste(doc.univer, UNIT, undone)
-    cleanups.push(() => doc.dispose())
-    return { doc, state, service, undone, installed, insert, stream: () => doc.snapshot().body?.dataStream }
+    doc.select(1)
+    return {
+      doc,
+      undone,
+      installed,
+      history: injector.get(IUndoRedoService),
+      breakLayout: () => {
+        broken = true
+      },
+      insert: (at: number, text: string): boolean => commands.syncExecuteCommand('test.command.insert', { at, text }),
+      paste: (body?: IDocumentBody): boolean => writer._paste(body === undefined ? {} : { body }, UNIT),
+      stream: () => doc.snapshot().body?.dataStream,
+    }
   }
 
   it('正文已经改了、排版抛错：退回粘贴之前，通知一次；不留重做，之前的历史还在', () => {
-    const { doc, state, service, undone, insert, stream } = opened()
+    const { doc, breakLayout, paste, undone, insert, stream } = opened()
     insert(2, '丙')
-    state.fails = true
-    expect(service._paste('粘贴')).toBe(false)
+    breakLayout()
+    expect(paste({ dataStream: '粘贴' })).toBe(false)
     expect(stream()).toBe('甲乙丙\r\n')
     expect(undone).toHaveBeenCalledOnce()
     expect(doc.redo()).toBe(false)
@@ -155,11 +161,39 @@ describe('粘贴写到一半出错时退回去', () => {
     expect(stream()).toBe('甲乙\r\n')
   })
 
+  it('换掉的与贴上的文字相同、只有样式不同：同样退回', () => {
+    const { doc, breakLayout, paste, undone } = opened()
+    const before = structuredClone(doc.snapshot().body)
+    doc.select(0, 1)
+    breakLayout()
+    expect(paste({ dataStream: '甲', textRuns: [{ st: 0, ed: 1, ts: { bl: 1 } }] })).toBe(false)
+    expect(doc.snapshot().body?.textRuns ?? []).toEqual(before?.textRuns ?? [])
+    expect(doc.snapshot().body?.dataStream).toBe(before?.dataStream)
+    expect(undone).toHaveBeenCalledOnce()
+  })
+
+  it('粘贴之前撤销过一步（换一种粘贴方式时 SDK 就是这样）：退回之后仍能重做它，撤销的次序不变', () => {
+    const { doc, breakLayout, paste, insert, history, stream } = opened()
+    insert(2, '丙')
+    insert(3, '丁')
+    expect(doc.undo()).toBe(true)
+    const next = history.pitchTopRedoElement()
+    breakLayout()
+    expect(paste({ dataStream: '粘贴' })).toBe(false)
+    expect(stream()).toBe('甲乙丙\r\n')
+    expect(history.pitchTopRedoElement()).toBe(next)
+    expect(doc.redo()).toBe(true)
+    expect(stream()).toBe('甲乙丙丁\r\n')
+    expect(doc.undo()).toBe(true)
+    expect(doc.undo()).toBe(true)
+    expect(stream()).toBe('甲乙\r\n')
+  })
+
   it('写成的不动；没有写成、正文也没有变的不动', () => {
-    const { doc, service, undone, stream } = opened()
-    expect(service._paste('粘贴')).toBe(true)
+    const { doc, paste, undone, stream } = opened()
+    expect(paste({ dataStream: '粘贴' })).toBe(true)
     expect(stream()).toBe('甲粘贴乙\r\n')
-    expect(service._paste('')).toBe(false)
+    expect(paste()).toBe(false)
     expect(stream()).toBe('甲粘贴乙\r\n')
     expect(undone).not.toHaveBeenCalled()
     expect(doc.undo()).toBe(true)
@@ -167,10 +201,10 @@ describe('粘贴写到一半出错时退回去', () => {
   })
 
   it('摘掉之后照原来的走；SDK 里没有这个方法（升级改了）时抛错', () => {
-    const { state, service, undone, installed, stream } = opened()
+    const { breakLayout, paste, undone, installed, stream } = opened()
     installed.dispose()
-    state.fails = true
-    expect(service._paste('粘贴')).toBe(false)
+    breakLayout()
+    expect(paste({ dataStream: '粘贴' })).toBe(false)
     expect(stream()).toBe('甲粘贴乙\r\n')
     expect(undone).not.toHaveBeenCalled()
     expect(() => undoBrokenDocPaste(univerWith(new Map([[IDocClipboardService, {}]])), UNIT, () => {})).toThrow('没有写进文档的方法')
@@ -178,7 +212,7 @@ describe('粘贴写到一半出错时退回去', () => {
 })
 
 describe('剪贴板的钩子', () => {
-  it('写进文档之前与复制时各经过平台；SDK 自己带的图片一律不收；可以摘掉', async () => {
+  it('写进文档之前与复制时各经过平台；可以摘掉', () => {
     const { service, univer } = clipboard()
     const beforePaste = vi.fn((body: IDocumentBody, data: Partial<IDocumentData>): IDocumentBody => {
       delete data.lists
@@ -191,7 +225,8 @@ describe('剪贴板的钩子', () => {
     expect(hook?.onBeforePaste?.({ dataStream: '原来的' }, { documentData, targetUnitId: 'u' })).toEqual({ dataStream: '换过的' })
     expect(documentData).toEqual({})
     expect(hook?.onCopyDocData?.({}, { sourceDocuments: [{ id: 'a', documentStyle: {} }] })).toEqual({ title: '1 份' })
-    await expect(hook?.onBeforePasteImage?.(new File([], 'a.png'))).resolves.toBeNull()
+    // 有这个钩子，SDK 就会先拆一遍 HTML 里的 data: 图片，遇到它不认的写法整段都不粘贴
+    expect(hook?.onBeforePasteImage).toBeUndefined()
     installed.dispose()
     expect(service.hooks).toEqual([])
   })

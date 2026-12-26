@@ -7,7 +7,7 @@ import { DocSelectionManagerService, UniverDocsPlugin } from '@univerjs/docs'
 import { UniverRenderEnginePlugin } from '@univerjs/engine-render'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { injectorOf, IUndoRedoService } from './common.ts'
-import { docCellsSelected, docOffsetAfter, docPartialCellsSelected, docRangesAfter, docSelectionKey, flushDocHistory, onDocSelectionChange } from './doc-offsets.ts'
+import { docCellsSelected, docOffsetAfter, docPartialCellsSelected, docRangesAfter, docSelectionKey, flushDocHistory, onDocBodyChange, onDocSelectionChange } from './doc-offsets.ts'
 import '@univerjs/docs/facade'
 
 vi.hoisted(() => {
@@ -79,6 +79,37 @@ describe('变更之后的偏移', () => {
     expect(docOffsetAfter(JSONX.getInstance().insertOp(['drawings', 'a'], {}), 2)).toBe(2)
     expect(docOffsetAfter(null, 2)).toBe(2)
     expect(docOffsetAfter(undefined, 2)).toBe(2)
+  })
+})
+
+describe('正文每变一次就通知', () => {
+  it('带着那次变更；订阅之前的不补发，退订之后不再通知，别的文档的不算', () => {
+    const h = open()
+    h.type(0, '前')
+    const changed = vi.fn()
+    const other = vi.fn()
+    const stop = onDocBodyChange(h.univer, UNIT, changed)
+    onDocBodyChange(h.univer, 'other', other)
+    expect(changed).not.toHaveBeenCalled()
+    h.type(1, '后')
+    expect(changed.mock.calls.map(([actions]) => docOffsetAfter(actions, 2))).toEqual([3])
+    stop()
+    h.type(0, '又')
+    expect(changed).toHaveBeenCalledOnce()
+    expect(other).not.toHaveBeenCalled()
+  })
+
+  it('变更执行之后的监听抛错（SDK 排版出错）时，这一次照样通知', () => {
+    const h = open()
+    injectorOf(h.univer).get(ICommandService).onCommandExecuted(({ id }) => {
+      if (id === MUTATION)
+        throw new Error('排不出来')
+    })
+    const changed = vi.fn()
+    onDocBodyChange(h.univer, UNIT, changed)
+    expect(() => h.type(0, '前')).toThrow('排不出来')
+    expect(h.text()).toBe('前甲乙丙\r\n')
+    expect(changed).toHaveBeenCalledOnce()
   })
 })
 
@@ -157,6 +188,7 @@ describe('没有 docs 插件（服务不在）', () => {
     expect(docRangesAfter(univer, UNIT, insertion(0, '\b'))).toEqual([])
     expect(docCellsSelected(univer, UNIT)).toBe(false)
     expect(() => onDocSelectionChange(univer, () => {})()).not.toThrow()
+    expect(() => onDocBodyChange(univer, UNIT, () => {})()).not.toThrow()
     expect(() => flushDocHistory(univer, UNIT)).not.toThrow()
   })
 })

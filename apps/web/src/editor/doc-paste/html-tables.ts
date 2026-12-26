@@ -3,7 +3,7 @@
 // 网页的跨列常写得比实际的列多（colspan="100%" 占满一行），所以先把格子放好，再只留有格子从那里开始的列
 import type { ITableCell } from '@univerjs/core'
 import { cleanColor, cssPixels } from './css-values.ts'
-import { isHidden, ownLength, ownStyle } from './html-style.ts'
+import { isHidden, ownBackground, ownLength, ownStyle } from './html-style.ts'
 import { tableColumnWidths } from './table-widths.ts'
 
 /** 列数上限（与 Word 相同）；再多的按文字粘贴，挤进一页也看不清 */
@@ -39,8 +39,7 @@ export function aroundCell(cell: HTMLTableCellElement): readonly Element[] {
 /** 格子自己没有底色的，透出行的，再是表头或表体的、表格的 */
 function backgroundOf(cell: HTMLTableCellElement): string | undefined {
   return [cell, ...aroundCell(cell).toReversed(), cell.closest('table')]
-    .flatMap(layer => layer === null ? [] : [ownStyle(layer).get('background-color'), layer.getAttribute('bgcolor')])
-    .map(cleanColor)
+    .map(layer => layer === null ? undefined : cleanColor(ownBackground(layer, ownStyle(layer))))
     .find(color => color !== undefined)
 }
 

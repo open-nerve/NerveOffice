@@ -40,11 +40,19 @@ export function ownLength(element: Element, style: OwnStyle, name: 'width' | 'he
     .find(pixels => pixels !== undefined && pixels >= 0)
 }
 
+/** 能写 bgcolor 属性的元素 */
+const BGCOLOR_TAGS: ReadonlySet<string> = new Set(['table', 'thead', 'tbody', 'tfoot', 'tr', 'td', 'th'])
+
+/** 元素自己写的底色，CSS 的原文；没有写时为空串 */
+export function ownBackground(element: Element, style: OwnStyle): string {
+  return style.get('background-color') || (BGCOLOR_TAGS.has(element.localName) ? element.getAttribute('bgcolor') ?? '' : '')
+}
+
 /**
  * 文字颜色与白底的对比度至少要这么多才写进文档：块的底色不带进来，深色网页上的白字、浅灰字贴过来会看不清。
- * plain 只挡几乎是白色的；lostDark 用在深色底的块里；kept 用在底色跟着进来的单元格里，照原样
+ * plain 只挡几乎是白色的；lostDark 用在深色底的块里
  */
-const CONTRAST = { plain: 1.2, lostDark: LEGIBLE_ON_WHITE, kept: 0 } as const
+const CONTRAST = { plain: 1.2, lostDark: LEGIBLE_ON_WHITE } as const
 /** 与白底的对比度到这么多的底色算深色（白字在上面看得清） */
 const DARK_BACKGROUND = 4.5
 
@@ -62,13 +70,15 @@ export interface TextContext {
   readonly script: boolean
   /** 文字颜色与白底的对比度低于它时不写颜色（CONTRAST） */
   readonly contrast: number
+  /** 所在的单元格跟着表格进来的底色：文字的颜色照原样，里面的块另有的底色写成文字的底色 */
+  readonly cell: string | undefined
 }
 
-export const PLAIN_TEXT_CONTEXT: TextContext = { style: {}, fontPx: undefined, link: undefined, spaces: 'collapse', script: false, contrast: CONTRAST.plain }
+export const PLAIN_TEXT_CONTEXT: TextContext = { style: {}, fontPx: undefined, link: undefined, spaces: 'collapse', script: false, contrast: CONTRAST.plain, cell: undefined }
 
-/** 底色跟着进来的单元格里：文字的颜色照原样 */
-export function onKeptBackground(context: TextContext): TextContext {
-  return { ...context, contrast: CONTRAST.kept }
+/** 底色跟着表格进来的单元格里 */
+export function onKeptBackground(context: TextContext, cell: string): TextContext {
+  return { ...context, cell }
 }
 
 const BOLD_TAGS: ReadonlySet<string> = new Set(['b', 'strong', 'th'])
@@ -93,7 +103,7 @@ function fontPxOf(element: Element, style: OwnStyle, inherited: number | undefin
   return pixels !== undefined && pixels >= 2 && pixels <= 500 ? pixels : inherited
 }
 
-/** 在外层的上下文上换掉这个元素自己写的；block 为真时背景色不算文字的底色 */
+/** 在外层的上下文上换掉这个元素自己写的；block 为真时背景色不算文字的底色，除非落在留着底色的单元格里 */
 export function textContextOf(element: Element, style: OwnStyle, outer: TextContext, { block, link }: { readonly block: boolean, readonly link: string | undefined }): TextContext {
   const name = element.localName
   const text: ITextStyle = { ...outer.style }
@@ -127,12 +137,15 @@ export function textContextOf(element: Element, style: OwnStyle, outer: TextCont
     delete text.cl
   else if (color !== undefined)
     text.cl = { rgb: color }
-  const background = style.get('background-color')
+  const background = ownBackground(element, style)
   const highlight = cleanColor(background)
-  if (!block && (highlight === WHITE || background === 'transparent'))
+  const onText = !block || outer.cell !== undefined
+  if (onText && highlight === (outer.cell ?? WHITE))
     delete text.bg
-  else if (!block && highlight !== undefined)
+  else if (onText && highlight !== undefined)
     text.bg = { rgb: highlight }
+  else if (!block && background === 'transparent')
+    delete text.bg
   else if (name === 'mark')
     text.bg = { rgb: MARK_COLOR }
   const script = outer.script || text.va !== undefined
@@ -143,6 +156,7 @@ export function textContextOf(element: Element, style: OwnStyle, outer: TextCont
     spaces: spacesOf(name, style, outer.spaces),
     script,
     contrast: !block || highlight === undefined ? outer.contrast : contrastWithWhite(highlight) >= DARK_BACKGROUND ? CONTRAST.lostDark : CONTRAST.plain,
+    cell: outer.cell,
   }
 }
 
@@ -156,9 +170,9 @@ function spacesOf(name: string, style: OwnStyle, outer: TextContext['spaces']): 
 }
 
 /** 写进文档的样式：标题的字号与粗细归标题自己的样式，链接的颜色与下划线归链接自己的；看不清的颜色不要 */
-export function runStyle({ style, fontPx, link, script, contrast }: TextContext, heading: boolean): ITextStyle {
+export function runStyle({ style, fontPx, link, script, contrast, cell }: TextContext, heading: boolean): ITextStyle {
   const { bl, ul, cl, ...rest } = style
-  const legible = rest.bg !== undefined || contrastWithWhite(cl?.rgb ?? '') >= contrast
+  const legible = cell !== undefined || rest.bg !== undefined || contrastWithWhite(cl?.rgb ?? '') >= contrast
   return {
     ...rest,
     ...(bl === undefined || heading ? {} : { bl }),

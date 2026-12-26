@@ -323,6 +323,32 @@ describe('表格', () => {
   })
 })
 
+describe('留着底色的格子里', () => {
+  const dark = 'background:#1f2937'
+  const row = (...cells: string[]): string => `<table><tr>${cells.join('')}</tr></table>`
+
+  it('嵌套的表格另有底色（邮件常见的排法）：写成文字的底色，字不落在外面那一格的深色底上', () => {
+    const mail = '<table bgcolor="#1f2937"><tr><td>头</td></tr><tr><td><table bgcolor="#ffffff"><tr><td>正文</td><td style="background:transparent">透出白底</td><td bgcolor="#eeeeee">灰底</td></tr></table></td></tr></table>'
+    expect(lines(mail)).toEqual(['表格 2×1', '头', '正文{bg:#ffffff}\t透出白底{bg:#ffffff}\t灰底{bg:#eeeeee}'])
+  })
+
+  it('里面的块与文字另有底色：同样写成文字的底色，白底也写', () => {
+    expect(lines(row(`<td style="${dark}"><p style="background:#eee">浅底</p><p><span style="background:#fff">白底</span>没有</p></td>`, '<td>x</td>'))).toEqual(['表格 1×2', '浅底{bg:#eeeeee} ¶ 白底{bg:#ffffff}没有 | x'])
+  })
+
+  it('里面的底色与格子的相同：不写，浅色的字留着', () => {
+    // Word 的段落底纹与单元格底纹常是同一个颜色
+    expect(lines(row(`<td style="${dark}"><p style="${dark};color:#fff">同色</p><p style="background:#fff"><span style="${dark};color:#eee">又回来</span></p></td>`, '<td>x</td>'))).toEqual(['表格 1×2', '同色{cl:#ffffff} ¶ 又回来{cl:#eeeeee} | x'])
+    expect(lines(row(`<td style="${dark}">${row(`<td style="${dark};color:#fff">甲</td>`, '<td style="color:#fff">乙</td>')}</td>`, '<td>x</td>'))).toEqual(['表格 1×2', '甲{cl:#ffffff}\t乙{cl:#ffffff} | x'])
+  })
+
+  it('底色留不住时（拆成文字）照旧：深色底不带，看不清的浅色文字不要', () => {
+    const inner = '<table bgcolor="#1f2937"><tr><td style="color:#ccc">头</td><td>值</td></tr></table>'
+    expect(lines(row(`<td>外${inner}</td>`, '<td>x</td>'))).toEqual(['表格 1×2', '外 ¶ 头\t值 | x'])
+    expect(contentLines(read(inner, true).content)).toEqual(['表格 1×2', '头 | 值'])
+  })
+})
+
 describe('各来源的样本', () => {
   it('WPS：标题、行内样式、编号、表格与最后的空行', () => {
     expect(lines(wps)).toEqual([
