@@ -34,7 +34,7 @@ function setup(rendered = true) {
   const clearSelectedObjects = vi.fn(() => {
     steps.push('取消选中')
   })
-  const unit = { scene: { getTransformerByCreate: () => ({ clearSelectedObjects }) } }
+  const unit = { scene: { getTransformer: () => ({ clearSelectedObjects }) } }
   injector.add([IRenderManagerService, { useValue: { getRenderUnitById: (unitId: string) => rendered && unitId === UNIT ? unit : null } as never }])
   const installed = installDocImageKeys(univer, UNIT, () => steps.push('放光标'))
   return { installed, shortcuts, steps, clearSelectedObjects, commands: injector.get(ICommandService), context: injector.get(IContextService) }

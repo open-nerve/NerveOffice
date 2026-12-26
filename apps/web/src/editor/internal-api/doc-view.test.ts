@@ -1,12 +1,12 @@
 // 文字文档视图状态的两处内部 API（doc-view.ts，M6-P2 S5 spec §10）：正文里的主选区与主视口的滚动；全部文字选区与键盘焦点（M6-P4 S3）；
-// 把光标放到页面上的一点（M6-P4 S5）；正文的宽（S6）
+// 把光标放到页面上的一点（M6-P4 S5）；正文的宽（S6）；光标看不看得见（S4 spec §4.4）
 import { Univer } from '@univerjs/core'
 import { DocSelectionManagerService, DocSkeletonManagerService } from '@univerjs/docs'
 import { DocBackScrollRenderController, DocSelectionRenderService } from '@univerjs/docs-ui'
 import { IRenderManagerService } from '@univerjs/engine-render'
 import { ILayoutService } from '@univerjs/ui'
 import { describe, expect, it, vi } from 'vitest'
-import { docContentWidth, docMainSelection, docMainViewport, docTextSelections, focusDoc, placeDocCaretAt } from './doc-view.ts'
+import { docCaretInView, docContentWidth, docMainSelection, docMainViewport, docTextSelections, focusDoc, placeDocCaretAt } from './doc-view.ts'
 
 const UNIT = 'doc-1'
 
@@ -102,6 +102,49 @@ describe('把光标放到页面上的一点', () => {
   it('没有渲染单元、渲染服务不在：什么也不做', () => {
     expect(placeDocCaretAt(canvasAt().univer, 'other', { clientX: 130, clientY: 60 })).toBe(false)
     expect(placeDocCaretAt(univerWith(new Map()), UNIT, { clientX: 130, clientY: 60 })).toBe(false)
+  })
+})
+
+describe('光标看不看得见', () => {
+  /** 主视口现在露出内容坐标里横向 100～300、纵向 50～130 的一块；光标（或选区的第一行）在 position，1 宽，不给高时是一行字的 16 */
+  function caretAt(position: { readonly left: number, readonly top: number, readonly height?: number } | undefined, { range = true, viewport = true, rendered = true }: { readonly range?: boolean, readonly viewport?: boolean, readonly rendered?: boolean } = {}): boolean {
+    const unit = {
+      scene: { getViewport: (key: string) => {
+        expect(key).toBe('viewMain')
+        return viewport ? { calcViewportInfo: () => ({ viewBound: { left: 100, top: 50, right: 300, bottom: 130 } }) } : undefined
+      } },
+      with: (token: unknown) => {
+        expect(token).toBe(DocSelectionRenderService)
+        return { getActiveTextRange: () => range ? { getAbsolutePosition: () => position === undefined ? undefined : { width: 1, height: 16, ...position } } : undefined }
+      },
+    }
+    return docCaretInView(univerWith(new Map([[IRenderManagerService, { getRenderUnitById: (unitId: string) => rendered && unitId === UNIT ? unit : null }]])), UNIT)
+  }
+
+  it('露出一点就算看得见；整个在画面的上面、下面或左右两边之外：看不见', () => {
+    expect(caretAt({ left: 150, top: 60 })).toBe(true)
+    expect(caretAt({ left: 150, top: 35 }), '只露出下边').toBe(true)
+    expect(caretAt({ left: 150, top: 129 }), '只露出上边').toBe(true)
+    expect(caretAt({ left: 150, top: 34 })).toBe(false)
+    expect(caretAt({ left: 150, top: 130 })).toBe(false)
+    expect(caretAt({ left: 99, top: 60 })).toBe(false)
+    expect(caretAt({ left: 300, top: 60 })).toBe(false)
+  })
+
+  it('光标跟在高的图片后面时与图片一样高：看的是下端，接着打的字在那里；只露出上半截不算', () => {
+    expect(caretAt({ left: 150, top: 60, height: 400 })).toBe(false)
+    expect(caretAt({ left: 150, top: -300, height: 400 })).toBe(true)
+    expect(caretAt({ left: 150, top: -260, height: 400 }), '下端露出一点').toBe(true)
+    expect(caretAt({ left: 150, top: -350, height: 400 }), '整个在上面').toBe(false)
+  })
+
+  it('读不出来时当作看得见，由 SDK 照旧处理：没有选区、还没排好、没有主视口与渲染单元、服务不在', () => {
+    const outside = { left: 150, top: 30 }
+    expect(caretAt(outside, { range: false })).toBe(true)
+    expect(caretAt(undefined)).toBe(true)
+    expect(caretAt(outside, { viewport: false })).toBe(true)
+    expect(caretAt(outside, { rendered: false })).toBe(true)
+    expect(docCaretInView(univerWith(new Map()), UNIT)).toBe(true)
   })
 })
 

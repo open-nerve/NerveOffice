@@ -581,9 +581,12 @@ Codex 合并前评审 CX2：文字文档改了“段落设置”的行距之后�
   - `installDocImageKeys`（`internal-api/doc-image-keys.ts`）：选中图片之后补上另一个删除键，加上 Esc；
   - `keepImageLeftOnWrap`（`internal-api/doc-image-wrap.ts`）：图片由嵌入型改成浮动时，按排版结果重写水平位置，留在画面上原来的地方（UR-057）；
   - `hideDrawingArrange`（`internal-api/drawing-panel.ts`）：把 drawing-ui 登记的组件 `drawing-ui.arrange` 换成什么也不画的，收起侧栏的“层级”；
-  - `replaceDocMenuButton` 多收三样：与键不同的命令、执行时的参数、平台自己算的禁用（一订阅就先算一次）。
+  - `replaceDocMenuButton` 多收三样：与键不同的命令、执行时的参数、平台自己算的禁用（一订阅就先算一次）；
+  - `selectedDocImages`、`deselectDocImages`（`internal-api/doc-image-selection.ts`，审查之后加的）：选中的是哪几张图片，取消选中。SDK 选中图片时让文字选区盖住占位，反过来文字选区去了别处图片仍算选中，平台据此取消（S4 spec §6.5）；
+  - `docCaretInView`（`internal-api/doc-view.ts`，审查之后加的）：光标在画面里露出来没有。看不见时插入图片的变更带 `isEditing: false`，画面不被拉回光标处（S4 spec §4.4）。
 - **依赖的 SDK 行为**：
-  - 变更带着 `textRanges` 执行时，SDK 当即按它更新选区；给空的就不动选区；
+  - 变更带着 `textRanges` 执行时，SDK 当即按它更新选区；给空的就不动选区；`isEditing` 不写算真，为真时把光标滚进画面；
+  - `docRangesAfter` 用的换算两端同一个方向，选中了内容的，末端由平台换另一个方向再算一次；
   - 变更执行之后，SDK 按路径认出新加、去掉的图片，再交给画面（`getAddOrRemoveDrawings`）；
   - 焦点在对话框、查找框这类输入框里时，SDK 刷新选区不抢焦点（`_shouldPreserveExternalFocus`）；
   - 隐藏输入框得到焦点时，SDK 当即让图片响应点击（UR-056）；`doc.command.move-inline-drawing` 只带 `needRefreshDrawings` 时只重画图片（UR-058，P3 起就用）；
@@ -596,7 +599,7 @@ Codex 合并前评审 CX2：文字文档改了“段落设置”的行距之后�
 - **问题**：粘贴图片文件时，SDK 不收图片却仍插入一个空段落；拖文件进来，浏览器会打开它、离开当前页面（[S5 spec](../v0.1/M6-文字文档/specs/P4-S5-图片的粘贴与拖放.md) §1）。
 - **新增登记**（`common-ui.ts`）：
   - `interceptDocPaste`（`internal-api/doc-clipboard.ts`）：在剪贴板服务的实例上包一层 `legacyPaste`。键盘、右键、段落把手与“粘贴选项”最后都到这一个方法；服务自己的钩子要等内容转成正文之后才看得到，也不能取消；
-  - `placeDocCaretAt`（`internal-api/doc-view.ts`）：把光标放到页面上的一点。用 docs-ui 在触屏上点一下正文时的同一个调用（`DocSelectionRenderService.setCursorManually`），选中的图片先取消选中。
+  - `placeDocCaretAt`（`internal-api/doc-view.ts`）：把光标放到页面上的一点。用 docs-ui 在触屏上点一下正文时的同一个调用（`DocSelectionRenderService.setCursorManually`），选中的图片先取消选中。键盘焦点在别的输入框里时 SDK 避让，要回到正文就再用一次 `focusDoc`。
 - **依赖的 SDK 行为**：`legacyPaste` 经 `this` 调用，“下一次按纯文本”的标记在它里面同步取走，所以要交给 SDK 的当即就交；SDK 的键盘粘贴只收四种图片（没有 GIF），所以键盘的分流在页面的捕获阶段做，不等到这里。
 - **测试**：`internal-api/doc-clipboard.test.ts`、`doc-view.test.ts`，`doc-paste/`、`doc-images/image-transfer.test.ts`，接线在 `doc-content.test.ts`；E2E `specs/doc-editor/image-transfer.spec.ts`。
 - **移除条件**：SDK 的剪贴板服务给出能在转换之前取消的钩子。

@@ -3,7 +3,8 @@
 // - 插入表格的对话框（docs-ui 的 DocCreateTableOperation 经确认框打开，标题是 docs-ui.toolbar.table.insert“插入表格”；行数与列数是
 //   design 的 InputNumber，输入框改了即生效）；
 // - 功能区“插入”页签上的“表格”按钮（doc.menu.table）与它下拉里的“插入表格”；
-// - 段落把手（docs-ui 的段落菜单，:28949 的 data-u-comp="paragraph-menu"）：鼠标停在一段的文字上时出现，点开是这一段的菜单；
+// - 段落把手（docs-ui 的段落菜单，:28949 的 data-u-comp="paragraph-menu"）：鼠标停在一段的文字上时出现，点开是这一段的菜单；停在表格的
+//   上沿时是表格的把手；
 // - 锚点在单元格里的浮动图片的样本（改前由 SDK 自己拖进去、保存下来，S4 spec §5.2 第 8 条）。
 import type { Locator, Page } from '@playwright/test'
 import type { CanvasPoint } from './doc-format.ts'
@@ -110,6 +111,15 @@ export async function caretPointAt(page: Page, at: number): Promise<CanvasPoint>
       throw new Error('页面里没有文字文档的探针')
     document.setSelection(offset, offset)
   }, at)
+  return settledCaret(page, `等 SDK 把输入框挪到偏移 ${at}`)
+}
+
+/** 光标现在的位置（页面坐标，光标的左上角），不动选区：等 SDK 的隐藏输入框停稳。光标滚出画面时在画布外面 */
+export async function currentCaretPoint(page: Page): Promise<CanvasPoint> {
+  return settledCaret(page, '等 SDK 把输入框挪到光标处')
+}
+
+async function settledCaret(page: Page, message: string): Promise<CanvasPoint> {
   let last = ''
   await expect.poll(async () => {
     await nextFrames(page)
@@ -117,7 +127,7 @@ export async function caretPointAt(page: Page, at: number): Promise<CanvasPoint>
     const settled = current !== '' && current === last
     last = current
     return settled
-  }, { message: `等 SDK 把输入框挪到偏移 ${at}` }).toBe(true)
+  }, { message }).toBe(true)
   const [x = Number.NaN, y = Number.NaN] = last.split(',').map(Number)
   return { x, y }
 }
@@ -143,6 +153,19 @@ function paragraphMenuItem(page: Page, label: string): Locator {
 /** 偏移 at 那一段的段落把手：点开菜单，依次选 path（中间各级悬停展开子菜单，最后一级点击） */
 export async function chooseFromParagraphMenu(page: Page, at: number, path: readonly string[]): Promise<void> {
   await showParagraphHandle(page, at)
+  await chooseFromHandle(page, path)
+}
+
+/** 表格的把手（cell 是它第一格的偏移）：鼠标移到表格的上沿，它出现；点开菜单，依次选 path */
+export async function chooseFromTableMenu(page: Page, cell: number, path: readonly string[]): Promise<void> {
+  const point = await caretPointAt(page, cell)
+  await page.mouse.move(point.x + 300, point.y - 60)
+  await page.mouse.move(point.x + 300, point.y - 45, { steps: 4 })
+  await expect(paragraphHandle(page).locator('.univerjs-icon-grid-icon'), '表格的把手出现').toBeVisible()
+  await chooseFromHandle(page, path)
+}
+
+async function chooseFromHandle(page: Page, path: readonly string[]): Promise<void> {
   await paragraphHandle(page).click()
   for (const [index, label] of path.entries()) {
     const item = paragraphMenuItem(page, label)

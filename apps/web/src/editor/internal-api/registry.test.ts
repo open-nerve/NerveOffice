@@ -16,6 +16,7 @@ import docDialogSource from './doc-dialog.ts?raw'
 import docDrawingRectSource from './doc-drawing-rect.ts?raw'
 import docImageEditSource from './doc-image-edit.ts?raw'
 import docImageKeysSource from './doc-image-keys.ts?raw'
+import docImageSelectionSource from './doc-image-selection.ts?raw'
 import docImageWrapSource from './doc-image-wrap.ts?raw'
 import docInputSource from './doc-input.ts?raw'
 import docInsertRangeSource from './doc-insert-range.ts?raw'
@@ -116,6 +117,7 @@ const SOURCES: Readonly<Record<string, string>> = {
   'doc-drawing-rect.ts': docDrawingRectSource,
   'doc-image-edit.ts': docImageEditSource,
   'doc-image-keys.ts': docImageKeysSource,
+  'doc-image-selection.ts': docImageSelectionSource,
   'doc-image-wrap.ts': docImageWrapSource,
   'doc-input.ts': docInputSource,
   'doc-insert-range.ts': docInsertRangeSource,

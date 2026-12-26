@@ -1,12 +1,11 @@
 // 选中图片之后的按键（M6-P4 S4 spec §6；doc-images/image-policy.ts 用）：
 // - 删除：docs-drawing-ui 的删除在 macOS 上只绑 Backspace，在 Windows、Linux 上只绑 Delete（DeleteDrawingsShortcutItem 的 binding 与 mac），
 //   这里补上另一个。命令与前提照它的（whenDocDrawingFocused），docs-ui 自己的两个删除键在选中图片时不生效；
-// - Esc：SDK 没有给（裁剪时 drawing-ui 自己的 Esc 优先级 1000，先轮到它）。取消选中照 SDK 自己的写法（docs-drawing-ui 在图片被删时用的
-//   画面 Transformer 的 clearSelectedObjects），浮动工具栏随之收起
+// - Esc：SDK 没有给（裁剪时 drawing-ui 自己的 Esc 优先级 1000，先轮到它）。取消选中之后由调用方放光标（doc-image-selection.ts）
 import type { IContextService, IDisposable, Univer } from '@univerjs/core'
 import { CommandType, FOCUSING_COMMON_DRAWINGS, FOCUSING_DOC, FOCUSING_UNIVER_EDITOR, ICommandService, toDisposable } from '@univerjs/core'
-import { IRenderManagerService } from '@univerjs/engine-render'
 import { IShortcutService, KeyCode } from '@univerjs/ui'
+import { deselectDocImages } from './doc-image-selection.ts'
 import { injectorOf } from './injector.ts'
 
 const DELETE_DRAWING = 'doc.command.delete-drawing'
@@ -27,7 +26,7 @@ export function installDocImageKeys(univer: Univer, unitId: string, leave: () =>
       id: LEAVE_DOC_IMAGE,
       type: CommandType.OPERATION,
       handler: () => {
-        injector.get(IRenderManagerService).getRenderUnitById(unitId)?.scene.getTransformerByCreate().clearSelectedObjects()
+        deselectDocImages(univer, unitId)
         leave()
         return true
       },

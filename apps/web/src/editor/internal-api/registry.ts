@@ -702,8 +702,8 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
     name: 'placeDocCaretAt',
     origin: '平台对文字文档的选区渲染服务（@univerjs/docs-ui 的 DocSelectionRenderService，经渲染服务取这份文档的渲染单元）的窄封装（经不连带表格的界面出口 common-ui.ts）',
     sdk: DOC_VIEW_SDK,
-    purpose: '拖放图片（M6-P4 S5 spec §4，doc-images/image-policy.ts）：先把光标放到松手的地方，再按光标插入。Facade 的 setSelection 要的是正文的偏移，由页面上的一点换成偏移只有渲染这一边会算。不在文字上时取最近的一行；选中的图片先取消选中，否则插入会当成“选中了图片”',
-    evidence: '1.0.1 docs-ui 的 lib/es/index.js：DocSelectionRenderController 在触屏上点一下正文时，先 getTransformer().clearSelectedObjects()，再 setCursorManually(offsetX, offsetY, true, true, { strict: false })，坐标以画布的左上角为准；它当即写进选区服务、键盘焦点回到隐藏输入框',
+    purpose: '拖放图片（M6-P4 S5 spec §4，doc-images/image-policy.ts）：先把光标放到松手的地方，再按光标插入。Facade 的 setSelection 要的是正文的偏移，由页面上的一点换成偏移只有渲染这一边会算。不在文字上时取最近的一行；选中的图片先取消选中，否则插入会当成“选中了图片”。键盘焦点在别的输入框里（查找面板）时 SDK 避让，调用方另放一次',
+    evidence: '1.0.1 docs-ui 的 lib/es/index.js：DocSelectionRenderController 在触屏上点一下正文时，先 getTransformer().clearSelectedObjects()，再 setCursorManually(offsetX, offsetY, true, true, { strict: false })，坐标以画布的左上角为准；它当即写进选区服务、键盘焦点回到隐藏输入框（_shouldPreserveExternalFocus 时除外）',
     regression: `单元测试 internal-api/doc-view.test.ts、doc-images/image-policy.test.ts；${DOC_TRANSFER_REGRESSION}`,
   },
   ...['interceptDocPaste', 'DocPastePayload', 'replaceDocHtmlConverter', 'hookDocClipboard', 'transformCopiedHtml', 'DOC_FRAGMENT_TYPE', 'dropDocFragment'].map(name => ({
@@ -736,6 +736,14 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
     purpose: '粘贴的表格（M6-P4 S6 spec §3，doc-paste/doc-fragment.ts）：在 SDK 新建的一份上换成粘贴来的列宽、合并、底色与边框，默认的边框与内边距与直接插入的表格相同',
     evidence: '1.0.1 docs-ui 的 lib/es/index.js：CreateDocTableCommand 用它与 genEmptyTable 新建表格（每格一个段落结尾、一个分节符，tables 的 endIndex 是表格结束之后的下标）',
     regression: `单元测试 doc-paste/doc-fragment.test.ts、${DOC_PASTE_REGRESSION}`,
+  },
+  {
+    name: 'docCaretInView',
+    origin: '平台对当前选区的位置（@univerjs/docs-ui 的 DocSelectionRenderService，经渲染服务取这份文档的渲染单元）与主视口露出来的一块的窄封装（经不连带表格的界面出口 common-ui.ts）',
+    sdk: DOC_VIEW_SDK,
+    purpose: '插入图片时决定画面要不要跟过去（M6-P4 S4 spec §4.4，doc-images/image-policy.ts）：上传期间用户滚到了别处，光标看不见了，变更就带 isEditing: false。SDK 的变更默认算正在编辑，选区一变就把光标滚进画面，一次插几张会一次次把画面拉回来',
+    evidence: '1.0.1 docs 的 lib/es/index.js：变更的 isEditing 默认为真，随选区一起交给刷新（:1349-1376）；docs-ui 的 DocBackScrollRenderController 只在它为真时滚（:11671-11694），看的是光标的内容框与主视口的 viewBound（scrollToNode :11811）；TextRange.getAbsolutePosition（:2389）给的就是这一处，SDK 摆隐藏输入框用的是同一个。光标跟在图片后面时与图片一样高（浏览器里量过），所以看它的下端',
+    regression: `单元测试 internal-api/doc-view.test.ts、${DOC_IMAGE_REGRESSION}`,
   },
   {
     name: 'docContentWidth',
@@ -797,6 +805,7 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
     origin: '平台对快捷键服务（@univerjs/ui 的 IShortcutService）与图片选中状态（engine-render 场景里的 Transformer）的窄封装（经不连带表格的界面出口 common-ui.ts）',
     sdk: {
       '@univerjs/core': ['CommandType', 'FOCUSING_COMMON_DRAWINGS', 'FOCUSING_DOC', 'FOCUSING_UNIVER_EDITOR', 'ICommandService', 'IContextService', 'IDisposable', 'Injector', 'toDisposable', 'Univer'],
+      '@univerjs/drawing': ['IDrawingManagerService'],
       '@univerjs/engine-render': ['IRenderManagerService'],
       '@univerjs/ui': ['IShortcutService', 'KeyCode'],
     },
@@ -807,6 +816,17 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
     ].join(''),
     regression: `单元测试 internal-api/doc-image-keys.test.ts、${DOC_IMAGE_REGRESSION}`,
   },
+  ...['selectedDocImages', 'deselectDocImages'].map(name => ({
+    name,
+    origin: '平台对选中的图片的窄封装：图片服务（@univerjs/drawing 的 IDrawingManagerService）里是哪几张，场景的 Transformer（经 engine-render 的 IRenderManagerService）取消选中（经不连带表格的界面出口 common-ui.ts）',
+    sdk: { '@univerjs/core': ['Injector', 'Univer'], '@univerjs/drawing': ['IDrawingManagerService'], '@univerjs/engine-render': ['IRenderManagerService'] },
+    purpose: '文字文档里选中的图片跟着文字选区走（M6-P4 S4 spec §6.5，doc-images/image-selection.ts）：SDK 选中图片时让文字选区盖住它的占位，之后光标去了别处图片仍算选中，两个删除键删的是图片、回车与方向键不起作用。平台在选区不再盖着它时取消选中；Esc 用的也是它',
+    evidence: [
+      '1.0.1 docs-drawing-ui 的 lib/es/index.js：选中的图片变了时 DocDrawingUpdateRenderController 设 FOCUSING_COMMON_DRAWINGS、让文字选区盖住占位（_focusDrawingListener :664、_setDrawingSelections :844），反过来选区变了不看图片；取消选中经 Transformer 的 clearControl$ 走到 _handleClearControl（:4571，下一个微任务里 focusDrawing(null)），图片被删时 SDK 自己也调 clearSelectedObjects（:4526、:5401）；',
+      '移动、缩放、换环绕的命令写的 textRanges 是 null（:2346 起），不动选区；drawing 的 getFocusDrawings 只交回数据还在的',
+    ].join(''),
+    regression: `单元测试 internal-api/doc-image-selection.test.ts、doc-images/image-selection.test.ts，${DOC_IMAGE_REGRESSION}，E2E image-transfer.spec.ts`,
+  })),
   ...['insertDocImage', 'docImageDrawing'].map(name => ({
     name,
     origin: '@univerjs/core 公开导出的 TextX、JSONX 与 @univerjs/docs 公开导出的图片位置换算的窄封装：图片的数据、插入图片的变更（Facade 之外，经不连带表格的出口 common.ts）',

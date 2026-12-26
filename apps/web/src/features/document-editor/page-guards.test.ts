@@ -82,6 +82,59 @@ describe('快捷键与离开提示的监听', () => {
       element?.remove()
   })
 
+  describe('拖进来的文件与链接', () => {
+    /** 在 target 上拖动途中与松手各一次；交回各自取消了浏览器的默认动作没有、之后光标上标的 */
+    function drag(target: Element, types: readonly string[], files: readonly File[] = []): readonly unknown[] {
+      return ['dragover', 'drop'].flatMap((type) => {
+        const event = new Event(type, { bubbles: true, cancelable: true })
+        const dataTransfer = { types, files, dropEffect: 'copy' }
+        Object.defineProperty(event, 'dataTransfer', { value: dataTransfer })
+        target.dispatchEvent(event)
+        return [event.defaultPrevented, dataTransfer.dropEffect]
+      })
+    }
+    function place(name: string, parent: Element = document.body): HTMLElement {
+      const element = parent.appendChild(document.createElement(name))
+      uninstalls.push(() => element.remove())
+      return element
+    }
+    const REFUSED = [true, 'none', true, 'none']
+    const LEFT = [false, 'copy', false, 'copy']
+
+    it('文件：没有谁接的都不让浏览器打开（页头、浮层、对话框、输入框），拖动途中就标成放不下', () => {
+      install()
+      expect(drag(place('header'), ['Files'])).toEqual(REFUSED)
+      expect(drag(place('input'), ['Files'])).toEqual(REFUSED)
+      expect(drag(place('div'), [], [new File(['x'], 'a.png')]), '有的浏览器合成的事件不给类型').toEqual(REFUSED)
+    })
+
+    it('链接：不在输入框上的同样不打开；拖进输入框、可以编辑的内容照旧由浏览器放进去', () => {
+      install()
+      expect(drag(place('div'), ['text/uri-list', 'text/plain'])).toEqual(REFUSED)
+      expect(drag(place('input'), ['text/uri-list', 'text/plain'])).toEqual(LEFT)
+      expect(drag(place('textarea'), ['text/uri-list'])).toEqual(LEFT)
+      const editable = place('div')
+      editable.setAttribute('contenteditable', 'true')
+      expect(drag(place('span', editable), ['text/uri-list'])).toEqual(LEFT)
+    })
+
+    it('普通的文字、页面自己的拖动不管；已经有谁接了的不管（编辑器自己收图片）', () => {
+      install()
+      expect(drag(place('div'), ['text/plain'])).toEqual(LEFT)
+      expect(drag(place('div'), ['application/x-nerve'])).toEqual(LEFT)
+      const taking = place('div')
+      for (const type of ['dragover', 'drop'])
+        taking.addEventListener(type, event => event.preventDefault())
+      expect(drag(taking, ['Files'])).toEqual([true, 'copy', true, 'copy'])
+    })
+
+    it('撤销之后不再管', () => {
+      install()
+      uninstalls.splice(0).forEach(uninstall => uninstall())
+      expect(drag(place('header'), ['Files'])).toEqual(LEFT)
+    })
+  })
+
   it('有未保存的修改：离开时由浏览器提示；没有时不提示', () => {
     install(true)
     const leaving = new Event('beforeunload', { cancelable: true })

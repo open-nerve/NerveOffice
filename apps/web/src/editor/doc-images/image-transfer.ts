@@ -2,6 +2,7 @@
 // - 粘贴：只认这份文档的隐藏输入框收到的，能当正文的放过、由 SDK 处理。SDK 从事件里只挑四种图片（没有 GIF），别的文件不声不响地丢掉，
 //   所以不等到剪贴板服务再分流（右键等别的入口在那里分流：doc-paste/）；
 // - 拖放：在编辑器的容器里、带着文件的一律取消浏览器的默认动作（打开这个文件，离开当前页面），插不插得进去都一样
+import { carriesFiles } from '../../shared/lib/dragged-files.ts'
 import { pastesOnlyFiles } from '../doc-paste/paste-route.ts'
 import { DOC_FRAGMENT_TYPE, isDocHiddenInput } from '../internal-api/common-ui.ts'
 
@@ -18,11 +19,6 @@ export interface DocImageTransferOptions {
   readonly paste?: ((files: readonly File[]) => void) | undefined
   /** 拖进来了文件，point 是松手的地方 */
   readonly drop: (files: readonly File[], point: ClientPoint) => void
-}
-
-/** 拖着的是文件：拖动途中浏览器只给类型，松手时才给得出文件 */
-function carriesFiles(data: DataTransfer): boolean {
-  return data.types.includes('Files') || data.files.length > 0
 }
 
 /** 开始监听；交回停下 */

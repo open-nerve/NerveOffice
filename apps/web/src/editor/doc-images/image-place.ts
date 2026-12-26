@@ -101,6 +101,8 @@ export function trackDocImagePlace(place: DocImagePlace, { dataStream, selection
     // 正好在插入位置打的字排在图片后面：图片放在开始时光标所在的地方
     at = docOffsetAfter(actions, at)
     end = docOffsetAfter(actions, end)
+    // 选区也换算：按旧的偏移比，移走之后正好停在同一个偏移上会算成没动过
+    followed = followed?.map(selection => ({ start: docOffsetAfter(actions, selection.start), end: docOffsetAfter(actions, selection.end) }))
   })
   return {
     spot() {

@@ -11,14 +11,20 @@ export function docOffsetAfter(actions: unknown, offset: number): number {
 }
 
 /**
- * 变更之后的选区：文字选区与选中的单元格都换算，正好在光标处插入的内容把光标推到它后面。原样交给变更的 textRanges
- * （SDK 撤销时交的也是这一种，getDocRanges）；没有选区或选区服务不在时是空的，变更就不动选区
+ * 变更之后的选区：文字选区与选中的单元格都换算。正好在光标处插入的内容把光标推到它后面；选中了内容的，紧挨着它的前后插进来的都不圈进去。
+ * 原样交给变更的 textRanges（SDK 撤销时交的也是这一种，getDocRanges）；没有选区或选区服务不在时是空的，变更就不动选区
  */
 export function docRangesAfter(univer: Univer, unitId: string, actions: JSONXActions): readonly object[] {
   const injector = injectorOf(univer)
   if (!injector.has(DocSelectionManagerService))
     return []
-  return transformDocumentTextRanges(actions, injector.get(DocSelectionManagerService).getDocRanges({ unitId, subUnitId: unitId }))
+  const ranges = injector.get(DocSelectionManagerService).getDocRanges({ unitId, subUnitId: unitId })
+  // SDK 的换算两端同一个方向，选中的内容的末尾要另一个方向的
+  const ends = transformDocumentTextRanges(actions, ranges, 'left')
+  return transformDocumentTextRanges(actions, ranges).map((range, index) => {
+    const end = ends[index]?.endOffset ?? range.endOffset
+    return ranges[index]?.collapsed === true || end < range.startOffset ? range : { ...range, endOffset: end, collapsed: end === range.startOffset }
+  })
 }
 
 /** 选中的是几个单元格（矩形选区） */

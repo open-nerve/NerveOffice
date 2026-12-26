@@ -17,7 +17,7 @@ import { UniverRenderEnginePlugin } from '@univerjs/engine-render'
 import { ComponentManager, ILayoutService, IMenuManagerService, IShortcutService } from '@univerjs/ui'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { deferred } from '../async-tools.ts'
-import { placeDocCaretAt } from '../internal-api/common-ui.ts'
+import { deselectDocImages, docCaretInView, placeDocCaretAt, selectedDocImages } from '../internal-api/common-ui.ts'
 import { injectorOf, IUndoRedoService } from '../internal-api/common.ts'
 import { DOC_IMAGE_COMMANDS, installDocImages } from './image-policy.ts'
 import '@univerjs/docs/facade'
@@ -27,10 +27,11 @@ vi.hoisted(() => {
   globalThis.Path2D ??= class {} as unknown as typeof Path2D
 })
 
-// 页面上的一点换成光标要靠渲染，这里不渲染：用替身，默认是不在画布上（换算在 internal-api/doc-view.test.ts）
+// 要靠渲染的几样用替身：页面上的一点换成光标，默认是不在画布上；光标看不看得见，默认看得见；选中的图片，默认没有
+// （换算在 internal-api 的 doc-view.test.ts、doc-image-selection.test.ts）
 vi.mock('../internal-api/common-ui.ts', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../internal-api/common-ui.ts')>()
-  return { ...actual, placeDocCaretAt: vi.fn(() => false) }
+  return { ...actual, placeDocCaretAt: vi.fn(() => false), docCaretInView: vi.fn(() => true), selectedDocImages: vi.fn(() => []), deselectDocImages: vi.fn() }
 })
 
 type Uploaded = Awaited<ReturnType<PlatformImageIo['upload']>>
@@ -65,6 +66,9 @@ afterEach(() => {
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
   vi.mocked(placeDocCaretAt).mockClear()
+  vi.mocked(docCaretInView).mockReset().mockReturnValue(true)
+  vi.mocked(selectedDocImages).mockReset().mockReturnValue([])
+  vi.mocked(deselectDocImages).mockClear()
 })
 
 function open(dataStream = '甲乙丙\r\n', count = 1) {
@@ -116,11 +120,15 @@ function open(dataStream = '甲乙丙\r\n', count = 1) {
   const failed = vi.fn()
   const redraw = vi.fn()
   const placed: number[] = []
-  /** 变更带的选区：SDK 按它放光标 */
+  /** 变更带的选区：SDK 按它放光标；isEditing 为真时把光标滚进画面 */
   const carets: unknown[] = []
+  const scrolls: unknown[] = []
   commands.onCommandExecuted(({ id, params }) => {
-    if (id === MUTATION)
-      carets.push((params as { textRanges?: unknown }).textRanges)
+    if (id !== MUTATION)
+      return
+    const { textRanges, isEditing } = params as { textRanges?: unknown, isEditing?: unknown }
+    carets.push(textRanges)
+    scrolls.push(isEditing)
   })
   const images = installDocImages(univer, univerAPI, {
     unitId: UNIT,
@@ -163,6 +171,7 @@ function open(dataStream = '甲乙丙\r\n', count = 1) {
     redraw,
     placed,
     carets,
+    scrolls,
     insertPositions: injector.get(DocContentInsertService),
     text: () => snapshot().body?.dataStream,
     snapshot,
@@ -277,6 +286,32 @@ describe('从光标处插入', () => {
     expect(h.text()).toBe('甲\b\b乙\r\n')
   })
 
+  it('光标看得见时由 SDK 滚过去；上传期间滚到了别处就不拉回来，每一张都按当时的画面算', async () => {
+    const h = open('甲乙\r\n', 3)
+    vi.mocked(docCaretInView).mockReturnValueOnce(true).mockReturnValueOnce(false).mockReturnValueOnce(true)
+    h.select(1)
+    h.start()
+    await h.done()
+    expect(h.scrolls).toEqual([true, false, true])
+  })
+
+  it('选中图片时插入：插完之后光标在新的一张后面，原来那张不再选中（image-selection.ts）', async () => {
+    const h = open('甲乙\r\n')
+    h.select(1)
+    h.start()
+    await h.done()
+    vi.mocked(selectedDocImages).mockReturnValue(h.snapshot().drawingsOrder ?? [])
+    h.select(1, 2)
+    expect(deselectDocImages, '前提：选中的就是它').not.toHaveBeenCalled()
+    h.start()
+    await h.done()
+    expect(h.text(), '插在它后面，不换掉它').toBe('甲\b\b乙\r\n')
+    // 界面在时 SDK 按变更带的选区放光标
+    expect(h.carets.at(-1)).toEqual([{ startOffset: 3, endOffset: 3, collapsed: true }])
+    h.select(3)
+    expect(deselectDocImages).toHaveBeenCalledOnce()
+  })
+
   it('选中了一段之内的文字：换掉它，段落留着', async () => {
     const h = open()
     h.select(1, 3)
@@ -316,7 +351,7 @@ describe('粘贴与拖放进来的文件（M6-P4 S5）', () => {
     expect(h.last()).toEqual({ kind: 'complete', operation: 'paste', completed: 1, total: 1 })
   })
 
-  it('拖进来的先把光标放到松手的地方，再从那里插；不在画布上时用现在的光标', async () => {
+  it('拖进来的先把光标放到松手的地方，再从那里插；不在画布上时用现在的光标；键盘焦点都回到正文', async () => {
     const h = open()
     h.select(1)
     const point = { clientX: 40, clientY: 60 }
@@ -328,12 +363,12 @@ describe('粘贴与拖放进来的文件（M6-P4 S5）', () => {
     await h.done()
     expect(placeDocCaretAt).toHaveBeenCalledExactlyOnceWith(expect.anything(), UNIT, point)
     expect(h.text()).toBe('甲乙丙\b\r\n')
-    expect(h.steps, '放光标时焦点已经回到正文').toEqual([])
+    expect(h.steps, '放光标时 SDK 会避让正在用的输入框（查找面板），所以另外放一次').toEqual([`focus ${UNIT}`])
     h.select(0)
     h.images.insertFiles('insert', files(), point)
     await h.done()
     expect(h.text()).toBe('\b甲乙丙\b\r\n')
-    expect(h.steps).toEqual([`focus ${UNIT}`])
+    expect(h.steps).toEqual([`focus ${UNIT}`, `focus ${UNIT}`])
   })
 
   it('离线时拖进来：说明，光标不动', () => {
@@ -355,6 +390,24 @@ describe('从段落把手插入', () => {
     await h.done()
     expect(h.text()).toBe('甲\r\b\r乙\r\n')
     expect(h.snapshot().body?.paragraphs?.map(paragraph => paragraph.startIndex)).toEqual([1, 3, 5])
+  })
+
+  it('表格的把手：SDK 只把光标放到表格后面、不设位置，按菜单带的参数认出来，同样单独成段', async () => {
+    const h = open(`甲\r${TABLE}乙\r\n`)
+    const after = h.text()?.indexOf('乙') ?? 0
+    h.select(after)
+    h.start({ paragraphMenuPlacement: 'below' })
+    await h.done()
+    expect(h.text()).toBe(`甲\r${TABLE}\b\r乙\r\n`)
+    expect(h.carets).toEqual([[{ startOffset: after + 1, endOffset: after + 1, collapsed: true }]])
+  })
+
+  it('表格后面的一段是空的：图片在它前面单独成段，空段落留着', async () => {
+    const h = open(`甲\r${TABLE}\r\n`)
+    h.select((h.text() ?? '').length - 2)
+    h.start({ paragraphMenuPlacement: 'below' })
+    await h.done()
+    expect(h.text()).toBe(`甲\r${TABLE}\b\r\r\n`)
   })
 
   it('不能插时也清掉', () => {
@@ -431,11 +484,13 @@ describe('写进文档的命令只认平台自己的参数', () => {
 })
 
 describe('按钮、按键与侧栏', () => {
-  it('三个按钮都执行开始插入；“在下方插入”的带上位置参数', () => {
+  it('三个按钮都执行开始插入；段落把手的两个带上位置参数（表格的把手借用的是第一个）', () => {
     const { menus } = open()
     expect([...menus.keys()]).toEqual(['doc.menu.image', 'doc.command.insert-float-image', 'doc.command.insert-float-image.below'])
     expect([...menus.values()].map(item => (item as { commandId?: string }).commandId)).toEqual([DOC_IMAGE_COMMANDS.start, DOC_IMAGE_COMMANDS.start, DOC_IMAGE_COMMANDS.start])
-    expect(menus.get('doc.command.insert-float-image.below')).toMatchObject({ params: { paragraphMenuPlacement: 'below' } })
+    for (const id of ['doc.command.insert-float-image', 'doc.command.insert-float-image.below'])
+      expect(menus.get(id), id).toMatchObject({ params: { paragraphMenuPlacement: 'below' } })
+    expect(menus.get('doc.menu.image')).not.toHaveProperty('params')
   })
 
   it('功能区的：在表格里、没有光标、离线时灰着，选区与连接变了当即重算；段落把手的只看离线', () => {

@@ -1,9 +1,11 @@
 // 文字文档图片用例的小助手（specs/doc-editor/images.spec.ts，M6-P4 S4；image-transfer.spec.ts，S5；环绕方式的几个原在 tables.spec.ts）：
-// 选文件、粘贴与拖放文件、上传的个数、页头的一行提示、正文里的图片、画出来的像素，选中图片之后的浮动工具栏与图片面板
+// 选文件、粘贴与拖放文件、上传的个数与扣住上传、页头的一行提示、正文里的图片、画出来的像素，选中图片与之后的浮动工具栏、图片面板
 import type { Locator, Page } from '@playwright/test'
+import { Buffer } from 'node:buffer'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import sharp from 'sharp'
+import { centerOf, drawingRect } from './doc-editing.ts'
 import { docDrawingRect } from './doc-probe.ts'
 import { expect } from './fixtures.ts'
 
@@ -21,8 +23,14 @@ export async function chooseImages(page: Page, open: () => Promise<void>, names:
   await (await picker).setFiles(names.map(sampleImage))
 }
 
-/** 剪贴板或拖进来的一个文件：样本图片按名字取；别的给名字与类型，内容是一小段文字（空文件另有说法） */
-export type TransferFile = SampleImage | { readonly name: string, readonly type: string }
+/** 剪贴板或拖进来的一个文件：样本图片按名字取；别的给名字与类型，不给内容时是一小段文字（空文件另有说法） */
+export type TransferFile = SampleImage | { readonly name: string, readonly type: string, readonly content?: Buffer }
+
+/** count 张高的图片（120×400，纯色）：窄，几张排得进一行；高，一张就把光标推到矮的窗口外面去 */
+export async function tallImages(count: number): Promise<TransferFile[]> {
+  const content = await sharp({ create: { width: 120, height: 400, channels: 3, background: '#2f6fde' } }).png().toBuffer()
+  return Array.from({ length: count }, (_, index) => ({ name: `tall-${index + 1}.png`, type: 'image/png', content }))
+}
 
 const IMAGE_TYPES: Readonly<Record<string, string>> = { png: 'image/png', webp: 'image/webp', jpg: 'image/jpeg', gif: 'image/gif' }
 
@@ -30,7 +38,7 @@ const IMAGE_TYPES: Readonly<Record<string, string>> = { png: 'image/png', webp: 
 async function transferred(files: readonly TransferFile[]): Promise<{ readonly name: string, readonly type: string, readonly bytes: string }[]> {
   return Promise.all(files.map(async file => typeof file === 'string'
     ? { name: file, type: IMAGE_TYPES[file.split('.').at(-1) ?? ''] ?? '', bytes: (await readFile(sampleImage(file))).toString('base64') }
-    : { ...file, bytes: btoa('not an image') }))
+    : { name: file.name, type: file.type, bytes: (file.content ?? Buffer.from('not an image')).toString('base64') }))
 }
 
 /** 在拿到焦点的元素（SDK 的隐藏输入框，先把光标放好）上派发一次合成的粘贴，剪贴板里有这些文件；交回浏览器自己的粘贴取消了没有 */
@@ -49,10 +57,29 @@ export async function pasteFiles(page: Page, files: readonly TransferFile[], res
   }, { files: await transferred(files), ...rest })
 }
 
-/** 把文件拖到页面上的这一点松手：在那里的元素上派发合成的 dragenter、dragover、drop；交回后两个的默认动作（打开文件）都取消了没有 */
-export async function dropFiles(page: Page, files: readonly TransferFile[], point: { readonly x: number, readonly y: number }): Promise<boolean> {
-  return page.evaluate(({ files, point: { x, y } }) => {
+interface PagePoint {
+  readonly x: number
+  readonly y: number
+}
+
+/** 把文件拖到页面上的这一点松手；交回浏览器的默认动作（打开文件）在拖动途中与松手时都取消了没有 */
+export async function dropFiles(page: Page, files: readonly TransferFile[], point: PagePoint): Promise<boolean> {
+  return dropAt(page, { files: await transferred(files) }, point)
+}
+
+/** 把一个链接（从别的页面拖过来的）拖到这一点松手；交回同 dropFiles */
+export async function dropLink(page: Page, url: string, point: PagePoint): Promise<boolean> {
+  return dropAt(page, { files: [], url }, point)
+}
+
+/** 在这一点的元素上派发合成的 dragenter、dragover、drop；交回后两个的默认动作都取消了没有 */
+async function dropAt(page: Page, content: { readonly files: Awaited<ReturnType<typeof transferred>>, readonly url?: string }, point: PagePoint): Promise<boolean> {
+  return page.evaluate(({ files, url, point: { x, y } }) => {
     const data = new DataTransfer()
+    if (url !== undefined) {
+      data.setData('text/uri-list', url)
+      data.setData('text/plain', url)
+    }
     for (const { name, type, bytes } of files)
       data.items.add(new File([Uint8Array.from(atob(bytes), char => char.charCodeAt(0))], name, { type }))
     const target = document.elementFromPoint(x, y)
@@ -62,7 +89,22 @@ export async function dropFiles(page: Page, files: readonly TransferFile[], poin
     for (const event of events)
       target.dispatchEvent(event)
     return events.slice(1).every(event => event.defaultPrevented)
-  }, { files: await transferred(files), point: { x: point.x, y: point.y } })
+  }, { ...content, point: { x: point.x, y: point.y } })
+}
+
+/** 扣住上传：放行之前请求不发出去。held 是扣住了几个 */
+export async function holdUploads(page: Page): Promise<{ readonly held: () => number, readonly release: () => void }> {
+  let release: () => void = () => {}
+  const opened = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  let held = 0
+  await page.route('**/api/assets', async (route) => {
+    held += 1
+    await opened
+    await route.continue()
+  })
+  return { held: () => held, release: () => release() }
 }
 
 /** 之后的上传：发了几个、同时最多几个 */
@@ -157,6 +199,13 @@ export async function expectImagePainted(page: Page, drawingId: string, present 
 /** 选中图片之后出现的浮动工具栏（drawing-ui 的 DocImageFloatingToolbar）：第一个按钮是环绕方式的下拉，之后是“编辑”“裁剪”“删除” */
 export function imageToolbar(page: Page): Locator {
   return page.locator('[data-u-comp="doc-image-floating-toolbar"]')
+}
+
+/** 点图片的中间选中它，等浮动工具栏出来 */
+export async function selectImage(page: Page, drawingId: string): Promise<void> {
+  const { x, y } = centerOf(await drawingRect(page, drawingId))
+  await page.mouse.click(x, y)
+  await expect(imageToolbar(page), '选中图片：浮动工具栏出现').toBeVisible()
 }
 
 /** 浮动工具栏的环绕方式下拉里的各项（drawing-ui 1.0.1 的 ToolbarDropdownButton，:3304：当前的一项带 univer-bg-primary-50） */

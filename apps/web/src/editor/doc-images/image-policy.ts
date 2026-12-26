@@ -3,7 +3,7 @@
 //   SDK 的命令还没结束时，别的修改会被算到它名下；
 // - 写进文档：只认这里自己的参数，变更由平台自己拼（internal-api/doc-image-edit.ts），一张一次变更、一步撤销。
 // 另外装上：平台的按钮（在表格里、离线时灰着）、焦点不在正文时点图片也选得中（image-click-focus.ts）、选中图片之后的两个删除键与 Esc、
-// 由嵌入型改成浮动时留在原处、撤销重做之后重画图片、收起侧栏的“层级”。
+// 光标去了别处就不再选中图片（image-selection.ts）、由嵌入型改成浮动时留在原处、撤销重做之后重画图片、收起侧栏的“层级”。
 // 只在编辑时装；阅读时这两条命令由入口守卫取消并说明（profile/doc-entry-guards.ts）
 import type { Univer } from '@univerjs/core'
 import type { FUniver } from '@univerjs/core/facade'
@@ -15,11 +15,12 @@ import type { DocImagePlace, DocImagePlaceProblem, DocImageSpot } from './image-
 import type { ClientPoint } from './image-transfer.ts'
 import { createCleanupStack } from '../cleanup-stack.ts'
 import { pickFiles } from '../images/pick-files.ts'
-import { docMainSelection, docTextSelections, focusDoc, hideDrawingArrange, installDocImageKeys, keepImageLeftOnWrap, placeDocCaretAt, replaceDocMenuButton } from '../internal-api/common-ui.ts'
+import { docCaretInView, docMainSelection, docTextSelections, focusDoc, hideDrawingArrange, installDocImageKeys, keepImageLeftOnWrap, placeDocCaretAt, replaceDocMenuButton } from '../internal-api/common-ui.ts'
 import { clearDocInsertPosition, docCellsSelected, docRangesAfter, fitImageSize, flushDocHistory, insertDocImage, onDocSelectionChange, peekDocInsertPosition, platformImage, replaceCommand } from '../internal-api/common.ts'
 import { focusDocBeforeClick } from './image-click-focus.ts'
 import { createDocImageFlow } from './image-flow.ts'
 import { docImagePlace, docImagePlaceInTable } from './image-place.ts'
+import { watchDocImageSelection } from './image-selection.ts'
 
 /** 接管的命令：开始插入（docs-drawing-ui 1.0.1）、写进文档（docs-drawing 1.0.1） */
 export const DOC_IMAGE_COMMANDS = {
@@ -30,6 +31,8 @@ export const DOC_IMAGE_COMMANDS = {
 /** 三个菜单项的键（docs-drawing-ui 的 image.menu.ts）：功能区、段落把手、段落把手的“在下方插入” */
 const RIBBON = 'doc.menu.image'
 const HANDLE_BELOW = `${DOC_IMAGE_COMMANDS.start}.below`
+/** 从把手来的（SDK 的“在下方插入”带的就是它） */
+const FROM_HANDLE = { paragraphMenuPlacement: 'below' } as const
 const ICON = 'AddImageIcon'
 const MUTATION = 'doc.mutation.rich-text-editing'
 
@@ -119,6 +122,8 @@ export function installDocImages(univer: Univer, univerAPI: FUniver, options: Do
       segmentId: '',
       actions,
       textRanges: spot.follow ? [{ startOffset: caret, endOffset: caret, collapsed: true }] : docRangesAfter(univer, unitId, actions),
+      // 为真时 SDK 把光标滚进画面。上传期间滚到了别处（光标看不见了）就不拉回来（spec §4.4）
+      isEditing: docCaretInView(univer, unitId),
     }))
   }
 
@@ -150,13 +155,15 @@ export function installDocImages(univer: Univer, univerAPI: FUniver, options: Do
   })
   cleanup.defer(flow.dispose)
 
-  const start = (): boolean => {
+  const start = (params: unknown): boolean => {
     // 段落把手设下的位置取出来就清掉：留着会被下一条不带位置的命令取走（同 UR-047）
     const position = peekDocInsertPosition(univer, unitId)
     clearDocInsertPosition(univer)
+    // 表格的把手不设位置，只把光标放到表格后面
+    const below = record(params).paragraphMenuPlacement === FROM_HANDLE.paragraphMenuPlacement ? docMainSelection(univer, unitId)?.start : undefined
     // 文件框关上之后接着打字：从功能区或段落把手点过来时焦点可能已经不在正文
     focusDoc(univer, unitId)
-    return flow.choose(placeAt(position?.start))
+    return flow.choose(placeAt(position?.start ?? below))
   }
   for (const [id, handler] of [[DOC_IMAGE_COMMANDS.start, start], [DOC_IMAGE_COMMANDS.insert, insert]] as const) {
     const taken = replaceCommand(univer, { id, type: 'command', handler })
@@ -188,10 +195,9 @@ export function installDocImages(univer: Univer, univerAPI: FUniver, options: Do
       },
     },
   })
-  // 段落把手指的不是光标所在的段落：在不在表格里点了才知道，由流程说明
-  const handle = { command: DOC_IMAGE_COMMANDS.start, icon: ICON, title: 'docs-drawing-ui.upload.float', disabled: { current: offline, subscribe: onConnection } }
-  replaceDocMenuButton(univer, { ...handle, id: DOC_IMAGE_COMMANDS.start })
-  replaceDocMenuButton(univer, { ...handle, id: HANDLE_BELOW, params: { paragraphMenuPlacement: 'below' } })
+  // 段落把手指的不是光标所在的段落：在不在表格里点了才知道，由流程说明。两个都带上参数：表格把手的“在下方插入”里用的是前一个
+  for (const id of [DOC_IMAGE_COMMANDS.start, HANDLE_BELOW])
+    replaceDocMenuButton(univer, { id, command: DOC_IMAGE_COMMANDS.start, icon: ICON, title: 'docs-drawing-ui.upload.float', disabled: { current: offline, subscribe: onConnection }, params: FROM_HANDLE })
 
   cleanup.defer(focusDocBeforeClick({ unitId, container, focus: () => focusDoc(univer, unitId) }))
   // Esc：选区盖着图片的占位，取消选中之后把光标放到图片后面，下一个字才不会把它替换掉
@@ -201,6 +207,7 @@ export function installDocImages(univer: Univer, univerAPI: FUniver, options: Do
       placeCaret(selection.end)
   })
   cleanup.defer(() => keys.dispose())
+  cleanup.defer(watchDocImageSelection(univer, { unitId, blocks: () => snapshot()?.body?.customBlocks ?? [] }))
   hideDrawingArrange(univer)
   const wrapped = keepImageLeftOnWrap(univer, unitId)
   cleanup.defer(() => wrapped.dispose())
@@ -214,9 +221,11 @@ export function installDocImages(univer: Univer, univerAPI: FUniver, options: Do
   return {
     insertFiles(operation, files, point) {
       flow.insertFiles(operation, files, () => {
-        // 松手的地方由画布换成光标，键盘焦点也回到正文；不在画布上时只要焦点回来
-        if (point === undefined || !placeDocCaretAt(univer, unitId, point))
-          focusDoc(univer, unitId)
+        // 松手的地方由画布换成光标；不在画布上时用现在的
+        if (point !== undefined)
+          placeDocCaretAt(univer, unitId, point)
+        // 焦点另放一次：SDK 放光标时会避让正在用的输入框（例如查找面板），接着打的字就进了那里
+        focusDoc(univer, unitId)
         return placeAt(undefined)
       })
     },

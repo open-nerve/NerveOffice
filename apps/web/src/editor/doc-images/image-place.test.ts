@@ -133,6 +133,23 @@ describe('上传期间跟着正文走', () => {
     expect(tracker.spot()).toEqual({ ...CARET, follow: false })
   })
 
+  it('光标移走之后正好又停在开始时的偏移上：不是原来的地方，不跟', () => {
+    // “说明：”末尾开始，之后到行首打“图一。”，光标也在 3；插入的位置已经到了 6
+    const doc = documentOf('说明：\r\n', [{ start: 3, end: 3 }])
+    const tracker = trackDocImagePlace({ at: 3, replaced: 0, ownParagraph: false }, doc.tracking)
+    doc.edit(0, 0, '图一。')
+    doc.select(3)
+    expect(tracker.spot()).toEqual({ at: 6, replaced: 0, ownParagraph: false, follow: false })
+  })
+
+  it('别处的修改没有动光标，只是推着它一起走：照样跟到图片后面', () => {
+    const doc = documentOf('甲乙丙\r\n', [{ start: 2, end: 2 }])
+    const tracker = trackDocImagePlace(CARET, doc.tracking)
+    doc.edit(0, 0, '开头')
+    doc.select(4)
+    expect(tracker.spot()).toEqual({ at: 4, replaced: 0, ownParagraph: false, follow: true })
+  })
+
   it('所在的一段被删掉：落在删掉的地方', () => {
     const doc = documentOf('甲\r乙丙\r丁\r\n', [{ start: 3, end: 3 }])
     const tracker = trackDocImagePlace({ at: 3, replaced: 0, ownParagraph: false }, doc.tracking)
@@ -149,6 +166,13 @@ describe('上传期间跟着正文走', () => {
     const one = trackDocImagePlace(PLACE, moved.tracking)
     moved.select(0)
     expect(one.spot(), '选区变了').toEqual({ at: 3, replaced: 0, ownParagraph: false, follow: false })
+
+    // 前面删了一个字，再选中正好在同样两个偏移之间的另外两个字
+    const other = documentOf('甲乙丙丁戊\r\n', [{ start: 1, end: 3 }])
+    const shifted = trackDocImagePlace(PLACE, other.tracking)
+    other.edit(0, 1, '')
+    other.select(1, 3)
+    expect(shifted.spot(), '选的不是原来那两个字').toEqual({ at: 2, replaced: 0, ownParagraph: false, follow: false })
 
     // 选区没有跟着动，里面的字变了（例如别处的查找替换）
     const changed = documentOf('甲乙丙丁\r\n', [{ start: 1, end: 3 }])

@@ -91,6 +91,22 @@ describe('变更之后的选区', () => {
     expect(docRangesAfter(h.univer, UNIT, insertion(0, '\b'))).toEqual([expect.objectContaining({ startOffset: 2, endOffset: 3, startRow: 0, startColumn: 1 })])
   })
 
+  it('紧挨着选中的内容插入：前面、后面插进来的都不圈进去；中间插进来的在里面', () => {
+    const h = open()
+    h.select([range(1, 2)])
+    const after = (at: number): unknown => docRangesAfter(h.univer, UNIT, insertion(at, '\b')).map(item => (({ startOffset, endOffset, collapsed }: { startOffset: number, endOffset: number, collapsed: boolean }) => [startOffset, endOffset, collapsed])(item as never))
+    expect(after(1), '前面').toEqual([[2, 3, false]])
+    expect(after(2), '后面').toEqual([[1, 2, false]])
+    h.select([range(0, 3)])
+    expect(after(2), '中间').toEqual([[0, 4, false]])
+  })
+
+  it('选中的内容整个删掉：成了光标', () => {
+    const h = open()
+    h.select([range(1, 2)])
+    expect(docRangesAfter(h.univer, UNIT, deletion(1, 1))).toEqual([expect.objectContaining({ startOffset: 1, endOffset: 1, collapsed: true })])
+  })
+
   it('没有选区、别的文档：空的，变更就不动选区', () => {
     const h = open()
     expect(docRangesAfter(h.univer, UNIT, insertion(0, '\b'))).toEqual([])

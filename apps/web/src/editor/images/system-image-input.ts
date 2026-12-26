@@ -4,6 +4,7 @@ import type { ImageInputProgress } from './image-input-runner.ts'
 import type { ImageInputState } from './image-input-state.ts'
 import type { ImageInputTask } from './image-input-task.ts'
 import type { PlatformImageIo } from './platform-image-io.ts'
+import { carriesFiles } from '../../shared/lib/dragged-files.ts'
 import { writeSystemImage } from './image-clipboard.ts'
 import { clipboardEventInput, readClipboardInput } from './image-input-data.ts'
 import { classifyImageInput } from './image-input-policy.ts'
@@ -140,7 +141,7 @@ export function installSystemImageInput(options: SystemImageInputOptions) {
   }
   const onFileDrop = (event: DragEvent): void => {
     const data = event.dataTransfer
-    if (event.defaultPrevented || data === null || !inEditor(event) || (!Array.from(data.types).includes('Files') && data.files.length === 0))
+    if (event.defaultPrevented || data === null || !inEditor(event) || !carriesFiles(data))
       return
     // 格内文件导航始终同步取消；焦点、只读或格式拒绝都发生在此之后。
     stop(event)

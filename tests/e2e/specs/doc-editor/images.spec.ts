@@ -2,20 +2,23 @@
 // - 入口：功能区“插入 → 图片”、段落把手（空段落的“插入图片”、“在下方插入 → 插入图片”）、`/` 菜单、功能搜索；
 // - 几张逐张上传、逐张插入，中间一张失败时前面的留着；上传期间接着打字、移动光标，图片仍插在开始时的地方，光标不被抢走；
 // - 表格里、离线时不能插，按钮灰着，灰不掉的入口说明原因；
-// - 选中图片之后两个删除键都能删，Esc 离开；五种环绕；读取失败的占位与重试，退出登录与换回本人；上传还没完时退出编辑。
+// - 选中图片之后两个删除键都能删，Esc 离开；光标去了别处就不再选中；五种环绕；读取失败的占位与重试，退出登录与换回本人；上传还没完时退出编辑。
 // 文档是回归样本 doc-all 的收敛形态（内联图片 H2Qtn4、四周型的浮动图片 psivdm、一张 3 行 3 列的空表格）。视口 1280×1400。
 // 用到探针与测试构建：标签 @test-build
 import type { Page } from '@playwright/test'
 import type { DocImage, SampleImage } from '../../support/doc-images.ts'
+import { DOC_TABLE_TOKENS } from '@nerve-office/contracts'
 import { createUser, grantDocument } from '../../support/database.ts'
 import { cellAt, centerOf, clickAt, DOC_VIEWPORT, drawingRect, expectCaret, expectDrawingAt, expectTypingAt, inserted, openDoc, paragraphEnd, QUIET_MS, reenterEditing, stream, wait } from '../../support/doc-editing.ts'
+import { closeFind, findDialog, findInput } from '../../support/doc-find.ts'
 import { bodyOf, chooseFromRibbon, expectSavedAndReopened, LINE_INSET, paragraphOf } from '../../support/doc-format.ts'
-import { chooseImages, chooseWrapOption, docImages, expectImagePainted, imageOperation, imagePanel, imageToolbar, ribbonImageButton, toolbarWrapStyle, watchUploads } from '../../support/doc-images.ts'
+import { chooseImages, chooseWrapOption, docImages, expectImagePainted, holdUploads, imageOperation, imagePanel, imageToolbar, ribbonImageButton, selectImage, toolbarWrapStyle, watchUploads } from '../../support/doc-images.ts'
 import { commitGroup, composingGroups, dispatchImeGroups, redoByShortcut, undoByShortcut } from '../../support/doc-ime.ts'
 import { docContentOf, docSnapshot, docViewState, executeDocCommand, focusDoc, setDocSelection } from '../../support/doc-probe.ts'
-import { caretPointAt, chooseFromParagraphMenu, focusInDocInput, ribbonTab } from '../../support/doc-tables.ts'
+import { caretPointAt, chooseFromParagraphMenu, chooseFromTableMenu, focusInDocInput, ribbonTab } from '../../support/doc-tables.ts'
 import { expect, test } from '../../support/fixtures.ts'
 import { liftFaultAndRetryImages } from '../../support/image-editor.ts'
+import { pressUniverShortcut } from '../../support/keyboard.ts'
 import { logoutWithOpenEditor } from '../../support/logout.ts'
 import { nextFrames } from '../../support/read-only.ts'
 import { loginThroughApi, loginThroughUi } from '../../support/session.ts'
@@ -54,28 +57,6 @@ async function imageAt(page: Page, at: number): Promise<DocImage> {
   if (image === undefined)
     throw new Error(`偏移 ${at} 处没有图片`)
   return image
-}
-
-/** 扣住上传：放行之前请求不发出去。held 是扣住了几个 */
-async function holdUploads(page: Page): Promise<{ readonly held: () => number, readonly release: () => void }> {
-  let release: () => void = () => {}
-  const opened = new Promise<void>((resolve) => {
-    release = resolve
-  })
-  let held = 0
-  await page.route('**/api/assets', async (route) => {
-    held += 1
-    await opened
-    await route.continue()
-  })
-  return { held: () => held, release: () => release() }
-}
-
-/** 点图片的中间选中它，等浮动工具栏出来 */
-async function selectImage(page: Page, drawingId: string): Promise<void> {
-  const { x, y } = centerOf(await drawingRect(page, drawingId))
-  await page.mouse.click(x, y)
-  await expect(imageToolbar(page), '选中图片：浮动工具栏出现').toBeVisible()
 }
 
 test.describe('US-M6-05 插入图片（M6-P4 S4）', { tag: '@test-build' }, () => {
@@ -155,6 +136,24 @@ test.describe('US-M6-05 插入图片（M6-P4 S4）', { tag: '@test-build' }, () 
     await expect(imageOperation(page)).toHaveText(done(1))
     expect(await stream(page), '插在空段落里').toBe(inserted(spaced, empty, '\b'))
     await expectSavedAndReopened(page, documentId)
+  })
+
+  test('US-M6-05 表格的把手：“在下方插入 → 插入图片”在表格下面单独成段，不并进后面那一段', async ({ page }) => {
+    await openDoc(page, 'images-table-handle')
+    const after = (await stream(page)).indexOf(DOC_TABLE_TOKENS.tableEnd) + 1
+    await clickAt(page, after)
+    await page.keyboard.insertText('第二章')
+    await wait(page, QUIET_MS)
+    const base = await stream(page)
+    await chooseImages(page, async () => chooseFromTableMenu(page, cellAt(base, 0), ['在下方插入', '插入图片']), [PNG])
+    await expect(imageOperation(page)).toHaveText(done(1))
+    const withImage = inserted(base, after, '\b\r')
+    expect(await stream(page)).toBe(withImage)
+    await expectTypingAt(page, after + 1, '图一')
+    await wait(page, QUIET_MS)
+    await undoByShortcut(page)
+    await undoByShortcut(page)
+    expect(await stream(page), '图片与它的段落一步撤销').toBe(base)
   })
 
   test('US-M6-05 `/` 菜单与功能搜索：点“插入图片”、搜到“图片”再选，都打开文件框，图片插在光标所在的地方', async ({ page }) => {
@@ -387,6 +386,47 @@ test.describe('US-M6-05 选中、环绕与显示（M6-P4 S4）', { tag: '@test-b
     await expect(imageToolbar(page), 'Esc：取消选中').toHaveCount(0)
     await expectTypingAt(page, at + 1, '后')
     expect((await images(page)).map(image => image.drawingId)).toContain(INLINE_IMAGE)
+  })
+
+  test('US-M6-05 选中图片之后光标去了别处，图片就不再选中：再插一张、撤销别处的字、查找跳过去，之后的退格都不删图片', async ({ page }) => {
+    await openDoc(page, 'images-left')
+    const opened = await stream(page)
+    const word = opened.indexOf('居中段落')
+    await clickAt(page, word + 2)
+    await page.keyboard.insertText('甲乙')
+    await wait(page, QUIET_MS)
+    await selectImage(page, INLINE_IMAGE)
+    await undoByShortcut(page)
+    await expectCaret(page, word + 2, '撤销把光标带到了那两个字原来的地方')
+    await expect(imageToolbar(page), '撤销之后图片不再选中').toHaveCount(0)
+    await page.keyboard.press('Backspace')
+    await expect.poll(async () => stream(page), { message: '退格删的是光标前面的字' }).toBe(`${opened.slice(0, word + 1)}${opened.slice(word + 2)}`)
+    await wait(page, QUIET_MS)
+    await undoByShortcut(page)
+
+    await selectImage(page, INLINE_IMAGE)
+    await pressUniverShortcut(page, 'F')
+    await findInput(page).fill('居中段落')
+    await expect(findDialog(page)).toContainText('1/1')
+    await expect(imageToolbar(page), '找到之后图片不再选中').toHaveCount(0)
+    await closeFind(page)
+    await expect.poll(async () => focusInDocInput(page), { message: '查找面板关上，焦点回到正文' }).toBe(true)
+    await page.keyboard.press('Backspace')
+    await expect.poll(async () => stream(page), { message: '退格删的是找到的字' }).toBe(`${opened.slice(0, word)}${opened.slice(word + 4)}`)
+    await wait(page, QUIET_MS)
+    await undoByShortcut(page)
+    expect(await stream(page), '前提：回到打开时的样子').toBe(opened)
+
+    const { at } = (await images(page)).find(image => image.drawingId === INLINE_IMAGE) ?? { at: -1 }
+    await selectImage(page, INLINE_IMAGE)
+    await insertFromRibbon(page)
+    await expect(imageOperation(page)).toHaveText(done(1))
+    const withImage = inserted(opened, at + 1, '\b')
+    expect(await stream(page), '插在选中的图片后面，不换掉它').toBe(withImage)
+    await expect(imageToolbar(page), '插完之后原来那张不再选中').toHaveCount(0)
+    await expectTypingAt(page, at + 2, '说')
+    await page.keyboard.press('Backspace')
+    await expect.poll(async () => stream(page), { message: '退格只删刚打的字' }).toBe(withImage)
   })
 
   test('US-M6-05 键盘焦点不在正文时（点过页头、功能区的页签，按过保存），第一次点图片就选中它', async ({ page }) => {

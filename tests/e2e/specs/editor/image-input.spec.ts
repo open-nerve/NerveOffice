@@ -510,7 +510,7 @@ test.describe('系统图片输入受控浏览器回归', { tag: '@test-build' },
     expect(uploads).toBe(0)
   })
 
-  test('文件 drop 在编辑区同步阻止导航并插入；域外和文字输入不上传，旧图片选集不劫持宿主焦点', async ({ page }) => {
+  test('文件 drop 在编辑区同步阻止导航并插入；域外只阻止导航，和文字输入一样不上传，旧图片选集不劫持宿主焦点', async ({ page }) => {
     const { documentId } = await open(page)
     const png = Array.from(await readFile(sample('rgba-text.png')))
     const originalUrl = page.url()
@@ -565,7 +565,8 @@ test.describe('系统图片输入受控浏览器回归', { tag: '@test-build' },
       return { input, state, prevented: event.defaultPrevented }
     }, png)
     try {
-      expect(await host.evaluate(current => current.prevented)).toBe(false)
+      // M6-P4 审查 B-6：编辑器外面（页头、浮层、别的输入框）没有谁接的文件，不让浏览器打开它、离开这一页
+      expect(await host.evaluate(current => current.prevented)).toBe(true)
       expect(await page.evaluate(() => window.__nerveEditorProbe?.images.selected())).toEqual(['first'])
       await page.keyboard.press('ControlOrMeta+C')
       expect(await host.evaluate(current => current.state.copies)).toBe(1)

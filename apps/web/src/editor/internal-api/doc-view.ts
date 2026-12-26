@@ -12,6 +12,8 @@
 // - 键盘焦点：ui 的 ILayoutService.focus 按文档调用 docs-ui 登记的处理，聚焦这份文档的隐藏输入框（UR-049 的补丁用的同一个入口）；
 // - 把光标放到页面上的一点（M6-P4 S5，拖放图片用）：docs-ui 的选区渲染服务按画布上的坐标放（SDK 自己在触屏上点一下正文时用的同一个调用），
 //   换算、取最近的一行都由它做；选中的图片一并取消选中，也同它的做法；
+// - 光标看不看得见（M6-P4 S4，插入图片时决定画面要不要跟过去）：选区渲染服务里当前选区的位置（内容坐标，SDK 摆隐藏输入框用的同一个），与主视口
+//   露出来的一块比；
 // - 正文的宽（M6-P4 S6，粘贴的表格与图片按它缩）：排版结果里第一页的页宽减去两边。文档样式里的页边距与它不同，SDK 新建表格时用的也是排版结果。
 // 都不抛出预期之内的“没有”：服务、渲染单元或视口不在时交回 undefined
 import type { Univer } from '@univerjs/core'
@@ -83,7 +85,8 @@ export function focusDoc(univer: Univer, unitId: string): void {
 }
 
 /**
- * 把光标放到页面上的这一点（指针与拖放事件的 clientX、clientY），键盘焦点也回到这份文档，当即生效；不在文字上时取最近的一行，选中的图片取消选中。
+ * 把光标放到页面上的这一点（指针与拖放事件的 clientX、clientY），当即生效；不在文字上时取最近的一行，选中的图片取消选中。键盘焦点一般也回到
+ * 这份文档，但 SDK 会避让正在用的输入框：一定要回来时，调用方另用 focusDoc。
  * 这一点不在正文的画布上、或者没有渲染单元时什么也不做，交回 false
  */
 export function placeDocCaretAt(univer: Univer, unitId: string, { clientX, clientY }: { readonly clientX: number, readonly clientY: number }): boolean {
@@ -97,6 +100,25 @@ export function placeDocCaretAt(univer: Univer, unitId: string, { clientX, clien
   render.scene.getTransformer()?.clearSelectedObjects()
   render.with(DocSelectionRenderService).setCursorManually(clientX - left, clientY - top, true, true, { strict: false })
   return true
+}
+
+/** 光标下端的这么高是接着打字的地方（内容坐标，约一行字） */
+const TYPING_HEIGHT = 20
+
+/**
+ * 光标（选中了内容时是它的第一行）在画面里露出来没有，看的是它的下端：跟在图片后面的光标与图片一样高，滚开之后往往还露着上半截。
+ * 读不出来时（没有选区、还没排好、渲染单元不在）当作看得见，由 SDK 照旧处理
+ */
+export function docCaretInView(univer: Univer, unitId: string): boolean {
+  const injector = injectorOf(univer)
+  const render = injector.has(IRenderManagerService) ? injector.get(IRenderManagerService).getRenderUnitById(unitId) : undefined
+  const caret = render?.with(DocSelectionRenderService).getActiveTextRange()?.getAbsolutePosition()
+  const shown = render?.scene.getViewport(VIEWPORT_KEY.VIEW_MAIN)?.calcViewportInfo().viewBound
+  if (caret === undefined || shown === undefined)
+    return true
+  const { left, top, width, height } = caret
+  const bottom = top + height
+  return bottom > shown.top && bottom - Math.min(height, TYPING_HEIGHT) < shown.bottom && left + width > shown.left && left < shown.right
 }
 
 /** 正文的宽（像素）；还没有排版、渲染单元不在时为 undefined */
