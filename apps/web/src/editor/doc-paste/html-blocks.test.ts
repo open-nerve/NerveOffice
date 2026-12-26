@@ -14,10 +14,11 @@ import wps from './samples/wps.html?raw'
 
 const ASSET = '/api/assets/0a0a0a0a-0000-4000-8000-000000000000'
 
-function read(html: string) {
+function read(html: string, intoCell = false) {
   return readPasteHtml(html, {
     contentWidth: 660,
     image: (source, size) => source === ASSET ? { docTransform: { size } } : undefined,
+    intoCell: () => intoCell,
   })
 }
 const lines = (html: string): string[] => contentLines(read(html).content)
@@ -207,6 +208,36 @@ describe('链接与图片', () => {
     expect(sized('data-doc-transform-width=50 data-doc-transform-height=20')).toBe('[图 50×20]')
     expect(read(`<p>字<img src="${ASSET}" width="100%" height="40"></p>`).lostImages).toBe(1)
   })
+
+  it('网页的占位图不算：data: 地址里的数据不到 128 字节', () => {
+    const data = (bytes: number): string => `<img src="data:image/gif;base64,${btoa('x'.repeat(bytes))}">`
+    expect(read(`<p>字${data(43)}${data(127)}</p>`)).toMatchObject({ lostImages: 0, cellImages: 0 })
+    expect(read(`<p>字${data(128)}</p>`).lostImages).toBe(1)
+  })
+
+  it('表格的单元格里不放图片：不论从哪里来的都去掉，另外计数；不进单元格的照旧', () => {
+    const own = `<img src="${ASSET}" width="30" height="20">`
+    const other = '<img src="https://third.example/a.png" width="30" height="20">'
+    const reading = read(`${own}<table><caption>表${own}</caption><tr><td>a${own}${other}</td><td><table><tr><td>内${own}</td><td>b</td></tr></table></td><td hidden>${own}</td></tr></table>`)
+    expect(contentLines(reading.content)).toEqual(['[图 30×20]', '表[图 30×20]', '表格 1×2', 'a | 内\tb'])
+    expect(reading).toMatchObject({ lostImages: 0, cellImages: 3 })
+    // 表情图片是文字，占位图不算
+    expect(read('<table><tr><td>a<img alt="😀" src="https://third.example/e.png"><img src="https://third.example/p.gif" width="1" height="1"></td><td>b</td></tr></table>')).toMatchObject({ lostImages: 0, cellImages: 0 })
+  })
+
+  it('留不住的表格（只有一格、列数太多）里的图片随内容进正文，里面套着的表格也一样', () => {
+    const own = `<img src="${ASSET}" width="30" height="20">`
+    expect(contentLines(read(`<table><tr><td>一格${own}<table><tr><td>内${own}</td><td>b</td></tr></table></td></tr></table>`).content)).toEqual(['一格[图 30×20]', '内[图 30×20]\tb'])
+    const wide = read(`<table><tr>${`<td>${own}</td>`.repeat(64)}</tr></table>`)
+    expect(contentLines(wide.content)).toEqual([Array.from({ length: 64 }).fill('[图 30×20]').join('\t'), '（没有结尾）'])
+    expect(wide.cellImages).toBe(0)
+  })
+
+  it('贴进单元格时一张也不放', () => {
+    const reading = read(`<p>甲<img src="${ASSET}" width="30" height="20"><img src="data:image/png;base64,${btoa('x'.repeat(200))}"></p>`, true)
+    expect(contentLines(reading.content)).toEqual(['甲', '（没有结尾）'])
+    expect(reading).toMatchObject({ lostImages: 0, cellImages: 2 })
+  })
 })
 
 describe('表格', () => {
@@ -232,6 +263,15 @@ describe('表格', () => {
       vAlign: 3,
       borderTop: { color: { rgb: '#ff0000' }, width: { v: 1 }, dashStyle: 3 },
     })
+  })
+
+  it('网页常用 width:1px 让一列随内容收窄：当作没有写宽；窄得放不下字的放宽一点', () => {
+    const widths = (...cells: string[]): number[] => {
+      const [table] = read(`<table><tr>${cells.map(style => `<td style="${style}">x</td>`).join('')}</tr></table>`).content.blocks
+      return table?.kind === 'table' ? table.source.tableColumns.map(({ size }) => size.width.v) : []
+    }
+    expect(widths('width:1px;white-space:nowrap', 'width:300px', '')).toEqual([180, 300, 180])
+    expect(widths('width:30px', 'width:200px')).toEqual([40, 200])
   })
 
   it('比正文宽的按比例缩小；隐藏的行不要；缺的格子补空', () => {
@@ -261,6 +301,18 @@ describe('表格', () => {
     expect(contentLines(content)).toEqual(['表格 2×2', 'horizontalAlign:3: 甲{cl:#ffffff} | 乙{cl:#333333}', '1{bl:1} | 2'])
     const [table] = content.blocks
     expect(table?.kind === 'table' ? table.source.tableRows.map(row => row.tableCells.map(cell => cell.backgroundColor?.rgb)) : []).toEqual([['#1f4e79', '#eeeeee'], [undefined, undefined]])
+  })
+
+  it('表格自己写的底色是每一格的底色，不是文字的底色；格子、行写了的优先', () => {
+    const colored = (attributes: string): string => `<table ${attributes}><tr><td style="color:#fff">甲</td><td style="background:#eee">乙</td></tr><tr style="background:#fff"><td>1</td><td>2</td></tr></table>`
+    for (const attributes of ['style="background-color:#1f4e79;font-size:0.5em"', 'bgcolor="#1f4e79" style="font-size:0.5em"']) {
+      const { content } = read(colored(attributes))
+      expect(contentLines(content)).toEqual(['表格 2×2', '甲{cl:#ffffff fs:5.5} | 乙{fs:5.5}', '1{fs:5.5} | 2{fs:5.5}'])
+      const [table] = content.blocks
+      expect(table?.kind === 'table' ? table.source.tableRows.map(row => row.tableCells.map(cell => cell.backgroundColor?.rgb)) : []).toEqual([['#1f4e79', '#eeeeee'], [undefined, undefined]])
+    }
+    // 只剩内容时没有底色，看不清的浅色文字也不要
+    expect(lines('<table style="background:#1f4e79;color:#fff"><tr><td>头</td></tr></table>')).toEqual(['头', '（没有结尾）'])
   })
 
   it('留着底色的格子里，文字的颜色照原样；只剩文字时看不清的不要', () => {

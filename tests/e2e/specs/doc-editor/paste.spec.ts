@@ -1,9 +1,10 @@
 // US-M6-11 粘贴，US-M6-04、05、06 的粘贴部分（M6-P4 S6 spec §9）：
 // - 网页、Word、WPS 的内容（样本按真实剪贴板的结构编，与单元测试同一份）：标题、编号、表格、链接与常用格式保留，外站的图片去掉并说明，
 //   一个发往第三方的请求也没有；一步撤销；保存之后重开一致。转换的每条规则在单元测试里，这里看它真的写进文档、画得出来、存得下；
-// - 单元格里：表格换成文字，图片去掉，各说明一次；
+// - 单元格里：表格换成文字，图片去掉，各说明一次；整张表格贴进正文时，它的单元格里同样不放图片；
 // - 本平台复制的：带链接、图片的段落，表格里的几格，表格编辑器里的几格，整张表格贴在一段的中间，链接的中间；数据不齐全的片段；
-// - 夹带 data: 图片的先上传；纯文本里的几行网址各是各的（UR-015）；“粘贴选项”的三种方式。
+// - 夹带 data: 图片的先上传；纯文本里的几行网址各是各的（UR-015）；“粘贴选项”的三种方式；
+// - SDK 写到一半出错：正文退回粘贴之前。
 // 用到探针与测试构建：标签 @test-build
 import type { Page } from '@playwright/test'
 import type { TestUser } from '../../support/database.ts'
@@ -32,6 +33,7 @@ test.describe.configure({ timeout: EDITOR_TEST_TIMEOUT })
 const FIRST = 'M0 文字文档样本'
 const LOST = (count: number): string => `有 ${count} 张图片没有带进来，请在原处复制图片再粘贴，或者用“插入图片”。`
 const TABLE_AS_TEXT = '表格里不能再放表格，已换成文字。'
+const NO_CELL_IMAGE = '表格里不能放图片，已去掉图片。'
 
 interface Link {
   readonly startIndex: number
@@ -55,6 +57,20 @@ async function openBlank(page: Page, prefix: string, author?: TestUser): Promise
   await wait(page, QUIET_MS)
   await recordDocMessages(page)
   return { documentId, base, at: FIRST.length + 1 }
+}
+
+/** 一张 60×40 的 PNG，左红右蓝，data: 地址 */
+async function inlineImage(page: Page): Promise<string> {
+  return page.evaluate(() => {
+    const canvas = Object.assign(document.createElement('canvas'), { width: 60, height: 40 })
+    const context = canvas.getContext('2d')
+    for (const [color, x] of [['rgb(200, 20, 30)', 0], ['rgb(20, 40, 200)', 30]] as const) {
+      if (context !== null)
+        context.fillStyle = color
+      context?.fillRect(x, 0, 30, 40)
+    }
+    return canvas.toDataURL('image/png')
+  })
 }
 
 /** 粘贴 html，等它写进正文。交回粘贴之后的快照 */
@@ -180,16 +196,7 @@ test.describe('US-M6-11 从网页、Word、WPS 粘贴（M6-P4 S6）', { tag: '@t
   test('US-M6-11 夹带 data: 图片的网页内容：先上传再粘贴，图片画得出来；外站的不收，说明少了一张；保存重开一致', async ({ page }) => {
     const { documentId, base, at } = await openBlank(page, 'paste-inline')
     const uploads = watchUploads(page)
-    const image = await page.evaluate(() => {
-      const canvas = Object.assign(document.createElement('canvas'), { width: 60, height: 40 })
-      const context = canvas.getContext('2d')
-      for (const [color, x] of [['rgb(200, 20, 30)', 0], ['rgb(20, 40, 200)', 30]] as const) {
-        if (context !== null)
-          context.fillStyle = color
-        context?.fillRect(x, 0, 30, 40)
-      }
-      return canvas.toDataURL('image/png')
-    })
+    const image = await inlineImage(page)
     const snapshot = await pasteHtml(page, `<h2>配图说明</h2><p>左红右蓝<img src="${image}" style="max-width: 100%; height: auto"></p><p>外站<img src="https://third.example/a.png" width="90" height="90"></p>`)
     expect(outline(bodyOf(snapshot), at)).toEqual(['H2 配图说明', '左红右蓝[图]', '外站', ''])
     expect(uploads.count()).toBe(1)
@@ -199,6 +206,24 @@ test.describe('US-M6-11 从网页、Word、WPS 粘贴（M6-P4 S6）', { tag: '@t
     await expect(imageOperation(page)).toHaveText('粘贴已完成。已插入 1/1 张图片。')
     await expect.poll(async () => docMessages(page)).toEqual([LOST(1)])
     await expectOneStep(page, base, bodyOf(snapshot).dataStream)
+    await expectSavedAndReopened(page, documentId)
+  })
+
+  test('US-M6-11 整张表格贴进正文：单元格里的图片去掉并说明、不上传，外面的照收；写着 1 像素宽的一列放得下字，表格的底色在每一格里；保存重开一致', async ({ page }) => {
+    const { documentId, base, at } = await openBlank(page, 'paste-table')
+    const uploads = watchUploads(page)
+    const image = await inlineImage(page)
+    const snapshot = await pasteHtml(page, `<p>外<img src="${image}"></p><table style="background:#1f4e79;color:#fff"><tr><td style="width:1px;white-space:nowrap">编号一二</td><td style="width:900px">图<img src="${image}"></td></tr><tr style="background:#fff;color:#000"><td>1</td><td>2</td></tr></table>`)
+    const body = bodyOf(snapshot)
+    expect(outline(body, at)).toEqual(['外[图]', '┆|编号一二', '|图', '┆|1', '|2', ''])
+    expect(uploads.count()).toBe(1)
+    await expect.poll(async () => docMessages(page)).toEqual([NO_CELL_IMAGE])
+    const [table] = Object.values((JSON.parse(snapshot) as { readonly tableSource: Readonly<Record<string, { readonly tableRows: readonly { readonly tableCells: readonly { readonly backgroundColor?: { readonly rgb: string } }[] }[] }>> }).tableSource)
+    expect(table?.tableRows.map(row => row.tableCells.map(cell => cell.backgroundColor?.rgb))).toEqual([['#1f4e79', '#1f4e79'], [undefined, undefined]])
+    expect(stylesOf(body, '编号').map(style => style.cl), '深色底上的白字').toEqual([{ rgb: '#ffffff' }, { rgb: '#ffffff' }])
+    const [first, last] = await Promise.all(['编', '二'].map(async char => caretPointAt(page, offsetOf(body, char))))
+    expect(last?.y, '四个字在一行里').toBe(first?.y)
+    await expectOneStep(page, base, body.dataStream)
     await expectSavedAndReopened(page, documentId)
   })
 
@@ -223,7 +248,7 @@ test.describe('US-M6-04 粘贴进单元格（M6-P4 S6）', { tag: '@test-build' 
     const snapshot = await pasteHtml(page, `<p>说明<img src="${source}" width="30" height="20"></p><table><tr><td>甲</td><td>乙</td></tr><tr><td>丙</td><td>丁</td></tr></table>`)
     const { dataStream } = bodyOf(snapshot)
     expect(dataStream).toBe(inserted(base, at, '说明\r甲\t乙\r丙\t丁'))
-    await expect.poll(async () => docMessages(page)).toEqual([`${TABLE_AS_TEXT}表格里不能放图片，已去掉图片。`])
+    await expect.poll(async () => docMessages(page)).toEqual([`${TABLE_AS_TEXT}${NO_CELL_IMAGE}`])
     await expectOneStep(page, base, dataStream)
     await expectSavedAndReopened(page, documentId)
   })
@@ -380,6 +405,32 @@ test.describe('US-M6-11 粘贴本平台复制的内容（M6-P4 S6）', { tag: '@
     expect(linksOf(after).length).toBeGreaterThan(0)
     await expectSavedAndReopened(page, documentId)
   })
+})
+
+test('US-M6-11 SDK 写到一半出错（排不出来）：正文退回粘贴之前并说明，重做也带不回来，接着能编辑、能撤销；保存重开一致', { tag: '@test-build' }, async ({ page }) => {
+  const { documentId, base, at } = await openBlank(page, 'paste-broken')
+  // SDK 在变更执行之后的监听里排版：在同一处抛一次错
+  await page.evaluate(() => {
+    const { _commandService: commands } = window.__nerveDocProbe?.univerAPI as unknown as { readonly _commandService: { readonly onCommandExecuted: (listener: (command: { readonly id: string }) => void) => void } }
+    let broken = false
+    commands.onCommandExecuted(({ id }) => {
+      if (broken || id !== 'doc.mutation.rich-text-editing')
+        return
+      broken = true
+      throw new Error('排不出来')
+    })
+  })
+  await pasteIntoDoc(page, { html: '<h2>小标题</h2><p>内容</p>' })
+  await expect.poll(async () => docMessages(page)).toEqual(['这段内容排不出来，没有粘贴，正文没有变。'])
+  expect(await stream(page)).toBe(base)
+  await redoByShortcut(page)
+  expect(await stream(page), '没有可以重做的').toBe(base)
+  await page.keyboard.type('abc')
+  await expect.poll(async () => stream(page)).toBe(inserted(base, at, 'abc'))
+  await expectOneStep(page, base, inserted(base, at, 'abc'))
+  const after = bodyOf(await pasteHtml(page, '<h2>小标题</h2><p>内容</p>'))
+  expect(outline(after, at), '再粘贴一次就好了').toEqual(['H2 abc小标题', '内容', ''])
+  await expectSavedAndReopened(page, documentId)
 })
 
 test.describe('US-M6-11 纯文本与粘贴选项（M6-P4 S6）', { tag: '@test-build' }, () => {

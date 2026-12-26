@@ -3,15 +3,17 @@
 // - 用 DOMParser 解析：脚本不执行，图片不加载；只读元素，不往页面上挂；
 // - 块级元素、<br> 与保留空白时的换行分段；其余空白照网页的规矩并成一个，不间断空格写成普通空格；
 // - 标题、列表、对齐、缩进与行距读成段落的样式，文字的样式见 html-style.ts，列表见 html-lists.ts，表格见 html-tables.ts；
-// - 图片只收本平台的；表情图片换成它的文字；一两个像素的占位图不算。
+// - 图片只收本平台的，表格的单元格里一张也不放；表情图片换成它的文字；占位图（一两个像素、数据很小的）不算。
 // 出来的东西随后还要经过正文的清洗（body-blocks.ts），这里不重复查
 import type { IParagraphStyle } from '@univerjs/core'
-import type { PasteReading, ReadFragmentOptions } from './body-blocks.ts'
+import type { PasteReading } from './body-blocks.ts'
 import type { ListItem, ListLevel } from './html-lists.ts'
 import type { OwnStyle, TextContext } from './html-style.ts'
 import type { PasteBlock, PasteInline, PasteParagraph } from './paste-blocks.ts'
+import type { PasteCleaning } from './paste-clean.ts'
 import { docLinkAddress } from '../link-address.ts'
 import { cssPixels } from './css-values.ts'
+import { isPlaceholderImage } from './data-images.ts'
 import { docTableSource } from './doc-fragment.ts'
 import { HtmlLists } from './html-lists.ts'
 import { DEFAULT_FONT_PX, isHidden, onKeptBackground, ownLength, ownStyle, PLAIN_TEXT_CONTEXT, runStyle, textContextOf } from './html-style.ts'
@@ -197,16 +199,29 @@ class BlockWriter {
 }
 
 /** 网页里没有浮动图片，用不上页边距 */
-type HtmlOptions = Pick<ReadFragmentOptions, 'contentWidth' | 'image'>
+type HtmlOptions = Pick<PasteCleaning, 'contentWidth' | 'image' | 'intoCell'>
+
+export interface HtmlReading extends PasteReading {
+  /** 单元格里不能放，去掉了几张图片 */
+  readonly cellImages: number
+}
+
+/** 正在读的内容最后落在哪里：正文；单元格；拆成文字的表格，它的内容随段落进正文 */
+type Place = 'body' | 'cell' | 'taken-apart'
 
 class HtmlReader {
   lostImages = 0
+  cellImages = 0
+  /** 要放进正文的图片，不论收不收 */
+  readonly images: HTMLImageElement[] = []
   private readonly lists = new HtmlLists()
   private readonly options: HtmlOptions
   private writer = new BlockWriter()
+  private place: Place
 
   constructor(options: HtmlOptions) {
     this.options = options
+    this.place = options.intoCell() ? 'cell' : 'body'
   }
 
   read(root: Element, text: TextContext, block: BlockContext): readonly PasteBlock[] {
@@ -258,7 +273,7 @@ class HtmlReader {
       return
     }
     if (name === 'img') {
-      this.image(element, text, block)
+      this.image(element as HTMLImageElement, text, block)
       return
     }
     const tabs = Number(/mso-tab-count:\s*(\d+)/i.exec(style.raw)?.[1] ?? 0)
@@ -270,7 +285,8 @@ class HtmlReader {
     // 写明了随文字排的（导航里的 li 等）不另起一段；标题仍是标题
     const isBlock = BLOCK_DISPLAYS.has(own) || (BLOCKS.has(name) && (own !== 'inline' || HEADING_TAG.test(name)))
     const link = name === 'a' ? docLinkAddress(element.getAttribute('href')) ?? undefined : undefined
-    const inner = textContextOf(element, style, text, { block: isBlock, link })
+    // 表格的底色归它的格子（html-tables.ts），不是文字的底色
+    const inner = textContextOf(element, style, text, { block: isBlock || name === 'table', link })
     if (name === 'table') {
       this.table(element as HTMLTableElement, inner, { ...block, ...this.paragraphFormat(element, style, inner, block) })
       return
@@ -325,17 +341,20 @@ class HtmlReader {
     if (element.caption !== null)
       this.writer.append(this.read(element.caption, text, inCell))
     const table = readHtmlTable(element, this.options.contentWidth)
+    // 只有一格：就是它的内容（从表格软件复制一格，剪贴板里也是一张表），底色不带进来
+    const alone = table?.rows.length === 1 && table.rows[0]?.length === 1
+    const outer = this.place
+    // 单元格里、拆开的表格里再套着的表格都拆成文字，图片放不放看最外面的那一张
+    if (outer === 'body')
+      this.place = table === undefined || alone ? 'taken-apart' : 'cell'
     if (table === undefined) {
       this.writer.append(visibleRows(element).flatMap(({ cells }) => flattenPasteBlocks([{ kind: 'table', rows: [cells.map(cell => this.cell(cell, text, inCell, false))] }])))
-      return
     }
-    // 只有一格：就是它的内容（从表格软件复制一格，剪贴板里也是一张表），底色不带进来
-    const alone = table.rows.length === 1 && table.rows[0]?.length === 1
-    const rows = table.rows.map(row => row.map(({ element: cell, data }) => cell === undefined ? [EMPTY_PARAGRAPH] : this.cell(cell, text, inCell, !alone && data.backgroundColor !== undefined)))
-    if (alone)
-      this.writer.append(rows.flat(2))
-    else
-      this.writer.append([{ kind: 'table', rows, source: docTableSource(table.rows.map(row => row.map(({ data }) => data)), table.columns) }])
+    else {
+      const rows = table.rows.map(row => row.map(({ element: cell, data }) => cell === undefined ? [EMPTY_PARAGRAPH] : this.cell(cell, text, inCell, !alone && data.backgroundColor !== undefined)))
+      this.writer.append(alone ? rows.flat(2) : [{ kind: 'table', rows, source: docTableSource(table.rows.map(row => row.map(({ data }) => data)), table.columns) }])
+    }
+    this.place = outer
   }
 
   /** 一格的内容；background 为真时它的底色跟着表格进来 */
@@ -353,7 +372,7 @@ class HtmlReader {
     return paragraphs.length === 0 ? [EMPTY_PARAGRAPH] : paragraphs
   }
 
-  private image(element: Element, text: TextContext, block: BlockContext): void {
+  private image(element: HTMLImageElement, text: TextContext, block: BlockContext): void {
     const alt = element.getAttribute('alt') ?? ''
     if (EMOJI.test(alt) && alt.length <= 16) {
       this.writer.exact(alt, text, block)
@@ -362,9 +381,15 @@ class HtmlReader {
     const style = ownStyle(element)
     const width = ownLength(element, style, 'width')
     const height = ownLength(element, style, 'height')
-    if ([width, height].some(side => side !== undefined && side <= 2))
+    const source = element.getAttribute('src')
+    if ([width, height].some(side => side !== undefined && side <= 2) || isPlaceholderImage(source))
       return
-    const drawing = width !== undefined && height !== undefined ? this.options.image(element.getAttribute('src'), { width, height }) : undefined
+    if (this.place === 'cell') {
+      this.cellImages += 1
+      return
+    }
+    this.images.push(element)
+    const drawing = width !== undefined && height !== undefined ? this.options.image(source, { width, height }) : undefined
     if (drawing === undefined)
       this.lostImages += 1
     else
@@ -395,10 +420,18 @@ function plainPhrase(blocks: readonly PasteBlock[]): PasteParagraph | undefined 
   return Object.keys(rest).length === 0 ? { kind: 'paragraph', inlines: only.inlines } : undefined
 }
 
-export function readPasteHtml(html: string, options: HtmlOptions): PasteReading {
+/** 转换时会放进正文的图片，不论收不收：不显示的、占位的、换成文字的、单元格里的都不算 */
+export function imagesForBody(root: Element, intoCell: boolean): readonly HTMLImageElement[] {
+  const reader = new HtmlReader({ contentWidth: 1, image: () => undefined, intoCell: () => intoCell })
+  reader.read(root, PLAIN_TEXT_CONTEXT, PLAIN_BLOCK)
+  return reader.images
+}
+
+export function readPasteHtml(html: string, options: HtmlOptions): HtmlReading {
   const { body } = new DOMParser().parseFromString(html, 'text/html')
   const reader = new HtmlReader(options)
   const blocks = reader.read(body, PLAIN_TEXT_CONTEXT, PLAIN_BLOCK)
   const phrase = plainPhrase(blocks)
-  return { content: phrase === undefined ? { blocks, open: false } : { blocks: [phrase], open: true }, lostImages: reader.lostImages }
+  const { lostImages, cellImages } = reader
+  return { content: phrase === undefined ? { blocks, open: false } : { blocks: [phrase], open: true }, lostImages, cellImages }
 }

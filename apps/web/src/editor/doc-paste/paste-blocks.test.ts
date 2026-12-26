@@ -3,10 +3,11 @@ import type { ITable } from '@univerjs/core'
 import type { PasteBlock, PasteCell, PasteParagraph, PasteTable } from './paste-blocks.ts'
 import { describe, expect, it } from 'vitest'
 import { contentLines, paragraphText } from './paste-blocks.test-support.ts'
-import { flattenPasteBlocks, isBlankPaste, isEmptyPaste, pasteIntoCell } from './paste-blocks.ts'
+import { flattenPasteBlocks, isBlankPaste, isEmptyPaste, pasteIntoBody, pasteIntoCell } from './paste-blocks.ts'
 
 const text = (value: string): PasteParagraph => ({ kind: 'paragraph', inlines: value === '' ? [] : [{ kind: 'text', text: value }] })
 const cell = (...values: string[]): PasteCell => values.map(text)
+const image: PasteParagraph = { kind: 'paragraph', inlines: [{ kind: 'text', text: '图' }, { kind: 'image', drawing: {} }] }
 const table = (...rows: PasteCell[][]): PasteTable => ({ kind: 'table', rows, source: { tableRows: [], tableColumns: [] } as unknown as ITable })
 const flat = (blocks: readonly PasteBlock[]): string[] => flattenPasteBlocks(blocks).map(paragraphText)
 
@@ -34,7 +35,6 @@ describe('表格拆成段落', () => {
 
 describe('粘进单元格', () => {
   it('表格拆成文字，图片去掉，记下来；最后一段并进单元格里的那一段', () => {
-    const image: PasteParagraph = { kind: 'paragraph', inlines: [{ kind: 'text', text: '图' }, { kind: 'image', drawing: {} }] }
     const pasted = pasteIntoCell({ blocks: [text('前'), table([cell('a'), cell('b')]), image], open: false })
     expect(contentLines(pasted.content)).toEqual(['前', 'a\tb', '图', '（没有结尾）'])
     expect(pasted).toMatchObject({ tables: true, images: 1 })
@@ -50,10 +50,18 @@ describe('粘进单元格', () => {
   })
 })
 
+describe('贴进正文', () => {
+  it('表格留着，格子里的图片去掉、记下来；表格外面的图片与最后一段有没有结尾照旧', () => {
+    const pasted = pasteIntoBody({ blocks: [image, table([[image, image], cell('b')]), image], open: true })
+    expect(pasted.content).toEqual({ blocks: [image, table([cell('图', '图'), cell('b')]), image], open: true })
+    expect(pasted).toMatchObject({ tables: false, images: 2 })
+  })
+})
+
 it('一个字也没有：只有空段落、空白与空的格子；有图片、分割线的不算', () => {
   const rule: PasteParagraph = { ...text(''), style: { borderBottom: { padding: 5, color: { rgb: '#CDD0D8' }, width: 1, dashStyle: 1 } } }
-  const image: PasteParagraph = { kind: 'paragraph', inlines: [{ kind: 'image', drawing: {} }] }
-  expect([[], [text(''), text(' ')], [table([cell(''), cell('', '')])], [text(''), text('x')], [rule], [table([cell(''), [image]])]]
+  const picture: PasteParagraph = { kind: 'paragraph', inlines: [{ kind: 'image', drawing: {} }] }
+  expect([[], [text(''), text(' ')], [table([cell(''), cell('', '')])], [text(''), text('x')], [rule], [table([cell(''), [picture]])]]
     .map(blocks => isBlankPaste({ blocks, open: false }))).toEqual([true, true, true, false, false, false])
 })
 

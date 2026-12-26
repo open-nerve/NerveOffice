@@ -6,14 +6,14 @@ import type { ReadFragmentOptions } from './body-blocks.ts'
 import type { PasteContent } from './paste-blocks.ts'
 import { readPasteFragment } from './body-blocks.ts'
 import { buildDocFragment, docFragmentSound } from './doc-fragment.ts'
-import { isBlankPaste, isEmptyPaste, pasteIntoCell } from './paste-blocks.ts'
+import { isBlankPaste, isEmptyPaste, pasteIntoBody, pasteIntoCell } from './paste-blocks.ts'
 import { plainTextBody } from './plain-text.ts'
 
 /** 一次粘贴里没能照原样带进来的，粘贴之后说明 */
 export interface PasteReport {
   /** 几张图片没有带进来 */
   images: number
-  /** 粘在单元格里，去掉了几张图片 */
+  /** 单元格里不能放，去掉了几张图片：粘在单元格里的，粘进来的表格里的 */
   cellImages: number
   /** 粘在单元格里，表格拆成了文字 */
   cellTables: boolean
@@ -21,10 +21,12 @@ export interface PasteReport {
   plain: boolean
   /** 清洗之后什么也不剩 */
   empty: boolean
+  /** SDK 写到一半出错，正文已经退回粘贴之前 */
+  undone: boolean
 }
 
 export function newPasteReport(): PasteReport {
-  return { images: 0, cellImages: 0, cellTables: false, plain: false, empty: false }
+  return { images: 0, cellImages: 0, cellTables: false, plain: false, empty: false, undone: false }
 }
 
 export interface PasteCleaning extends ReadFragmentOptions {
@@ -42,12 +44,10 @@ export function cleanPaste(body: IDocumentBody, data: Partial<IDocumentData>, cl
     return readPasteFragment({ body: plainTextBody(body) }, cleaning)?.content ?? { blocks: [], open: true }
   }
   const settle = (content: PasteContent): PasteContent => {
-    if (!cleaning.intoCell())
-      return content
-    const cell = pasteIntoCell(content)
-    report.cellTables ||= cell.tables
-    report.cellImages += cell.images
-    return cell.content
+    const placed = cleaning.intoCell() ? pasteIntoCell(content) : pasteIntoBody(content)
+    report.cellTables ||= placed.tables
+    report.cellImages += placed.images
+    return placed.content
   }
   const reading = readPasteFragment({ body, tableSource: data.tableSource, drawings: data.drawings, lists: data.lists }, cleaning)
   report.images += reading?.lostImages ?? 0

@@ -23,6 +23,7 @@ import { linksOf, withBodyLink, withExtraSectionBreak, withHeaderFooter, withHea
 import { normalizeDocSnapshot } from './doc-normalize.ts'
 import { readDocViewState, restoreDocViewStateWhenReady } from './doc-view-state.ts'
 import { createEditorUniver, EDITOR_ACCESS_ATTRIBUTE, READY_TIMEOUT_MS } from './editor-instance.ts'
+import { docLayoutFailed } from './internal-api/common-ui.ts'
 import { injectorOf } from './internal-api/common.ts'
 import { installDocEntryGuards } from './profile/doc-entry-guards.ts'
 import { DOC_READ_ONLY_MESSAGE, DOC_UNSUPPORTED_MESSAGE } from './profile/doc-locale.ts'
@@ -79,6 +80,11 @@ const inputPolicy = vi.hoisted(() => ({ dispose: vi.fn(), connect: vi.fn(), sett
 vi.mock('./doc-input/input-policy.ts', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./doc-input/input-policy.ts')>()
   return { ...actual, installDocInputPolicy: vi.fn(() => ({ dispose: inputPolicy.dispose, connect: inputPolicy.connect, settle: inputPolicy.settle })) }
+})
+// SDK 排不排得出来：jsdom 里没有界面插件，照常都不算排不出来；用例里换成排不出来
+vi.mock('./internal-api/common-ui.ts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./internal-api/common-ui.ts')>()
+  return { ...actual, docLayoutFailed: vi.fn(actual.docLayoutFailed) }
 })
 // 建 Univer 照常，只是记下调用（输入策略要装在它之前，S3 spec §6.2）
 vi.mock('./editor-instance.ts', async (importOriginal) => {
@@ -176,6 +182,7 @@ afterEach(() => {
   inputPolicy.connect.mockClear()
   inputPolicy.settle.mockClear()
   vi.mocked(createEditorUniver).mockClear()
+  vi.mocked(docLayoutFailed).mockClear()
   vi.mocked(readDocViewState).mockClear()
   vi.mocked(restoreDocViewStateWhenReady).mockClear()
 })
@@ -344,6 +351,22 @@ describe('文字文档编辑器：jsdom 里真实的 Univer 与 doc@1 的数据�
     const error = await creating
     expect(error).toBeInstanceOf(DocEditorLoadError)
     expect((error as DocEditorLoadError).reason).toBe('ready-timeout')
+    expect(dispose).toHaveBeenCalledOnce()
+    expect(container.hasAttribute(EDITOR_ACCESS_ATTRIBUTE)).toBe(false)
+  })
+
+  it('SDK 排不出这份文档（画面是空白，生命周期照样走到渲染完成）：报 layout-failed；已建的都销毁，容器的标记去掉', async () => {
+    const dispose = vi.spyOn(Univer.prototype, 'dispose')
+    vi.mocked(docLayoutFailed).mockReturnValueOnce(true)
+    const facade = steppedLifecycle()
+    const container = document.createElement('div')
+    const creating = createDocEditor({ container, snapshot: SAMPLE, access: 'edit' }).catch((error: unknown) => error)
+    facade.reach(LifecycleStages.Ready)
+    facade.reach(LifecycleStages.Rendered)
+    const error = await creating
+    expect(error).toBeInstanceOf(DocEditorLoadError)
+    expect((error as DocEditorLoadError).reason).toBe('layout-failed')
+    expect(vi.mocked(docLayoutFailed).mock.calls).toEqual([[facade.univer(), M0_DOC_ALL.id]])
     expect(dispose).toHaveBeenCalledOnce()
     expect(container.hasAttribute(EDITOR_ACCESS_ATTRIBUTE)).toBe(false)
   })

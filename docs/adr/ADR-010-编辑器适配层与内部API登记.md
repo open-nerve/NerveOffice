@@ -609,6 +609,8 @@ Codex 合并前评审 CX2：文字文档改了“段落设置”的行距之后�
 - **决定**：转换与清洗由平台做，SDK 的剪贴板服务只换掉用得到的几处，“粘贴选项”、本页刚复制的内容仍由它处理（[S6 spec](../v0.1/M6-文字文档/specs/P4-S6-粘贴与复制.md) §2）。
 - **新增登记**（`common-ui.ts`）：
   - `replaceDocHtmlConverter`、`hookDocClipboard`、`transformCopiedHtml`（`internal-api/doc-clipboard.ts`），连同 S5 的 `interceptDocPaste`。其中 `replaceDocHtmlConverter` 换的是服务的**私有字段** `_htmlToUDM`。平台此前没有换过 SDK 的私有字段，这是第一处；接受的理由：SDK 没有别的入口，换在这里，同页复制、内部片段与粘贴选项的切换都仍由 SDK 处理；字段不在时打开编辑器就抛错，不会悄悄用回 SDK 的转换；
+  - `undoBrokenDocPaste`（同一个文件，审查之后加的）：包一层服务的**私有方法** `_paste`，方法不在时同样抛错。它自己接住排版抛出的错误、只交回 false，正文却已经改了；平台看到正文变了、它又说没成，就取历史的最后一项退回去（`rollback`）。退回的变更写明 `noHistory`：抛错的命令留在执行栈上（UR-005），不写的话这次退回也会记成一步历史，撤销一次又把它带回来；
+  - `docLayoutFailed`（`internal-api/doc-view.ts`，审查之后加的）：打开之后 SDK 排出来了没有。SDK 创建文档时排版抛错，渲染单元没有登记上，生命周期却照样走到渲染完成；
   - `DOC_FRAGMENT_TYPE`、`dropDocFragment`（同一个文件）：SDK 复制时写进剪贴板的完整片段，一份是自己的类型，一份编码之后放在 HTML 的注释里。两个写法 SDK 都没有导出；
   - `docTextArea`（`internal-api/doc-view.ts`）：排版结果里正文的宽与左边的页边距（S10 之前叫 `docContentWidth`，只有宽）；
   - `genTableSource`：docs-ui 公开导出的新建表格的数据。
@@ -627,12 +629,13 @@ Codex 合并前评审 CX2：文字文档改了“段落设置”的行距之后�
 ## M6-P4 S10 的补充：浮动图片的位置与绕排（2026-12-26）
 
 - **问题**：SDK 1.0.1 的浮动图片在连续版式里，画、绕排、拖动与段落的起点各按各的算法：图片压着字，松手之后跑到别处，拖动之后接着打字还会改坏正文（[S10 spec](../v0.1/M6-文字文档/specs/P4-S10-浮动图片的位置与绕排.md) §2、§3，UR-068～UR-073）。
-- **决定**：不打补丁。平台写进文档的浮动位置只有一种：水平以页边距为准、竖直以段落为准，1.0.1 里只有它几处一致。改环绕方式的命令照 S3 接管；拖动的命令照旧，执行前改写它带的位置与占位；正文每变一次，图片的数据比排版新就补排一次。写的都是绝对的值，上游改好之后不会多算。
+- **决定**：不打补丁。平台写进文档的浮动位置只有一种：水平以页边距为准、竖直以段落为准，1.0.1 里只有它几处一致。改环绕方式的命令照 S3 接管；拖动的命令照旧，执行前改写它带的位置与占位；两样改完都再量一遍，竖直差多少补多少，合成一步撤销。图片的数据每变一次，比排版新就补排一次，SDK 排过的请它把图片重画一次。写的都是绝对的值，上游改好之后不会多算。
 - **新增登记**（`common.ts`）：
   - `changeDocImages`、`DOC_IMAGE_WRAPS`、`isDocImageWrapStyle`、`floatingImagePosition`（`internal-api/doc-image-edit.ts`）：几张图片的环绕方式、位置与占位在同一次变更里改；
+  - `isPlacedFloating`、`changesDocImages`（同一个文件，审查之后加的）：位置已经是平台的写法没有；一次变更动了图片的数据没有，只打字、只改格式的不去看排版；
   - `afterCommand`（`internal-api/commands.ts`）：命令执行完之后通知，排在 SDK 自己的监听后面。Facade 的 `CommandExecuted` 排在前面，那时 SDK 还没有重新排版。
 - **新增登记**（`common-ui.ts`）：
-  - `docImageLayout`、`relayoutChangedImages`（`internal-api/doc-image-layout.ts`）：从排版结果、从画布读图片的位置，段落的起点；补排一次；
+  - `docImageLayout`、`relayoutChangedImages`（`internal-api/doc-image-layout.ts`）：从排版结果、从画布读图片的位置，段落的起点；补排一次，交回排了没有；
   - `coverDocImages`（`internal-api/doc-image-selection.ts`）：把文字选区盖到图片的占位上；
   - `hideDocDrawingPosition`（`internal-api/drawing-panel.ts`）：图片侧栏去掉“位置”；
   - `docTextIn`、`laidOutLines`（`internal-api/doc-drawing-rect.ts`）：一个矩形里画着哪些字，只给测试用。
@@ -641,6 +644,8 @@ Codex 合并前评审 CX2：文字文档改了“段落设置”的行距之后�
   - 图片的 `aLeft`、`aTop` 与各行的 `top`、`lineHeight` 是排版结果里的字段，不是公开的约定；
   - 以页边距为准的水平位置在连续版式里多加一个页边距。上游改掉时已有文档要换算（DEF-105）；
   - 变更之后，SDK 重新排过的图片数据与快照里的是同一个对象，没有排过就不是；
+  - 我们的文档总是一次排完、当即排完，命令执行完的通知里读到的就是新的排版结果；
+  - 带 `debounce: true` 的几次变更合成一步撤销，`flushPendingChanges` 收口；
   - 图片侧栏是一个 `div`，里面依次是三块。
 - **测试**：`internal-api/doc-image-layout.test.ts` 在 jsdom 里跑 SDK 真实的排版，钉住上面几条；`doc-images/image-float.test.ts`；E2E `specs/doc-editor/image-float.spec.ts`。SDK 升级时先看这三份。
 - **移除条件**：上游修好 UR-068～UR-073 之后，退回 SDK 的两条命令；位置的写法与 DEF-105 一起定。

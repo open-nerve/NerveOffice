@@ -3,7 +3,7 @@
 //   图片、画出来（docs-drawing-ui 的 getAddOrRemoveDrawings）。不用 core 的 BuildTextUtils.drawing.add：空白文档里它把位置 0 改成 1，图片落在
 //   第二段；它也不能单独成段。图片数据的字段照 SDK 插入时写的（docs-drawing-ui 的 _insertFloatImages）：嵌入型，位置写 0，改成浮动时再算；
 // - 改环绕方式、位置，把占位往前挪（S10 spec §4）：几张图片在同一次变更里。浮动的位置只有一种写法：水平以页边距为准，竖直以占位所在的段落为准
-import type { ICustomBlock, IDocumentData, JSONXActions, JSONXPath, TextXAction } from '@univerjs/core'
+import type { ICustomBlock, IDocDrawingBase, IDocumentData, JSONXActions, JSONXPath, TextXAction } from '@univerjs/core'
 import { BooleanNumber, createParagraphId, DrawingTypeEnum, ImageSourceType, JSONX, ObjectRelativeFromH, ObjectRelativeFromV, PositionedObjectLayoutType, TextXActionType, WrapTextType } from '@univerjs/core'
 import { buildDocTransform, docDrawingPositionToTransform } from '@univerjs/docs'
 
@@ -93,6 +93,12 @@ export function floatingImagePosition({ x, y }: FloatingImagePlace): { readonly 
   return { positionH: { relativeFrom: ObjectRelativeFromH.MARGIN, posOffset: x }, positionV: { relativeFrom: ObjectRelativeFromV.PARAGRAPH, posOffset: y } }
 }
 
+/** 这张图片正浮动着，位置已经是上面那一种写法 */
+export function isPlacedFloating(drawing: Pick<IDocDrawingBase, 'layoutType' | 'docTransform'>): boolean {
+  const { positionH, positionV } = drawing.docTransform
+  return drawing.layoutType !== PositionedObjectLayoutType.INLINE && positionH.relativeFrom === ObjectRelativeFromH.MARGIN && positionV.relativeFrom === ObjectRelativeFromV.PARAGRAPH
+}
+
 /** 环绕方式：SDK 的名字（docs-drawing 的 TextWrappingStyle）与它写进数据的两项；只有衬于、浮于文字写 behindDoc */
 export const DOC_IMAGE_WRAPS = {
   inline: { layoutType: PositionedObjectLayoutType.INLINE },
@@ -113,6 +119,8 @@ export interface DocImageChange {
   readonly drawingId: string
   readonly wrap?: DocImageWrapStyle
   readonly place?: FloatingImagePlace
+  /** 竖直再往下多少（上为负），参照不变；与 place 只给一个 */
+  readonly down?: number
   /** 占位挪到的偏移，不在它现在的位置后面 */
   readonly moveTo?: number
 }
@@ -147,19 +155,27 @@ function moveBlocks(moves: readonly { readonly block: ICustomBlock, readonly to:
   return actions
 }
 
+/** 这次变更动了图片的数据没有：只打字、只改格式的没有 */
+export function changesDocImages(actions: unknown): boolean {
+  const onDrawings = (part: unknown): boolean => Array.isArray(part) && part[0] === 'drawings'
+  return onDrawings(actions) || (Array.isArray(actions) && actions.some(onDrawings))
+}
+
 /** 改这几张图片；没有要改的时为 null */
 export function changeDocImages(target: DocImageTarget, images: readonly DocImageChange[]): JSONXActions {
   const moves = images.flatMap(({ drawingId, moveTo }) => {
     const block = target.body?.customBlocks?.find(item => item.blockId === drawingId)
     return block === undefined || moveTo === undefined ? [] : [{ block, to: moveTo }]
   })
-  const edits = images.flatMap(({ drawingId, wrap, place }) => {
+  const edits = images.flatMap(({ drawingId, wrap, place, down }) => {
     const drawing = target.drawings?.[drawingId]
     if (drawing === undefined)
       return []
     const path = ['drawings', drawingId]
     const wraps = wrap === undefined ? [] : Object.entries(DOC_IMAGE_WRAPS[wrap])
-    const positions = place === undefined ? [] : Object.entries(floatingImagePosition(place))
+    const { positionV } = drawing.docTransform
+    const moved = down === undefined ? {} : { positionV: { ...positionV, posOffset: (positionV.posOffset ?? 0) + down } }
+    const positions = Object.entries(place === undefined ? moved : floatingImagePosition(place))
     return [
       ...wraps.flatMap(([key, value]) => change([...path, key], drawing[key as 'layoutType' | 'behindDoc'], value)),
       ...positions.flatMap(([key, value]) => change([...path, 'docTransform', key], drawing.docTransform[key as 'positionH' | 'positionV'], value)),

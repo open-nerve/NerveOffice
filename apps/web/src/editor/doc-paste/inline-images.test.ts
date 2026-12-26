@@ -1,7 +1,7 @@
 // 夹在 HTML 里的图片（inline-images.ts，M6-P4 S6 spec §5.4）
 import { describe, expect, it } from 'vitest'
 import { readPasteHtml } from './html-blocks.ts'
-import { inlineImages } from './inline-images.ts'
+import { inlineImages as imagesToUpload } from './inline-images.ts'
 
 /** 一段图片数据：长度够，不是占位图；内容与解码无关，服务端才看 */
 const encoded = (size = 200): string => btoa('x'.repeat(size))
@@ -10,7 +10,7 @@ const image = (type: string, data: string, attributes = ''): string => `<img src
 /** 换过地址的 HTML 转换之后留下的图片（地址与尺寸），以及没有带进来的有几张 */
 function converted(html: string) {
   const images: string[] = []
-  const { lostImages } = readPasteHtml(html, { contentWidth: 660, image: (source, { width, height }) => {
+  const { lostImages } = readPasteHtml(html, { contentWidth: 660, intoCell: () => false, image: (source, { width, height }) => {
     if (typeof source !== 'string' || !source.startsWith('/'))
       return undefined
     images.push(`${source} ${Math.round(width)}×${Math.round(height)}`)
@@ -18,6 +18,7 @@ function converted(html: string) {
   } })
   return { images, lostImages }
 }
+const inlineImages = (html: string) => imagesToUpload(html, false)
 
 describe('夹在 HTML 里的图片', () => {
   it('没有 data: 图片的不动', () => {
@@ -51,11 +52,23 @@ describe('夹在 HTML 里的图片', () => {
     expect(converted(inline?.replace([undefined]) ?? '')).toEqual({ images: [], lostImages: 4 })
   })
 
-  it('网页的占位图直接去掉', () => {
-    const inline = inlineImages(`<p>字${image('gif', encoded(43))}</p>`)
-    expect(inline?.files).toEqual([])
-    expect(converted(inline?.replace([]) ?? '')).toEqual({ images: [], lostImages: 0 })
-    expect(inline?.replace([])).toContain('字')
+  it('没有一张要上传的不动：网页的占位图、数据坏的、转换时不放进正文的（不显示的、换成文字的）', () => {
+    const inline = image('png', encoded())
+    expect([
+      image('gif', encoded(43)),
+      image('png', '@@@'),
+      `<div style="display:none">${inline}</div><noscript>${inline}</noscript><p hidden>${inline}</p>`,
+      image('png', encoded(), 'alt="😀"'),
+    ].map(html => inlineImages(`<p>字</p>${html}`))).toEqual([undefined, undefined, undefined, undefined])
+  })
+
+  it('单元格里不能放图片，那里的不上传：留着的表格里的、整个贴进单元格的；留不住的表格里的照传', () => {
+    const inline = image('png', encoded())
+    const names = (html: string, intoCell = false): string[] | undefined => imagesToUpload(html, intoCell)?.files.map(file => file.name)
+    expect(names(`<table><tr><td>${inline}</td><td>b</td></tr></table>`)).toBeUndefined()
+    expect(names(`<p>${inline}</p><table><tr><td>${inline}</td><td>b</td></tr></table>`)).toEqual(['image-1.png'])
+    expect(names(`<p>${inline}</p>`, true)).toBeUndefined()
+    expect(names(`<table><tr><td>${inline}</td></tr></table>`)).toEqual(['image-1.png'])
   })
 
   it('一次最多 10 张，多出来的去掉地址', () => {

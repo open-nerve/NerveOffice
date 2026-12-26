@@ -71,10 +71,27 @@ export function paragraphEnd(s: string, text: string): number {
   return s.indexOf('\r', s.indexOf(text))
 }
 
+/**
+ * SDK 把 500 毫秒之内在同一处（2 像素之内）点的两次当作双击（engine-render 的 InputManager.DoubleClickDelay、DragMovementThreshold），不看中间
+ * 做过什么：在图片上打开预览、焦点到了预览里，接着按的键都给了它；在正文里选中一个词。多出来的是两边时钟与取整的余量
+ */
+const DOUBLE_CLICK = { ms: 600, distance: 3 } as const
+/** 每一页上一次点画布的时刻与位置 */
+const lastClicks = new WeakMap<Page, { readonly time: number, readonly point: CanvasPoint }>()
+
+/** 点一下画布上的这一处；刚点过同一处的，等过双击的间隔再点 */
+export async function clickCanvas(page: Page, point: CanvasPoint): Promise<void> {
+  const last = lastClicks.get(page)
+  if (last !== undefined && Math.hypot(last.point.x - point.x, last.point.y - point.y) <= DOUBLE_CLICK.distance)
+    await wait(page, Math.max(0, last.time + DOUBLE_CLICK.ms - performance.now()))
+  await page.mouse.click(point.x, point.y)
+  lastClicks.set(page, { time: performance.now(), point })
+}
+
 /** 点在偏移 at 处（画布上光标的位置往下 LINE_INSET），光标与键盘焦点随之到那里 */
 export async function clickAt(page: Page, at: number): Promise<void> {
   const point = await caretPointAt(page, at)
-  await page.mouse.click(point.x + 1, point.y + LINE_INSET)
+  await clickCanvas(page, { x: point.x + 1, y: point.y + LINE_INSET })
   await expect.poll(async () => focusInDocInput(page), { message: `点在偏移 ${at}：焦点在隐藏输入框里` }).toBe(true)
   await expect.poll(async () => (await docViewState(page))?.selection, { message: `点在偏移 ${at}：光标在那里` }).toEqual({ start: at, end: at })
 }

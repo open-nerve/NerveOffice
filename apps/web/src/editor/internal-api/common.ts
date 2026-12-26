@@ -8,7 +8,7 @@
 export { afterCommand, replaceCommand } from './commands.ts'
 export { insertDocParagraphs, previewDocBodyEdit, withDocParagraphs } from './doc-body-edit.ts'
 export { deleteFromDocBody } from './doc-body.ts'
-export { changeDocImages, DOC_IMAGE_WRAPS, docImageDrawing, floatingImagePosition, insertDocImage, isDocImageWrapStyle } from './doc-image-edit.ts'
+export { changeDocImages, changesDocImages, DOC_IMAGE_WRAPS, docImageDrawing, floatingImagePosition, insertDocImage, isDocImageWrapStyle, isPlacedFloating } from './doc-image-edit.ts'
 export { clearDocInsertPosition, peekDocInsertPosition } from './doc-insert-range.ts'
 export { linkDocText, replaceWithDocLink } from './doc-link-edit.ts'
 export { docCellsSelected, docOffsetAfter, docPartialCellsSelected, docRangesAfter, docSelectionKey, flushDocHistory, onDocSelectionChange } from './doc-offsets.ts'

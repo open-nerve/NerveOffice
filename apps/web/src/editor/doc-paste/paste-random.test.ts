@@ -188,8 +188,9 @@ function check(body: IDocumentBody, data: Partial<IDocumentData>, intoCell: bool
   expect(once, note).toBeDefined()
   if (once === undefined)
     return
-  // 粘进单元格的没有表格与图片
+  // 粘进单元格的没有表格与图片；贴进正文的，图片都在表格外面
   expect(intoCell && (cleaned.dataStream.includes(tableStart) || cleaned.dataStream.includes('\b')), note).toBe(false)
+  expect((cleaned.tables ?? []).filter(({ startIndex, endIndex }) => cleaned.dataStream.slice(startIndex, endIndex).includes('\b')), note).toEqual([])
   const again = buildDocFragment(once.content)
   expect(again.body.dataStream, note).toBe(cleaned.dataStream)
   const twice = readPasteFragment({ body: again.body, tableSource: again.tableSource, drawings: again.drawings }, cleaning(false))

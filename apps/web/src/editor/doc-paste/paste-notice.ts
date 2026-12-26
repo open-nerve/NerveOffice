@@ -4,6 +4,8 @@ import { DOC_PASTE_TEXTS } from '../profile/doc-locale.ts'
 
 /** done 是 SDK 写进文档了没有 */
 export function pasteNotice(report: PasteReport, done: boolean): string | undefined {
+  if (report.undone)
+    return DOC_PASTE_TEXTS.undone
   const lost = [
     ...(report.plain ? [DOC_PASTE_TEXTS.plain] : []),
     ...(report.cellTables ? [DOC_PASTE_TEXTS.cellTables] : []),

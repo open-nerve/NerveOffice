@@ -14,11 +14,12 @@
 //   换算、取最近的一行都由它做；选中的图片一并取消选中，也同它的做法；
 // - 光标看不看得见（M6-P4 S4，插入图片时决定画面要不要跟过去）：选区渲染服务里当前选区的位置（内容坐标，SDK 摆隐藏输入框用的同一个），与主视口
 //   露出来的一块比；
-// - 正文的宽（M6-P4 S6，粘贴的表格与图片按它缩）：排版结果里第一页的页宽减去两边。文档样式里的页边距与它不同，SDK 新建表格时用的也是排版结果。
+// - 正文的宽（M6-P4 S6，粘贴的表格与图片按它缩）：排版结果里第一页的页宽减去两边。文档样式里的页边距与它不同，SDK 新建表格时用的也是排版结果；
+// - 排不排得出来（同一步）：SDK 建渲染单元时就排版，抛出来的错误只成了页面错误，生命周期照样走到渲染完成，画面是一片空白。
 // 都不抛出预期之内的“没有”：服务、渲染单元或视口不在时交回 undefined
 import type { Univer } from '@univerjs/core'
 import { DocSelectionManagerService, DocSkeletonManagerService } from '@univerjs/docs'
-import { DocBackScrollRenderController, DocSelectionRenderService, VIEWPORT_KEY } from '@univerjs/docs-ui'
+import { DocBackScrollRenderController, DocSelectionRenderService, DocsRenderService, VIEWPORT_KEY } from '@univerjs/docs-ui'
 import { IRenderManagerService } from '@univerjs/engine-render'
 import { ILayoutService } from '@univerjs/ui'
 import { injectorOf } from './injector.ts'
@@ -127,11 +128,21 @@ export interface DocTextArea {
   readonly marginLeft: number
 }
 
-/** 按现在的排版；还没有排版、渲染单元不在时为 undefined */
-export function docTextArea(univer: Univer, unitId: string): DocTextArea | undefined {
+/** 排版结果的第一页；还没有排版、渲染单元不在时为 undefined */
+function firstPage(univer: Univer, unitId: string) {
   const injector = injectorOf(univer)
   const render = injector.has(IRenderManagerService) ? injector.get(IRenderManagerService).getRenderUnitById(unitId) : undefined
-  const page = render?.with(DocSkeletonManagerService).getSkeleton()?.getSkeletonData()?.pages[0]
+  return render?.with(DocSkeletonManagerService).getSkeleton()?.getSkeletonData()?.pages[0]
+}
+
+/** SDK 排不出这份文档：渲染完成之后问。没有注册界面插件（不画）时不算 */
+export function docLayoutFailed(univer: Univer, unitId: string): boolean {
+  return injectorOf(univer).has(DocsRenderService) && firstPage(univer, unitId) === undefined
+}
+
+/** 按现在的排版；还没有排版、渲染单元不在时为 undefined */
+export function docTextArea(univer: Univer, unitId: string): DocTextArea | undefined {
+  const page = firstPage(univer, unitId)
   if (page === undefined)
     return undefined
   const { pageWidth, marginLeft, marginRight } = page

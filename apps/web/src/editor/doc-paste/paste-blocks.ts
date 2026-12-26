@@ -93,12 +93,25 @@ export function flattenPasteBlocks(blocks: readonly (PasteParagraph | PlainTable
   return blocks.flatMap(block => block.kind === 'table' ? flattenPasteTable(block) : [block])
 }
 
-export interface CellPaste {
+/** 按去处调整过的内容 */
+export interface PlacedPaste {
   readonly content: PasteContent
   /** 有表格拆成了文字 */
   readonly tables: boolean
-  /** 去掉了几张图片 */
+  /** 单元格里去掉了几张图片 */
   readonly images: number
+}
+
+function isText(inline: PasteInline): inline is PasteText {
+  return inline.kind === 'text'
+}
+
+function withoutImages(paragraph: PasteParagraph): PasteParagraph {
+  return paragraph.inlines.every(isText) ? paragraph : { ...paragraph, inlines: paragraph.inlines.filter(isText) }
+}
+
+function countImages(paragraphs: readonly PasteParagraph[]): number {
+  return paragraphs.reduce((total, { inlines }) => total + inlines.filter(inline => !isText(inline)).length, 0)
 }
 
 /** 最后一段并进目标所在的那一段，不多出一个空段落。有编号的除外：编号记在段落结尾上，并进去就没了 */
@@ -108,12 +121,17 @@ export function mergesIntoTarget(blocks: readonly PasteBlock[]): boolean {
 }
 
 /** 粘进单元格的内容：不嵌套表格、不放图片（计划书 §4.3） */
-export function pasteIntoCell({ blocks }: PasteContent): CellPaste {
-  let images = 0
-  const paragraphs = flattenPasteBlocks(blocks).map((paragraph) => {
-    const inlines = paragraph.inlines.filter(inline => inline.kind === 'text')
-    images += paragraph.inlines.length - inlines.length
-    return inlines.length === paragraph.inlines.length ? paragraph : { ...paragraph, inlines }
-  })
-  return { content: { blocks: paragraphs, open: mergesIntoTarget(paragraphs) }, tables: blocks.some(block => block.kind === 'table'), images }
+export function pasteIntoCell({ blocks }: PasteContent): PlacedPaste {
+  const paragraphs = flattenPasteBlocks(blocks)
+  const kept = paragraphs.map(withoutImages)
+  return { content: { blocks: kept, open: mergesIntoTarget(kept) }, tables: blocks.some(block => block.kind === 'table'), images: countImages(paragraphs) }
+}
+
+/** 贴进正文的内容：表格留着，它的单元格里同样不放图片 */
+export function pasteIntoBody({ blocks, open }: PasteContent): PlacedPaste {
+  return {
+    content: { blocks: blocks.map(block => block.kind === 'table' ? { ...block, rows: block.rows.map(row => row.map(cell => cell.map(withoutImages))) } : block), open },
+    tables: false,
+    images: countImages(blocks.flatMap(block => block.kind === 'table' ? block.rows.flat(2) : [])),
+  }
 }

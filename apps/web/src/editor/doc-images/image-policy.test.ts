@@ -122,6 +122,7 @@ function open(dataStream = '甲乙丙\r\n', count = 1) {
   const states: ImageInputState[] = []
   const failed = vi.fn()
   const placed: number[] = []
+  const redraw = vi.fn()
   /** 另外请 SDK 放的选区（由 docs-ui 放，这里没有它） */
   const asked: unknown[] = []
   selections.refreshSelection$.subscribe(refresh => refresh && asked.push(refresh.docRanges))
@@ -141,6 +142,7 @@ function open(dataStream = '甲乙丙\r\n', count = 1) {
     origin: ORIGIN,
     snapshot: () => document_.getDocumentDataModel().getSnapshot(),
     placeCaret: offset => placed.push(offset),
+    redraw,
     identity: { current: () => user === undefined ? undefined : { user: { id: user } }, subscribe: (listener: () => void) => {
       permission.add(listener)
       return () => {
@@ -173,6 +175,7 @@ function open(dataStream = '甲乙丙\r\n', count = 1) {
     states,
     failed,
     placed,
+    redraw,
     carets,
     scrolls,
     insertPositions: injector.get(DocContentInsertService),
@@ -256,7 +259,9 @@ describe('从光标处插入', () => {
     await h.done()
     const [drawingId = ''] = h.snapshot().drawingsOrder ?? []
     const wrap = { unitId: UNIT, subUnitId: UNIT, wrappingStyle: 'behindText', drawings: [{ drawingId }] }
+    h.redraw.mockClear()
     expect(h.commands.syncExecuteCommand(WRAP, wrap)).toBe(true)
+    expect(h.redraw, '图片的数据变了，请 SDK 重画').toHaveBeenCalledOnce()
     expect(h.snapshot().drawings?.[drawingId]).toMatchObject({ layoutType: PositionedObjectLayoutType.WRAP_NONE, behindDoc: BooleanNumber.TRUE })
 
     vi.mocked(selectedDocImages).mockReturnValue([drawingId])

@@ -9,9 +9,10 @@ import type { IDocumentBody, IDocumentData, ITextStyle } from '@univerjs/core'
 import type { PasteBlock, PasteCell, PasteContent, PasteInline, PasteParagraph } from './paste-blocks.ts'
 import { DOC_TABLE_TOKENS, HYPERLINK_RANGE_TYPE } from '@nerve-office/contracts'
 import { docLinkAddress } from '../link-address.ts'
-import { cleanBullet, cleanDrawing, cleanParagraphStyle, cleanTable, cleanTextStyle, record } from './clean-styles.ts'
+import { cleanBullet, cleanDrawing, cleanParagraphStyle, cleanTable, cleanTextStyle, record, writtenColumnWidths } from './clean-styles.ts'
 import { docTableSource } from './doc-fragment.ts'
 import { EMPTY_PARAGRAPH, flattenPasteBlocks, mergesIntoTarget } from './paste-blocks.ts'
+import { tableColumnWidths } from './table-widths.ts'
 
 /** 片段：正文，连同它引用的表格、图片与编号的数据 */
 export interface PasteFragment {
@@ -22,7 +23,7 @@ export interface PasteFragment {
 }
 
 export interface ReadFragmentOptions {
-  /** 正文的宽（像素）：没有数据的表格建成这么宽 */
+  /** 正文的宽（像素）：表格最多这么宽，没有写列宽的正好这么宽 */
   readonly contentWidth: number
   /** 左边的页边距（像素）：浮动图片的位置按它与正文的宽换算 */
   readonly marginLeft: number
@@ -267,8 +268,8 @@ function joinCopiedCells(blocks: Layer['blocks']): Layer['blocks'] {
 
 function tableOf({ rows, data }: ReadTable, contentWidth: number): PasteBlock {
   const even = evenRows(rows)
-  const columns = even[0]?.length ?? 1
-  const blank = docTableSource(even.map(row => row.map(() => ({}))), Array.from<number>({ length: columns }).fill(contentWidth / columns))
+  const widths = tableColumnWidths(writtenColumnWidths(data, even[0]?.length ?? 1), contentWidth)
+  const blank = docTableSource(even.map(row => row.map(() => ({}))), widths)
   return { kind: 'table', rows: even, source: cleanTable(data, blank) }
 }
 

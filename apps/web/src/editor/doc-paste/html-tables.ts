@@ -1,9 +1,10 @@
-// 网页里的表格（M6-P4 S6 spec §5）：把行与合并的格子摊成整齐的网格，读出列宽、底色、边框与竖直对齐。格子里的内容由调用方转换。
-// 行高不读：随内容。没有写边框的用文档表格默认的边框，看得出是表格。
+// 网页里的表格（M6-P4 S6 spec §5）：把行与合并的格子摊成整齐的网格，读出列宽（table-widths.ts）、底色、边框与竖直对齐。
+// 格子里的内容由调用方转换。行高不读：随内容。没有写边框的用文档表格默认的边框，看得出是表格。
 // 网页的跨列常写得比实际的列多（colspan="100%" 占满一行），所以先把格子放好，再只留有格子从那里开始的列
 import type { ITableCell } from '@univerjs/core'
 import { cleanColor, cssPixels } from './css-values.ts'
 import { isHidden, ownLength, ownStyle } from './html-style.ts'
+import { tableColumnWidths } from './table-widths.ts'
 
 /** 列数上限（与 Word 相同）；再多的按文字粘贴，挤进一页也看不清 */
 export const MAX_TABLE_COLUMNS = 63
@@ -35,10 +36,17 @@ export function aroundCell(cell: HTMLTableCellElement): readonly Element[] {
   return [row?.parentElement, row].filter(element => element instanceof Element)
 }
 
+/** 格子自己没有底色的，透出行的，再是表头或表体的、表格的 */
+function backgroundOf(cell: HTMLTableCellElement): string | undefined {
+  return [cell, ...aroundCell(cell).toReversed(), cell.closest('table')]
+    .flatMap(layer => layer === null ? [] : [ownStyle(layer).get('background-color'), layer.getAttribute('bgcolor')])
+    .map(cleanColor)
+    .find(color => color !== undefined)
+}
+
 function cellData(element: HTMLTableCellElement, spans: { readonly rowSpan: number, readonly columnSpan: number }): ITableCell {
   const style = ownStyle(element)
-  // 格子自己没有底色的，透出行的，再是表头、表体的
-  const background = [...aroundCell(element), element].toReversed().flatMap(layer => [ownStyle(layer).get('background-color'), layer.getAttribute('bgcolor')]).map(cleanColor).find(color => color !== undefined)
+  const background = backgroundOf(element)
   const vertical = VERTICAL[style.get('vertical-align') || (element.getAttribute('valign') ?? '').toLowerCase()]
   const borders = Object.entries(SIDES).flatMap(([side, property]) => {
     const dashStyle = DASHES[style.get(`${property}-style`)]
@@ -115,18 +123,6 @@ function columnWidths(table: HTMLTableElement, rows: readonly (readonly HtmlTabl
   })
 }
 
-/** 没有写宽的列平分剩下的地方；总宽超过正文时按比例缩小 */
-function fitColumns(widths: readonly (number | undefined)[], contentWidth: number): number[] {
-  const known = widths.filter(width => width !== undefined)
-  const used = known.reduce((total, width) => total + width, 0)
-  const unknown = widths.length - known.length
-  const share = unknown === 0 ? 0 : Math.max(contentWidth / widths.length / 2, (contentWidth - used) / unknown)
-  const filled = widths.map(width => width ?? share)
-  const total = filled.reduce((sum, width) => sum + width, 0)
-  const scale = Math.min(1, contentWidth / total)
-  return filled.map(width => Math.round(width * scale * 100) / 100)
-}
-
 /** 读不出行、列数超过上限时为 undefined */
 export function readHtmlTable(table: HTMLTableElement, contentWidth: number): HtmlTable | undefined {
   const sources = visibleRows(table)
@@ -146,5 +142,5 @@ export function readHtmlTable(table: HTMLTableElement, contentWidth: number): Ht
       line.fill(COVERED, first, first + columnSpan)
     lines[0]?.fill({ element, data: cellData(element, { rowSpan, columnSpan }) }, first, first + 1)
   }
-  return { rows, columns: fitColumns(columnWidths(table, rows, starts, end), contentWidth) }
+  return { rows, columns: tableColumnWidths(columnWidths(table, rows, starts, end), contentWidth) }
 }

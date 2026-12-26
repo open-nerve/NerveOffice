@@ -3,8 +3,9 @@
 // - aLeft 一般从正文的左边量；以页面为准的浮动图片，连续版式里是从页面的左边量的（docs-drawing-ui 画的时候也这样当）；
 // - 以页边距为准的水平位置，连续版式里比“离正文左边多远”再少一个页边距：engine-render 的 getPositionHorizon 加了一次，画的时候又加一次。
 //   绕排、画、拖动、方向键都按这一种，彼此一致；
-// - 段落的起点是上一行的底。前面是表格或上下型的图片时，这一段的第一行被推下去，与它不是一回事；引擎自己记着起点的那张表（drawingAnchor）
-//   也靠不住：为了绕排回头重排一次，就把它清空，只剩重排过的各段。
+// - 段落的起点取上一行的底，量图片离它多远用。多数时候引擎也从这里算起；例外（列表项里上下型的图片、有段前距的段落里排在四周型后面的……）
+//   由 image-float.ts 改完再量、再补。前面是表格或上下型的图片时，这一段的第一行被推下去，与它不是一回事；引擎自己记着起点的那张表
+//   （drawingAnchor）也靠不住：为了绕排回头重排一次，就把它清空，只剩重排过的各段。
 // 渲染单元、排版结果不在，或者分了页（连续版式只有一页）时都没有布局
 import type { DocumentDataModel, Univer } from '@univerjs/core'
 import type { Documents } from '@univerjs/engine-render'
@@ -81,11 +82,13 @@ export function docImageLayout(univer: Univer, unitId: string): DocImageLayout |
   }
 }
 
-/** 排版时用的图片数据已经不是现在的，就重新排一次：SDK 自己排过的，两边是同一个对象 */
-export function relayoutChangedImages(univer: Univer, unitId: string): void {
+/** 排版时用的图片数据已经不是现在的，就重新排一次，交回排了没有：SDK 自己排过的，两边是同一个对象 */
+export function relayoutChangedImages(univer: Univer, unitId: string): boolean {
   const { render, pages } = laidOut(univer, unitId) ?? {}
   const drawings = injectorOf(univer).get(IUniverInstanceService).getUnit<DocumentDataModel>(unitId, UniverInstanceType.UNIVER_DOC)?.getSnapshot().drawings ?? {}
   const changed = pages?.some(({ skeDrawings }) => [...skeDrawings.values()].some(({ drawingId, drawingOrigin }) => drawings[drawingId] !== undefined && drawings[drawingId] !== drawingOrigin))
-  if (changed === true)
-    render?.with(DocRenderController).reRender(unitId)
+  if (render === undefined || changed !== true)
+    return false
+  render.with(DocRenderController).reRender(unitId)
+  return true
 }

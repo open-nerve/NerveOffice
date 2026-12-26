@@ -2,13 +2,13 @@
 // doc-layout.test-support.ts）。拖动的命令在界面的包里、没有导出，用照它写的替身：位置照 SDK 的算法给，平台在执行前改写。
 // 真实的界面在 E2E（image-float.spec.ts）
 import type { IDocumentData, JSONXActions } from '@univerjs/core'
-import type { Box, LaidOutDoc } from '../testing/doc-layout.test-support.ts'
+import type { Box, LaidOutDoc, SampleImage, SampleParagraph } from '../testing/doc-layout.test-support.ts'
 import { DOC_TABLE_TOKENS } from '@nerve-office/contracts'
 import { CommandType, ICommandService, JSONX, PositionedObjectLayoutType, TextXActionType } from '@univerjs/core'
 import { FUniver } from '@univerjs/core/facade'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { injectorOf } from '../internal-api/common.ts'
-import { canvasStandIn, docOf, openLaidOutDoc, textUnder, UNIT } from '../testing/doc-layout.test-support.ts'
+import { canvasStandIn, docOf, openLaidOutDoc, ORDERED, textUnder, UNIT } from '../testing/doc-layout.test-support.ts'
 import { installFloatingImages } from './image-float.ts'
 
 vi.hoisted(() => {
@@ -76,7 +76,7 @@ function registerDrop({ univer, snapshot, mutate }: LaidOutDoc): void {
         ...(['positionH', 'positionV', 'size'] as const).map(key => jsonX.replaceOp(['drawings', drawingId, 'docTransform', key], old?.[key], docTransform[key])),
       ].reduce<JSONXActions>((all, action) => JSONX.compose(all, action), null)
       expect(body).toBeDefined()
-      return Boolean(mutate(actions))
+      return Boolean(mutate(actions, null, true))
     },
   })
 }
@@ -85,7 +85,7 @@ function open(data: IDocumentData) {
   const doc = openLaidOutDoc(data)
   docs.push(doc)
   registerDrop(doc)
-  const stop = installFloatingImages(doc.univer, FUniver.newAPI(doc.univer), { unitId: UNIT, snapshot: () => doc.snapshot() })
+  const stop = installFloatingImages(doc.univer, FUniver.newAPI(doc.univer), { unitId: UNIT, snapshot: () => doc.snapshot(), redraw: doc.redraw })
   return {
     ...doc,
     stop,
@@ -272,9 +272,11 @@ describe('改环绕方式', () => {
     doc.wrap('behindText', 'missing')
     doc.wrap('不认识的', 'a')
     expect(doc.snapshot()).toEqual(data)
+    // 在下拉里再选一次现在的环绕方式：不多出一步看不出变化的撤销
     doc.wrap('wrapSquare', 'a')
-    expect(doc.snapshot().body).toEqual(data.body)
-    expect(doc.snapshot().drawings?.a?.layoutType).toBe(PositionedObjectLayoutType.WRAP_SQUARE)
+    expect(doc.snapshot()).toEqual(data)
+    doc.undo()
+    expect(doc.snapshot().drawings?.a?.layoutType).toBe(PositionedObjectLayoutType.INLINE)
   })
 })
 
@@ -282,7 +284,7 @@ describe('拖动、缩放浮动图片', () => {
   const LIST = words(12, 3000)
   const FOLLOWING = words(20, 4000)
   /** 有图片的一段、编号的一项、表格与它后面的一段 */
-  const sample = (layoutType: PositionedObjectLayoutType, relativeFrom = PAGE): IDocumentData => docOf(`\b${words(200)}\r${LIST}\r${TABLE}${FOLLOWING}\r\n`, [{ id: 'a', width: 120, height: 60, layoutType, positionH: { relativeFrom, posOffset: 100 }, positionV: { relativeFrom: PARAGRAPH, posOffset: 5 } }], [LIST])
+  const sample = (layoutType: PositionedObjectLayoutType, relativeFrom = PAGE): IDocumentData => docOf(`\b${words(200)}\r${LIST}\r${TABLE}${FOLLOWING}\r\n`, [{ id: 'a', width: 120, height: 60, layoutType, positionH: { relativeFrom, posOffset: 100 }, positionV: { relativeFrom: PARAGRAPH, posOffset: 5 } }], { [LIST]: ORDERED })
 
   it.each([['四周型', PositionedObjectLayoutType.WRAP_SQUARE], ['上下型', PositionedObjectLayoutType.WRAP_TOP_AND_BOTTOM], ['浮于文字上方', PositionedObjectLayoutType.WRAP_NONE]])('%s：在一段里拖几次，都在松手的地方；缩放之后左上角不动', (_name, layoutType) => {
     const doc = open(sample(layoutType))
@@ -363,11 +365,139 @@ describe('拖动、缩放浮动图片', () => {
     expectAt(doc.painted('a'), { left: 200, top: 30 }, '重做')
   })
 
+  it('命令没有做成（被拒绝）：图片留在原处，不去补', () => {
+    const doc = open(sample(PositionedObjectLayoutType.WRAP_NONE, MARGIN))
+    injectorOf(doc.univer).get(ICommandService).unregisterCommand(DROP)
+    injectorOf(doc.univer).get(ICommandService).registerCommand({ id: DROP, type: CommandType.COMMAND, handler: () => false })
+    const data = structuredClone(doc.snapshot())
+    doc.drop('a', { left: 200, top: 30 }, 0)
+    expect(doc.snapshot()).toEqual(data)
+  })
+
   it('停下之后不再改写', () => {
     const doc = open(sample(PositionedObjectLayoutType.WRAP_NONE))
     doc.stop()
     doc.drop('a', { left: 40 }, 0)
     expect(doc.snapshot().drawings?.a?.docTransform.positionH).toEqual({ relativeFrom: PAGE, posOffset: 12_345 })
+  })
+})
+
+describe('引擎从哪里算起随段落的样子变，图片照样在该在的地方', () => {
+  const MINE = words(60, 100)
+  const above: SampleImage = { id: 'above', width: 60, height: 90, layoutType: PositionedObjectLayoutType.WRAP_TOP_AND_BOTTOM, positionH: { relativeFrom: MARGIN, posOffset: 0 }, positionV: { relativeFrom: PARAGRAPH, posOffset: 30 } }
+  const spaced = { spaceAbove: { v: 20 }, spaceBelow: { v: 10 } }
+  const BEFORE: readonly (readonly [string, string, readonly SampleImage[]])[] = [
+    ['文档开头', '', []],
+    ['一段字后面', `${words(20, 5000)}\r`, []],
+    ['表格后面', `${words(20, 5000)}\r${TABLE}`, []],
+    ['有上下型图片的一段后面', `\b${words(20, 5000)}\r`, [above]],
+  ]
+  const STYLES: readonly (readonly [string, SampleParagraph])[] = [
+    ['普通段落', {}],
+    ['标题（有段前距）', { paragraphStyle: spaced }],
+    ['列表项', ORDERED],
+    ['有段前距的列表项', { ...ORDERED, paragraphStyle: spaced }],
+  ]
+  /** 这一段里已经有的浮动图片：四周型、上下型 */
+  const EXISTING = ['', 'S', 'T', 'ST', 'TT'] as const
+  const existing = (kinds: string): SampleImage[] => [...kinds].map((kind, index) => ({
+    id: `${kind}${index}`,
+    width: 70,
+    height: 30,
+    layoutType: kind === 'S' ? PositionedObjectLayoutType.WRAP_SQUARE : PositionedObjectLayoutType.WRAP_TOP_AND_BOTTOM,
+    positionH: { relativeFrom: MARGIN, posOffset: 90 * index },
+    positionV: { relativeFrom: PARAGRAPH, posOffset: 4 },
+  }))
+  const cases = BEFORE.flatMap(before => STYLES.map(style => [`${before[0]}的${style[0]}`, before, style[1]] as const))
+  const top = ({ painted }: ReturnType<typeof open>, ids: readonly string[]) => ids.map(id => [id, painted(id).left, painted(id).top] as const)
+  /** 都没有动：差不到 0.05 像素 */
+  const expectSame = (actual: ReturnType<typeof top>, expected: ReturnType<typeof top>, message: string): void => {
+    const near = actual.map(([id, left, y], index) => [id, Math.abs(left - (expected[index]?.[1] ?? 0)) < 0.06 ? '在' : left - (expected[index]?.[1] ?? 0), Math.abs(y - (expected[index]?.[2] ?? 0)) < 0.06 ? '在' : y - (expected[index]?.[2] ?? 0)])
+    expect(near, message).toEqual(actual.map(([id]) => [id, '在', '在']))
+  }
+
+  it.each(cases)('%s：一句话中间的图片改成浮动，它与已有的浮动图片都不动', (_name, [, text, images], style) => {
+    for (const kinds of EXISTING) {
+      for (const [label, wrap] of FLOATS) {
+        const others = existing(kinds)
+        const doc = open(docOf(`${text}${'\b'.repeat(kinds.length)}${MINE.slice(0, 20)}\b${MINE.slice(20)}\r${words(10, 9000)}\r\n`, [...images, ...others, { id: 'a', width: 80, height: 40 }], { [MINE]: style }))
+        const ids = ['a', ...others.map(({ id }) => id)]
+        const before = top(doc, ids)
+        doc.wrap(wrap, 'a')
+        expectSame(top(doc, ids), before, `已有 ${kinds === '' ? '无' : kinds}，改成${label}`)
+        doc.undo()
+        expectSame(top(doc, ids), before, `已有 ${kinds === '' ? '无' : kinds}，改成${label}，撤销一步`)
+        expect(doc.snapshot().drawings?.a?.layoutType).toBe(PositionedObjectLayoutType.INLINE)
+      }
+    }
+  })
+
+  it.each(cases)('%s：拖动其中一张，停在松手的地方，别的浮动图片不动', (_name, [, text, images], style) => {
+    for (const kinds of EXISTING.filter(item => item !== '')) {
+      const others = existing(kinds)
+      for (const [index, { id }] of others.entries()) {
+        const doc = open(docOf(`${text}${'\b'.repeat(kinds.length)}${MINE}\r${words(10, 9000)}\r\n`, [...images, ...others], { [MINE]: style }))
+        const rest = others.map(other => other.id).filter(other => other !== id)
+        const before = top(doc, rest)
+        const { left, top: y } = doc.painted(id)
+        doc.drop(id, { left: left + 25, top: y + 12 }, text.length)
+        expectSame(top(doc, [id]), [[id, left + 25, y + 12]], `${kinds} 里拖第 ${index + 1} 张`)
+        expectSame(top(doc, rest), before, `${kinds} 里拖第 ${index + 1} 张，别的`)
+        doc.undo()
+        expectSame(top(doc, [id, ...rest]), [[id, left, y], ...before], `${kinds} 里拖第 ${index + 1} 张，撤销一步`)
+      }
+    }
+  })
+})
+
+describe('引擎把编号那一行推到图片自己的下面（列表项的第一行里另有嵌入型的图片）', () => {
+  const MINE = words(60, 100)
+  const item = (images: readonly SampleImage[]): IDocumentData => docOf(`${words(20, 5000)}\r${'\b'.repeat(images.length)}${MINE.slice(0, 2)}\b${MINE.slice(2)}\r${words(10, 9000)}\r\n`, [...images, { id: 'inline', width: 60, height: 70 }], { [MINE]: ORDERED })
+  const stacked = { id: 'a', width: 80, height: 40, layoutType: PositionedObjectLayoutType.WRAP_TOP_AND_BOTTOM, positionH: { relativeFrom: MARGIN, posOffset: 0 }, positionV: { relativeFrom: PARAGRAPH, posOffset: 60 } }
+
+  it('前提：数据里的偏移改 10，图片动 20', () => {
+    const at = (posOffset: number): number => open(item([{ ...stacked, positionV: { relativeFrom: PARAGRAPH, posOffset } }])).painted('a').top
+    expect(at(70) - at(60)).toBeCloseTo(20, 1)
+  })
+
+  it('拖动、由浮于文字上方改成上下型：照样停在该在的地方，一步撤销', () => {
+    const dragged = open(item([stacked]))
+    const before = dragged.painted('a')
+    const to = { left: before.left + 20, top: before.top + 35 }
+    dragged.drop('a', to, 21)
+    expectAt(dragged.painted('a'), to, '拖动')
+    dragged.undo()
+    expectAt(dragged.painted('a'), before, '撤销拖动')
+
+    const overlay = open(item([{ ...stacked, layoutType: PositionedObjectLayoutType.WRAP_NONE }]))
+    const place = overlay.painted('a')
+    overlay.wrap('wrapTopAndBottom', 'a')
+    expectAt(overlay.painted('a'), place, '改成上下型')
+  })
+})
+
+describe('画布当即跟上', () => {
+  const sample = (): IDocumentData => docOf(`${words(30)}\b${words(100, 30)}\r\n`, [{ id: 'a', width: 100, height: 40 }])
+
+  it.each(FLOATS)('改成%s、撤销、重做：图片不在画布的左上角停留（SDK 排过版之后又把它放回数据里的位置）', (_name, style) => {
+    const doc = open(sample())
+    const from = doc.painted('a')
+    doc.wrap(style, 'a')
+    const floating = doc.painted('a')
+    expectAt(floating, from, '改完')
+    doc.undo()
+    expectAt(doc.painted('a'), from, '撤销')
+    doc.redo()
+    expectAt(doc.painted('a'), floating, '重做')
+  })
+
+  it('只打字的不重画', () => {
+    const redraw = vi.fn()
+    const doc = openLaidOutDoc(sample())
+    docs.push(doc)
+    installFloatingImages(doc.univer, FUniver.newAPI(doc.univer), { unitId: UNIT, snapshot: () => doc.snapshot(), redraw })
+    doc.mutate(JSONX.getInstance().editOp([{ t: TextXActionType.INSERT, len: 1, body: { dataStream: '字' } }], ['body']))
+    expect(redraw).not.toHaveBeenCalled()
   })
 })
 

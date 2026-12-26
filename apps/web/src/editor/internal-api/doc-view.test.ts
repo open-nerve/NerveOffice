@@ -1,12 +1,12 @@
 // 文字文档视图状态的两处内部 API（doc-view.ts，M6-P2 S5 spec §10）：正文里的主选区与主视口的滚动；全部文字选区与键盘焦点（M6-P4 S3）；
-// 把光标放到页面上的一点（M6-P4 S5）；正文的宽（S6）；光标看不看得见（S4 spec §4.4）
+// 把光标放到页面上的一点（M6-P4 S5）；正文的宽、排不排得出来（S6）；光标看不看得见（S4 spec §4.4）
 import { Univer } from '@univerjs/core'
 import { DocSelectionManagerService, DocSkeletonManagerService } from '@univerjs/docs'
-import { DocBackScrollRenderController, DocSelectionRenderService } from '@univerjs/docs-ui'
+import { DocBackScrollRenderController, DocSelectionRenderService, DocsRenderService } from '@univerjs/docs-ui'
 import { IRenderManagerService } from '@univerjs/engine-render'
 import { ILayoutService } from '@univerjs/ui'
 import { describe, expect, it, vi } from 'vitest'
-import { docCaretInView, docMainSelection, docMainViewport, docTextArea, docTextSelections, focusDoc, placeDocCaretAt } from './doc-view.ts'
+import { docCaretInView, docLayoutFailed, docMainSelection, docMainViewport, docTextArea, docTextSelections, focusDoc, placeDocCaretAt } from './doc-view.ts'
 
 const UNIT = 'doc-1'
 
@@ -163,6 +163,28 @@ describe('正文的宽与左边的页边距', () => {
     expect(docTextArea(withPages([{ pageWidth: Number.POSITIVE_INFINITY, marginLeft: 0, marginRight: 0 }]), UNIT)).toBeUndefined()
     expect(docTextArea(withPages([{ pageWidth: 794, marginLeft: 67, marginRight: 67 }]), 'other')).toBeUndefined()
     expect(docTextArea(univerWith(new Map()), UNIT)).toBeUndefined()
+  })
+})
+
+describe('SDK 排不排得出这份文档', () => {
+  const withRender = (unit: object | undefined, docsUi = true): Univer => univerWith(new Map<unknown, unknown>([
+    [IRenderManagerService, { getRenderUnitById: (unitId: string) => unitId === UNIT ? unit : undefined }],
+    ...(docsUi ? [[DocsRenderService, {}] as const] : []),
+  ]))
+  const laidOut = (data: object | null | undefined): object => ({ with: (token: unknown) => token === DocSkeletonManagerService ? { getSkeleton: () => ({ getSkeletonData: () => data }) } : undefined })
+
+  it('第一页算出来了：排得出来', () => {
+    expect(docLayoutFailed(withRender(laidOut({ pages: [{ pageWidth: 794, marginLeft: 67, marginRight: 67 }] })), UNIT)).toBe(false)
+  })
+
+  it('界面插件在，渲染单元却没建起来、或者没有排版结果：排不出来', () => {
+    expect(docLayoutFailed(withRender(undefined), UNIT)).toBe(true)
+    expect(docLayoutFailed(withRender(laidOut(null)), UNIT)).toBe(true)
+    expect(docLayoutFailed(withRender(laidOut({ pages: [] })), UNIT)).toBe(true)
+  })
+
+  it('没有注册界面插件（不画）：不算', () => {
+    expect(docLayoutFailed(withRender(undefined, false), UNIT)).toBe(false)
   })
 })
 

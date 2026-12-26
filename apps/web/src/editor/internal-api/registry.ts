@@ -33,7 +33,7 @@ export interface InternalApiEntry {
 const DOC_VIEW_SDK = {
   '@univerjs/core': ['Injector', 'Univer'],
   '@univerjs/docs': ['DocSelectionManagerService', 'DocSkeletonManagerService'],
-  '@univerjs/docs-ui': ['DocBackScrollRenderController', 'DocSelectionRenderService', 'VIEWPORT_KEY'],
+  '@univerjs/docs-ui': ['DocBackScrollRenderController', 'DocSelectionRenderService', 'DocsRenderService', 'VIEWPORT_KEY'],
   '@univerjs/engine-render': ['IRenderManagerService'],
   '@univerjs/ui': ['ILayoutService'],
 } as const
@@ -708,18 +708,20 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
     evidence: '1.0.1 docs-ui 的 lib/es/index.js：DocSelectionRenderController 在触屏上点一下正文时，先 getTransformer().clearSelectedObjects()，再 setCursorManually(offsetX, offsetY, true, true, { strict: false })，坐标以画布的左上角为准；它当即写进选区服务、键盘焦点回到隐藏输入框（_shouldPreserveExternalFocus 时除外）',
     regression: `单元测试 internal-api/doc-view.test.ts、doc-images/image-policy.test.ts；${DOC_TRANSFER_REGRESSION}`,
   },
-  ...['interceptDocPaste', 'DocPastePayload', 'replaceDocHtmlConverter', 'hookDocClipboard', 'transformCopiedHtml', 'DOC_FRAGMENT_TYPE', 'dropDocFragment'].map(name => ({
+  ...['interceptDocPaste', 'DocPastePayload', 'replaceDocHtmlConverter', 'undoBrokenDocPaste', 'hookDocClipboard', 'transformCopiedHtml', 'DOC_FRAGMENT_TYPE', 'dropDocFragment'].map(name => ({
     name,
     origin: '平台对文字文档的剪贴板服务（@univerjs/docs-ui 的 IDocClipboardService）与复制成 HTML 的导出服务（DocHtmlExportService）的窄封装（Facade 之外；经不连带表格的界面出口 common-ui.ts）',
     sdk: {
-      '@univerjs/core': ['IDisposable', 'IDocumentBody', 'IDocumentData', 'Injector', 'toDisposable', 'Univer'],
+      '@univerjs/core': ['DocumentDataModel', 'IDisposable', 'IDocumentBody', 'IDocumentData', 'Injector', 'IUndoRedoService', 'IUniverInstanceService', 'JSONXActions', 'toDisposable', 'Univer', 'UniverInstanceType'],
+      '@univerjs/docs': ['DocSelectionManagerService', 'DocStateChangeManagerService', 'transformDocumentTextRanges'],
       '@univerjs/docs-ui': ['DocHtmlExportService', 'IDocClipboardHook', 'IDocClipboardService'],
     },
-    purpose: '文字文档的粘贴与复制（M6-P4 S5 spec §3、S6 spec §2）。interceptDocPaste 在服务实例上包一层 legacyPaste：键盘、右键、段落把手与“粘贴选项”最后都到这一个方法（浏览器不给用剪贴板接口、贴本页内存里那一份时除外），只有图片文件的交给平台的图片流程，夹带图片的先上传。replaceDocHtmlConverter 换掉服务私有的 HTML 转换器（_htmlToUDM）：SDK 的转换丢内容、编号与链接会错位，多行代码块会让整份文档存不了（P4 设计 §2.4）；字段不在时抛错。hookDocClipboard 挂上钩子：写进文档之前清洗正文与随它的数据，复制时改对片段的下标，SDK 自己带的图片不收。transformCopiedHtml 在复制成 HTML 之前把几格的下标改对，字体、颜色与地址换成规范的写法（UR-014）。DOC_FRAGMENT_TYPE 用来认出本平台复制的内容（随带的图片文件不当成要插的图片）；dropDocFragment 在夹带的图片上传好之后去掉 HTML 注释里的片段：那里面还是原来的地址，SDK 有它就不看换过地址的 HTML',
+    purpose: '文字文档的粘贴与复制（M6-P4 S5 spec §3、S6 spec §2）。interceptDocPaste 在服务实例上包一层 legacyPaste：键盘、右键、段落把手与“粘贴选项”最后都到这一个方法（浏览器不给用剪贴板接口、贴本页内存里那一份时除外），只有图片文件的交给平台的图片流程，夹带图片的先上传。replaceDocHtmlConverter 换掉服务私有的 HTML 转换器（_htmlToUDM）：SDK 的转换丢内容、编号与链接会错位，多行代码块会让整份文档存不了（P4 设计 §2.4）；字段不在时抛错。undoBrokenDocPaste 包一层服务私有的 _paste（每条路都经过，同步）：排版抛出来的错误它自己接住、只交回 false，这时正文已经改了，平台用历史的 rollback 退回粘贴之前；方法不在时抛错。hookDocClipboard 挂上钩子：写进文档之前清洗正文与随它的数据，复制时改对片段的下标，SDK 自己带的图片不收。transformCopiedHtml 在复制成 HTML 之前把几格的下标改对，字体、颜色与地址换成规范的写法（UR-014）。DOC_FRAGMENT_TYPE 用来认出本平台复制的内容（随带的图片文件不当成要插的图片）；dropDocFragment 在夹带的图片上传好之后去掉 HTML 注释里的片段：那里面还是原来的地址，SDK 有它就不看换过地址的 HTML',
     evidence: [
       '1.0.1 docs-ui 的 lib/es/index.js：DocClipboardController 收到 paste 事件之后、DocClipboardService.pasteFromClipboard 读完剪贴板之后，都经 this 调用 legacyPaste({ html, text, internalJson, files, unitId, mode })；supportClipboard 为假时 pasteFromClipboard 直接用 _memoryClipboardData，不经过它；“下一次按纯文本”的标记在它里面同步取走，所以要交给 SDK 的当即就交；',
       '_genDocDataFromHtmlAndText 的次序是内部片段、HTML 注释里的片段、本页刚复制的那一份，都没有时才用 _htmlToUDM.convert(html, { unitId })，每次现取这个字段；粘贴选项切换方式（changePasteMode）撤销之后重新粘贴，也经过它；',
       '_paste 依次调用各钩子的 onBeforePaste(body, { documentData, targetUnitId })，以交回的正文与 documentData 的其余部分执行 doc.command.inner-paste，不能取消；onBeforePasteImage 交回 null 的图片不收；',
+      '_paste 用 try 包着 syncExecuteCommand，接住之后记一行“clipboard is empty.”、交回 false，不退回；core 的 CommandService 在命令抛错时不清掉执行栈上的这一项，接着执行的变更都带上它的 trigger、记进历史（_attachMutationTrigger），所以退回的变更写明 noHistory；rollback(id, unitId) 核对最后一项的 id 之后弹出、执行它的 undoMutations，不放进重做；',
       '复制时把选中的几段拼成一份之后调用 onCopyDocData(data, { sourceDocuments })；DocHtmlExportService 先深拷贝再依次经过登记的转换（在 onCopyDocData 之前，各份分开写）；',
       'embedInternalClipboardFragment 把片段编码之后写在 HTML 开头的注释里，extractInternalClipboardFragmentFromHtml 按同一种写法找出来',
     ].join(''),
@@ -746,6 +748,14 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
     purpose: '插入图片时决定画面要不要跟过去（M6-P4 S4 spec §4.4，doc-images/image-policy.ts）：上传期间用户滚到了别处，光标看不见了，变更就带 isEditing: false。SDK 的变更默认算正在编辑，选区一变就把光标滚进画面，一次插几张会一次次把画面拉回来',
     evidence: '1.0.1 docs 的 lib/es/index.js：变更的 isEditing 默认为真，随选区一起交给刷新（:1349-1376）；docs-ui 的 DocBackScrollRenderController 只在它为真时滚（:11671-11694），看的是光标的内容框与主视口的 viewBound（scrollToNode :11811）；TextRange.getAbsolutePosition（:2389）给的就是这一处，SDK 摆隐藏输入框用的是同一个。光标跟在图片后面时与图片一样高（浏览器里量过），所以看它的下端',
     regression: `单元测试 internal-api/doc-view.test.ts、${DOC_IMAGE_REGRESSION}`,
+  },
+  {
+    name: 'docLayoutFailed',
+    origin: '平台对文字文档排版结果（@univerjs/docs 的 DocSkeletonManagerService，经渲染服务取）的窄封装（经不连带表格的界面出口 common-ui.ts）',
+    sdk: DOC_VIEW_SDK,
+    purpose: '打开之后核对 SDK 排出来了没有（M6-P4 S6 spec §4，doc-editor.ts）：没有就报 layout-failed，页面说加载失败、给出从历史恢复的入口。不核对时画面是一片空白，页头照样写着已保存、还能进入编辑',
+    evidence: '1.0.1 docs-ui 的 lib/es/index.js：DocsRenderService 在文档创建时建渲染单元；docs 的 DocSkeletonManagerService 在构造时就排版（_init → recalculate），抛出的错误经订阅者冒成页面错误，渲染单元没有登记上（getRenderUnitById 取不到）；生命周期由 ui 推进，照样到 Rendered（浏览器里核对过）',
+    regression: '单元测试 internal-api/doc-view.test.ts、doc-editor.test.ts；E2E tests/e2e/specs/doc-editor/open-check.spec.ts',
   },
   {
     name: 'docTextArea',
@@ -813,9 +823,9 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
       '@univerjs/drawing': ['getDrawingShapeKeyByDrawingSearch'],
       '@univerjs/engine-render': ['Documents', 'IRenderManagerService'],
     },
-    purpose: '文字文档的浮动图片留在画面上原来的、松手的地方，字绕得开（M6-P4 S10 spec §4，doc-images/image-float.ts；UR-057、UR-058、UR-068～UR-073）：图片现在占着哪里（排版结果里的、画布上的）、一段从哪里算起、换成数据里唯一的一种写法；图片的数据比排版用的新时重新排一次。渲染单元、排版结果不在，或者分了页（连续版式只有一页）时不改写，照 SDK 的',
+    purpose: '文字文档的浮动图片留在画面上原来的、松手的地方，字绕得开（M6-P4 S10 spec §4，doc-images/image-float.ts；UR-057、UR-058、UR-068～UR-073）：图片现在占着哪里（排版结果里的、画布上的）、段落的起点（量图片离它多远）、换成数据里唯一的一种写法；图片的数据比排版用的新时重新排一次，交回排了没有。渲染单元、排版结果不在，或者分了页（连续版式只有一页）时不改写，照 SDK 的',
     evidence: [
-      '1.0.1 engine-render 的 lib/es/index.js：getPositionHorizon 里以页边距为准的是 posOffset + marginLeft，getPositionVertical 里以段落为准的从 blockAnchorTop 算起，它是上一行的底（_lineOperator 的 lineTop）；记着它的 drawingAnchor 在回头重排时被 resetContext 清空，不能用；',
+      '1.0.1 engine-render 的 lib/es/index.js：getPositionHorizon 里以页边距为准的是 posOffset + marginLeft，getPositionVertical 里以段落为准的从 blockAnchorTop 算起，多数时候是上一行的底（_lineOperator 的 lineTop），上下型的图片取它那一行推下去之后的（newLineTop），列表项里编号与占位同一行、差得最多；记着它的 drawingAnchor 在回头重排时被 resetContext 清空，不能用；',
       'docs-drawing-ui 的 lib/es/index.js：画的时候 aLeft 再加一次页边距，以页面为准的从页面的左边量（_collectDrawingPosition，:2965）；docs-ui 的 doesDocMutationRequireLayout 认定衬于、浮于文字的图片只改位置时不用重排，docs-drawing-ui 画的却还是排版结果里的 aLeft、aTop；',
       '排版时用的图片数据（drawingOrigin）与快照里的是同一个对象，变更之后不是了就说明还没有排过；DocRenderController.reRender(unitId) 当即整份重排、刷新图片',
     ].join(''),
@@ -862,13 +872,13 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
     ].join(''),
     regression: `单元测试 internal-api/doc-image-edit.test.ts（同一处的结果与 SDK 自己的写法逐项相同）、${DOC_IMAGE_REGRESSION}`,
   })),
-  ...['changeDocImages', 'DOC_IMAGE_WRAPS', 'isDocImageWrapStyle', 'floatingImagePosition'].map(name => ({
+  ...['changeDocImages', 'changesDocImages', 'DOC_IMAGE_WRAPS', 'isDocImageWrapStyle', 'floatingImagePosition', 'isPlacedFloating'].map(name => ({
     name,
-    origin: '@univerjs/core 公开导出的 TextX、JSONX 的窄封装：改图片的环绕方式、位置与占位（Facade 之外，经不连带表格的出口 common.ts）',
+    origin: '@univerjs/core 公开导出的 TextX、JSONX 的窄封装：改图片的环绕方式、位置与占位，认出一次变更动了图片的数据没有（Facade 之外，经不连带表格的出口 common.ts）',
     sdk: {
-      '@univerjs/core': ['BooleanNumber', 'ICustomBlock', 'IDocumentData', 'JSONX', 'JSONXActions', 'JSONXPath', 'ObjectRelativeFromH', 'ObjectRelativeFromV', 'PositionedObjectLayoutType', 'TextXAction', 'TextXActionType'],
+      '@univerjs/core': ['BooleanNumber', 'ICustomBlock', 'IDocDrawingBase', 'IDocumentData', 'JSONX', 'JSONXActions', 'JSONXPath', 'ObjectRelativeFromH', 'ObjectRelativeFromV', 'PositionedObjectLayoutType', 'TextXAction', 'TextXActionType'],
     },
-    purpose: '文字文档的浮动图片（M6-P4 S10 spec §4.1、§4.2，doc-images/image-float.ts；粘贴带来的浮动图片用同一种位置，doc-paste/clean-styles.ts）：几张图片的环绕方式、位置与占位的先后在同一次变更里，一步撤销。位置只写一种：水平以页边距为准、竖直以占位所在的段落为准，别的写法在连续版式里绕排与画的地方对不上',
+    purpose: '文字文档的浮动图片（M6-P4 S10 spec §4.1、§4.2，doc-images/image-float.ts；粘贴带来的浮动图片用同一种位置，doc-paste/clean-styles.ts）：几张图片的环绕方式、位置与占位的先后在同一次变更里，一步撤销；改完量出来差多少，另一次变更补上（down），与它合成一步。位置只写一种：水平以页边距为准、竖直以占位所在的段落为准，别的写法在连续版式里绕排与画的地方对不上',
     evidence: '1.0.1 docs-drawing 的 lib/es/index.js：WRAPPING_STYLE_TO_LAYOUT_TYPE 给出五种环绕的 layoutType，UpdateDocDrawingWrappingStyleCommand 只有衬于、浮于文字时写 behindDoc（:555）；它带的位置由 docs-drawing-ui 在执行前换算（_preserveWrappingStylePosition，:1907），占位不动',
     regression: `单元测试 internal-api/doc-image-edit.test.ts（环绕的名字与取值同 SDK 导出的）、${DOC_IMAGE_FLOAT_REGRESSION}`,
   })),

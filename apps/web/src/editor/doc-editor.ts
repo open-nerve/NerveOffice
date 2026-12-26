@@ -20,7 +20,8 @@
 // 5. 取出快照里的资源（打开自检的"之前"一侧：SDK 会改动交给它的对象）；createDocument，核对 unitId；
 // 6. 刚建好时第一次打开自检（profile/open-check.ts）；装上内容进来的几条路（doc-content.ts，M6-P4：粘贴、链接、图片、拖放；所属的插件
 //    没有注册时不接管，A17）；输入策略接上文档（读正文与选区、按命令的 id 执行，S3 spec §6.2）；只读时整份文档设为只读（没设成报
-//    read-only-failed）；等渲染完成（READY_TIMEOUT_MS），只读时清空本文档的撤销栈；就绪之后再核对一次 hook 集合与加载问题；
+//    read-only-failed）；等渲染完成（READY_TIMEOUT_MS），SDK 排不出来的报 layout-failed；只读时清空本文档的撤销栈；就绪之后再核对一次 hook
+//    集合与加载问题；
 // 7. 测试构建：装上探针（testing/doc-probe.ts，window.__nerveDocProbe）。探针、档案故障开关与输入策略开关都只能动态引入（lint），生产构建里这些分支与分块都被去掉。
 // 任何一步失败都按相反的顺序销毁已经创建的一切并抛出（加载的各个阶段抛 DocEditorLoadError，带原因；其余意外的错误原样抛出），
 // 页面显示"编辑器加载失败"。打开自检的失败不是加载失败：编辑器照常返回，结果在 openCheck 上，能不能编辑由编辑器页决定。
@@ -63,7 +64,7 @@ import { parseDocumentSnapshot } from './document-snapshot.ts'
 import { createEditorUniver, EDITOR_ACCESS_ATTRIBUTE, READY_TIMEOUT_MS } from './editor-instance.ts'
 import { liveAssetPaths } from './images/live-asset-paths.ts'
 import { createPlatformImageIo } from './images/platform-image-io.ts'
-import { closeImagePreview, docMainSelection, docMainViewport, invalidateImageRendering } from './internal-api/common-ui.ts'
+import { closeImagePreview, docLayoutFailed, docMainSelection, docMainViewport, invalidateImageRendering } from './internal-api/common-ui.ts'
 import { clearDocInsertPosition, createResourceLoadGuard, peekDocInsertPosition } from './internal-api/common.ts'
 import { watchLifecycle } from './lifecycle-watch.ts'
 import { watchPanelDebounces } from './panel-debounce-watch.ts'
@@ -356,6 +357,7 @@ async function mount(options: CreateDocEditorOptions, snapshot: DocumentSnapshot
     snapshot: liveSnapshot,
     typingStyle: offset => typingStyleAt(fDocument.getBody(), offset, defaultColor()),
     placeCaret,
+    redraw: redrawDrawings,
     identity,
     io: images,
     composition,
@@ -388,6 +390,9 @@ async function mount(options: CreateDocEditorOptions, snapshot: DocumentSnapshot
     }
   }
   await withDeadline(lifecycle.rendered, READY_TIMEOUT_MS, () => new DocEditorLoadError('ready-timeout', `${READY_TIMEOUT_MS / 1000} 秒内没有渲染完成`))
+  // 排不出来时画面是一片空白，页头却写着已保存、还能进入编辑：当作加载失败，页面给出从历史恢复的入口
+  if (docLayoutFailed(univer, snapshot.unitId))
+    throw new DocEditorLoadError('layout-failed', '文档排不出来')
   // 就绪时清空本文档的撤销栈（以只读创建时本来就空，照样清一次）
   readOnly?.clearUndoStack()
   // 就绪之后再核对一次 hook 集合与这之前记下的加载问题：防 SDK 把注册挪到更晚

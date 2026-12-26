@@ -66,6 +66,18 @@ describe('写进文档之前的清洗', () => {
     expect(report).toEqual({ ...newPasteReport(), cellImages: 1, cellTables: true })
   })
 
+  it('整张表格贴进正文：格子里的图片去掉、记下几张，外面的留着；只有图片的表格去掉之后什么也不剩', () => {
+    const drawings = { d: image(ASSET) } as never
+    const block = (startIndex: number) => ({ startIndex, blockId: 'd' })
+    const table = (...cells: string[]): string => `\x1A\x1B${cells.map(cell).join('')}\x0E\x0F`
+    const { body, data, report } = clean({ dataStream: `甲\b\r${table('a\b', '\b\b')}`, customBlocks: [block(1), block(7), block(12), block(13)] }, { data: { drawings } })
+    expect(body.dataStream).toBe(`甲\b\r${table('a', '')}`)
+    expect(data.drawingsOrder).toHaveLength(1)
+    expect(report).toEqual({ ...newPasteReport(), cellImages: 3 })
+    const only = table('\b', '\b')
+    expect(clean({ dataStream: only, customBlocks: [block(only.indexOf('\b')), block(only.lastIndexOf('\b'))] }, { data: { drawings } })).toMatchObject({ body: { dataStream: '' }, report: { cellImages: 2, empty: true } })
+  })
+
   it('结构读不通：按纯文本，记下来', () => {
     const { body, report } = clean({ dataStream: `甲\r\x1A\x1B\x1C乙\r\n`, paragraphs: [{ startIndex: 1, paragraphId: 'p', paragraphStyle: { horizontalAlign: 2 } }, { startIndex: 6, paragraphId: 'q' }] })
     expect(body.dataStream).toBe('甲\r乙\r')

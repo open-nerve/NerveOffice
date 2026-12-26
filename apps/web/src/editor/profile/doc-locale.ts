@@ -52,6 +52,8 @@ export const DOC_PASTE_TEXTS = {
   images: (count: number): string => `有 ${count} 张图片没有带进来，请在原处复制图片再粘贴，或者用“插入图片”。`,
   nothing: '没有可以粘贴的内容。',
   failed: '没有粘贴进来，请再试一次。',
+  /** SDK 排不出来，已经退回去了：再试也一样 */
+  undone: '这段内容排不出来，没有粘贴，正文没有变。',
   moved: '上传图片期间正文或光标变了，没有粘贴，请再粘贴一次。',
 } as const
 

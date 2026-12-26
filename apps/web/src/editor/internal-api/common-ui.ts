@@ -2,7 +2,7 @@
 // 走得到的同目录文件不引用表格与公式的包（registry.test.ts 核对），文字文档的分块才不带它们。每一项在 registry.ts 登记；这个文件只写再导出
 export { contextMenuHosts } from './context-menu.ts'
 export type { DocPastePayload } from './doc-clipboard.ts'
-export { DOC_FRAGMENT_TYPE, dropDocFragment, hookDocClipboard, interceptDocPaste, replaceDocHtmlConverter, transformCopiedHtml } from './doc-clipboard.ts'
+export { DOC_FRAGMENT_TYPE, dropDocFragment, hookDocClipboard, interceptDocPaste, replaceDocHtmlConverter, transformCopiedHtml, undoBrokenDocPaste } from './doc-clipboard.ts'
 export { openDocDialog } from './doc-dialog.ts'
 export { docDrawingRect, docTextIn, laidOutLines } from './doc-drawing-rect.ts'
 export { installDocImageKeys } from './doc-image-keys.ts'
@@ -11,7 +11,7 @@ export { coverDocImages, deselectDocImages, selectedDocImages } from './doc-imag
 export { clearDocHiddenInput, docHiddenInputText, isAnyDocHiddenInput, isDocHiddenInput, isDocHiddenInputScroll } from './doc-input.ts'
 export { replaceDocMenuButton } from './doc-menu.ts'
 export { watchDocSlashMenuRequests } from './doc-slash-menu.ts'
-export { docCaretInView, docMainSelection, docMainViewport, docTextArea, docTextSelections, focusDoc, placeDocCaretAt } from './doc-view.ts'
+export { docCaretInView, docLayoutFailed, docMainSelection, docMainViewport, docTextArea, docTextSelections, focusDoc, placeDocCaretAt } from './doc-view.ts'
 export { hideDocDrawingPosition, hideDrawingArrange } from './drawing-panel.ts'
 export { closeImagePreview, imageServiceOverride, invalidateImageRendering } from './image-services.ts'
 export type { IImageIoServiceParam } from '@univerjs/core'

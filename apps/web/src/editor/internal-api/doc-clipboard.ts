@@ -4,14 +4,17 @@
 //   （http 访问），右键与段落把手贴本页刚复制、留在内存里的那一份，不经过它；清洗照常（钩子），只少了分流与说明，正式部署是 HTTPS；
 // - HTML 转成正文的那一个转换器：服务的私有字段 _htmlToUDM，只在没有内部片段、也不是本页刚复制的内容时用（_genDocDataFromHtmlAndText），
 //   粘贴选项从“仅保留文本”换回来时也经过它。换掉它，别的都照 SDK 原来的走；没有这个字段（SDK 升级改了）时抛错，不悄悄用回 SDK 的；
+// - 写进文档的 _paste（私有方法，同步，每条路都经过）：排版抛出来的错误它自己接住、只交回 false，那时正文已经改了，会照常自动保存。包一层，
+//   这时把正文退回去；没有这个方法时同样抛错；
 // - 钩子：onBeforePaste 能改正文与随它的数据、不能取消；onCopyDocData 能改复制出去的片段；
 // - 复制成 HTML 之前的转换：DocHtmlExportService.registerTransformer，拿到的是复制用的副本；
 // - 复制时写进剪贴板的完整片段（DOC_INTERNAL_FRAGMENT_MIME 与 DOC_INTERNAL_FRAGMENT_COMMENT_PREFIX，都没有导出）：一份是自己的类型，
 //   浏览器多半不收；一份编码之后放在 HTML 开头的注释里。粘贴时 SDK 有片段就不看 HTML 本身
-import type { IDisposable, IDocumentBody, IDocumentData, Univer } from '@univerjs/core'
+import type { DocumentDataModel, IDisposable, IDocumentBody, IDocumentData, Univer } from '@univerjs/core'
 import type { IDocClipboardHook } from '@univerjs/docs-ui'
-import { toDisposable } from '@univerjs/core'
+import { IUndoRedoService, IUniverInstanceService, toDisposable, UniverInstanceType } from '@univerjs/core'
 import { DocHtmlExportService, IDocClipboardService } from '@univerjs/docs-ui'
+import { flushDocHistory } from './doc-offsets.ts'
 import { injectorOf } from './injector.ts'
 
 /** 完整片段在剪贴板里的类型 */
@@ -50,6 +53,43 @@ export function replaceDocHtmlConverter(univer: Univer, convert: HtmlConverter['
   service._htmlToUDM = { convert }
   return toDisposable(() => {
     service._htmlToUDM = sdk
+  })
+}
+
+interface PasteWriter {
+  _paste?: (data: Partial<IDocumentData>, unitId?: string) => boolean
+}
+
+/**
+ * 粘贴写到一半出错时，把正文退回粘贴之前（用 SDK 历史的 rollback，不留重做），再通知 undone。写进文档是同步的，前后一比就知道是这一次改的，
+ * 不会把用户的键入一起退掉。命令抛错之后，SDK 的命令服务把它一直留在执行栈上，接着执行的变更都算到它名下、记进历史，所以退回的那次写明不进
+ * 历史。交回的 dispose 还原
+ */
+export function undoBrokenDocPaste(univer: Univer, unitId: string, undone: () => void): IDisposable {
+  const injector = injectorOf(univer)
+  const service = injector.get(IDocClipboardService) as unknown as PasteWriter
+  const sdk = service._paste
+  if (typeof sdk !== 'function')
+    throw new Error('剪贴板服务里没有写进文档的方法')
+  const text = (): string | undefined => injector.get(IUniverInstanceService).getUnit<DocumentDataModel>(unitId, UniverInstanceType.UNIVER_DOC)?.getBody()?.dataStream
+  service._paste = (data, target) => {
+    const before = text()
+    if (sdk.call(service, data, target))
+      return true
+    if (text() === before)
+      return false
+    flushDocHistory(univer, unitId)
+    const history = injector.get(IUndoRedoService)
+    const written = history.pitchTopUndoElement()
+    for (const { params } of written?.undoMutations ?? [])
+      Object.assign(params ?? {}, { noHistory: true })
+    // 文档的历史没有 id，rollback 按它核对最后一项
+    history.rollback(written?.id as string, unitId)
+    undone()
+    return false
+  }
+  return toDisposable(() => {
+    service._paste = sdk
   })
 }
 

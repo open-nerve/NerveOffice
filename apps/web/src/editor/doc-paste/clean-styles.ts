@@ -3,7 +3,7 @@
 // - 数字要在合理的范围里，颜色、字体换成规范的写法，id 只收 SDK 会用的字符；
 // - SDK 排版、绘制时必取的字段（边框的颜色、列宽、行高、图片的位置与尺寸）缺了就抛错，这份文档从此打不开。所以缺一项就整项不要，
 //   或者用平台自己新建的那一份里的（complete 与 base；paste-layout.test.ts 真的排一遍）；
-// - 多出来的字段一律不要：平台不开放、SDK 也不会在新式版面里画出来的那些（分页控制、脚注等）随之去掉
+// - 多出来的字段一律不要：SDK 不会在新式版面里画出来的（分页控制、脚注等），平台没有入口、写得离谱时改不回来的（表格的行高、内边距与缩进）
 import type { IBullet, IDocumentData, IParagraphStyle, ITable, ITableCell, ITextStyle } from '@univerjs/core'
 import { floatingImagePosition, pasteListType } from '../internal-api/common.ts'
 import { cleanColor, cleanFontFamily } from './css-values.ts'
@@ -63,8 +63,8 @@ const TEXT: Fields = {
 }
 
 /** 长度：数字加单位；早期的数据里可以直接是数字 */
-const lengthFrom = (min: number): Check => value => complete(object({ v: number(min, 5000), u: integer(0, 4) }), 'v')(typeof value === 'number' ? { v: value } : value)
-const length = lengthFrom(-5000)
+const lengthIn = (min: number, max: number): Check => value => complete(object({ v: number(min, max), u: integer(0, 4) }), 'v')(typeof value === 'number' ? { v: value } : value)
+const length = lengthIn(-5000, 5000)
 /** 没有颜色的整条不要：SDK 比较相邻两段的边框、画边框时都直接取颜色 */
 const paragraphBorder = complete(object({ color: borderColor, width: number(0, 100), padding: number(0, 100), dashStyle: integer(0, 3) }), 'color')
 const PARAGRAPH: Fields = {
@@ -108,8 +108,7 @@ export function cleanBullet(value: unknown, lists: IDocumentData['lists']): IBul
   return { nestingLevel: 0, ...bullet, listType: pasteListType(record(value).listType, lists) } as unknown as IBullet
 }
 
-const cellBorder = object({ color: borderColor, width: lengthFrom(0), dashStyle: integer(0, 3) })
-const cellMargin = object({ start: length, end: length, top: length, bottom: length })
+const cellBorder = object({ color: borderColor, width: lengthIn(0, 20), dashStyle: integer(0, 3) })
 const CELL: Fields = {
   rowSpan: integer(0, 10_000),
   columnSpan: integer(0, 1000),
@@ -118,45 +117,45 @@ const CELL: Fields = {
   borderBottom: cellBorder,
   borderLeft: cellBorder,
   borderRight: cellBorder,
-  margin: cellMargin,
   vAlign: integer(0, 4),
 }
-const ROW: Fields = { trHeight: complete(object({ val: lengthFrom(0), hRule: integer(0, 2) }), 'val'), cantSplit: flag, isFirstRow: flag, repeatHeaderRow: flag }
-/** 列宽：0 或负数的这一列，文字看不见 */
-const columnWidth = lengthFrom(1)
-/** 表格本身的：对齐（靠左、居中、靠右，别的 SDK 排版时抛错）、左缩进、单元格的内边距；环绕与绝对位置不收（平台没有这样的入口） */
-const TABLE: Fields = { align: integer(0, 2), indent: length, cellMargin, description: shortText }
+/** 表格本身的：对齐（靠左、居中、靠右，别的 SDK 排版时抛错）；环绕与绝对位置同样没有入口，不收 */
+const TABLE: Fields = { align: integer(0, 2), description: shortText }
 
 function list(value: unknown): readonly unknown[] {
   return Array.isArray(value) ? value : []
 }
 
+/** 数据里每一列写的宽；列数对不上时都算没有写 */
+export function writtenColumnWidths(value: unknown, columns: number): (number | undefined)[] {
+  const written = list(record(value).tableColumns)
+  return Array.from({ length: columns }, (_, index) => {
+    const width = written.length === columns ? record(length(record(record(written[index]).size).width)).v : undefined
+    return typeof width === 'number' ? width : undefined
+  })
+}
+
 /**
- * 表格的数据：在 base（按行数、列数新建的一份）上换成 value 里认识的。行数、每行的格数都要与 base 相同，否则按 base（正文里有几格是准的）。
+ * 表格的数据：在 base（按行数、列宽新建的一份）上换成 value 里认识的。行数、每行的格数都要与 base 相同，否则按 base（正文里有几格是准的）。
  * 合并的格子要对得上：整张表里有一处超出范围，就都不合并
  */
 export function cleanTable(value: unknown, base: ITable): ITable {
   const source = record(value)
-  const rows = list(source.tableRows).map(row => ({ source: row, cells: list(record(row).tableCells) }))
-  if (rows.length !== base.tableRows.length || rows.some((row, index) => row.cells.length !== base.tableRows[index]?.tableCells.length))
+  const rows = list(source.tableRows).map(row => list(record(row).tableCells))
+  if (rows.length !== base.tableRows.length || rows.some((row, index) => row.length !== base.tableRows[index]?.tableCells.length))
     return base
-  const columns = list(source.tableColumns).map(column => columnWidth(record(record(column).size).width))
-  const cells = rows.map(row => row.cells.map(cell => pick(cell, CELL) as ITableCell | undefined))
+  const cells = rows.map(row => row.map(cell => pick(cell, CELL) as ITableCell | undefined))
   const merged = spansFit(cells)
   return {
     ...base,
     ...pick(source, TABLE),
     tableRows: base.tableRows.map((row, index) => ({
       ...row,
-      ...pick(rows[index]?.source, ROW),
       tableCells: row.tableCells.map((cell, column) => {
         const { rowSpan, columnSpan, ...rest } = cells[index]?.[column] ?? {}
         return { ...cell, ...rest, ...(merged && rowSpan !== undefined ? { rowSpan } : {}), ...(merged && columnSpan !== undefined ? { columnSpan } : {}) }
       }),
     })),
-    tableColumns: base.tableColumns.map((column, index) => columns.length === base.tableColumns.length && columns[index] !== undefined
-      ? { ...column, size: { ...column.size, width: columns[index] as { readonly v: number } } }
-      : column),
   }
 }
 

@@ -1,9 +1,9 @@
 // 图片插进正文、改图片的变更（doc-image-edit.ts，M6-P4 S4 spec §5、S10 spec §4）：用 core 真实的 JSONX 执行与撤销，并与 SDK 自己的写法对照
 import type { IDocumentData, JSONXActions } from '@univerjs/core'
-import { BuildTextUtils, DocumentDataModel, JSON1, JSONX } from '@univerjs/core'
+import { BuildTextUtils, DocumentDataModel, JSON1, JSONX, TextXActionType } from '@univerjs/core'
 import { TextWrappingStyle, WRAPPING_STYLE_TO_LAYOUT_TYPE } from '@univerjs/docs-drawing'
 import { describe, expect, it } from 'vitest'
-import { changeDocImages, DOC_IMAGE_WRAPS, insertDocImage, isDocImageWrapStyle } from './doc-image-edit.ts'
+import { changeDocImages, changesDocImages, DOC_IMAGE_WRAPS, insertDocImage, isDocImageWrapStyle, isPlacedFloating } from './doc-image-edit.ts'
 
 const IMAGE = { unitId: 'doc-1', drawingId: 'new', source: '/api/assets/11111111-1111-4111-8111-111111111111', width: 200, height: 100 }
 
@@ -145,6 +145,22 @@ describe('改图片的环绕方式、位置与占位', () => {
     const { body } = apply(data, changeDocImages(data, [{ drawingId: 'old0', wrap: 'wrapSquare', moveTo: 0 }]))
     expect(body?.dataStream).toBe('\b甲乙丙丁\r\n')
     expect(body?.customRanges).toEqual([{ ...link, startIndex: 2, endIndex: 3 }])
+  })
+
+  it('竖直再往下多少：参照与水平不变；从数据里认得出动了图片没有', () => {
+    const data = placedIn('甲\b乙\r\n')
+    const down = changeDocImages(data, [{ drawingId: 'old0', down: -2.5 }])
+    expect(apply(data, down).drawings?.old0?.docTransform).toEqual({ ...data.drawings?.old0?.docTransform, positionV: { relativeFrom: 1, posOffset: -2.5 } })
+    expect(changesDocImages(down)).toBe(true)
+    expect(changesDocImages(changeDocImages(data, [{ drawingId: 'old0', wrap: 'wrapSquare', moveTo: 0 }])), '连同正文一起改').toBe(true)
+    expect(changesDocImages(JSONX.getInstance().editOp([{ t: TextXActionType.INSERT, len: 1, body: { dataStream: '字' } }], ['body']))).toBe(false)
+    expect(changesDocImages(null)).toBe(false)
+  })
+
+  it('平台的写法：浮动着、水平以页边距为准、竖直以段落为准', () => {
+    const drawing = (layoutType: number, h: number, v: number) => ({ layoutType, docTransform: { size: {}, angle: 0, positionH: { relativeFrom: h, posOffset: 0 }, positionV: { relativeFrom: v, posOffset: 0 } } }) as unknown as Parameters<typeof isPlacedFloating>[0]
+    expect(isPlacedFloating(drawing(3, 3, 1))).toBe(true)
+    expect([drawing(0, 3, 1), drawing(3, 0, 1), drawing(3, 3, 0)].filter(isPlacedFloating)).toEqual([])
   })
 
   it('没有可改的、没有这张图片：null', () => {

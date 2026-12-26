@@ -115,6 +115,15 @@ describe('选中图片之后，文字选区去了别处', () => {
     expect(h.deselected).toHaveBeenCalledOnce()
   })
 
+  it('选区一时没有了：不当即取消，等这一轮执行完；到那时还没有盖着，才取消选中', async () => {
+    const h = open()
+    h.pick('b')
+    h.select()
+    expect(h.deselected, '先等着').not.toHaveBeenCalled()
+    await Promise.resolve()
+    expect(h.deselected).toHaveBeenCalledOnce()
+  })
+
   it('没有选中图片时选区怎么变都不管；停下之后不再管', () => {
     const h = open()
     h.select([0, 0])
@@ -123,6 +132,15 @@ describe('选中图片之后，文字选区去了别处', () => {
     h.pick('b')
     h.stop()
     h.select([0, 0])
+    expect(h.deselected).not.toHaveBeenCalled()
+  })
+
+  it('等着的时候停下了：不再管', async () => {
+    const h = open()
+    h.pick('b')
+    h.select()
+    h.stop()
+    await Promise.resolve()
     expect(h.deselected).not.toHaveBeenCalled()
   })
 })
@@ -136,6 +154,16 @@ describe('选中图片期间占位搬走了（拖动、改环绕方式，以及�
     expect(h.deselected).not.toHaveBeenCalled()
     h.edit([{ startIndex: 1, blockId: 'a' }, { startIndex: 3, blockId: 'b' }], [])
     expect(h.covered).toHaveBeenLastCalledWith(expect.anything(), UNIT, [3])
+  })
+
+  it('原来的偏移落在表格的标记上，SDK 重排之后选区一时没有了：图片仍选中，选区盖到占位上（拖过紧挨着的表格，审查 E-3）', async () => {
+    const h = open()
+    h.pick('b')
+    h.select()
+    h.edit([{ startIndex: 0, blockId: 'b' }, { startIndex: 2, blockId: 'a' }], null)
+    await Promise.resolve()
+    expect(h.covered).toHaveBeenCalledExactlyOnceWith(expect.anything(), UNIT, [0])
+    expect(h.deselected).not.toHaveBeenCalled()
   })
 
   it('选中了几张：都盖上', () => {

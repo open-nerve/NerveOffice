@@ -6,7 +6,7 @@ import { Buffer } from 'node:buffer'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import sharp from 'sharp'
-import { centerOf, drawingRect } from './doc-editing.ts'
+import { centerOf, clickCanvas, drawingRect } from './doc-editing.ts'
 import { docDrawingRect } from './doc-probe.ts'
 import { expect } from './fixtures.ts'
 
@@ -208,9 +208,36 @@ export function imageToolbar(page: Page): Locator {
 
 /** 点图片的中间选中它，等浮动工具栏出来 */
 export async function selectImage(page: Page, drawingId: string): Promise<void> {
-  const { x, y } = centerOf(await drawingRect(page, drawingId))
-  await page.mouse.click(x, y)
+  await clickCanvas(page, centerOf(await drawingRect(page, drawingId)))
   await expect(imageToolbar(page), '选中图片：浮动工具栏出现').toBeVisible()
+}
+
+/** 做 act 的时候逐帧看这张图片画在哪里：先后不同的几处（左上角，取整），第一处是做之前的 */
+export async function imagePath(page: Page, drawingId: string, act: () => Promise<void>): Promise<readonly string[]> {
+  const watching = await page.evaluateHandle((id) => {
+    const places: string[] = []
+    let going = true
+    const look = (): void => {
+      const rect = window.__nerveDocProbe?.drawingRect(id)
+      const place = rect === undefined ? '没有画出来' : `${Math.round(rect.x)}, ${Math.round(rect.y)}`
+      if (places.at(-1) !== place)
+        places.push(place)
+      if (going)
+        requestAnimationFrame(look)
+    }
+    look()
+    return { stop: () => {
+      going = false
+      return places
+    } }
+  }, drawingId)
+  await act()
+  return watching.evaluate(async (watch) => {
+    // SDK 放错之后约 20 毫秒自己放回来：多看几帧
+    for (let frame = 0; frame < 6; frame += 1)
+      await new Promise(resolve => requestAnimationFrame(resolve))
+    return watch.stop()
+  })
 }
 
 /** 浮动工具栏的环绕方式下拉里的各项（drawing-ui 1.0.1 的 ToolbarDropdownButton，:3304：当前的一项带 univer-bg-primary-50） */

@@ -3,6 +3,7 @@
 // - 转换：SDK 把 HTML 转成正文的那一步换成平台的（html-blocks.ts）；内部片段、同页刚复制的内容仍由 SDK 还原；
 // - 清洗：写进文档之前都经过 paste-clean.ts。粘贴选项切换方式时 SDK 重新粘贴，同样经过；
 // - 什么也不剩时在命令执行前取消：SDK 不看正文是不是空的，会把选中的文字删掉；
+// - 写到一半出错（SDK 排不出来）时把正文退回粘贴之前：SDK 自己不退，会照常自动保存，这份文档就再也打不开；
 // - 说明：粘贴做完时说一次。粘贴选项换一种方式不经过入口，这时才少了的在写进文档之后补说，说过的不再说；
 // - 复制：阅读时也能复制，所以两种打开方式都装（copied-cells.ts）。
 // 创建文档之后装（剪贴板服务由 docs-ui 在文档插件启动时提供）
@@ -13,7 +14,7 @@ import type { EditorAccess } from '../editor-access.ts'
 import type { PasteReport } from './paste-clean.ts'
 import { createCleanupStack } from '../cleanup-stack.ts'
 import { docPositionAt } from '../doc-structure.ts'
-import { docTextArea, docTextSelections, dropDocFragment, hookDocClipboard, interceptDocPaste, replaceDocHtmlConverter, transformCopiedHtml } from '../internal-api/common-ui.ts'
+import { docTextArea, docTextSelections, dropDocFragment, hookDocClipboard, interceptDocPaste, replaceDocHtmlConverter, transformCopiedHtml, undoBrokenDocPaste } from '../internal-api/common-ui.ts'
 import { docImageDrawing, docPartialCellsSelected, docSelectionKey, platformImage } from '../internal-api/common.ts'
 import { DOC_PASTE_TEXTS } from '../profile/doc-locale.ts'
 import { prepareCopiedHtml, shiftCopiedCells } from './copied-cells.ts'
@@ -85,8 +86,9 @@ export function installDocPaste(univer: Univer, univerAPI: FUniver, options: Doc
   }
 
   defer(replaceDocHtmlConverter(univer, (html) => {
-    const { content, lostImages } = readPasteHtml(html, reading)
+    const { content, lostImages, cellImages } = readPasteHtml(html, reading)
     report.images += lostImages
+    report.cellImages += cellImages
     return buildDocFragment(content) as Partial<IDocumentData>
   }))
   defer(hookDocClipboard(univer, {
@@ -102,6 +104,12 @@ export function installDocPaste(univer: Univer, univerAPI: FUniver, options: Doc
   defer(univerAPI.addEvent(univerAPI.Event.CommandExecuted, (event) => {
     if (!entering && pastesHere(event))
       say(true)
+  }))
+
+  defer(undoBrokenDocPaste(univer, unitId, () => {
+    report.undone = true
+    if (!entering)
+      say(false)
   }))
 
   /** 交给 SDK 去做，做完之后说明 */
@@ -141,9 +149,9 @@ export function installDocPaste(univer: Univer, univerAPI: FUniver, options: Doc
     // 有能当正文的内容时不要文件：Word、WPS、表格软件会同时放一张整体的预览图
     const content = { ...payload, html, files: [] }
     // “仅保留文本”只收文字，不用上传
-    const inline = payload.mode === 'text' || images === undefined || internalJson !== '' ? undefined : inlineImages(html)
-    if (images === undefined || inline === undefined || inline.files.length === 0)
-      return settle(async () => next(inline === undefined ? content : { ...content, html: inline.replace([]) }))
+    const inline = payload.mode === 'text' || images === undefined || internalJson !== '' ? undefined : inlineImages(html, reading.intoCell())
+    if (images === undefined || inline === undefined)
+      return settle(async () => next(content))
     const before = place()
     // 当即交回、不等上传：右键那条路上，SDK 的命令还没结束时，别的修改会被算到它名下
     void images.uploadThen(inline.files, async (uploaded) => {

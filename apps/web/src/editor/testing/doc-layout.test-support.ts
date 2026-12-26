@@ -6,7 +6,7 @@
 //   真实的界面在 E2E（image-float.spec.ts）
 import type { ICustomBlock, IDocumentBody, IDocumentData, IParagraph } from '@univerjs/core'
 import { DOC_TABLE_TOKENS, DOC_TEMPLATE } from '@nerve-office/contracts'
-import { DocumentDataModel, ICommandService, IUniverInstanceService, ObjectRelativeFromH, PositionedObjectLayoutType, Univer, UniverInstanceType } from '@univerjs/core'
+import { CommandType, DocumentDataModel, ICommandService, IUniverInstanceService, ObjectRelativeFromH, PositionedObjectLayoutType, Univer, UniverInstanceType } from '@univerjs/core'
 import { DocSelectionManagerService, DocSkeletonManagerService, UniverDocsPlugin } from '@univerjs/docs'
 import { UniverDocsDrawingPlugin } from '@univerjs/docs-drawing'
 import { DocRenderController } from '@univerjs/docs-ui'
@@ -56,10 +56,22 @@ function skeletonOf(viewModel: DocumentViewModel): DocumentSkeleton {
   return skeleton
 }
 
+export interface LaidOutTable {
+  /** 左右两边离正文的左边多远 */
+  readonly left: number
+  readonly right: number
+  readonly rows: readonly {
+    readonly height: number
+    /** 每一格：内容离格子的左边多远、有多宽、排成几行；合并掉的格子不算 */
+    readonly cells: readonly { readonly left: number, readonly width: number, readonly lines: number }[]
+  }[]
+}
+
 export interface LaidOut {
-  /** 每一行的高 */
+  /** 正文每一行的高；单元格里的不算 */
   readonly lines: readonly number[]
-  /** 画出来的宽：排版结果里没有算不出来的数 */
+  readonly tables: readonly LaidOutTable[]
+  /** 排版结果里没有算不出来的数：正文与单元格里的各行、表格、图片 */
   readonly finite: boolean
 }
 
@@ -79,9 +91,26 @@ export function layOut(body: IDocumentBody, data: Partial<IDocumentData>): LaidO
   } as unknown as IDocumentData
   const skeleton = skeletonOf(new DocumentViewModel(new DocumentDataModel(snapshot)))
   Documents.create('doc', skeleton).draw(new UniverRenderingContext(drawing()))
-  const lines = (skeleton.getSkeletonData()?.pages ?? []).flatMap(page => page.sections.flatMap(section => section.columns.flatMap(column => column.lines)))
-  const heights = lines.map(line => line.lineHeight)
-  return { lines: heights, finite: lines.every(line => Number.isFinite(line.top) && Number.isFinite(line.lineHeight)) }
+  const pages = skeleton.getSkeletonData()?.pages ?? []
+  const linesOf = (page: (typeof pages)[number]) => page.sections.flatMap(section => section.columns.flatMap(column => column.lines))
+  const lines = pages.flatMap(linesOf)
+  const tables = pages.flatMap(page => [...page.skeTables.values()])
+  const cells = tables.flatMap(table => table.rows.flatMap(row => row.cells))
+  const numbers = [
+    ...[...lines, ...cells.flatMap(linesOf)].flatMap(line => [line.top, line.lineHeight, ...line.divides.flatMap(divide => [divide.left, ...divide.glyphGroup.map(glyph => glyph.left)])]),
+    ...tables.flatMap(table => [table.left, table.top, table.width, table.height, ...table.rows.flatMap(row => [row.top, row.height])]),
+    ...cells.flatMap(cell => [cell.left, cell.pageWidth, cell.pageHeight, cell.marginLeft, cell.marginRight]),
+    ...[...pages, ...cells].flatMap(page => [...page.skeDrawings.values()].flatMap(({ aLeft, aTop, width, height }) => [aLeft, aTop, width, height])),
+  ]
+  return {
+    lines: lines.map(line => line.lineHeight),
+    tables: tables.map(table => ({
+      left: table.left,
+      right: table.left + table.width,
+      rows: table.rows.map(row => ({ height: row.height, cells: row.cells.filter(cell => cell.pageWidth > 0).map(cell => ({ left: cell.marginLeft, width: cell.pageWidth - cell.marginLeft - cell.marginRight, lines: linesOf(cell).length })) })),
+    })),
+    finite: numbers.every(Number.isFinite),
+  }
 }
 
 /** 以正文的左上角为原点的矩形 */
@@ -105,14 +134,23 @@ export const UNIT = 'doc-1'
 /** 正文画在场景里的位置：换算漏掉它的，用例会差出来 */
 const ORIGIN = { docsLeft: 100, docsTop: 40 }
 const MUTATION = 'doc.mutation.rich-text-editing'
+/** 请 SDK 把图片重画一遍 */
+const REDRAW = 'doc.command.move-inline-drawing'
 
-/** 一份文字文档的快照：段落、分节符、图片的占位与表格都按正文推出；bullets 是带编号的段落（段落的文字） */
-export function docOf(dataStream: string, images: readonly SampleImage[] = [], bullets: readonly string[] = []): IDocumentData {
+/** 样本里一段的样式 */
+export type SampleParagraph = Pick<IParagraph, 'bullet' | 'paragraphStyle'>
+
+/** 带编号的一段 */
+export const ORDERED: SampleParagraph = { bullet: { listId: 'ordered', listType: 'ORDER_LIST', nestingLevel: 0 } }
+
+/** 一份文字文档的快照：段落、分节符、图片的占位与表格都按正文推出；styles 是各段的样式，按段落的文字认（占位不算） */
+export function docOf(dataStream: string, images: readonly SampleImage[] = [], styles: Readonly<Record<string, SampleParagraph>> = {}): IDocumentData {
   const at = (char: string): number[] => [...dataStream].flatMap((item, index) => item === char ? [index] : [])
   const { tableStart, tableEnd, rowStart, cellStart } = DOC_TABLE_TOKENS
   const paragraphs = at('\r').map((startIndex): IParagraph => {
-    const text = dataStream.slice(0, startIndex).split(/[\r\n]/).at(-1) ?? ''
-    return { startIndex, paragraphId: `p${startIndex}`, ...(bullets.includes(text.replaceAll('\b', '')) ? { bullet: { listId: 'ordered', listType: 'ORDER_LIST', nestingLevel: 0 } } : {}) }
+    const before = dataStream.slice(0, startIndex)
+    const text = before.slice(Math.max(...['\r', '\n', tableEnd].map(char => before.lastIndexOf(char))) + 1)
+    return { startIndex, paragraphId: `p${startIndex}`, ...structuredClone(styles[text.replaceAll('\b', '')]) }
   })
   const tables = at(tableStart).map((startIndex, index) => ({ startIndex, endIndex: dataStream.indexOf(tableEnd, startIndex) + 1, tableId: `t${index}` }))
   const tableSource = Object.fromEntries(tables.map(({ startIndex, endIndex, tableId }) => {
@@ -171,8 +209,10 @@ export interface LaidOutDoc {
   /** SDK 自己之外，另外重新排了几次 */
   readonly relaid: () => number
   readonly run: (id: string, params?: object) => unknown
-  /** 执行一次正文的变更，照 SDK 的命令那样带上 textRanges */
-  readonly mutate: (actions: unknown, textRanges?: readonly object[] | null) => unknown
+  /** 请 SDK 把图片重画一遍（真实的命令在界面的包里、没有导出，用替身） */
+  readonly redraw: () => void
+  /** 执行一次正文的变更，照 SDK 的命令那样带上 textRanges；debounce 为真时与挨着的几次合成一步撤销 */
+  readonly mutate: (actions: unknown, textRanges?: readonly object[] | null, debounce?: boolean) => unknown
   readonly undo: () => boolean
   readonly redo: () => boolean
   readonly select: (start: number, end?: number) => void
@@ -252,8 +292,18 @@ export function openLaidOutDoc(data: IDocumentData): LaidOutDoc {
       skeleton.calculate()
       paint()
     }
+    // 排过版之后，SDK 按数据里的 transform 再放一遍图片：没有请它重画时，图片停在画布的左上角
+    for (const key of changed) {
+      const { transform } = after.drawings[key] ?? {}
+      if (transform !== undefined && transform !== null)
+        Object.assign(objects.get(getDrawingShapeKeyByDrawingSearch({ unitId: UNIT, subUnitId: UNIT, drawingId: key })) ?? {}, transform)
+    }
     before = after
   })
+  commands.registerCommand({ id: REDRAW, type: CommandType.COMMAND, handler: () => {
+    paint()
+    return true
+  } })
 
   const selections = injector.get(DocSelectionManagerService)
   const target = { unitId: UNIT, subUnitId: UNIT }
@@ -286,7 +336,10 @@ export function openLaidOutDoc(data: IDocumentData): LaidOutDoc {
     },
     relaid: () => relaid,
     run: (id, params) => commands.syncExecuteCommand(id, params),
-    mutate: (actions, textRanges = null) => commands.syncExecuteCommand(MUTATION, { unitId: UNIT, segmentId: '', actions, textRanges }),
+    redraw: () => {
+      commands.syncExecuteCommand(REDRAW, { unitId: UNIT, needRefreshDrawings: true })
+    },
+    mutate: (actions, textRanges = null, debounce = false) => commands.syncExecuteCommand(MUTATION, { unitId: UNIT, segmentId: '', actions, textRanges, debounce }),
     undo: () => commands.syncExecuteCommand('univer.command.undo'),
     redo: () => commands.syncExecuteCommand('univer.command.redo'),
     select: (start, end = start) => selections.__replaceTextRangesWithNoRefresh({ textRanges: [{ startOffset: start, endOffset: end, collapsed: start === end, segmentId: '', isActive: true }], rectRanges: [], segmentId: '', segmentPage: -1, isEditing: false, style: undefined } as never, target),

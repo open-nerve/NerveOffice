@@ -49,6 +49,8 @@ export interface DocImagesOptions {
   readonly snapshot: () => DocImageTarget | undefined
   /** 把光标放到正文的这个偏移 */
   readonly placeCaret: (offset: number) => void
+  /** 请 SDK 把图片重画一遍 */
+  readonly redraw: () => void
   readonly identity: EditorImageAccess
   readonly io: Pick<PlatformImageIo, 'upload'>
   readonly composition: Pick<CompositionWatch, 'composing' | 'onChange'>
@@ -93,7 +95,7 @@ async function compositionEnd({ composing, onChange }: DocImagesOptions['composi
 
 /** 装上：插件启动之后（创建文档之后）调用 */
 export function installDocImages(univer: Univer, univerAPI: FUniver, options: DocImagesOptions): DocImages {
-  const { unitId, container, origin, snapshot, placeCaret, identity, io, composition, changed, failed } = options
+  const { unitId, container, origin, snapshot, placeCaret, redraw, identity, io, composition, changed, failed } = options
   const cleanup = createCleanupStack()
   const owner = identity.owner ?? identity.current()?.user.id
   const offline = (): boolean => !navigator.onLine
@@ -209,7 +211,7 @@ export function installDocImages(univer: Univer, univerAPI: FUniver, options: Do
   })
   cleanup.defer(() => keys.dispose())
   // 先重新排版，再把选区盖到搬走的占位上
-  cleanup.defer(installFloatingImages(univer, univerAPI, { unitId, snapshot }))
+  cleanup.defer(installFloatingImages(univer, univerAPI, { unitId, snapshot, redraw }))
   cleanup.defer(watchDocImageSelection(univer, { unitId, blocks: () => snapshot()?.body?.customBlocks ?? [], onEdit: listener => onEdit(({ textRanges }) => listener(textRanges)) }))
   hideDrawingArrange(univer)
   hideDocDrawingPosition(univer)

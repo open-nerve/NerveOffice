@@ -2,10 +2,11 @@
 // - 选区去了别处：插入、粘贴、撤销、查找把光标放到了别处，或者用输入法打字换掉了图片，图片仍算选中。两个删除键这时删的是图片（可能早就滚出了
 //   画面），回车、方向键与格式的快捷键在光标处也不起作用，直到点一下画布。所以选区变了、又不再盖着选中的图片，就取消选中；
 // - 占位搬走了：拖动图片、改环绕方式之后，选区还在原来的偏移上，盖着的是别的字，接着打字会把它换掉（可能正是段落的结尾，两段并成一段）。
-//   所以变更没有另带选区时，把选区重新盖到占位上，图片照旧选中
+//   所以变更没有另带选区时，把选区重新盖到占位上，图片照旧选中。原来的偏移落在表格的标记上时，SDK 重排之后选区先空了（那里没有字可以盖），
+//   这不算去了别处：等这一轮执行完、选区该盖的都盖上了再看
 import type { Univer } from '@univerjs/core'
 import { coverDocImages, deselectDocImages, docTextSelections, selectedDocImages } from '../internal-api/common-ui.ts'
-import { docSelectionKey, onDocSelectionChange } from '../internal-api/common.ts'
+import { docCellsSelected, docSelectionKey, onDocSelectionChange } from '../internal-api/common.ts'
 
 export interface DocImageSelectionOptions {
   readonly unitId: string
@@ -20,14 +21,21 @@ export function watchDocImageSelection(univer: Univer, { unitId, blocks, onEdit 
   const placeOf = (id: string): number | undefined => blocks().find(block => block.blockId === id)?.startIndex
   const covered = (at: number): boolean => docTextSelections(univer, unitId).some(({ start, end }) => start <= at && at < end)
   let known = docSelectionKey(univer, unitId)
+  let stopped = false
+  const release = (): void => {
+    const places = selectedDocImages(univer, unitId).map(placeOf)
+    if (!stopped && places.some(at => at === undefined || !covered(at)))
+      deselectDocImages(univer, unitId)
+  }
   const stopSelection = onDocSelectionChange(univer, () => {
     const current = docSelectionKey(univer, unitId)
     if (current === known)
       return
     known = current
-    const places = selectedDocImages(univer, unitId).map(placeOf)
-    if (places.some(at => at === undefined || !covered(at)))
-      deselectDocImages(univer, unitId)
+    if (docTextSelections(univer, unitId).length > 0 || docCellsSelected(univer, unitId))
+      release()
+    else
+      queueMicrotask(release)
   })
   const stopEdits = onEdit((textRanges) => {
     // 变更自己带了选区的，由 SDK 放
@@ -38,6 +46,7 @@ export function watchDocImageSelection(univer: Univer, { unitId, blocks, onEdit 
       coverDocImages(univer, unitId, places)
   })
   return () => {
+    stopped = true
     stopSelection()
     stopEdits()
   }

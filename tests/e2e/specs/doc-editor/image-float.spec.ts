@@ -6,7 +6,7 @@ import type { CanvasPoint } from '../../support/doc-format.ts'
 import type { DocImage } from '../../support/doc-images.ts'
 import { cellAt, centerOf, clickAt, drawingRect, expectDrawingAt, inserted, openDoc, paragraphEnd, QUIET_MS, reenterEditing, stream, wait } from '../../support/doc-editing.ts'
 import { expectSavedAndReopened, LINE_INSET } from '../../support/doc-format.ts'
-import { chooseWrapOption, docImages, imageOperation, pasteFiles, plainImage, selectImage } from '../../support/doc-images.ts'
+import { chooseWrapOption, docImages, imageOperation, imagePath, imageToolbar, pasteFiles, plainImage, selectImage } from '../../support/doc-images.ts'
 import { redoByShortcut, undoByShortcut } from '../../support/doc-ime.ts'
 import { docCanvas, docDrawingRect, docSnapshot, docTextIn, docViewState } from '../../support/doc-probe.ts'
 import { caretPointAt } from '../../support/doc-tables.ts'
@@ -224,5 +224,71 @@ test.describe('US-M6-05 浮动图片的位置与绕排（M6-P4 S10）', { tag: '
     await typeAfterDrag('嵌入型')
     await wrapAs(page, drawingId, '浮于文字上方')
     await typeAfterDrag('浮于文字上方')
+  })
+
+  test('US-M6-05 列表相邻的两项各有一张截图：先后改成上下型都留在原处，拖动停在松手的地方，另一张不动；一步撤销', async ({ page }) => {
+    await openDoc(page, 'float-list')
+    const items = ['有序列表第一项', '有序列表第二项']
+    for (const item of items) {
+      await clickAt(page, paragraphEnd(await stream(page), item))
+      await pasteFiles(page, [await plainImage(WIDTH, HEIGHT)])
+      await expect.poll(async () => stream(page), { message: '图片在这一项里' }).toContain(`${item}\b\r`)
+      await wait(page, QUIET_MS)
+    }
+    const text = await stream(page)
+    const images = docImages(await docSnapshot(page))
+    const [first = '', second = ''] = items.map(item => images.find(image => image.at === paragraphEnd(text, item) - 1)?.drawingId ?? '')
+    const elsewhere = paragraphEnd(text, '文档标题')
+    for (const drawingId of [first, second]) {
+      // 两张上下紧挨着：先取消选中，前一张的旋转手柄才不挡着后一张
+      await clickAt(page, elsewhere)
+      const place = await drawingRect(page, drawingId)
+      await wrapAs(page, drawingId, '上下型')
+      await expectDrawingAt(page, drawingId, place, '改成上下型')
+    }
+    const other = await drawingRect(page, first)
+    const from = await drawingRect(page, second)
+    await dragBy(page, second, 60, 25, '拖动')
+    await expectDrawingAt(page, first, other, '另一张')
+    await clickAt(page, elsewhere)
+    await undoByShortcut(page)
+    await expectDrawingAt(page, second, from, '撤销一步')
+    await expectDrawingAt(page, first, other, '撤销一步，另一张')
+  })
+
+  test('US-M6-05 四周型、上下型：方向键、撤销、重做一步到位，中途不闪到画布的左上角', async ({ page }) => {
+    const { drawingId } = await openWithImage(page, 'float-steady', 60)
+    const elsewhere = paragraphEnd(await stream(page), '文档标题')
+    for (const label of ['四周型', '上下型']) {
+      await wrapAs(page, drawingId, label)
+      await selectImage(page, drawingId)
+      const moved = await imagePath(page, drawingId, async () => page.keyboard.press('ArrowDown'))
+      expect(moved, `${label}：方向键`).toHaveLength(2)
+      await wait(page, QUIET_MS)
+      // 没有选中图片时，SDK 自己不重画
+      await clickAt(page, elsewhere)
+      expect(await imagePath(page, drawingId, async () => undoByShortcut(page)), `${label}：撤销`).toEqual(moved.toReversed())
+      await wait(page, QUIET_MS)
+      expect(await imagePath(page, drawingId, async () => redoByShortcut(page)), `${label}：重做`).toEqual(moved)
+      await wait(page, QUIET_MS)
+    }
+  })
+
+  test('US-M6-05 紧挨着表格的图片拖到表格后面、再拖回来：都仍选中，浮动工具栏还在，选区盖着它；接着按方向键挪的是它', async ({ page }) => {
+    await openDoc(page, 'float-table')
+    const text = await stream(page)
+    // 样本里表格的上一段正好是两张图片。拖过表格之后，原来盖着图片的选区一端落在表格的标记上，SDK 先把选区清空
+    const drawingId = docImages(await docSnapshot(page)).find(image => image.at === cellAt(text, 0) - 5)?.drawingId ?? ''
+    await wrapAs(page, drawingId, '浮于文字上方')
+    const image = await drawingRect(page, drawingId)
+    const down = (await caretPointAt(page, cellAt(text, 8))).y + 45 - image.y
+    for (const [dx, dy, message] of [[30, down, '拖到表格后面'], [20, -down, '拖回表格前面']] as const) {
+      await dragBy(page, drawingId, dx, dy, message)
+      const { at } = await imageOf(page, drawingId)
+      expect(at > cellAt(text, 0), `${message}：占位跟着过去`).toBe(dy > 0)
+      await expect(imageToolbar(page), `${message}：仍选中`).toBeVisible()
+      await expect.poll(async () => (await docViewState(page))?.selection, { message: `${message}：选区盖着图片` }).toEqual({ start: at, end: at + 1 })
+    }
+    await nudge(page, drawingId, 3)
   })
 })

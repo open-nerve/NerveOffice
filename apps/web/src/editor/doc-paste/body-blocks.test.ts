@@ -155,16 +155,19 @@ describe('表格', () => {
   const cellSize = { type: 1, width: { v: 120 } }
   const source = (cells: object[][]): IDocumentData['tableSource'] => ({ t: { tableId: 't', tableRows: cells.map(tableCells => ({ tableCells, trHeight: { val: { v: 60 }, hRule: 1 } })), tableColumns: (cells[0] ?? []).map(() => ({ size: cellSize })), align: 2, textWrap: 1 } as never })
 
-  it('整张：数据里认识的照旧（列宽、行高、底色、合并），环绕不收', () => {
+  it('整张：数据里认识的照旧（列宽、底色、合并、对齐）；环绕与平台没有入口的（行高、内边距、缩进）不收，用新建的', () => {
     const body: IDocumentBody = { dataStream: tableStream([['a', ''], ['b', 'c']]), tables: [{ startIndex: 0, endIndex: 30, tableId: 't' }] }
-    const reading = readBody(body, { tableSource: source([[{ columnSpan: 2, rowSpan: 1, backgroundColor: { rgb: 'red' } }, { columnSpan: 0, rowSpan: 0 }], [{}, { vAlign: 3 }]]) })
+    const given = source([[{ columnSpan: 2, rowSpan: 1, backgroundColor: { rgb: 'red' } }, { columnSpan: 0, rowSpan: 0 }], [{}, { vAlign: 3, margin: { start: { v: 99 } } }]])
+    const reading = readBody(body, { tableSource: { t: { ...given?.t, indent: { v: 99 }, cellMargin: { start: { v: 99 } } } as never } })
     expect(contentLines(reading?.content ?? { blocks: [], open: false })).toEqual(['表格 2×2', '<1行2列>a | <0行0列>', 'b | c'])
     const [table] = reading?.content.blocks ?? []
     expect(table?.kind === 'table' ? table.source : undefined).toMatchObject({
       align: 2,
       textWrap: 0,
       tableColumns: [{ size: cellSize }, { size: cellSize }],
-      tableRows: [{ trHeight: { val: { v: 60 }, hRule: 1 }, tableCells: [{ backgroundColor: { rgb: '#ff0000' } }, {}] }, { tableCells: [{}, { vAlign: 3 }] }],
+      indent: { v: 0 },
+      cellMargin: { start: { v: 10 }, end: { v: 10 }, top: { v: 5 }, bottom: { v: 5 } },
+      tableRows: [{ trHeight: { hRule: 0 }, tableCells: [{ backgroundColor: { rgb: '#ff0000' } }, {}] }, { trHeight: { hRule: 0 }, tableCells: [{}, { vAlign: 3, margin: { start: { v: 10 }, end: { v: 10 } } }] }],
     })
   })
 
