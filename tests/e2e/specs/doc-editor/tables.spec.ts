@@ -19,7 +19,7 @@ import { cellAt, centerOf, clickAt, drawingRect, expectCaret, inserted, openDoc,
 import { bodyOf, chooseFromRibbon, expectSavedAndReopened, LINE_INSET, paragraphOf } from '../../support/doc-format.ts'
 import { chooseWrapOption, imageToolbar, panelWrapOption, panelWrapRadio, toolbarWrapStyle } from '../../support/doc-images.ts'
 import { composeInDoc, redoByShortcut, undoByShortcut } from '../../support/doc-ime.ts'
-import { docMessages, recordDocMessages } from '../../support/doc-messages.ts'
+import { docMessages, messagesGone, recordDocMessages } from '../../support/doc-messages.ts'
 import { docCommandMark, docCommands, docDrawingRect, docSnapshot, docUnitIdOf, docViewState, executeDocCommand, expectDocUnchanged, waitForDocCommand } from '../../support/doc-probe.ts'
 import { cancelTableDialog, caretPointAt, chooseFromParagraphMenu, confirmTableDialog, emptyTableStream, floatingImageInCellTemplate, focusInDocInput, insertTableFromRibbon, openTableDialogFromSlashMenu, ribbonTab, ribbonTableButton, tableDialog, tableStreamOf } from '../../support/doc-tables.ts'
 import { expect, test } from '../../support/fixtures.ts'
@@ -286,6 +286,7 @@ test.describe('US-M6-04 文字文档的表格（M6-P3 S4）@test-build', () => {
 
     await test.step('之后从功能区选“标题2”：改的是光标所在的“正文段落”，正文不多出段落（插入位置已清掉）', async () => {
       await clickAt(page, base.indexOf('正文段落') + 1)
+      await messagesGone(page)
       await ribbonTab(page, '开始').click()
       const mark = await docCommandMark(page)
       await chooseFromRibbon(page, 'doc.command.set-paragraph-named-style', '标题2')

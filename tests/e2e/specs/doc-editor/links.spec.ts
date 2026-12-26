@@ -12,7 +12,7 @@ import { closeFind, findDialog, findInput } from '../../support/doc-find.ts'
 import { bodyOf, docRibbonItem, expectSavedAndReopened, LINE_INSET, offsetOf, stylesOf } from '../../support/doc-format.ts'
 import { composeInDoc, redoByShortcut, undoByShortcut } from '../../support/doc-ime.ts'
 import { confirmLink, linkDialog, linkFields, linkPopup, linkTexts, popupEdit, popupUnlink } from '../../support/doc-links.ts'
-import { docMessages, recordDocMessages } from '../../support/doc-messages.ts'
+import { docMessages, messagesGone, recordDocMessages } from '../../support/doc-messages.ts'
 import { docCommandMark, docSnapshot, expectDocUnchanged, setDocSelection, waitForDocCommand } from '../../support/doc-probe.ts'
 import { docScene } from '../../support/doc-read-only.ts'
 import { caretPointAt, focusInDocInput, ribbonTab } from '../../support/doc-tables.ts'
@@ -270,6 +270,7 @@ test.describe('US-M6-06 插入链接（M6-P4 S3）@test-build', () => {
 
     const image = centerOf(await drawingRect(page, 'psivdm'))
     await page.mouse.click(image.x, image.y)
+    await messagesGone(page)
     await ribbonTab(page, '插入').click()
     await docRibbonItem(page, LINK_COMMAND).click()
     await expect.poll(async () => docMessages(page), { message: '选中图片：说明' }).toEqual([NOTHING_SELECTED, NOTHING_SELECTED])
