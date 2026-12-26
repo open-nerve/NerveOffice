@@ -43,6 +43,8 @@ const DOC_LINK_REGRESSION = 'doc-links/link-policy.test.ts（真实的 SDK 执�
 const DOC_TRANSFER_REGRESSION = 'E2E tests/e2e/specs/doc-editor/image-transfer.spec.ts（US-M6-05，本机三个浏览器）'
 /** 文字文档的粘贴与复制（M6-P4 S6）：几项共用的回归 */
 const DOC_PASTE_REGRESSION = '单元测试 doc-paste/（网页与 Word、WPS 的样本、随机拼的内容、接线）；E2E tests/e2e/specs/doc-editor/paste.spec.ts（US-M6-11，本机三个浏览器）'
+/** 文字文档表格的行列命令（M6-P4 S11）的回归 */
+const DOC_TABLE_REGRESSION = 'doc-tables/（真实的 SDK 执行变更、撤销与排版；没有合并时与 SDK 自己的命令逐项对照，另有随机的一串命令）；E2E tests/e2e/specs/doc-editor/table-merges.spec.ts（US-M6-04，本机三个浏览器）'
 /** 文字文档的浮动图片（M6-P4 S10）：几项共用的回归 */
 const DOC_IMAGE_FLOAT_REGRESSION = 'doc-images/image-float.test.ts（真实的排版、命令、变更与撤销）；E2E tests/e2e/specs/doc-editor/image-float.spec.ts（US-M6-05，本机三个浏览器）'
 /** 文字文档插入图片（M6-P4 S4）：几项共用的回归 */
@@ -779,9 +781,9 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
     name: 'replaceCommand',
     origin: '平台对命令服务（@univerjs/core 的 ICommandService）的窄封装：撤掉 SDK 登记的一条命令，用同一个 id 登记平台的（经不连带表格的出口 common.ts）',
     sdk: { '@univerjs/core': ['CommandType', 'ICommandService', 'IDisposable', 'Injector', 'Univer'] },
-    purpose: '接管文字文档的链接命令（M6-P4 S3 spec §2）、插入图片的两条命令（S4 spec §2）与改图片环绕方式的一条（S10 spec §4.2）：功能区、浮动工具栏、右键、快捷键、悬停弹窗、段落把手与 `/` 菜单都按命令的 id 执行，换掉处理函数就都走平台的流程。做法同表格接管插入图片的两条命令（image-input.ts）。SDK 里没有这条命令时抛错：多半是升级之后改了名，不能悄悄登记成没人执行的命令',
+    purpose: '接管文字文档的链接命令（M6-P4 S3 spec §2）、插入图片的两条命令（S4 spec §2）、改图片环绕方式的一条（S10 spec §4.2）与表格的行列命令（S11 spec §2）：功能区、浮动工具栏、右键、快捷键、悬停弹窗、段落把手与 `/` 菜单都按命令的 id 执行，换掉处理函数就都走平台的流程。做法同表格接管插入图片的两条命令（image-input.ts）。SDK 里没有这条命令时抛错：多半是升级之后改了名，不能悄悄登记成没人执行的命令',
     evidence: '1.0.1 core 的 lib/es/index.js：CommandService 有 hasCommand、registerCommand、unregisterCommand；docs-hyper-link-ui 的插件在 onStarting 时登记链接的几条（DocHyperLinkUIController._initCommands），docs-drawing-ui 的界面控制器登记开始插入图片的一条、docs-drawing 登记写进文档的与改环绕方式的（UpdateDocDrawingWrappingStyleCommand）；文字文档的插件在创建文档时启动，所以创建文档之后接管',
-    regression: `单元测试 internal-api/commands.test.ts、${DOC_LINK_REGRESSION}；${DOC_IMAGE_REGRESSION}；${DOC_IMAGE_FLOAT_REGRESSION}`,
+    regression: `单元测试 internal-api/commands.test.ts、${DOC_LINK_REGRESSION}；${DOC_IMAGE_REGRESSION}；${DOC_IMAGE_FLOAT_REGRESSION}；${DOC_TABLE_REGRESSION}`,
   },
   {
     name: 'afterCommand',
@@ -892,18 +894,31 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
     evidence: '1.0.1 drawing 导出的 DRAWING_IMAGE_WIDTH_LIMIT、DRAWING_IMAGE_HEIGHT_LIMIT 都是 500，sheets-drawing-ui 与 docs-drawing-ui 插入图片时用它们缩放',
     regression: `单元测试 internal-api/image-size.test.ts、image-input.test.ts、${DOC_IMAGE_REGRESSION}`,
   })),
-  ...['docOffsetAfter', 'docRangesAfter', 'docCellsSelected', 'docPartialCellsSelected', 'docSelectionKey', 'onDocBodyChange', 'onDocSelectionChange', 'flushDocHistory'].map(name => ({
+  ...['docOffsetAfter', 'docRangesAfter', 'docCellsSelected', 'docPartialCellsSelected', 'docSelectedCells', 'docSelectionKey', 'onDocBodyChange', 'onDocSelectionChange', 'flushDocHistory'].map(name => ({
     name,
     origin: '@univerjs/docs 公开导出的 transformDocumentTextRanges、选区服务 DocSelectionManagerService、正文变更的通知 DocStateEmitService 与历史合并的 DocStateChangeManagerService 的窄封装（经不连带表格的出口 common.ts）',
     sdk: { '@univerjs/core': ['Injector', 'JSONXActions', 'Univer'], '@univerjs/docs': ['DocSelectionManagerService', 'DocStateChangeManagerService', 'DocStateEmitService', 'transformDocumentTextRanges'] },
-    purpose: '文字文档插入图片的位置与光标（M6-P4 S4 spec §4、§5）：上传期间正文每变一次（onDocBodyChange），按那次变更换算插入位置（docOffsetAfter）；插入时光标已经移到别处的，把现在的选区换算之后原样交回（docRangesAfter），不抢光标；看是不是选中了几个单元格（docCellsSelected）；选区变了重算按钮的禁用（onDocSelectionChange）；插入之前把攒着的键入收进历史（flushDocHistory），图片自成一步撤销。粘贴（S6 spec §4、§5.4）：选中的是不是一张表格里的一部分（docPartialCellsSelected），上传图片期间选区变了没有（docSelectionKey）',
+    purpose: '文字文档插入图片的位置与光标（M6-P4 S4 spec §4、§5）：上传期间正文每变一次（onDocBodyChange），按那次变更换算插入位置（docOffsetAfter）；插入时光标已经移到别处的，把现在的选区换算之后原样交回（docRangesAfter），不抢光标；看是不是选中了几个单元格（docCellsSelected）；选区变了重算按钮的禁用（onDocSelectionChange）；插入之前把攒着的键入收进历史（flushDocHistory），图片自成一步撤销。粘贴（S6 spec §4、§5.4）：选中的是不是一张表格里的一部分（docPartialCellsSelected），上传图片期间选区变了没有（docSelectionKey）。表格的行列命令（S11 spec §2）：选中的是哪几行哪几列（docSelectedCells），按画出来的范围',
     evidence: [
       '1.0.1 docs 的 lib/es/index.js：transformDocumentTextRanges（:1267）是 SDK 换算别处来的变更之后的选区用的，第三个参数决定正好在插入处的偏移往哪边走；',
       'getDocRanges 是文字选区与矩形选区合在一起（:127），SDK 的变更自己取选区时也用它（:1396）；',
+      '矩形选区碰到合并的格子时，docs-ui 的 getNodePositionGroup 直接交回鼠标起止的两点，startOffset、endOffset 就是它们；startRow 等四项另由 _getTableRectRangeInfo 算出，已经把合并的格子整个圈进来（expandRangeByMergedCells），画高亮用的也是这四项；',
       'DocStateChangeManagerService 把带 trigger 的变更攒 300 毫秒再推进历史，flushPendingChanges 当即推进（:3438）；',
       'RichTextEditingMutation 改完正文就经 DocStateEmitService 通知（docStateChangeParams$，订阅时先交回最近的一次），早于各处听 onCommandExecuted 的，SDK 的排版就在其中：排版抛错时，排在它后面的都收不到这一次，却收得到接着退回的那一次',
     ].join(''),
-    regression: `单元测试 internal-api/doc-offsets.test.ts、doc-images/image-place.test.ts、${DOC_IMAGE_REGRESSION}；${DOC_PASTE_REGRESSION}`,
+    regression: `单元测试 internal-api/doc-offsets.test.ts、doc-images/image-place.test.ts、${DOC_IMAGE_REGRESSION}；${DOC_PASTE_REGRESSION}；${DOC_TABLE_REGRESSION}`,
+  })),
+  ...['editDocTable', 'emptyDocCells', 'copyDocContent', 'DocBodyPatch', 'DocTablePatch'].map(name => ({
+    name,
+    origin: '@univerjs/core 公开导出的 TextX、JSONX 与正文的切片的窄封装：把增删行列要改的几处写成一次变更（Facade 之外，经不连带表格的出口 common.ts）',
+    sdk: { '@univerjs/core': ['createParagraphId', 'createSectionId', 'generateRandomId', 'getBodySliceForTextXAction', 'IDocumentBody', 'IParagraphStyle', 'JSONX', 'JSONXActions', 'JSONXPath', 'TextXAction', 'TextXActionType'] },
+    purpose: '文字文档表格的行列命令（M6-P4 S11 spec §4，doc-tables/）：正文与 tableSource 各改哪几处由平台算好，这里拼成 doc.mutation.rich-text-editing 要的 actions（editDocTable）；空格子的正文（emptyDocCells）；左上角的一格随着它的行列删掉时，内容拷一份挪到剩下的左上角（copyDocContent）。SDK 自己的四条命令不认合并的格子，拼变更的函数也没有导出',
+    evidence: [
+      '1.0.1 docs-ui 的 lib/es/index.js：DocTableInsertRowCommand、DocTableInsertColumnCommand、DocTableDeleteRowsCommand、DocTableDeleteColumnsCommand 都是正文一段 TextX，加上 tableSource.<id> 下 tableRows、tableCells、tableColumns 的逐处增删，不看 rowSpan、columnSpan；空格子的正文照 getInsertRowBody；',
+      '右方插入列时，正文加在所在一列的后面，属性却插在它的前面（getInsertColumnActionsParams 交回的 columnIndex 是所在的一列），格子的底色、边框随之错一列；',
+      'core 的 getBodySlice 默认把包着这一段的表格也截一段带上，getBodySliceForTextXAction 只收整个落在里面的；TextX 插入段落时遇到已有的 id 会换一个，撤销时插回来的段落要与原来的 id 相同，所以拷出来的一份先换新的',
+    ].join(''),
+    regression: `单元测试 internal-api/doc-table-edit.test.ts、${DOC_TABLE_REGRESSION}`,
   })),
   ...['linkDocText', 'replaceWithDocLink'].map(name => ({
     name,

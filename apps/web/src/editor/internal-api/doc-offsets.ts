@@ -40,6 +40,26 @@ export function docPartialCellsSelected(univer: Univer, unitId: string): boolean
   return injector.has(DocSelectionManagerService) && (injector.get(DocSelectionManagerService).getRectRanges({ unitId, subUnitId: unitId }) ?? []).some(range => range.spanEntireTable !== true)
 }
 
+/** 选中的几格：在哪张表格里，占哪几行哪几列（从 0 数，两头都算） */
+export interface DocSelectedCells {
+  readonly tableId: string
+  readonly top: number
+  readonly left: number
+  readonly bottom: number
+  readonly right: number
+}
+
+/**
+ * 选中的单元格，按画出来的范围：碰到合并的格子时 SDK 已经把它整个圈进来（docs-ui 的 expandRangeByMergedCells），而选区写的偏移仍是鼠标起止的
+ * 两点，不能用。SDK 没有合并时每一行各交一项，由调用方并起来
+ */
+export function docSelectedCells(univer: Univer, unitId: string): DocSelectedCells[] {
+  const injector = injectorOf(univer)
+  const ranges = injector.has(DocSelectionManagerService) ? injector.get(DocSelectionManagerService).getRectRanges({ unitId, subUnitId: unitId }) ?? [] : []
+  // 分页时 SDK 在表格的 id 后面接上第几截
+  return ranges.map(({ tableId, startRow, startColumn, endRow, endColumn }) => ({ tableId: tableId.split('#-#')[0] ?? '', top: startRow, left: startColumn, bottom: endRow, right: endColumn }))
+}
+
 /** 选区现在的样子（文字选区与选中的单元格），只用来比较变了没有 */
 export function docSelectionKey(univer: Univer, unitId: string): string {
   const injector = injectorOf(univer)

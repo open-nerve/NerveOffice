@@ -7,7 +7,7 @@ import { DocSelectionManagerService, UniverDocsPlugin } from '@univerjs/docs'
 import { UniverRenderEnginePlugin } from '@univerjs/engine-render'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { injectorOf, IUndoRedoService } from './common.ts'
-import { docCellsSelected, docOffsetAfter, docPartialCellsSelected, docRangesAfter, docSelectionKey, flushDocHistory, onDocBodyChange, onDocSelectionChange } from './doc-offsets.ts'
+import { docCellsSelected, docOffsetAfter, docPartialCellsSelected, docRangesAfter, docSelectedCells, docSelectionKey, flushDocHistory, onDocBodyChange, onDocSelectionChange } from './doc-offsets.ts'
 import '@univerjs/docs/facade'
 
 vi.hoisted(() => {
@@ -187,6 +187,7 @@ describe('没有 docs 插件（服务不在）', () => {
     univers.push(univer)
     expect(docRangesAfter(univer, UNIT, insertion(0, '\b'))).toEqual([])
     expect(docCellsSelected(univer, UNIT)).toBe(false)
+    expect(docSelectedCells(univer, UNIT)).toEqual([])
     expect(() => onDocSelectionChange(univer, () => {})()).not.toThrow()
     expect(() => onDocBodyChange(univer, UNIT, () => {})()).not.toThrow()
     expect(() => flushDocHistory(univer, UNIT)).not.toThrow()
@@ -203,6 +204,19 @@ describe('选区现在的样子（粘贴用，M6-P4 S6）', () => {
     expect(docPartialCellsSelected(h.univer, UNIT)).toBe(false)
     h.select([], [{ ...range(1, 2), spanEntireTable: false }])
     expect(docPartialCellsSelected(h.univer, UNIT)).toBe(true)
+  })
+
+  it('选中的是哪几行哪几列：按 SDK 画出来的范围，不看偏移；分页时表格的 id 后面接的第几截去掉（表格的行列命令，S11）', () => {
+    const h = open()
+    expect(docSelectedCells(h.univer, UNIT)).toEqual([])
+    h.select([range(1)])
+    expect(docSelectedCells(h.univer, UNIT)).toEqual([])
+    h.select([], [
+      { ...range(1, 2), tableId: 't', startRow: 0, startColumn: 1, endRow: 0, endColumn: 2 },
+      { ...range(2, 3), tableId: 't#-#1', startRow: 1, startColumn: 1, endRow: 1, endColumn: 2 },
+    ])
+    expect(docSelectedCells(h.univer, UNIT)).toEqual([{ tableId: 't', top: 0, left: 1, bottom: 0, right: 2 }, { tableId: 't', top: 1, left: 1, bottom: 1, right: 2 }])
+    expect(docSelectedCells(h.univer, 'other')).toEqual([])
   })
 
   it('比较用的串：文字选区与选中的单元格变了就不同，没变就相同', () => {

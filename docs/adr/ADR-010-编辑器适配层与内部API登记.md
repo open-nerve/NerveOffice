@@ -650,3 +650,17 @@ Codex 合并前评审 CX2：文字文档改了“段落设置”的行距之后�
   - 图片侧栏是一个 `div`，里面依次是三块。
 - **测试**：`internal-api/doc-image-layout.test.ts` 在 jsdom 里跑 SDK 真实的排版，钉住上面几条；`doc-images/image-float.test.ts`；E2E `specs/doc-editor/image-float.spec.ts`。SDK 升级时先看这三份。
 - **移除条件**：上游修好 UR-068～UR-073 之后，退回 SDK 的两条命令；位置的写法与 DEF-105 一起定。
+
+## M6-P4 S11 的补充：接管文字文档表格的行列命令（2026-12-27）
+
+- **问题**：合并的格子只能随粘贴进来，SDK 画得对，它的四条行列命令与 Tab 却不看合并：增删之后合并的范围对不上，删行时丢字，Tab 停住；右方插入列还把底色、边框错开一列（[S11 spec](../v0.1/M6-文字文档/specs/P4-S11-合并的格子与行列命令.md) §1，UR-077～UR-079）。
+- **决定**：不打补丁。五条命令照 S3 换掉处理函数，要改哪几处由平台算好，正文与表格的属性在同一次变更里改，一步撤销。没有合并的表格与 SDK 自己的命令逐项相同。删除表格仍是 SDK 的。
+- **新增登记**（`common.ts`）：
+  - `editDocTable`、`emptyDocCells`、`copyDocContent`，类型 `DocBodyPatch`、`DocTablePatch`（`internal-api/doc-table-edit.ts`）：拼一次变更；空格子的正文；一段正文的拷贝，段落与链接换新的 id；
+  - `docSelectedCells`（`internal-api/doc-offsets.ts`）：选中的是哪几行哪几列，按画出来的范围。
+- **依赖的 SDK 行为**：
+  - 合并写在左上角的一格（`rowSpan`、`columnSpan`），被盖住的格子也在数据流里，两项都写 0；
+  - 矩形选区的 `startRow` 等四项已经按合并扩过，`startOffset`、`endOffset` 没有（UR-080）；
+  - `getBodySliceForTextXAction` 只收整个落在一段里面的表格；撤销插回来的段落遇到已有的 id 会换一个。
+- **测试**：`doc-tables/` 三份（真实的变更、撤销与排版，另有随机的一串命令），`internal-api/doc-table-edit.test.ts`；E2E `specs/doc-editor/table-merges.spec.ts`。SDK 升级时先看 `table-policy.test.ts` 里与 SDK 对照的几条。
+- **移除条件**：上游的命令认得合并、规则与 S11 spec §3 相当之后，退回 SDK 的。

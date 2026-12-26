@@ -195,6 +195,16 @@ export function docOf(dataStream: string, images: readonly SampleImage[] = [], s
   } as unknown as IDocumentData
 }
 
+/** SDK 的矩形选区写明的几项 */
+export interface SelectedCells {
+  readonly spanEntireTable?: boolean
+  readonly spanEntireRow?: boolean
+  readonly startRow?: number
+  readonly endRow?: number
+  readonly startColumn?: number
+  readonly endColumn?: number
+}
+
 export interface LaidOutDoc {
   readonly univer: Univer
   readonly snapshot: () => IDocumentData
@@ -218,9 +228,9 @@ export interface LaidOutDoc {
   readonly select: (start: number, end?: number) => void
   /**
    * 选中表格里从第一个字到最后一个字所在的格子，也可以连同表格外面的几截文字：真实的界面上选区碰到表格时分成文字与格子两部分，
-   * 格子的一部分从第一格内容的开头算到最后一格内容的末尾
+   * 格子的一部分从第一格内容的开头算到最后一格内容的末尾；span 里也可以写明是哪几行哪几列
    */
-  readonly selectCells: (from: string, to: string, span: { readonly spanEntireTable?: boolean, readonly spanEntireRow?: boolean }, ...texts: readonly string[]) => void
+  readonly selectCells: (from: string, to: string, span: SelectedCells, ...texts: readonly string[]) => void
   readonly selections: () => readonly (readonly [number, number])[]
   readonly dispose: () => void
 }

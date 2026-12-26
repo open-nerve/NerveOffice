@@ -24,6 +24,7 @@ import docLinkEditSource from './doc-link-edit.ts?raw'
 import docMenuSource from './doc-menu.ts?raw'
 import docOffsetsSource from './doc-offsets.ts?raw'
 import docSlashMenuSource from './doc-slash-menu.ts?raw'
+import docTableEditSource from './doc-table-edit.ts?raw'
 import docViewSource from './doc-view.ts?raw'
 import domMarkersSource from './dom-markers.ts?raw'
 import drawingPanelSource from './drawing-panel.ts?raw'
@@ -125,6 +126,7 @@ const SOURCES: Readonly<Record<string, string>> = {
   'doc-menu.ts': docMenuSource,
   'doc-offsets.ts': docOffsetsSource,
   'doc-slash-menu.ts': docSlashMenuSource,
+  'doc-table-edit.ts': docTableEditSource,
   'doc-view.ts': docViewSource,
   'dom-markers.ts': domMarkersSource,
   'drawing-panel.ts': drawingPanelSource,

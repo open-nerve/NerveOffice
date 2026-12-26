@@ -19,7 +19,7 @@
 //    组合输入（页面自己的界面里的不算），加载过程中的命令也看得到；
 // 5. 取出快照里的资源（打开自检的"之前"一侧：SDK 会改动交给它的对象）；createDocument，核对 unitId；
 // 6. 刚建好时第一次打开自检（profile/open-check.ts）；装上内容进来的几条路（doc-content.ts，M6-P4：粘贴、链接、图片、拖放；所属的插件
-//    没有注册时不接管，A17）；输入策略接上文档（读正文与选区、按命令的 id 执行，S3 spec §6.2）；只读时整份文档设为只读（没设成报
+//    没有注册时不接管，A17）；编辑时接管表格的行列命令（doc-tables/table-policy.ts，M6-P4 S11）；输入策略接上文档（读正文与选区、按命令的 id 执行，S3 spec §6.2）；只读时整份文档设为只读（没设成报
 //    read-only-failed）；等渲染完成（READY_TIMEOUT_MS），SDK 排不出来的报 layout-failed；只读时清空本文档的撤销栈；就绪之后再核对一次 hook
 //    集合与加载问题；
 // 7. 测试构建：装上探针（testing/doc-probe.ts，window.__nerveDocProbe）。探针、档案故障开关与输入策略开关都只能动态引入（lint），生产构建里这些分支与分块都被去掉。
@@ -59,6 +59,7 @@ import { DocEditorLoadError } from './doc-editor-error.ts'
 import { installDocInputPolicy } from './doc-input/input-policy.ts'
 import { REPLACE_SELECTION_COMMAND, replaceSelectionParams, typingDefaultColor, typingStyleAt } from './doc-input/replace-selection.ts'
 import { normalizeDocSnapshot } from './doc-normalize.ts'
+import { installDocTables } from './doc-tables/table-policy.ts'
 import { readDocViewState, restoreDocViewStateWhenReady } from './doc-view-state.ts'
 import { parseDocumentSnapshot } from './document-snapshot.ts'
 import { createEditorUniver, EDITOR_ACCESS_ATTRIBUTE, READY_TIMEOUT_MS } from './editor-instance.ts'
@@ -366,6 +367,16 @@ async function mount(options: CreateDocEditorOptions, snapshot: DocumentSnapshot
     notify: message => univerAPI.showMessage({ content: message }),
   })
   cleanup.defer(content.dispose)
+  // 表格的行列命令（doc-tables/，M6-P4 S11）：合并的格子跟着行列变大变小，Tab 走过看得见的格子
+  if (access === 'edit') {
+    cleanup.defer(installDocTables(univer, univerAPI, {
+      unitId: snapshot.unitId,
+      snapshot: liveSnapshot,
+      select: (start, end) => {
+        fDocument.setSelection(start, end)
+      },
+    }))
+  }
   // 输入策略接上文档（S3 spec §6.2）：`/` 的接管现读正文与正文里的主选区，经 Facade 按命令的 id 执行
   // （入口守卫与只读防火墙照常看得到）。选区不折叠时照键入换掉整个选区（S3 独立审查 M-1）：参数按现读的正文、主选区、文档样式与主题算
   // （replace-selection.ts），同样经 Facade 执行

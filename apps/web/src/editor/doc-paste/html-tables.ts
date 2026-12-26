@@ -1,6 +1,6 @@
 // 网页里的表格（M6-P4 S6 spec §5）：把行与合并的格子摊成整齐的网格，读出列宽（table-widths.ts）、底色、边框与竖直对齐。
 // 格子里的内容由调用方转换。行高不读：随内容。没有写边框的用文档表格默认的边框，看得出是表格。
-// 网页的跨列常写得比实际的列多（colspan="100%" 占满一行），所以先把格子放好，再只留有格子从那里开始的列
+// 网页的跨列常写得比实际的列多（colspan="100%" 占满一行），也常有空的行，所以先把格子放好，再只留有格子从那里开始的行与列
 import type { ITableCell } from '@univerjs/core'
 import { cleanColor, cssPixels } from './css-values.ts'
 import { isHidden, ownBackground, ownLength, ownStyle } from './html-style.ts'
@@ -121,24 +121,44 @@ function columnWidths(table: HTMLTableElement, rows: readonly (readonly HtmlTabl
   })
 }
 
+/** 有格子从那里开始的行（或列），从小到大 */
+class Lines {
+  readonly indexes: readonly number[]
+  private readonly places: ReadonlyMap<number, number>
+
+  constructor(indexes: readonly number[]) {
+    this.indexes = [...new Set(indexes)].toSorted((a, b) => a - b)
+    this.places = new Map(this.indexes.map((index, place) => [index, place]))
+  }
+
+  /** 网页里从 index 起的 count 行（或列），是留下的第几个、占几个 */
+  span(index: number, count: number): { readonly start: number, readonly end: number } {
+    const start = this.places.get(index) ?? 0
+    let end = start + 1
+    while ((this.indexes[end] ?? Number.POSITIVE_INFINITY) < index + count)
+      end += 1
+    return { start, end }
+  }
+}
+
 /** 读不出行、列数超过上限时为 undefined */
 export function readHtmlTable(table: HTMLTableElement, contentWidth: number): HtmlTable | undefined {
-  const sources = visibleRows(table)
-  const placed = placeCells(sources) ?? []
+  const placed = placeCells(visibleRows(table)) ?? []
   if (placed.length === 0)
     return undefined
-  // 没有一格从那里开始的列不算
-  const starts = [...new Set(placed.map(({ column }) => column))].toSorted((a, b) => a - b)
-  const rows = sources.map(() => Array.from<HtmlTableCell>({ length: starts.length }).fill(EMPTY))
+  // 没有一格从那里开始的行、列不算，网页里也看不见
+  const lines = new Lines(placed.map(({ row }) => row))
+  const columns = new Lines(placed.map(({ column }) => column))
+  const rows = lines.indexes.map(() => Array.from<HtmlTableCell>({ length: columns.indexes.length }).fill(EMPTY))
   let end = 0
-  for (const { element, row, column, rowSpan, columnSpan: written } of placed) {
-    end = Math.max(end, column + written)
-    const first = starts.indexOf(column)
-    const columnSpan = starts.filter(start => start >= column && start < column + written).length
-    const lines = rows.slice(row, row + rowSpan)
-    for (const line of lines)
-      line.fill(COVERED, first, first + columnSpan)
-    lines[0]?.fill({ element, data: cellData(element, { rowSpan, columnSpan }) }, first, first + 1)
+  for (const { element, row, column, rowSpan, columnSpan } of placed) {
+    end = Math.max(end, column + columnSpan)
+    const down = lines.span(row, rowSpan)
+    const across = columns.span(column, columnSpan)
+    const area = rows.slice(down.start, down.end)
+    for (const line of area)
+      line.fill(COVERED, across.start, across.end)
+    area[0]?.fill({ element, data: cellData(element, { rowSpan: down.end - down.start, columnSpan: across.end - across.start }) }, across.start, across.start + 1)
   }
-  return { rows, columns: tableColumnWidths(columnWidths(table, rows, starts, end), contentWidth) }
+  return { rows, columns: tableColumnWidths(columnWidths(table, rows, columns.indexes, end), contentWidth) }
 }

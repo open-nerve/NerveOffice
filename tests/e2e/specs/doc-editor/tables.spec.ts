@@ -21,7 +21,7 @@ import { chooseWrapOption, imageToolbar, panelWrapOption, panelWrapRadio, toolba
 import { composeInDoc, redoByShortcut, undoByShortcut } from '../../support/doc-ime.ts'
 import { docMessages, messagesGone, recordDocMessages } from '../../support/doc-messages.ts'
 import { docCommandMark, docCommands, docDrawingRect, docSnapshot, docUnitIdOf, docViewState, executeDocCommand, expectDocUnchanged, waitForDocCommand } from '../../support/doc-probe.ts'
-import { cancelTableDialog, caretPointAt, chooseFromParagraphMenu, confirmTableDialog, emptyTableStream, floatingImageInCellTemplate, focusInDocInput, insertTableFromRibbon, openTableDialogFromSlashMenu, ribbonTab, ribbonTableButton, tableDialog, tableStreamOf } from '../../support/doc-tables.ts'
+import { cancelTableDialog, caretPointAt, chooseFromCellMenu, chooseFromParagraphMenu, confirmTableDialog, emptyTableStream, floatingImageInCellTemplate, focusInDocInput, insertTableFromRibbon, openTableDialogFromSlashMenu, ribbonTab, ribbonTableButton, tableDialog, tableStreamOf } from '../../support/doc-tables.ts'
 import { expect, test } from '../../support/fixtures.ts'
 import { EDITOR_TEST_TIMEOUT } from '../../support/sheet.ts'
 
@@ -77,17 +77,6 @@ async function expectDragCanceled(page: Page, mark: number, id: string, shown: r
   const moves = (await docCommands(page, mark)).filter(command => command.phase === 'executed' && [MOVE_INLINE_DRAWING, 'doc.command.transform-non-inline-drawing'].includes(command.id))
   expect(moves.map(command => command.id), `${id}：执行了的只有重画图片的那一次`).toEqual([MOVE_INLINE_DRAWING])
   await expect.poll(async () => docMessages(page), { message: `${id}：弹出一条说明“${message}”` }).toEqual([...shown, message])
-}
-
-/** 单元格里右键：点开右键菜单，悬停 path[0] 展开子菜单，点 path[1] */
-async function chooseFromContextMenu(page: Page, at: number, path: readonly [string, string]): Promise<void> {
-  const point = await caretPointAt(page, at)
-  await page.mouse.click(point.x + 1, point.y + LINE_INSET, { button: 'right' })
-  // 右键菜单的面板（ui 的 ContextMenuPanel，tabIndex -1 的根）按单元格里也有的“段落设置”认
-  const panel = page.locator('div[tabindex="-1"]').filter({ has: page.getByText('段落设置', { exact: true }) }).last()
-  await expect(panel, '右键菜单打开').toBeVisible()
-  await panel.getByText(path[0], { exact: true }).hover()
-  await page.locator('[data-u-context-menu-submenu]').getByText(path[1], { exact: true }).click()
 }
 
 /** 光标的偏移（选区是一个点）；不是时报错 */
@@ -171,7 +160,7 @@ test.describe('US-M6-04 文字文档的表格（M6-P3 S4）@test-build', () => {
     for (const step of steps) {
       await test.step(step.path.join(' → '), async () => {
         const before = await stream(page)
-        await chooseFromContextMenu(page, start + 3, step.path)
+        await chooseFromCellMenu(page, start + 3, step.path)
         await expect.poll(async () => stream(page), { message: '改了表格' }).toBe(step.expected)
         await wait(page, QUIET_MS)
         await undoByShortcut(page)

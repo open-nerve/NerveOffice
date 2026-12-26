@@ -345,6 +345,11 @@ describe('表格', () => {
     expect(lines(wide)).toEqual([Array.from({ length: 64 }).fill('x').join('\t'), 'y'])
   })
 
+  it('没有一格从那里开始的行，网页里看不见：不带进来，跨着它的格子少占一行', () => {
+    expect(lines('<table><tr><td rowspan="2">甲</td><td rowspan="2">乙</td></tr><tr></tr><tr><td>丙</td><td>丁</td></tr></table>'), '整行都被上面的盖住').toEqual(['表格 2×2', '甲 | 乙', '丙 | 丁'])
+    expect(lines('<table><tr><td rowspan="3">甲</td><td>乙</td></tr><tr></tr><tr><td>丁</td></tr></table>'), '空的一行').toEqual(['表格 2×2', '<2行1列>甲 | 乙', '<0行0列> | 丁'])
+  })
+
   it('跨列写得比实际的列多：没有一格从那里开始的列不算，列宽并在一起', () => {
     const cells = (...values: string[]): string => `<tr>${values.map(value => `<td>${value}</td>`).join('')}</tr>`
     expect(lines(`<table><tr><td colspan="100%">占满</td></tr>${cells('1', '2', '3')}</table>`)).toEqual(['表格 2×3', '<1行3列>占满 | <0行0列> | <0行0列>', '1 | 2 | 3'])

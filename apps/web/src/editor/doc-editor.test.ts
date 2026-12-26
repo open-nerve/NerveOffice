@@ -21,6 +21,7 @@ import { installDocInputPolicy } from './doc-input/input-policy.ts'
 import { replaceSelectionParams } from './doc-input/replace-selection.ts'
 import { linksOf, withBodyLink, withExtraSectionBreak, withHeaderFooter, withHeaderLink, withTraditionalFlavor } from './doc-normalize.test-support.ts'
 import { normalizeDocSnapshot } from './doc-normalize.ts'
+import { installDocTables } from './doc-tables/table-policy.ts'
 import { readDocViewState, restoreDocViewStateWhenReady } from './doc-view-state.ts'
 import { createEditorUniver, EDITOR_ACCESS_ATTRIBUTE, READY_TIMEOUT_MS } from './editor-instance.ts'
 import { docLayoutFailed } from './internal-api/common-ui.ts'
@@ -73,6 +74,12 @@ const docContent = vi.hoisted(() => ({ cancel: vi.fn(), dispose: vi.fn() }))
 vi.mock('./doc-content.ts', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./doc-content.ts')>()
   return { ...actual, installDocContent: vi.fn(() => ({ cancel: docContent.cancel, dispose: docContent.dispose })) }
+})
+// 表格的行列命令（doc-tables/，M6-P4 S11）同样接在界面插件登记的命令上：这里只核对编排，命令本身在 doc-tables/table-policy.test.ts
+const docTables = vi.hoisted(() => ({ dispose: vi.fn() }))
+vi.mock('./doc-tables/table-policy.ts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./doc-tables/table-policy.ts')>()
+  return { ...actual, installDocTables: vi.fn(() => docTables.dispose) }
 })
 // 输入策略（doc-input/input-policy.ts，M6-P3 S2、S3）认的隐藏输入框随文档的渲染单元建立，jsdom 里没有界面插件：这里只核对编排（何时装、装给哪份文档
 // 与哪个窗口、何时接上文档、何时摘）与接上的接口，装配本身在 input-policy.test.ts，归一在 ime-normalize.test.ts，接管在 slash-input.test.ts
@@ -177,6 +184,8 @@ afterEach(() => {
   vi.mocked(installDocContent).mockClear()
   docContent.cancel.mockClear()
   docContent.dispose.mockClear()
+  vi.mocked(installDocTables).mockClear()
+  docTables.dispose.mockClear()
   vi.mocked(installDocInputPolicy).mockClear()
   inputPolicy.dispose.mockClear()
   inputPolicy.connect.mockClear()
@@ -445,6 +454,36 @@ describe('文字文档编辑器：守卫与粘贴的处理（M6-P2 S5 spec §3�
     }
     expect(docContent.dispose).toHaveBeenCalledOnce()
     expect(orderOf(docContent.dispose)).toBeLessThan(orderOf(univerDispose))
+  })
+
+  it('表格的行列命令（M6-P4 S11）：编辑时在创建文档之后接管，交给它现读的快照与设选区的办法；销毁时撤掉，先于 Univer', async () => {
+    const createDocument = vi.spyOn(FUniver.prototype, 'createDocument')
+    const { editor, facade } = await open('edit')
+    const univerDispose = vi.spyOn(Univer.prototype, 'dispose')
+    try {
+      expect(installDocTables).toHaveBeenCalledOnce()
+      expect(orderOf(vi.mocked(installDocTables))).toBeGreaterThan(orderOf(createDocument))
+      const [univer, api, options] = vi.mocked(installDocTables).mock.calls[0] ?? []
+      expect(univer).toBe(facade.univer())
+      expect(api).toBe(facade.api())
+      expect(options?.unitId).toBe('m0-doc-all')
+      expect(options?.snapshot()).toBe(facade.api().getDocument('m0-doc-all')?.getDocumentDataModel().getSnapshot())
+      const select = vi.spyOn(FDocument.prototype, 'setSelection').mockReturnThis()
+      options?.select(3, 5)
+      expect(select).toHaveBeenCalledExactlyOnceWith(3, 5)
+      expect(docTables.dispose).not.toHaveBeenCalled()
+    }
+    finally {
+      await editor.dispose()
+    }
+    expect(docTables.dispose).toHaveBeenCalledOnce()
+    expect(orderOf(docTables.dispose)).toBeLessThan(orderOf(univerDispose))
+  })
+
+  it('阅读时不接管表格的行列命令', async () => {
+    const { editor } = await open('read')
+    await editor.dispose()
+    expect(installDocTables).not.toHaveBeenCalled()
   })
 
   // 接管要改 SDK 登记的命令与菜单，插件不在就没有，接管会抛错：文档打不开，用户看不到“没有完整载入、已阻止编辑”的说明（A17，open-check.spec.ts）
