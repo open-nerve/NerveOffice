@@ -597,7 +597,7 @@ Codex 合并前评审 CX2：文字文档改了“段落设置”的行距之后�
 
 - **问题**：粘贴图片文件时，SDK 不收图片却仍插入一个空段落；拖文件进来，浏览器会打开它、离开当前页面（[S5 spec](../v0.1/M6-文字文档/specs/P4-S5-图片的粘贴与拖放.md) §1）。
 - **新增登记**（`common-ui.ts`）：
-  - `interceptDocPaste`（`internal-api/doc-clipboard.ts`）：在剪贴板服务的实例上包一层 `legacyPaste`。键盘、右键、段落把手与“粘贴选项”最后都到这一个方法；服务自己的钩子要等内容转成正文之后才看得到，也不能取消；
+  - `interceptDocPaste`（`internal-api/doc-clipboard.ts`）：在剪贴板服务的实例上包一层 `legacyPaste`。键盘、右键、段落把手与“粘贴选项”最后都到这一个方法。例外：浏览器不给用剪贴板接口时（用 http 访问），右键与段落把手贴的是本页刚复制、留在内存里的那一份，不经过它；清洗照常，只少了分流与说明，正式部署是 HTTPS，碰不到；服务自己的钩子要等内容转成正文之后才看得到，也不能取消；
   - `placeDocCaretAt`（`internal-api/doc-view.ts`）：把光标放到页面上的一点。用 docs-ui 在触屏上点一下正文时的同一个调用（`DocSelectionRenderService.setCursorManually`），选中的图片先取消选中。键盘焦点在别的输入框里时 SDK 避让，要回到正文就再用一次 `focusDoc`。
 - **依赖的 SDK 行为**：`legacyPaste` 经 `this` 调用，“下一次按纯文本”的标记在它里面同步取走，所以要交给 SDK 的当即就交；SDK 的键盘粘贴只收四种图片（没有 GIF），所以键盘的分流在页面的捕获阶段做，不等到这里。
 - **测试**：`internal-api/doc-clipboard.test.ts`、`doc-view.test.ts`，`doc-paste/`、`doc-images/image-transfer.test.ts`，接线在 `doc-content.test.ts`；E2E `specs/doc-editor/image-transfer.spec.ts`。

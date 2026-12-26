@@ -45,6 +45,12 @@ const RESOURCES = {
  */
 export const GUEST_EXIT_MS = 100_000
 
+/** Docker 的内存够不够，不够时说清要调到多少。docker info 报的是虚拟机里的总量，比设置里给的少一点：给 8 GiB 时是 7.75 GiB */
+export function memoryProblem(memory: number, required: number): string | undefined {
+  const gib = (bytes: number): string => String(Math.round(bytes / GIB * 100) / 100)
+  return memory >= required ? undefined : `Docker 的内存不够：现在 ${gib(memory)} GiB，这一项要 ${gib(required)} GiB。在 Docker Desktop 的设置里调到 ${gib(required + GIB)} GiB 以上再跑`
+}
+
 /** 跑过了整轮的时限；没开始跑或不设时限时都不算 */
 export function overTime(startedAt: number | undefined, now: number, runMs: number | null): boolean {
   return startedAt !== undefined && runMs !== null && now - startedAt > runMs

@@ -120,6 +120,10 @@ class EvidenceTests(unittest.TestCase):
             'error': lambda value: value['errors'].append({'message': 'fixture'}),
             'missing-case': lambda value: specs(value).pop(0),
             'unlisted-skip': lambda value: value['stats'].update(skipped=0),
+            # 没有跑到的，Playwright 给的状态也是 skipped：预期是通过，没有结果，或者只有一次中断时补上的 skipped
+            'did-not-run': lambda value: specs(value)[-1]['tests'][0].update(expectedStatus='passed', results=[]),
+            'did-not-run-with-result': lambda value: specs(value)[-1]['tests'][0].update(expectedStatus='passed'),
+            'skip-without-result': lambda value: specs(value)[-1]['tests'][0].update(results=[]),
             'no-crash-project': lambda value: only(value, 'crash-chromium'),
             'no-restart-project': lambda value: only(value, 'restart'),
             'other-project': lambda value: specs(value)[0]['tests'][0].update(projectName='webkit'),

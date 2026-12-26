@@ -16,7 +16,7 @@
 - 之后任何一次插入、删除都会经 `mergeContinuousRanges` 合回一条，所以只在“改过格式、还没有再改文字”时碰得到。
 - docs-hyper-link-ui 的 `DeleteDocHyperLinkCommand` 按 `rangeId` 找区间（`deleteCustomRangeFactory`），只取找到的第一截。
 
-信息弹窗的“编辑”同样只按其中一截工作：`UpdateDocHyperLinkCommand` 改的是第一截，改完之后一条链接变成两条。
+信息弹窗的“编辑”只改弹窗指着的那一截：打开表单时先把选区设成那一截（`showEditPopup`），`UpdateDocHyperLinkCommand` 换掉的是当前选区。例如“外｜部网｜页”三截，指着“部网”点“编辑”，只有“部网”的地址变了，一条链接断成三条。
 
 ## 建议
 

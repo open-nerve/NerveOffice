@@ -1,6 +1,7 @@
 // 文字文档的剪贴板服务里平台要接的几处（M6-P4 S5 spec §3、S6 spec §2）。Facade 没有粘贴的接口，都接在这份服务实例上：
 // - 粘贴的入口 legacyPaste：键盘、右键、段落把手与功能区的“粘贴选项”最后都到这里（docs-ui 1.0.1 的 lib/es/index.js：DocClipboardController
-//   收到 paste 事件之后，pasteFromClipboard 读完剪贴板之后）。原方法里“下一次按纯文本”的标记是同步取走的；
+//   收到 paste 事件之后，pasteFromClipboard 读完剪贴板之后）。原方法里“下一次按纯文本”的标记是同步取走的。例外：浏览器不给用剪贴板接口时
+//   （http 访问），右键与段落把手贴本页刚复制、留在内存里的那一份，不经过它；清洗照常（钩子），只少了分流与说明，正式部署是 HTTPS；
 // - HTML 转成正文的那一个转换器：服务的私有字段 _htmlToUDM，只在没有内部片段、也不是本页刚复制的内容时用（_genDocDataFromHtmlAndText），
 //   粘贴选项从“仅保留文本”换回来时也经过它。换掉它，别的都照 SDK 原来的走；没有这个字段（SDK 升级改了）时抛错，不悄悄用回 SDK 的；
 // - 钩子：onBeforePaste 能改正文与随它的数据、不能取消；onCopyDocData 能改复制出去的片段；

@@ -14,7 +14,7 @@ import { ContainerRunResources } from './container-e2e-resources.ts'
 import { createSettings, memoryBytes } from './container-e2e.ts'
 import { assertNoOutstandingImageCache, LinuxBrowserCache } from './linux-browser-cache.ts'
 import { measurementCommand as bounded, largeDirectories, measurementFailureDetail, recordMeasurementFailure, volumeUsage } from './linux-browser-measurement.ts'
-import { browserPlan, budgetProblem, DATABASE_IMAGE, GIB, GUEST_EXIT_MS, guestExitStatus, linuxEnvironmentFile, linuxSuite, NODE_IMAGE, overTime, PLAYWRIGHT_IMAGE, stopWithMeter, withLinuxCleanup } from './linux-browser.ts'
+import { browserPlan, budgetProblem, DATABASE_IMAGE, GIB, GUEST_EXIT_MS, guestExitStatus, linuxEnvironmentFile, linuxSuite, memoryProblem, NODE_IMAGE, overTime, PLAYWRIGHT_IMAGE, stopWithMeter, withLinuxCleanup } from './linux-browser.ts'
 
 const environment = z.object({
   NERVE_TEST_RUN_ID: z.string().uuid(),
@@ -99,8 +99,11 @@ let exportBlocked = false
 let measurementFailureAttempted = false
 let measurementFailureSaved = false
 const created = new Map<string, string>()
-const daemon = z.object({ id: z.string(), os: z.literal('linux'), arch: z.literal('aarch64'), memory: z.number().min(plan.limits.daemonMemory) })
+const daemon = z.object({ id: z.string(), os: z.literal('linux'), arch: z.literal('aarch64'), memory: z.number() })
   .parse(parseContainerJson(query(['info', '--format', '{"id":{{json .ID}},"os":{{json .OSType}},"arch":{{json .Architecture}},"memory":{{json .MemTotal}}}'])))
+const shortOfMemory = memoryProblem(daemon.memory, plan.limits.daemonMemory)
+if (shortOfMemory !== undefined)
+  throw new Error(shortOfMemory)
 write('environment.json', { version: 1, suite, daemon, runId, platform: 'linux/arm64', memoryNote: 'Docker Desktop settings unchanged', stopThreshold: 16 * GIB, reserve: 12 * GIB, plan })
 
 interface OwnedOptions {

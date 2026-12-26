@@ -286,7 +286,9 @@ def validate_full(value, browser, part=None):
                     counts, results = projects.get(test.get('projectName')), test.get('results', [])
                     if counts is None:
                         raise ValueError('test-results-project')
-                    if test.get('status') == 'skipped' and all(result.get('status') == 'skipped' for result in results):
+                    # 没有跑到的，Playwright 给的状态也是 skipped：按平台跳过的预期就是 skipped，并且有一次跳过的结果
+                    if (test.get('status') == 'skipped' and test.get('expectedStatus') == 'skipped' and results
+                            and all(result.get('status') == 'skipped' for result in results)):
                         counts['skipped'] += 1
                         skipped.append({'project': test['projectName'], 'file': spec.get('file'), 'title': spec.get('title')})
                     elif (test.get('status') == 'expected' and test.get('expectedStatus') == 'passed' and len(results) == 1

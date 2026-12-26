@@ -7,7 +7,7 @@ import { REPO_ROOT } from '../shared/repo.ts'
 import { ContainerRunResources } from './container-e2e-resources.ts'
 import { createSettings } from './container-e2e.ts'
 import { LARGE_DIRECTORIES } from './linux-browser-measurement.ts'
-import { browserPlan, budgetProblem, GIB, GUEST_EXIT_MS, guestExitStatus, linuxSuite, overTime, PLAYWRIGHT_IMAGE, stopWithMeter, withLinuxCleanup } from './linux-browser.ts'
+import { browserPlan, budgetProblem, GIB, GUEST_EXIT_MS, guestExitStatus, linuxSuite, memoryProblem, overTime, PLAYWRIGHT_IMAGE, stopWithMeter, withLinuxCleanup } from './linux-browser.ts'
 
 it('只生成原生隔离的一条校准和十三条故事，不修改原 timeout/retry/trace', () => {
   const plan = browserPlan('nerve-office-e2e-example', '/owned/scratch', ['run=one', 'repo=two'])
@@ -92,6 +92,11 @@ it('采样的间隔与整轮的时限按范围给，记录写得下；不限时�
   expect(overTime(0, 10, null)).toBe(false)
   expect(overTime(0, 5, 5)).toBe(false)
   expect(overTime(0, 6, 5)).toBe(true)
+})
+
+it('Docker 的内存不够时说清差多少、要调到多少：它报的比设置里给的少一点', () => {
+  expect(memoryProblem(16 * GIB, 16 * GIB)).toBeUndefined()
+  expect(memoryProblem(15.6 * GIB, 16 * GIB)).toBe('Docker 的内存不够：现在 15.6 GiB，这一项要 16 GiB。在 Docker Desktop 的设置里调到 17 GiB 以上再跑')
 })
 
 it('入口拒绝自定义范围，宿主和 Python 验收读取同一固定清单', () => {

@@ -10,9 +10,11 @@
 
 ## 根因
 
-选中几格时，每一格的内容各切一段，前面补上表格开始、行开始、单元格开始三个标记（`getTableCellContentClipboardBodySlice`）。文字样式、表格与段落的下标随之后移 3，`customRanges`、`customBlocks`、`sectionBreaks` 没有移。
+没有选满整行时，SDK 按行切：选中的每一行是一个矩形选区（`getNodePositionGroup`），各切成一段，前面补上表格开始、行开始、单元格开始三个标记（`getTableCellContentClipboardBodySlice`）。文字样式、表格与段落的下标随之后移 3，`customRanges`、`customBlocks`、`sectionBreaks` 没有移。
 
-另外，拼出来的片段没有写 `tables`，表格的数据也不在里面；几格是几张各自一格的表格，要由接收的一方再拼起来。
+另外，拼出来的片段没有写 `tables`，表格的数据也不在里面。一行就是一张小表：选中 2×2 格，得到两张各一行两格的表，要由接收的一方再拼起来。
+
+复制成 HTML 时用的是同样切出来的几份（`DocHtmlExportService`），所以贴到别的软件里，链接也落在错的字上。
 
 ## 建议
 
@@ -20,7 +22,7 @@
 
 ## 本项目的处理与验证
 
-`apps/web/src/editor/doc-paste/copied-cells.ts`：在 `onCopyDocData` 钩子里改对。粘贴时另外把紧挨着的几张并成一张（`body-blocks.ts`），没有改过的旧片段也读得通。
+`apps/web/src/editor/doc-paste/copied-cells.ts`：片段在 `onCopyDocData` 钩子里改对，HTML 在导出之前的转换里改对。粘贴时另外把紧挨着的几张并成一张（`body-blocks.ts`），没有改过的旧片段也读得通。
 
 - 单元测试：`copied-cells.test.ts`、`body-blocks.test.ts`；
 - 浏览器用例：`tests/e2e/specs/doc-editor/paste.spec.ts` 的“表格里的几格”。
