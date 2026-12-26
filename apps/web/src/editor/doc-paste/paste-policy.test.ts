@@ -7,7 +7,7 @@ import type { EditorAccess } from '../editor-access.ts'
 import { DOC_TABLE_TOKENS } from '@nerve-office/contracts'
 import { ICommandService, JSONX, TextX, TextXActionType } from '@univerjs/core'
 import { FUniver } from '@univerjs/core/facade'
-import { DocSelectionManagerService, DocStateChangeManagerService } from '@univerjs/docs'
+import { DocStateChangeManagerService } from '@univerjs/docs'
 import { DocHtmlExportService } from '@univerjs/docs-ui'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { deferred } from '../async-tools.ts'
@@ -50,7 +50,7 @@ afterEach(() => {
 function open({ access = 'edit', dataStream = '甲乙\r\n', images = true }: { readonly access?: EditorAccess, readonly dataStream?: string, readonly images?: boolean } = {}) {
   const doc = openLaidOutDoc(docOf(dataStream))
   cleanups.push(doc.dispose)
-  const { univer, select } = doc
+  const { univer, select, selectCells } = doc
   const injector = injectorOf(univer)
   const { service, paste } = openDocClipboard(univer)
   /** 交给写进文档的命令的内容，一次一份 */
@@ -66,22 +66,6 @@ function open({ access = 'edit', dataStream = '甲乙\r\n', images = true }: { r
     throw new Error('排不出来')
   })
   const stream = (): string | undefined => doc.snapshot().body?.dataStream
-  /**
-   * 选中表格里从第一个字到最后一个字所在的格子，也可以连同表格外面的一段文字：真实的界面上选区碰到表格时分成文字与格子两部分，
-   * 格子的一部分从第一格内容的开头算到最后一格内容的末尾
-   */
-  const selectCells = (from: string, to: string, span: { readonly spanEntireTable?: boolean, readonly spanEntireRow?: boolean }, text?: string): void => {
-    const at = (found: string): number => stream()?.indexOf(found) ?? 0
-    const range = { collapsed: false, segmentId: '', isActive: true }
-    injector.get(DocSelectionManagerService).__replaceTextRangesWithNoRefresh({
-      textRanges: text === undefined ? [] : [{ ...range, startOffset: at(text), endOffset: at(text) + text.length }],
-      rectRanges: [{ ...range, startOffset: at(from), endOffset: at(to) + to.length, tableId: 't0', spanEntireTable: false, spanEntireRow: false, ...span }],
-      segmentId: '',
-      segmentPage: -1,
-      isEditing: false,
-      style: undefined,
-    } as never, { unitId: UNIT, subUnitId: UNIT })
-  }
   /** 在开头打字；接着打的合成一步撤销 */
   const type = (text: string): void => {
     const textX = new TextX()

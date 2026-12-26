@@ -216,6 +216,11 @@ export interface LaidOutDoc {
   readonly undo: () => boolean
   readonly redo: () => boolean
   readonly select: (start: number, end?: number) => void
+  /**
+   * 选中表格里从第一个字到最后一个字所在的格子，也可以连同表格外面的几截文字：真实的界面上选区碰到表格时分成文字与格子两部分，
+   * 格子的一部分从第一格内容的开头算到最后一格内容的末尾
+   */
+  readonly selectCells: (from: string, to: string, span: { readonly spanEntireTable?: boolean, readonly spanEntireRow?: boolean }, ...texts: readonly string[]) => void
   readonly selections: () => readonly (readonly [number, number])[]
   readonly dispose: () => void
 }
@@ -307,6 +312,17 @@ export function openLaidOutDoc(data: IDocumentData): LaidOutDoc {
 
   const selections = injector.get(DocSelectionManagerService)
   const target = { unitId: UNIT, subUnitId: UNIT }
+  const selectRanges = (texts: readonly { readonly startOffset: number, readonly endOffset: number }[], cells: readonly object[] = []): void => {
+    const range = { segmentId: '', isActive: true }
+    selections.__replaceTextRangesWithNoRefresh({
+      textRanges: texts.map(text => ({ ...range, ...text, collapsed: text.startOffset === text.endOffset })),
+      rectRanges: cells.map(cell => ({ ...range, ...cell, collapsed: false })),
+      segmentId: '',
+      segmentPage: -1,
+      isEditing: false,
+      style: undefined,
+    } as never, target)
+  }
   const object = (drawingId: string) => {
     const found = objects.get(getDrawingShapeKeyByDrawingSearch({ ...target, drawingId }))
     if (found === undefined)
@@ -342,7 +358,11 @@ export function openLaidOutDoc(data: IDocumentData): LaidOutDoc {
     mutate: (actions, textRanges = null, debounce = false) => commands.syncExecuteCommand(MUTATION, { unitId: UNIT, segmentId: '', actions, textRanges, debounce }),
     undo: () => commands.syncExecuteCommand('univer.command.undo'),
     redo: () => commands.syncExecuteCommand('univer.command.redo'),
-    select: (start, end = start) => selections.__replaceTextRangesWithNoRefresh({ textRanges: [{ startOffset: start, endOffset: end, collapsed: start === end, segmentId: '', isActive: true }], rectRanges: [], segmentId: '', segmentPage: -1, isEditing: false, style: undefined } as never, target),
+    select: (start, end = start) => selectRanges([{ startOffset: start, endOffset: end }]),
+    selectCells: (from, to, span, ...texts) => {
+      const at = (found: string): number => model.getBody()?.dataStream.indexOf(found) ?? 0
+      selectRanges(texts.map(text => ({ startOffset: at(text), endOffset: at(text) + text.length })), [{ startOffset: at(from), endOffset: at(to) + to.length, tableId: 't0', spanEntireTable: false, spanEntireRow: false, ...span }])
+    },
     selections: () => (selections.getTextRanges(target) ?? []).map(({ startOffset, endOffset }) => [startOffset, endOffset] as const),
     dispose: () => univer.dispose(),
   }
