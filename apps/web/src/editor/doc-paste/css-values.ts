@@ -6,6 +6,7 @@ import { namedColor } from '../internal-api/common.ts'
 const PX_PER_PT = 96 / 72
 const HEX = /^#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/
 const RGB = /^rgba?\(\s*([\d.]+%?)[\s,]+([\d.]+%?)[\s,]+([\d.]+%?)(?:[\s,/]+([\d.]+%?))?\s*\)$/
+export const WHITE = '#ffffff'
 /** Word 与 WPS 的边框、文字常写这个系统颜色 */
 const WINDOW_TEXT = 'windowtext'
 
@@ -28,10 +29,10 @@ function rgbChannels(text: string): readonly number[] | undefined {
 }
 
 /**
- * 颜色换成 #rrggbb：半透明的按白底算成不透明的；全透明的、认不出的（var()、oklch()、inherit 等）为 undefined。
+ * 颜色换成 #rrggbb：半透明的按它下面的颜色（默认白底）算成不透明的；全透明的、认不出的（var()、oklch()、inherit 等）为 undefined。
  * SDK 的 ColorKit 遇到认不出的 rgb() 写法会抛错，写进文档的颜色都要先经过这里
  */
-export function cleanColor(value: unknown): string | undefined {
+export function cleanColor(value: unknown, under: string = WHITE): string | undefined {
   if (typeof value !== 'string')
     return undefined
   const text = value.trim().toLowerCase()
@@ -45,20 +46,34 @@ export function cleanColor(value: unknown): string | undefined {
   const alpha = Math.min(1, channels[3] ?? 1)
   if (alpha <= 0)
     return undefined
-  const mixed = channels.slice(0, 3).map(channel => Math.round(255 - alpha * (255 - Math.min(255, channel))))
+  const below = hexChannels(under) ?? []
+  const mixed = channels.slice(0, 3).map((channel, index) => {
+    const base = below[index] ?? 255
+    return Math.round(base - alpha * (base - Math.min(255, channel)))
+  })
   return `#${mixed.map(channel => channel.toString(16).padStart(2, '0')).join('')}`
 }
 
-/** 深色的底没有带进来时，文字的颜色与白底的对比度至少要这么多，否则看不清 */
-export const LEGIBLE_ON_WHITE = 2
+/** 文字的颜色与它下面的底色的对比度至少要这么多，否则看不清 */
+export const LEGIBLE = 2
 
-/** #rrggbb 的颜色与白底的对比度（WCAG 的算法）：白色是 1，黑色是 21 */
-export function contrastWithWhite(color: string): number {
+function luminance(color: string): number {
   const [red = 0, green = 0, blue = 0] = (hexChannels(color) ?? []).map((channel) => {
     const value = channel / 255
     return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
   })
-  return 1.05 / (0.2126 * red + 0.7152 * green + 0.0722 * blue + 0.05)
+  return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+}
+
+/** 两个 #rrggbb 颜色的对比度（WCAG 的算法）：同色是 1，黑与白是 21 */
+export function contrastBetween(one: string, other: string): number {
+  const [a, b] = [luminance(one) + 0.05, luminance(other) + 0.05]
+  return Math.max(a, b) / Math.min(a, b)
+}
+
+/** 与白底的对比度到这么多的底色算深色（白字在上面看得清） */
+export function isDark(background: string): boolean {
+  return contrastBetween(background, WHITE) >= 4.5
 }
 
 /** 不是字体名：CSS 的通用字体与系统字体的代称 */

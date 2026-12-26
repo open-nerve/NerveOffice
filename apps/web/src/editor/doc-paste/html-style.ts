@@ -1,7 +1,7 @@
 // 网页元素的样式（M6-P4 S6 spec §5）：只看标签与元素自己的 style 属性，不解析样式表。浏览器复制时已经把算好的样式写进 style；Word、WPS 的样式表里
 // 与内容有关的（标题、编号）另从类名与 mso- 开头的写法认。mso- 的写法浏览器不认、不在 element.style 里，从属性的原文取
 import type { ITextStyle } from '@univerjs/core'
-import { cleanColor, cleanFontFamily, contrastWithWhite, cssPixels, LEGIBLE_ON_WHITE, pointsOf } from './css-values.ts'
+import { cleanColor, cleanFontFamily, contrastBetween, cssPixels, isDark, LEGIBLE, pointsOf, WHITE } from './css-values.ts'
 
 /** 一个元素自己写的样式 */
 export interface OwnStyle {
@@ -14,13 +14,19 @@ export interface OwnStyle {
 }
 
 const NO_STYLE: OwnStyle = { raw: '', get: () => '', fontFamily: '' }
+/** 离开网页就算不出来的（var()，Safari 复制时原样留下），或者写明退回浏览器自己的样式的（revert）：当作没有写，看标签 */
+const UNKNOWN_VALUE = /\bvar\(|^revert(?:-layer)?$/
 
 export function ownStyle(element: Element): OwnStyle {
   const raw = element.getAttribute('style')
   if (raw === null || !('style' in element))
     return NO_STYLE
   const { style } = element as HTMLElement
-  return { raw, get: property => style.getPropertyValue(property).trim().toLowerCase(), fontFamily: style.fontFamily }
+  const get = (property: string): string => {
+    const value = style.getPropertyValue(property).trim().toLowerCase()
+    return UNKNOWN_VALUE.test(value) ? '' : value
+  }
+  return { raw, get, fontFamily: style.fontFamily }
 }
 
 /** 这一项沿用外层：没有写，或者写明 inherit、unset。网页的样式表常写 font: inherit，浏览器复制时照样带过来 */
@@ -57,9 +63,7 @@ export function ownBackground(element: Element, style: OwnStyle): string {
  * 文字颜色与白底的对比度至少要这么多才写进文档：块的底色不带进来，深色网页上的白字、浅灰字贴过来会看不清。
  * plain 只挡几乎是白色的；lostDark 用在深色底的块里
  */
-const CONTRAST = { plain: 1.2, lostDark: LEGIBLE_ON_WHITE } as const
-/** 与白底的对比度到这么多的底色算深色（白字在上面看得清） */
-const DARK_BACKGROUND = 4.5
+const CONTRAST = { plain: 1.2, lostDark: LEGIBLE } as const
 
 /** 文字的上下文：从外层元素往里传，每一层换掉自己写了的 */
 export interface TextContext {
@@ -92,7 +96,6 @@ const UNDERLINE_TAGS: ReadonlySet<string> = new Set(['u', 'ins'])
 const STRIKE_TAGS: ReadonlySet<string> = new Set(['s', 'strike', 'del'])
 const MARK_COLOR = '#ffff00'
 const BLACK = '#000000'
-const WHITE = '#ffffff'
 /** SDK 的 BaselineOffset */
 const SUBSCRIPT = 2
 const SUPERSCRIPT = 3
@@ -137,21 +140,20 @@ export function textContextOf(element: Element, style: OwnStyle, outer: TextCont
   const family = cleanFontFamily(style.fontFamily || (name === 'font' ? element.getAttribute('face') : ''))
   if (family !== undefined)
     text.ff = family
-  const color = cleanColor(style.get('color') || (name === 'font' ? element.getAttribute('color') : ''))
+  const color = cleanColor(style.get('color') || (name === 'font' ? element.getAttribute('color') : ''), outer.cell)
   if (color === BLACK)
     delete text.cl
   else if (color !== undefined)
     text.cl = { rgb: color }
+  // 透明的与认不出的不动：底色不继承，透出来的就是外层写下的那一层
   const background = ownBackground(element, style)
-  const highlight = cleanColor(background)
+  const highlight = cleanColor(background, outer.cell)
   const onText = !block || outer.cell !== undefined
   if (onText && highlight === (outer.cell ?? WHITE))
     delete text.bg
   else if (onText && highlight !== undefined)
     text.bg = { rgb: highlight }
-  else if (!block && background === 'transparent')
-    delete text.bg
-  else if (name === 'mark')
+  else if (background === '' && name === 'mark')
     text.bg = { rgb: MARK_COLOR }
   const script = outer.script || text.va !== undefined
   return {
@@ -160,7 +162,7 @@ export function textContextOf(element: Element, style: OwnStyle, outer: TextCont
     link: link ?? outer.link,
     spaces: spacesOf(name, style, outer.spaces),
     script,
-    contrast: !block || highlight === undefined ? outer.contrast : contrastWithWhite(highlight) >= DARK_BACKGROUND ? CONTRAST.lostDark : CONTRAST.plain,
+    contrast: !block || highlight === undefined ? outer.contrast : isDark(highlight) ? CONTRAST.lostDark : CONTRAST.plain,
     cell: outer.cell,
   }
 }
@@ -174,16 +176,22 @@ function spacesOf(name: string, style: OwnStyle, outer: TextContext['spaces']): 
   return own.startsWith('pre') || own === 'break-spaces' ? 'keep' : 'collapse'
 }
 
-/**
- * 写进文档的样式：标题的字号与粗细归标题自己的样式，链接的颜色与下划线归链接自己的；看不清的颜色不要。
- * 链接的字总是它自己的蓝色，底色只留浅的：做成按钮的链接是深底白字，留着底就看不清了
- */
+/** 文字自己的底色留不留：链接的字总是它自己的蓝色，只留浅的（做成按钮的链接是深底白字）；别的字与底色太接近、底色又深时不留 */
+function keepsHighlight(highlight: string, color: string, link: string | undefined): boolean {
+  return link === undefined ? !isDark(highlight) || contrastBetween(color, highlight) >= LEGIBLE : contrastBetween(highlight, WHITE) < LEGIBLE
+}
+
+/** 写进文档的样式：标题的字号与粗细归标题自己的样式，链接的颜色与下划线归链接自己的；看不清的颜色不要（浅色的底留着，字用默认的黑色） */
 export function runStyle({ style, fontPx, link, script, contrast, cell }: TextContext, heading: boolean): ITextStyle {
   const { bl, ul, cl, bg, ...rest } = style
-  const legible = cell !== undefined || bg !== undefined || contrastWithWhite(cl?.rgb ?? '') >= contrast
+  const color = cl?.rgb ?? BLACK
+  const highlight = bg?.rgb ?? undefined
+  const kept = highlight !== undefined && keepsHighlight(highlight, color, link)
+  const below = kept ? highlight : cell
+  const legible = below === undefined ? contrastBetween(color, WHITE) >= contrast : isDark(below) || contrastBetween(color, below) >= LEGIBLE
   return {
     ...rest,
-    ...(bg === undefined || (link !== undefined && contrastWithWhite(bg?.rgb ?? '') >= LEGIBLE_ON_WHITE) ? {} : { bg }),
+    ...(kept ? { bg } : {}),
     ...(bl === undefined || heading ? {} : { bl }),
     ...(ul === undefined || link !== undefined ? {} : { ul }),
     ...(cl === undefined || link !== undefined || !legible ? {} : { cl }),

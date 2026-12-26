@@ -51,6 +51,7 @@ describe('分段与空白', () => {
     expect(lines('<p style="white-space: pre-wrap">a  b\nc</p>')).toEqual(['a  b', 'c'])
     expect(lines('<p style="white-space: pre-line">a  b \n c</p>')).toEqual(['a b', 'c'])
     expect(lines('<pre><code style="white-space: inherit">a\n  b</code></pre>')).toEqual(['a', '  b'])
+    expect(lines('<pre style="white-space: var(--wrap)">a\n  b</pre>')).toEqual(['a', '  b'])
   })
 
   it('控制字符去掉，Word 的制表位换成制表符', () => {
@@ -74,6 +75,8 @@ describe('文字的样式', () => {
     // 网页的样式表常写 font: inherit，浏览器复制时照样带过来：沿用外层，标签不算数
     ['<span style="font-style:inherit;font-weight:inherit">不变</span><i>斜<em style="font-style:inherit">仍斜</em></i><em style="font-style:inherit">不斜</em><b style="font-weight:inherit">不粗</b>', '不变斜{it:1}仍斜{it:1}不斜不粗'],
     ['<b><i>粗斜<span style="font-style:initial;font-weight:initial">都没有</span></i></b>', '粗斜{it:1 bl:1}都没有'],
+    // Safari 复制时不算 var()，原样留下；revert 是退回浏览器自己的样式。都当作没有写，看标签
+    ['<b style="font-weight:var(--bold)">粗</b><strong style="font-weight:revert">粗</strong><em style="font-style:var(--slant)">斜</em><span style="font-weight:var(--bold)">不粗</span>', '粗{bl:1}粗{bl:1}斜{it:1}不粗'],
     ['<span style="font-weight:600">粗</span><span style="font-weight:500">不粗</span>', '粗{bl:1}不粗'],
     ['<del>删</del><strike>删</strike><ins>加</ins>', '删{st:1}删{st:1}加{ul:1}'],
     ['<span style="text-decoration: underline line-through">两条</span>', '两条{st:1 ul:1}'],
@@ -81,6 +84,8 @@ describe('文字的样式', () => {
     ['<u>外<span style="text-decoration:none">里</span></u>', '外{ul:1}里{ul:1}'],
     ['x<sup style="font-size:75%">2</sup>H<sub>2</sub>', 'x2{va:3}H2{va:2}'],
     ['<mark>标</mark><span style="background:#fff67a">亮</span>', '标{bg:#ffff00}亮{bg:#fff67a}'],
+    // 透明的底透出外层的；mark 写明透明的就不标
+    ['<span style="background:#fff67a">亮<span style="background-color:transparent">仍亮</span></span><mark style="background-color:transparent">不标</mark>', '亮{bg:#fff67a}仍亮{bg:#fff67a}不标'],
     ['<span style="font-size:14px">五号</span><span style="font-size:10.5000pt">五号</span>', '五号{fs:10.5}五号{fs:10.5}'],
     ['<span style="font-size:16px"><span style="font-size:1.5em">大</span></span>', '大{fs:18}'],
     ['<font face="黑体" color="red" size="5">旧写法</font>', '旧写法{ff:黑体 cl:#ff0000 fs:18}'],
@@ -98,6 +103,13 @@ describe('文字的样式', () => {
     expect(lines('<div style="color:#cccccc;background-color:#1f1f1f"><div><span style="color:#c586c0">import</span> x <span style="color:#9cdcfe">y</span></div></div>')).toEqual(['import{cl:#c586c0} x y', '（没有结尾）'])
     expect(lines('<div style="background:#111;color:#fff"><p style="background:#fff;color:#ccc">浅底</p><p>深底<span style="background:#333">有底色</span></p></div>')).toEqual(['浅底{cl:#cccccc}', '深底有底色{bg:#333333 cl:#ffffff}'])
     expect(lines('<p><span style="color:#fff">白</span><span style="color:#ccc">浅灰</span></p>')[0]).toBe('白浅灰{cl:#cccccc}')
+  })
+
+  it('文字与它自己的底色太接近、看不清：浅底留着、颜色不要；深底不要', () => {
+    // 深色网页里的行内代码：半透明的底按白底算成浅灰
+    expect(lines('<p style="color:#f0f6fc;background-color:#0d1117">装 <code style="background-color:rgba(101,108,118,0.2)">npm</code><mark>标</mark></p>')[0]).toBe('装 npm{bg:#e0e2e4}标{bg:#ffff00}')
+    // 文字的颜色是 var()，不知道是什么：黑字落在深底上
+    expect(lines('<p><code style="background-color:#1f1f1f;color:var(--fg)">npm</code><span style="background:#222;color:#333">暗</span></p>')[0]).toBe('npm暗{cl:#333333}')
   })
 })
 
@@ -241,7 +253,7 @@ describe('链接与图片', () => {
     const own = `<img src="${ASSET}" width="30" height="20">`
     const other = '<img src="https://third.example/a.png" width="30" height="20">'
     const reading = read(`${own}<table><caption>表${own}</caption><tr><td>a${own}${other}</td><td><table><tr><td>内${own}</td><td>b</td></tr></table></td><td hidden>${own}</td></tr></table>`)
-    expect(contentLines(reading.content)).toEqual(['[图 30×20]', '表[图 30×20]', '表格 1×2', 'a | 内\tb'])
+    expect(contentLines(reading.content)).toEqual(['[图 30×20]', 'horizontalAlign:2: 表[图 30×20]', '表格 1×2', 'a | 内\tb'])
     expect(reading).toMatchObject({ lostImages: 0, cellImages: 3 })
     // 表情图片是文字，占位图不算
     expect(read('<table><tr><td>a<img alt="😀" src="https://third.example/e.png"><img src="https://third.example/p.gif" width="1" height="1"></td><td>b</td></tr></table>')).toMatchObject({ lostImages: 0, cellImages: 0 })
@@ -271,7 +283,7 @@ describe('表格', () => {
       '<tr><td>1</td><td><table><tr><td>内1</td><td>内2</td></tr></table></td><td><ul><li>点</li></ul></td></tr></tbody></table>',
     ].join(''))
     expect(contentLines(content)).toEqual([
-      '表名',
+      'horizontalAlign:2: 表名',
       '表格 3×3',
       '<2行1列>horizontalAlign:2: A{bl:1} | horizontalAlign:2: B{bl:1} | horizontalAlign:2: C{bl:1}',
       '<0行0列> | <1行2列>合 ¶ 并 | <0行0列>',
@@ -294,6 +306,30 @@ describe('表格', () => {
     }
     expect(widths('width:1px;white-space:nowrap', 'width:300px', '')).toEqual([180, 300, 180])
     expect(widths('width:30px', 'width:200px')).toEqual([40, 200])
+  })
+
+  it('文字的对齐：写明靠左的表头不居中，一路都没写的才居中；表格的 align 是它自己放在哪里，不管里面的文字', () => {
+    const row = '<tr><th>甲</th><td>乙</td></tr>'
+    expect(lines('<table><tr><th align="left">甲</th><th style="text-align:left">乙</th><th style="text-align:start">丙</th><th>丁</th></tr></table>')[1]).toBe('甲{bl:1} | 乙{bl:1} | 丙{bl:1} | horizontalAlign:2: 丁{bl:1}')
+    expect(lines(`<table><tr style="text-align:left"><th>甲</th><td>乙</td></tr></table>`)[1]).toBe('甲{bl:1} | 乙')
+    for (const align of ['center', 'right'])
+      expect(lines(`<table align="${align}">${row}</table>`)[1]).toBe('horizontalAlign:2: 甲{bl:1} | 乙')
+    // 样式里写的对齐照样管到格子里
+    expect(lines(`<table style="text-align:right">${row}</table>`)[1]).toBe('horizontalAlign:3: 甲{bl:1} | horizontalAlign:3: 乙')
+    expect(lines(`<div style="text-align:center"><table>${row}</table></div>`)[1]).toBe('horizontalAlign:2: 甲{bl:1} | horizontalAlign:2: 乙')
+  })
+
+  it('Word、WPS 的居中表格外面包着 align=center，按旧规矩显示、不管到格子里：各段照自己写的', () => {
+    const cells = '<tr><td><p class=MsoNormal>甲</p></td><td><p class=MsoNormal align=center style="text-align:center">乙</p></td></tr>'
+    for (const table of ['<table class=MsoTableGrid border=1>', '<table style="border-collapse:collapse;mso-table-layout-alt:fixed">'])
+      expect(lines(`<div align=center>${table}${cells}</table></div>`)[1]).toBe('甲 | horizontalAlign:2: 乙')
+  })
+
+  it('表名的样式照它自己写的，没写对齐时居中；不显示的不要', () => {
+    const table = (caption: string): string => lines(`<table>${caption}<tr><td>a</td><td>b</td></tr></table>`)[0] ?? ''
+    expect(table('<caption style="font-size:20px;font-weight:bold;text-align:left">表名</caption>')).toBe('表名{bl:1 fs:15}')
+    expect(table('<caption align="bottom">表名</caption>')).toBe('horizontalAlign:2: 表名')
+    expect(table('<caption style="display:none">表名</caption>')).toBe('表格 1×2')
   })
 
   it('比正文宽的按比例缩小；隐藏的行不要；缺的格子补空', () => {
@@ -362,6 +398,24 @@ describe('留着底色的格子里', () => {
     // Word 的段落底纹与单元格底纹常是同一个颜色
     expect(lines(row(`<td style="${dark}"><p style="${dark};color:#fff">同色</p><p style="background:#fff"><span style="${dark};color:#eee">又回来</span></p></td>`, '<td>x</td>'))).toEqual(['表格 1×2', '同色{cl:#ffffff} ¶ 又回来{cl:#eeeeee} | x'])
     expect(lines(row(`<td style="${dark}">${row(`<td style="${dark};color:#fff">甲</td>`, '<td style="color:#fff">乙</td>')}</td>`, '<td>x</td>'))).toEqual(['表格 1×2', '甲{cl:#ffffff}\t乙{cl:#ffffff} | x'])
+  })
+
+  it('行内写着透明的：透出外面写下来的底色', () => {
+    const mail = '<table bgcolor="#1f2937"><tr><td>头</td></tr><tr><td><table bgcolor="#ffffff"><tr><td>正文<span style="background-color:transparent">续</span></td><td>x</td></tr></table></td></tr></table>'
+    expect(lines(mail)[2]).toBe('正文{bg:#ffffff}续{bg:#ffffff}\tx{bg:#ffffff}')
+    expect(lines(row(`<td style="background:#eee"><pre style="${dark};color:#fff"><code style="background:transparent">npm</code></pre></td>`, '<td>x</td>'))[1]).toBe('npm{bg:#1f2937 cl:#ffffff} | x')
+  })
+
+  it('半透明的底按格子的底色混；格子的底色一层一层混：深色的表格里仍是深的', () => {
+    expect(lines(row('<td style="background:#0d1117;color:#f0f6fc">装 <code style="background-color:rgba(101,108,118,0.2)">npm</code></td>', '<td>x</td>'))[1]).toBe('装 {cl:#f0f6fc}npm{bg:#1f232a cl:#f0f6fc} | x')
+    const { content } = read('<table style="background:#0d1117;color:#f0f6fc"><tr style="background:rgba(255,255,255,0.1)"><td>甲</td><td style="background:rgba(0,0,0,0.5)">乙</td></tr></table>')
+    expect(contentLines(content)[1]).toBe('甲{cl:#f0f6fc} | 乙{cl:#f0f6fc}')
+    const [table] = content.blocks
+    expect(table?.kind === 'table' ? table.source.tableRows[0]?.tableCells.map(cell => cell.backgroundColor?.rgb) : []).toEqual(['#25292e', '#131517'])
+  })
+
+  it('外面的深底留不住、格子的底色混成浅的：浅色的字不要', () => {
+    expect(lines(`<div style="background:#0d1117;color:#f0f6fc">${row('<td style="background:rgba(110,118,129,0.4)">甲</td>', '<td>乙</td>')}</div>`)[1]).toBe('甲 | 乙')
   })
 
   it('底色留不住时（拆成文字）照旧：深色底不带，看不清的浅色文字不要', () => {
@@ -441,7 +495,8 @@ describe('各来源的样本', () => {
       '文字27文字28',
       'namedStyleType:5: 文字29',
       '表格 4×2',
-      'horizontalAlign:2: 文字30 | horizontalAlign:2: 文字31',
+      // 网页上第二个表头写着 align="left"
+      'horizontalAlign:2: 文字30 | 文字31',
       '文字32 | ',
       '文字33 | ',
       '文字34 | ',
@@ -453,7 +508,7 @@ describe('各来源的样本', () => {
 
   it('真实网页·百科：信息框是表格，占满一行的图片去掉；引用标记是上标，注释里的方括号也在', () => {
     const [first, table, image, ...rest] = outline(webEncyclopedia)
-    expect([first, table, image]).toEqual(['文字1', '表格 10×2', '<1行2列> | <0行0列>'])
+    expect([first, table, image]).toEqual(['horizontalAlign:2: 文字1', '表格 10×2', '<1行2列> | <0行0列>'])
     expect(rest.slice(0, 5)).toEqual([
       'lineSpacing:1.2: 文字2文字3 | lineSpacing:1.35: 文字4文字5文字6文字7',
       'lineSpacing:1.2: 文字8 | lineSpacing:1.35: 文字9',
@@ -462,6 +517,8 @@ describe('各来源的样本', () => {
       'lineSpacing:1.2: 文字24 | lineSpacing:1.2: 文字25 ¶ lineSpacing:1.2: 文字26\u200B文字27文字28文字29文字30',
     ])
     expect(outline(webEncyclopedia).at(-2)).toBe('namedStyleType:5: 文字95')
+    // 表名写着粗体与自己的字号
+    expect(lines(webEncyclopedia)[0]).toMatch(/文字1\{bl:1 .*fs:13\}$/)
     expect(lines(webEncyclopedia)[3]).toMatch(/文字4\{cl:#101418 fs:10\.5\}文字5\{va:3 →https:\/\/example\.com\/\d+\}文字6\{va:3/)
     // 样式表写了 font: inherit 的不变斜：这一段网页里没有一个斜体字
     expect(lines(webEncyclopedia).filter(line => line.includes('it:1'))).toEqual([])
@@ -483,6 +540,8 @@ describe('各来源的样本', () => {
       'namedStyleType:6: 文字36',
       '文字37 ',
     ])
+    // 表头写着 font-weight: var(…)，网页上是粗的
+    expect(lines(webDocs).slice(1, 8).filter(line => /^文字\d+\{[^}]*bl:1/.test(line))).toHaveLength(7)
     expect(lines(webDocs).filter(line => line.startsWith('namedStyleType'))).toEqual(['namedStyleType:5: 文字32{ff:Inter →https://example.com/11}', 'namedStyleType:6: 文字36{ff:Inter →https://example.com/13}'])
   })
 

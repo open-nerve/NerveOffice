@@ -36,11 +36,10 @@ export function aroundCell(cell: HTMLTableCellElement): readonly Element[] {
   return [row?.parentElement, row].filter(element => element instanceof Element)
 }
 
-/** 格子自己没有底色的，透出行的，再是表头或表体的、表格的 */
+/** 格子的底色：表格的、表头或表体的、行的、它自己的一层盖一层；半透明的混上下面一层的 */
 function backgroundOf(cell: HTMLTableCellElement): string | undefined {
-  return [cell, ...aroundCell(cell).toReversed(), cell.closest('table')]
-    .map(layer => layer === null ? undefined : cleanColor(ownBackground(layer, ownStyle(layer))))
-    .find(color => color !== undefined)
+  return [cell.closest('table'), ...aroundCell(cell), cell]
+    .reduce<string | undefined>((below, layer) => layer === null ? below : cleanColor(ownBackground(layer, ownStyle(layer)), below) ?? below, undefined)
 }
 
 function cellData(element: HTMLTableCellElement, spans: { readonly rowSpan: number, readonly columnSpan: number }): ITableCell {

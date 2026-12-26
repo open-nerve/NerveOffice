@@ -12,7 +12,7 @@
 // 4. 创建文档之前装上监听：入口守卫（profile/doc-entry-guards.ts，S5：第一个执行前订阅者，取消时说明）、
 //    编辑时的表格守卫（profile/doc-table-guards.ts，M6-P3 S4：排在入口守卫之后；单元格里不嵌套表格、不把图片挪进去，取消时说明）、
 //    表格前后的段落（profile/doc-table-paragraph-guard.ts，M6-P4 S2：正文的变更执行之前补上缺的段落，内容不从画面上消失）与浮动图片
-//    旁边的删除键（profile/doc-anchor-delete.ts，同一步：先把光标挪过零宽的锚点），都只在编辑时、都不取消命令、
+//    旁边的删除键（profile/doc-anchor-delete.ts，同一步：先把光标挪过零宽的锚点），都只在编辑时；前一个只取消写坏正文末尾的变更、
 //    只读时的只读守卫（read-only/doc-read-only.ts，S5：防火墙、撤销重做的拦截，与变更计数同一份判定）、
 //    变更计数（change-tracking/change-counter.ts；编辑时规范改动了内容就从 1 起，随第一次捕获保存，阅读时只显示、从 0 起）、
 //    生命周期（不装 IMAGE() 的限制：文字文档不注册公式引擎）、

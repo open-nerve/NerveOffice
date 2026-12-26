@@ -1,6 +1,6 @@
 // CSS 取值的换算（css-values.ts，M6-P4 S6 spec §4）：纯函数
 import { describe, expect, it } from 'vitest'
-import { cleanColor, cleanFontFamily, contrastWithWhite, cssPixels, pointsOf } from './css-values.ts'
+import { cleanColor, cleanFontFamily, contrastBetween, cssPixels, isDark, pointsOf } from './css-values.ts'
 
 describe('颜色', () => {
   it.each([
@@ -25,8 +25,19 @@ describe('颜色', () => {
     expect(cleanColor(value)).toBeUndefined()
   })
 
-  it.each([['#ffffff', 1], ['#000000', 21], ['#cccccc', 1.61], ['#c586c0', 2.79], ['#1f4e79', 8.66]])('%s 与白底的对比度是 %d', (color, expected) => {
-    expect(contrastWithWhite(color)).toBeCloseTo(expected, 1)
+  it('半透明的按它下面的颜色算；下面的颜色对不透明的没有影响', () => {
+    expect(cleanColor('rgba(255, 255, 255, 0.1)', '#0d1117')).toBe('#25292e')
+    expect(cleanColor('rgba(255, 255, 255, 0.1)')).toBe('#ffffff')
+    expect(cleanColor('#abc', '#0d1117')).toBe('#aabbcc')
+  })
+
+  it.each([['#ffffff', 1], ['#000000', 21], ['#cccccc', 1.61], ['#c586c0', 2.79], ['#1f4e79', 8.66]])('%s 与白底的对比度是 %d，两边换过来一样', (color, expected) => {
+    expect(contrastBetween(color, '#ffffff')).toBeCloseTo(expected, 1)
+    expect(contrastBetween('#ffffff', color)).toBe(contrastBetween(color, '#ffffff'))
+  })
+
+  it('深色：白字在上面看得清', () => {
+    expect(['#000000', '#1f4e79', '#767676', '#777777', '#ffa500', '#ffffff'].map(isDark)).toEqual([true, true, true, false, false, false])
   })
 })
 

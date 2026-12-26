@@ -39,9 +39,12 @@ const HEADING_BASE = 3
 const MAX_HEADING = 5
 const TITLE = 2
 const SUBTITLE = 3
-/** SDK 的 HorizontalAlign；靠左是默认的 */
+/** SDK 的 HorizontalAlign；靠左是默认的，不写进文档，只在表头里与“没有写”分开 */
+const LEFT = 1
 const CENTER = 2
-const ALIGNS: ReadonlyMap<string, number | undefined> = new Map(Object.entries({ 'center': CENTER, '-webkit-center': CENTER, 'right': 3, 'end': 3, '-webkit-right': 3, 'justify': 4, 'left': undefined, 'start': undefined, '-webkit-left': undefined }))
+const ALIGNS: ReadonlyMap<string, number | undefined> = new Map(Object.entries({ 'center': CENTER, '-webkit-center': CENTER, 'right': 3, 'end': 3, '-webkit-right': 3, 'justify': 4, 'left': LEFT, '-webkit-left': LEFT, 'start': undefined }))
+/** align 属性说的是自己放在哪里，不是里面的文字 */
+const PLACED_BY_ALIGN: ReadonlySet<string> = new Set(['table', 'caption'])
 /** 列表每一级缩进多少（SDK 预设的编号），同一项里后面的段落照它缩进 */
 const LIST_INDENT = 21
 /** 分割线：SDK 的样子（docs-ui 的 HorizontalLineCommand 与 generateParagraphs） */
@@ -77,6 +80,17 @@ function headingOf(element: Element, style: OwnStyle): number | undefined {
   if (level >= 1)
     return HEADING_BASE + Math.min(MAX_HEADING, Math.floor(level))
   return /(?:^|\s)MsoTitle\b/i.test(element.className) ? TITLE : /(?:^|\s)MsoSubtitle\b/i.test(element.className) ? SUBTITLE : undefined
+}
+
+/** 写明的对齐，CSS 的原文；没有写时为空串 */
+function alignOf(element: Element, style: OwnStyle): string {
+  const name = element.localName
+  return style.get('text-align') || (name === 'center' ? 'center' : PLACED_BY_ALIGN.has(name) ? '' : (element.getAttribute('align') ?? '').toLowerCase())
+}
+
+/** Word、WPS 的表格：它们的网页按旧规矩（没有 doctype）显示，表格不沿用外面的对齐；居中的表格就写成外面包一个 align=center */
+function isOfficeTable(table: Element, style: OwnStyle): boolean {
+  return /(?:^|\s)Mso/.test(table.className) || style.raw.includes('mso-')
 }
 
 function lineOf(style: OwnStyle, fontPx: number | undefined): BlockContext['line'] {
@@ -189,7 +203,7 @@ class BlockWriter {
     const multiple = line === undefined || heading !== undefined ? undefined : round('multiple' in line ? line.multiple : line.pixels / fontPx, 2)
     const style: IParagraphStyle = {
       ...(heading === undefined ? {} : { namedStyleType: heading }),
-      ...(block.align === undefined ? {} : { horizontalAlign: block.align }),
+      ...(block.align === undefined || block.align === LEFT ? {} : { horizontalAlign: block.align }),
       ...(multiple === undefined || multiple < 0.5 || multiple > 5 ? {} : { lineSpacing: multiple }),
       ...(indent > 0 ? { indentStart: { v: round(indent, 1) } } : {}),
       ...(firstLine > 0 && firstLine <= MAX_INDENT ? { indentFirstLine: { v: round(firstLine, 1) } } : {}),
@@ -289,7 +303,8 @@ class HtmlReader {
     // 表格的底色归它的格子（html-tables.ts），不是文字的底色
     const inner = textContextOf(element, style, text, { block: isBlock || name === 'table', link })
     if (name === 'table') {
-      this.table(element as HTMLTableElement, inner, { ...block, ...this.paragraphFormat(element, style, inner, block) })
+      const outer = isOfficeTable(element, style) ? { ...block, align: undefined } : block
+      this.table(element as HTMLTableElement, inner, { ...outer, ...this.paragraphFormat(element, style, inner, outer) })
       return
     }
     if (!isBlock) {
@@ -326,7 +341,7 @@ class HtmlReader {
   }
 
   private paragraphFormat(element: Element, style: OwnStyle, { fontPx }: TextContext, outer: BlockContext): Pick<BlockContext, 'heading' | 'align' | 'line' | 'firstLine' | 'indent'> {
-    const align = style.get('text-align') || (element.localName === 'center' ? 'center' : (element.getAttribute('align') ?? '').toLowerCase())
+    const align = alignOf(element, style)
     const margin = cssPixels(style.get('margin-left'), fontPx ?? DEFAULT_FONT_PX) ?? 0
     const firstLine = style.get('text-indent')
     return {
@@ -341,7 +356,7 @@ class HtmlReader {
   private table(element: HTMLTableElement, text: TextContext, block: BlockContext): void {
     const inCell: BlockContext = { ...PLAIN_BLOCK, align: block.align }
     if (element.caption !== null)
-      this.writer.append(this.read(element.caption, text, inCell))
+      this.writer.append(this.caption(element.caption, text, inCell))
     const table = readHtmlTable(element, this.options.contentWidth)
     // 只有一格：就是它的内容（从表格软件复制一格，剪贴板里也是一张表），底色不带进来
     const alone = table?.rows.length === 1 && table.rows[0]?.length === 1
@@ -362,6 +377,15 @@ class HtmlReader {
     this.place = outer
   }
 
+  /** 表名：在表格上面成一段，没写对齐时居中 */
+  private caption(caption: HTMLTableCaptionElement, outerText: TextContext, outer: BlockContext): readonly PasteBlock[] {
+    const style = ownStyle(caption)
+    if (isHidden(caption, style))
+      return []
+    const text = textContextOf(caption, style, outerText, { block: true, link: undefined })
+    return this.read(caption, text, { ...outer, ...this.paragraphFormat(caption, style, text, { ...outer, align: CENTER }) })
+  }
+
   /** 一格的内容；background 是它跟着表格进来的底色 */
   private cell(cell: HTMLTableCellElement, outerText: TextContext, outer: BlockContext, background?: string): readonly PasteParagraph[] {
     let text = outerText
@@ -371,8 +395,8 @@ class HtmlReader {
       text = textContextOf(element, style, text, { block: true, link: undefined })
       block = { ...block, ...this.paragraphFormat(element, style, text, block) }
     }
-    // 表头的格子默认居中
-    const align = block.align ?? (cell.localName === 'th' && ownStyle(cell).get('text-align') === '' ? CENTER : undefined)
+    // 表头的格子，一路都没有写对齐时居中
+    const align = block.align ?? (cell.localName === 'th' && alignOf(cell, ownStyle(cell)) === '' ? CENTER : undefined)
     const paragraphs = flattenPasteBlocks(this.read(cell, background === undefined ? text : onKeptBackground(text, background), { ...block, align }))
     return paragraphs.length === 0 ? [EMPTY_PARAGRAPH] : paragraphs
   }

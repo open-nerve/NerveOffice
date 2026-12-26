@@ -48,7 +48,7 @@ function guarded(body: IDocumentBody) {
     },
   } as unknown as FUniver
   const guard = installDocTableParagraphGuard(univerAPI, { unitId: UNIT, body: () => data.body })
-  /** 执行前的事件；交回有没有被取消 */
+  /** 执行前的事件；交回有没有被取消（取消的就不执行了） */
   const send = (id: string, params: unknown): boolean => {
     const event = { id, type: CommandType.MUTATION, params, cancel: false }
     for (const listener of listeners)
@@ -59,7 +59,8 @@ function guarded(body: IDocumentBody) {
     guard,
     send,
     run: (params: EditParams): { readonly after: IDocumentBody, readonly undone: IDocumentBody } => {
-      send(MUTATION, params)
+      if (send(MUTATION, params))
+        throw new Error('这次变更被取消了')
       const after = JSONX.apply(structuredClone(data), params.actions) as unknown as IDocumentData
       const undone = JSONX.apply(structuredClone(after), JSONX.invertWithDoc(params.actions, data)) as unknown as IDocumentData
       if (after.body === undefined || undone.body === undefined)
@@ -73,6 +74,18 @@ function edit(actions: Parameters<TextX['push']>): JSONXActions {
   const textX = new TextX()
   textX.push(...actions)
   return JSONX.getInstance().editOp(textX.serialize(), ['body'])
+}
+
+/** 把 from 到 to 挪到 target（docs-ui 的 buildMoveBodyTextAction：拖动段落、表格的把手） */
+function moving(body: IDocumentBody, from: number, to: number, target: number): EditParams {
+  const moved = { t: INSERT, len: to - from, body: bodyOf(body.dataStream.slice(from, to)) } as const
+  return {
+    unitId: UNIT,
+    actions: edit(target < from
+      ? [{ t: RETAIN, len: target }, moved, { t: RETAIN, len: from - target }, { t: DELETE, len: to - from }]
+      : [{ t: RETAIN, len: from }, { t: DELETE, len: to - from }, { t: RETAIN, len: target - to }, moved]),
+    textRanges: null,
+  }
 }
 
 /** SDK 删选区的变更（段落把手的“删除”与按删除键用的同一个函数），光标停在删去的地方 */
@@ -179,6 +192,21 @@ describe('正文末尾', () => {
   ])('变更之后正文不以段落结尾加分节符结束（%s）：不执行', (_name, actions) => {
     const params: EditParams = { unitId: UNIT, actions, textRanges: null }
     expect(guarded(bodyOf('甲\r乙\r\n')).send(MUTATION, params)).toBe(true)
+  })
+
+  // 拖动、剪切连段落结尾一起拿走：文末只剩表格时，缺的那一段补上，照常执行
+  const last = bodyOf(`甲\r${TABLE}乙\r\n`)
+  const behind = 2 + TABLE.length
+  it.each<[string, EditParams, string]>([
+    ['把表格拖到最后一段下面', moving(last, 2, behind, behind + 2), `甲\r乙\r${TABLE}\r\n`],
+    ['把表格后面仅有的一段拖到最上面', moving(last, behind, behind + 2, 0), `乙\r甲\r${TABLE}\r\n`],
+    ['剪切表格后面仅有的一段', deletion(last, behind, behind + 2), `甲\r${TABLE}\r\n`],
+  ])('文末只剩表格（%s）：补一个空段落，照常执行；撤销一步还原', (_name, params, expected) => {
+    const { after, undone } = guarded(last).run(params)
+    expect(after.dataStream).toBe(expected)
+    expect(missingTableParagraphs(after.dataStream)).toEqual([])
+    expect(undone.dataStream).toBe(last.dataStream)
+    expect(undone.paragraphs).toEqual(last.paragraphs)
   })
 
   it('在最后一段里增删照常；正文本来就不是这样结束的不拦', () => {

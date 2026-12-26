@@ -95,6 +95,22 @@ test.describe('US-M6-04 两张表格之间总有段落（M6-P4 S2）@test-build'
     await expect.poll(async () => stream(page), { message: '文字到了“居中段落”上面，两张表格之间仍有一个空段落' }).toBe(moved)
     await expectUndoRedo(page, base, moved, '挪动段落')
   })
+
+  test('US-M6-04 把表格拖到最后一段下面：表格在文末，后面补上一个空段落；撤销重做；保存重开一致', async ({ page }) => {
+    const documentId = await openDoc(page, 'edges-last')
+    const base = await stream(page)
+    const start = base.indexOf(TABLE_START)
+    const end = base.indexOf(TABLE_END) + 1
+    expect(base.slice(end), '前提：表格后面有两个空段落').toBe('\r\r\n')
+    expect(await executeDocCommand(page, 'doc.command.move-block', {
+      sourceRange: { startOffset: start, endOffset: end },
+      targetOffset: base.length - 1,
+    })).toEqual({ result: true })
+    const moved = `${base.slice(0, start)}\r\r${base.slice(start, end)}\r\n`
+    await expect.poll(async () => stream(page), { message: '表格到了两个空段落下面，后面另有一个空段落' }).toBe(moved)
+    await expectUndoRedo(page, base, moved, '挪动表格')
+    await expectSavedAndReopened(page, documentId)
+  })
 })
 
 /** 点在有文字的偏移 from，再用方向键一格一格走到 to（点在图片上是选中图片，光标到不了锚点旁边） */

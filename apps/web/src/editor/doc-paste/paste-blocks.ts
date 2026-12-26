@@ -2,7 +2,7 @@
 // doc-fragment.ts 拼回 SDK 的正文（下标、控制符都由它算，不会对不上）。
 // 样式、编号、表格与图片的数据用 SDK 的字段，写进来之前已经清洗过（clean-styles.ts）；这里没有 SDK 的取值，纯类型与小函数
 import type { IBullet, IParagraphStyle, ITable, ITextStyle } from '@univerjs/core'
-import { contrastWithWhite, LEGIBLE_ON_WHITE } from './css-values.ts'
+import { contrastBetween, LEGIBLE, WHITE } from './css-values.ts'
 
 /** 样式相同、链接相同的一截文字；不含换行与控制字符 */
 export interface PasteText {
@@ -65,7 +65,7 @@ export function isBlankPaste({ blocks }: PasteContent): boolean {
 /** 去掉深色底之后在白底上看不清的颜色 */
 function withoutLightColor(paragraph: PasteParagraph): PasteParagraph {
   return { ...paragraph, inlines: paragraph.inlines.map((inline) => {
-    if (inline.kind === 'image' || inline.style?.bg !== undefined || contrastWithWhite(inline.style?.cl?.rgb ?? '') >= LEGIBLE_ON_WHITE)
+    if (inline.kind === 'image' || inline.style?.bg !== undefined || contrastBetween(inline.style?.cl?.rgb ?? '', WHITE) >= LEGIBLE)
       return inline
     const { cl: _light, ...style } = inline.style ?? {}
     return { ...inline, style }

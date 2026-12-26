@@ -546,7 +546,7 @@ Codex 合并前评审 CX2：文字文档改了“段落设置”的行距之后�
   - `insertDocParagraphs`：直接在一份正文里补，给加载时的规范用。
 - **依赖的 SDK 行为**：执行前的监听拿到的 `params` 与命令自己拿到的是同一个对象（core 的 `syncExecuteCommand`），所以改 `params.actions` 就改了要执行的内容；docs 的 `RichTextEditingMutation` 从它算撤销、交给历史。撤销与重做执行变更时，`params.trigger` 是它们的命令 id，守卫据此放行。
 - **平台的接线**（只在编辑时装，随编辑器销毁）：
-  - `profile/doc-table-paragraph-guard.ts`：规则在 `doc-table-paragraphs.ts`，与加载时的规范共用。审查之后另加一条：执行之后正文不再以段落结尾加分节符结束的，取消这次变更（UR-075 的兜底，[S2 spec](../v0.1/M6-文字文档/specs/P4-S2-表格前后的段落与图片旁的删除.md) §3）；
+  - `profile/doc-table-paragraph-guard.ts`：规则在 `doc-table-paragraphs.ts`，与加载时的规范共用。审查之后另加一条：缺的段落补上之后，正文仍不以段落结尾加分节符结束的，取消这次变更（UR-075 的兜底，[S2 spec](../v0.1/M6-文字文档/specs/P4-S2-表格前后的段落与图片旁的删除.md) §3）；
   - `profile/doc-anchor-delete.ts`：两条删除命令执行之前，经 Facade 把光标挪到零宽锚点的另一边。只用公开的接口，不在登记之列。
 - **不打补丁**：UR-051 保留，段末按 Delete 什么也不做；没有它，守卫也不会丢内容，只是会多出一次等于没做的修改。
 - **测试**：`internal-api/doc-body-edit.test.ts` 用随机的变更核对预览与真实的 `JSONX.apply` 逐次相同；`profile/doc-table-paragraph-guard.test.ts` 用真实的 SDK 执行、撤销；E2E `specs/doc-editor/table-edges.spec.ts`。
