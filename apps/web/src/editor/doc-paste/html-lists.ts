@@ -54,7 +54,7 @@ export interface ListLevel {
 }
 
 const DECIMAL: Numbering = { glyph: 'decimal', suffix: '.', outline: false }
-const TYPE_GLYPHS: Readonly<Record<string, Numbering['glyph']>> = { 'a': 'lower-alpha', 'A': 'upper-alpha', 'i': 'lower-roman', 'I': 'upper-roman', 'lower-alpha': 'lower-alpha', 'lower-latin': 'lower-alpha', 'upper-alpha': 'upper-alpha', 'upper-latin': 'upper-alpha', 'lower-roman': 'lower-roman', 'upper-roman': 'upper-roman' }
+const TYPE_GLYPHS: ReadonlyMap<string, Numbering['glyph']> = new Map(Object.entries({ 'a': 'lower-alpha', 'A': 'upper-alpha', 'i': 'lower-roman', 'I': 'upper-roman', 'lower-alpha': 'lower-alpha', 'lower-latin': 'lower-alpha', 'upper-alpha': 'upper-alpha', 'upper-latin': 'upper-alpha', 'lower-roman': 'lower-roman', 'upper-roman': 'upper-roman' }))
 
 /** 属性里的非负整数 */
 function numberAttribute(element: Element, name: string): number | undefined {
@@ -73,7 +73,7 @@ export class HtmlLists {
     const level = outer === undefined ? 0 : Math.min(MAX_LEVEL, outer.level + 1)
     const next = (ordered ? numberAttribute(element, 'start') : undefined) ?? 1
     const marker = style.get('list-style-type') || (style.get('list-style').split(' ')[0] ?? '')
-    const glyph = TYPE_GLYPHS[marker] ?? TYPE_GLYPHS[element.getAttribute('type') ?? '']
+    const glyph = TYPE_GLYPHS.get(marker) ?? TYPE_GLYPHS.get(element.getAttribute('type') ?? '')
     const continued = outer === undefined && ordered && next > 1 && this.last?.next(0) === next ? this.last : undefined
     const numbers = outer?.numbers ?? continued ?? new ListNumbers()
     if (outer === undefined && ordered)

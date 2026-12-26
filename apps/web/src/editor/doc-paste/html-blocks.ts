@@ -16,7 +16,7 @@ import { cssPixels } from './css-values.ts'
 import { isPlaceholderImage } from './data-images.ts'
 import { docTableSource } from './doc-fragment.ts'
 import { HtmlLists } from './html-lists.ts'
-import { DEFAULT_FONT_PX, isHidden, onKeptBackground, ownLength, ownStyle, PLAIN_TEXT_CONTEXT, runStyle, textContextOf } from './html-style.ts'
+import { DEFAULT_FONT_PX, inherits, isHidden, onKeptBackground, ownLength, ownStyle, PLAIN_TEXT_CONTEXT, runStyle, textContextOf } from './html-style.ts'
 import { aroundCell, readHtmlTable, visibleRows } from './html-tables.ts'
 import { EMPTY_PARAGRAPH, flattenPasteBlocks } from './paste-blocks.ts'
 
@@ -40,7 +40,8 @@ const MAX_HEADING = 5
 const TITLE = 2
 const SUBTITLE = 3
 /** SDK 的 HorizontalAlign；靠左是默认的 */
-const ALIGNS: Readonly<Record<string, number | undefined>> = { 'center': 2, '-webkit-center': 2, 'right': 3, 'end': 3, '-webkit-right': 3, 'justify': 4, 'left': undefined, 'start': undefined, '-webkit-left': undefined }
+const CENTER = 2
+const ALIGNS: ReadonlyMap<string, number | undefined> = new Map(Object.entries({ 'center': CENTER, '-webkit-center': CENTER, 'right': 3, 'end': 3, '-webkit-right': 3, 'justify': 4, 'left': undefined, 'start': undefined, '-webkit-left': undefined }))
 /** 列表每一级缩进多少（SDK 预设的编号），同一项里后面的段落照它缩进 */
 const LIST_INDENT = 21
 /** 分割线：SDK 的样子（docs-ui 的 HorizontalLineCommand 与 generateParagraphs） */
@@ -327,11 +328,12 @@ class HtmlReader {
   private paragraphFormat(element: Element, style: OwnStyle, { fontPx }: TextContext, outer: BlockContext): Pick<BlockContext, 'heading' | 'align' | 'line' | 'firstLine' | 'indent'> {
     const align = style.get('text-align') || (element.localName === 'center' ? 'center' : (element.getAttribute('align') ?? '').toLowerCase())
     const margin = cssPixels(style.get('margin-left'), fontPx ?? DEFAULT_FONT_PX) ?? 0
+    const firstLine = style.get('text-indent')
     return {
       heading: headingOf(element, style) ?? outer.heading,
-      align: align in ALIGNS ? ALIGNS[align] : outer.align,
+      align: ALIGNS.has(align) ? ALIGNS.get(align) : outer.align,
       line: lineOf(style, fontPx) ?? outer.line,
-      firstLine: style.get('text-indent') || outer.firstLine,
+      firstLine: inherits(firstLine) ? outer.firstLine : firstLine,
       indent: outer.indent + Math.max(0, margin),
     }
   }
@@ -370,7 +372,7 @@ class HtmlReader {
       block = { ...block, ...this.paragraphFormat(element, style, text, block) }
     }
     // 表头的格子默认居中
-    const align = block.align ?? (cell.localName === 'th' && ownStyle(cell).get('text-align') === '' ? ALIGNS.center : undefined)
+    const align = block.align ?? (cell.localName === 'th' && ownStyle(cell).get('text-align') === '' ? CENTER : undefined)
     const paragraphs = flattenPasteBlocks(this.read(cell, background === undefined ? text : onKeptBackground(text, background), { ...block, align }))
     return paragraphs.length === 0 ? [EMPTY_PARAGRAPH] : paragraphs
   }

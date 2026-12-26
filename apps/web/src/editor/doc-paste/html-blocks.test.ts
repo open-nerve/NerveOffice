@@ -1,5 +1,7 @@
 // 网页的 HTML 变成块（html-blocks.ts、html-style.ts、html-lists.ts、html-tables.ts，M6-P4 S6 spec §5）：jsdom 里解析。
-// samples/ 是按各来源剪贴板的结构编的样本（M0 的验证用过的那几份），不是真实截取；真实的 WPS 与网页剪贴板另有样本（S7）。
+// samples/ 里：wps、word-*、google-docs、web-article、web-news、malicious 是按各来源剪贴板的结构编的（M0 的验证用过的那几份）；
+// web-readme、web-encyclopedia、web-docs、web-blog、web-code 是 Chromium、WebKit 从公开网页真实复制出来的（S7 §3.2），只把字换成编的“文字 n”、
+// 链接与图片的地址换成 example.com、去掉与转换无关的样式；真实的 WPS 剪贴板另有样本（S7）。
 // 真实浏览器里的转换在 E2E（specs/doc-editor/paste.spec.ts）
 import { describe, expect, it } from 'vitest'
 import { readPasteHtml } from './html-blocks.ts'
@@ -7,7 +9,12 @@ import { contentLines } from './paste-blocks.test-support.ts'
 import googleDocs from './samples/google-docs.html?raw'
 import malicious from './samples/malicious.html?raw'
 import webArticle from './samples/web-article.html?raw'
+import webBlog from './samples/web-blog.html?raw'
+import webCode from './samples/web-code.html?raw'
+import webDocs from './samples/web-docs.html?raw'
+import webEncyclopedia from './samples/web-encyclopedia.html?raw'
 import webNews from './samples/web-news.html?raw'
+import webReadme from './samples/web-readme.html?raw'
 import wordMac from './samples/word-mac.html?raw'
 import wordWin from './samples/word-win.html?raw'
 import wps from './samples/wps.html?raw'
@@ -43,6 +50,7 @@ describe('分段与空白', () => {
     expect(lines('<pre><code>if (a) {\n\treturn  1\n}\n</code></pre>')).toEqual(['if (a) {', '\treturn  1', '}'])
     expect(lines('<p style="white-space: pre-wrap">a  b\nc</p>')).toEqual(['a  b', 'c'])
     expect(lines('<p style="white-space: pre-line">a  b \n c</p>')).toEqual(['a b', 'c'])
+    expect(lines('<pre><code style="white-space: inherit">a\n  b</code></pre>')).toEqual(['a', '  b'])
   })
 
   it('控制字符去掉，Word 的制表位换成制表符', () => {
@@ -63,6 +71,9 @@ describe('文字的样式', () => {
     ['<b style="font-weight:normal">不粗<b>粗</b></b>', '不粗粗{bl:1}'],
     ['<em>斜</em><i>斜</i><cite>斜</cite>', '斜{it:1}斜{it:1}斜{it:1}'],
     ['<em style="font-style:normal">不斜</em>', '不斜'],
+    // 网页的样式表常写 font: inherit，浏览器复制时照样带过来：沿用外层，标签不算数
+    ['<span style="font-style:inherit;font-weight:inherit">不变</span><i>斜<em style="font-style:inherit">仍斜</em></i><em style="font-style:inherit">不斜</em><b style="font-weight:inherit">不粗</b>', '不变斜{it:1}仍斜{it:1}不斜不粗'],
+    ['<b><i>粗斜<span style="font-style:initial;font-weight:initial">都没有</span></i></b>', '粗斜{it:1 bl:1}都没有'],
     ['<span style="font-weight:600">粗</span><span style="font-weight:500">不粗</span>', '粗{bl:1}不粗'],
     ['<del>删</del><strike>删</strike><ins>加</ins>', '删{st:1}删{st:1}加{ul:1}'],
     ['<span style="text-decoration: underline line-through">两条</span>', '两条{st:1 ul:1}'],
@@ -111,6 +122,7 @@ describe('段落', () => {
       '<p style="line-height:150%">倍数</p>',
       '<div style="font-size:18px"><p style="text-indent:2em">缩进</p></div>',
       '<p style="margin-left:24.0pt;text-indent:-24.0pt">悬挂</p>',
+      '<div style="font-size:18px;text-indent:2em"><p style="text-indent:inherit">沿用</p></div>',
     ].join(''))).toEqual([
       'horizontalAlign:3: 右',
       '左',
@@ -119,7 +131,12 @@ describe('段落', () => {
       'lineSpacing:1.5: 倍数',
       'indentFirstLine:36: 缩进{fs:13.5}',
       'indentStart:32 hanging:32: 悬挂',
+      'indentFirstLine:36: 沿用{fs:13.5}',
     ])
+  })
+
+  it('属性里写着对象自带的名字：当作没有写', () => {
+    expect(lines('<p align="constructor">甲</p><ol type="constructor"><li>乙</li></ol><table><tr><td valign="constructor">丙</td><td>丁</td></tr></table>')).toEqual(lines('<p>甲</p><ol><li>乙</li></ol><table><tr><td>丙</td><td>丁</td></tr></table>'))
   })
 
   it('分割线照 SDK 的样子；引用写成普通段落', () => {
@@ -193,6 +210,11 @@ describe('链接与图片', () => {
   it('地址换成规范写法，不合法的去掉链接留下文字；链接的颜色与下划线用链接自己的', () => {
     expect(lines('<p><a href="HTTPS://Example.com/a b" style="color:blue;text-decoration:underline">甲</a><a href="javascript:x()">乙</a><a href="#top">丙</a><a>丁</a></p>'))
       .toEqual(['甲{→https://example.com/a%20b}乙丙丁', '（没有结尾）'])
+  })
+
+  it('链接的底色只留浅的：字总是链接自己的蓝色，做成按钮的深底上看不清', () => {
+    expect(lines('<p><a href="https://example.com/a" style="background-color:#000;color:#fff">按钮</a><span style="background:#0969da"><a href="https://example.com/b">按钮</a></span><mark><a href="https://example.com/c">标出</a></mark></p>')[0])
+      .toBe('按钮{→https://example.com/a}按钮{→https://example.com/b}标出{bg:#ffff00 →https://example.com/c}')
   })
 
   it('本平台的图片留下，别处的去掉并计数；表情图片换成文字，一两个像素的不算', () => {
@@ -405,6 +427,96 @@ describe('各来源的样本', () => {
     expect(outline(webArticle)).toEqual(expect.arrayContaining(['ORDER_LIST@0: 准备数据库', 'BULLET_LIST@1: PostgreSQL 17', 'ORDER_LIST@0: 配置反向代理', '表格 3×2', '第一行', '第二行（同一段里的换行）', 'namedStyleType:8: 六级标题']))
     expect(outline(webNews)).toHaveLength(9)
     expect(outline(webNews)[2]).toBe('lineSpacing:1.78 indentFirstLine:36: 记者从市政府获悉，今年以来，本市数字政务服务覆盖率达到98.5%，较去年提高3.2个百分点。')
+  })
+
+  it('真实网页·代码仓库的自述：标题旁的锚点图标不带进来，徽标图片去掉后格子空着', () => {
+    expect(outline(webReadme)).toEqual([
+      'namedStyleType:4: 文字1',
+      '文字2',
+      ...[3, 4, 5, 6, 7, 8].map(n => `BULLET_LIST@0: 文字${n}`),
+      '文字9 文字10文字11',
+      'BULLET_LIST@0: 文字12 文字13 文字14 文字15文字16 文字17文字18',
+      'BULLET_LIST@0: 文字19 文字20文字21',
+      '文字22 文字23 文字24 文字25 文字26',
+      '文字27文字28',
+      'namedStyleType:5: 文字29',
+      '表格 4×2',
+      'horizontalAlign:2: 文字30 | horizontalAlign:2: 文字31',
+      '文字32 | ',
+      '文字33 | ',
+      '文字34 | ',
+    ])
+    // 行内代码的浅灰底留着
+    expect(lines(webReadme)[8]).toContain('文字10{ff:SFMono-Regular bg:#f0f1f3 fs:10 →https://example.com/')
+    expect(read(webReadme)).toMatchObject({ lostImages: 0, cellImages: 3 })
+  })
+
+  it('真实网页·百科：信息框是表格，占满一行的图片去掉；引用标记是上标，注释里的方括号也在', () => {
+    const [first, table, image, ...rest] = outline(webEncyclopedia)
+    expect([first, table, image]).toEqual(['文字1', '表格 10×2', '<1行2列> | <0行0列>'])
+    expect(rest.slice(0, 5)).toEqual([
+      'lineSpacing:1.2: 文字2文字3 | lineSpacing:1.35: 文字4文字5文字6文字7',
+      'lineSpacing:1.2: 文字8 | lineSpacing:1.35: 文字9',
+      'lineSpacing:1.2: 文字10 | lineSpacing:1.35: 文字11文字12文字13文字14',
+      'lineSpacing:1.2: 文字15 | lineSpacing:1.35: 文字16\u200B文字17文字18文字19文字20文字21文字22文字23',
+      'lineSpacing:1.2: 文字24 | lineSpacing:1.2: 文字25 ¶ lineSpacing:1.2: 文字26\u200B文字27文字28文字29文字30',
+    ])
+    expect(outline(webEncyclopedia).at(-2)).toBe('namedStyleType:5: 文字95')
+    expect(lines(webEncyclopedia)[3]).toMatch(/文字4\{cl:#101418 fs:10\.5\}文字5\{va:3 →https:\/\/example\.com\/\d+\}文字6\{va:3/)
+    // 样式表写了 font: inherit 的不变斜：这一段网页里没有一个斜体字
+    expect(lines(webEncyclopedia).filter(line => line.includes('it:1'))).toEqual([])
+    expect(read(webEncyclopedia)).toMatchObject({ lostImages: 0, cellImages: 1 })
+  })
+
+  it('真实网页·技术文档（WebKit）：格子里嵌着两级列表；标题本身是链接', () => {
+    expect(outline(webDocs)).toEqual([
+      '表格 7×2',
+      '文字1 | 文字2',
+      ['文字3 | 文字4', 'ORDER_LIST@0: 文字5 文字6 文字7', 'ORDER_LIST@0: 文字8 文字9 文字10', 'ORDER_LIST@0: 文字11 文字12 文字13', 'ORDER_LIST@0: 文字14', 'BULLET_LIST@1: 文字15 文字16', 'BULLET_LIST@1: 文字17 文字18', 'ORDER_LIST@0: 文字19 文字20 文字21'].join(' ¶ '),
+      '文字22 | 文字23',
+      '文字24 | 文字25',
+      '文字26 | 文字27',
+      '文字28 | 文字29',
+      '文字30 | 文字31',
+      'namedStyleType:5: 文字32',
+      '文字33文字34文字35',
+      'namedStyleType:6: 文字36',
+      '文字37 ',
+    ])
+    expect(lines(webDocs).filter(line => line.startsWith('namedStyleType'))).toEqual(['namedStyleType:5: 文字32{ff:Inter →https://example.com/11}', 'namedStyleType:6: 文字36{ff:Inter →https://example.com/13}'])
+  })
+
+  it('真实网页·博客（WebKit）：段落的行距与左边距，别处的图片去掉并计数', () => {
+    expect(outline(webBlog)).toEqual([
+      'namedStyleType:5: 文字1',
+      'lineSpacing:1.23 indentStart:18.8: 文字2文字3文字4',
+      'namedStyleType:5: 文字5',
+      'lineSpacing:1.23 indentStart:18.8: 文字6',
+      'lineSpacing:1.23 indentStart:18.8: 文字7',
+    ])
+    expect(read(webBlog)).toMatchObject({ lostImages: 3, cellImages: 0 })
+  })
+
+  it('真实网页·带高亮的代码：一行一段，缩进、空行与每一小段的颜色都在', () => {
+    const code = outline(webCode).slice(1, 14).map(line => line.replace(/^lineSpacing:1\.\d+: /, ''))
+    expect(code).toEqual([
+      '文字4 文字5 文字6文字7文字8文字9文字10文字11',
+      '文字12',
+      '文字13 文字14 文字15 文字16文字17',
+      '    文字18 文字19 文字20',
+      '    文字21文字22文字23文字24',
+      '文字25 文字26 文字27 文字28文字29',
+      '    文字30文字31文字32文字33',
+      '文字34 文字35 文字36 文字37文字38',
+      '    文字39文字40文字41文字42',
+      '文字43文字44',
+      '    文字45文字46文字47文字48',
+      '',
+      '文字49',
+    ])
+    expect(lines(webCode)[3]).toContain('文字13{ff:Menlo bl:1 cl:#008000 fs:11.5}')
+    // 段落里的行内代码写着 white-space: unset：照段落并空白，不当成保留空白的
+    expect(outline(webCode)[0]).toBe('lineSpacing:1.6: 文字1 文字2 文字3')
   })
 
   it('恶意网页：脚本与危险的链接不进来，文字都在', () => {

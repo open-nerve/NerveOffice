@@ -23,6 +23,11 @@ export function ownStyle(element: Element): OwnStyle {
   return { raw, get: property => style.getPropertyValue(property).trim().toLowerCase(), fontFamily: style.fontFamily }
 }
 
+/** 这一项沿用外层：没有写，或者写明 inherit、unset。网页的样式表常写 font: inherit，浏览器复制时照样带过来 */
+export function inherits(value: string): boolean {
+  return value === '' || value === 'inherit' || value === 'unset'
+}
+
 /** 没有写字号时按它算 em 与行距：文档默认的 11 磅 */
 export const DEFAULT_FONT_PX = 11 * 96 / 72
 
@@ -107,16 +112,16 @@ function fontPxOf(element: Element, style: OwnStyle, inherited: number | undefin
 export function textContextOf(element: Element, style: OwnStyle, outer: TextContext, { block, link }: { readonly block: boolean, readonly link: string | undefined }): TextContext {
   const name = element.localName
   const text: ITextStyle = { ...outer.style }
-  // 粗细与斜体按写明的样式，没写才看标签：Google 文档用 font-weight 为 normal 的 b 包住全部内容
+  // 粗细与斜体按写明的样式，没写才看标签：Google 文档用 font-weight 为 normal 的 b 包住全部内容；写明 inherit 的沿用外层
   const weight = style.get('font-weight')
   if (weight === '' ? BOLD_TAGS.has(name) : weight === 'bold' || weight === 'bolder' || Number(weight) >= 600)
     text.bl = 1
-  else if (weight === 'normal' || weight === 'lighter' || Number(weight) > 0)
+  else if (weight === 'normal' || weight === 'initial' || weight === 'lighter' || Number(weight) > 0)
     delete text.bl
   const slant = style.get('font-style')
-  if (slant === '' ? ITALIC_TAGS.has(name) : slant !== 'normal')
+  if (slant === '' ? ITALIC_TAGS.has(name) : slant === 'italic' || slant.startsWith('oblique'))
     text.it = 1
-  else if (slant === 'normal')
+  else if (slant === 'normal' || slant === 'initial')
     delete text.it
   // 画线不继承、里层也取消不了外层的，只加不减
   const lines = style.get('text-decoration-line') || style.get('text-decoration')
@@ -162,19 +167,23 @@ export function textContextOf(element: Element, style: OwnStyle, outer: TextCont
 
 function spacesOf(name: string, style: OwnStyle, outer: TextContext['spaces']): TextContext['spaces'] {
   const own = style.get('white-space') || style.get('white-space-collapse')
-  if (own === '')
-    return name === 'pre' ? 'keep' : outer
+  if (inherits(own))
+    return own === '' && name === 'pre' ? 'keep' : outer
   if (own === 'pre-line' || own === 'preserve-breaks')
     return 'lines'
   return own.startsWith('pre') || own === 'break-spaces' ? 'keep' : 'collapse'
 }
 
-/** 写进文档的样式：标题的字号与粗细归标题自己的样式，链接的颜色与下划线归链接自己的；看不清的颜色不要 */
+/**
+ * 写进文档的样式：标题的字号与粗细归标题自己的样式，链接的颜色与下划线归链接自己的；看不清的颜色不要。
+ * 链接的字总是它自己的蓝色，底色只留浅的：做成按钮的链接是深底白字，留着底就看不清了
+ */
 export function runStyle({ style, fontPx, link, script, contrast, cell }: TextContext, heading: boolean): ITextStyle {
-  const { bl, ul, cl, ...rest } = style
-  const legible = cell !== undefined || rest.bg !== undefined || contrastWithWhite(cl?.rgb ?? '') >= contrast
+  const { bl, ul, cl, bg, ...rest } = style
+  const legible = cell !== undefined || bg !== undefined || contrastWithWhite(cl?.rgb ?? '') >= contrast
   return {
     ...rest,
+    ...(bg === undefined || (link !== undefined && contrastWithWhite(bg?.rgb ?? '') >= LEGIBLE_ON_WHITE) ? {} : { bg }),
     ...(bl === undefined || heading ? {} : { bl }),
     ...(ul === undefined || link !== undefined ? {} : { ul }),
     ...(cl === undefined || link !== undefined || !legible ? {} : { cl }),

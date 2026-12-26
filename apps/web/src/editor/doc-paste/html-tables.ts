@@ -28,7 +28,7 @@ const EMPTY: HtmlTableCell = { element: undefined, data: {} }
 const DASHES: Readonly<Record<string, number>> = { solid: 1, double: 1, dotted: 2, dashed: 3 }
 const SIDES = { borderTop: 'border-top', borderBottom: 'border-bottom', borderLeft: 'border-left', borderRight: 'border-right' } as const
 /** SDK 的 VerticalAlignmentType；靠上是默认的 */
-const VERTICAL: Readonly<Record<string, number>> = { middle: 3, center: 3, bottom: 4 }
+const VERTICAL: ReadonlyMap<string, number> = new Map(Object.entries({ middle: 3, center: 3, bottom: 4 }))
 
 /** 格子外面的两层：表头或表体、行。它们写的底色与文字样式也管到格子里 */
 export function aroundCell(cell: HTMLTableCellElement): readonly Element[] {
@@ -46,7 +46,7 @@ function backgroundOf(cell: HTMLTableCellElement): string | undefined {
 function cellData(element: HTMLTableCellElement, spans: { readonly rowSpan: number, readonly columnSpan: number }): ITableCell {
   const style = ownStyle(element)
   const background = backgroundOf(element)
-  const vertical = VERTICAL[style.get('vertical-align') || (element.getAttribute('valign') ?? '').toLowerCase()]
+  const vertical = VERTICAL.get(style.get('vertical-align') || (element.getAttribute('valign') ?? '').toLowerCase())
   const borders = Object.entries(SIDES).flatMap(([side, property]) => {
     const dashStyle = DASHES[style.get(`${property}-style`)]
     const width = cssPixels(style.get(`${property}-width`), 16)
