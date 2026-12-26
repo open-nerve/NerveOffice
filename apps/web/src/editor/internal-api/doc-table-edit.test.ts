@@ -4,7 +4,7 @@ import type { IDocumentBody, IDocumentData, JSONXActions } from '@univerjs/core'
 import { DOC_TABLE_TOKENS } from '@nerve-office/contracts'
 import { JSONX } from '@univerjs/core'
 import { describe, expect, it } from 'vitest'
-import { copyDocContent, editDocTable, emptyDocCells } from './doc-table-edit.ts'
+import { copyDocContent, docContentIds, editDocTable, emptyDocCells } from './doc-table-edit.ts'
 
 const { tableStart, rowStart, cellStart, cellEnd, rowEnd, tableEnd } = DOC_TABLE_TOKENS
 /** 一张一行两列的表格：甲、乙各一格 */
@@ -66,7 +66,7 @@ describe('空格子的正文', () => {
 
   it('一行：前后带行的标记，每格一段带着给的样式，后面是分节符；id 都不同', () => {
     const style = { horizontalAlign: 2 }
-    const cells = emptyDocCells(body, [style, undefined], true)
+    const cells = emptyDocCells(docContentIds(body), [style, undefined], true)
     expect(cells.dataStream).toBe(`${rowStart}${cellStart}\r\n${cellEnd}${cellStart}\r\n${cellEnd}${rowEnd}`)
     expect(cells.paragraphs?.map(({ paragraphId, ...paragraph }) => paragraph)).toEqual([{ startIndex: 2, paragraphStyle: { horizontalAlign: 2 } }, { startIndex: 6 }])
     expect(cells.paragraphs?.[0]?.paragraphStyle, '样式是拷贝的').not.toBe(style)
@@ -75,8 +75,15 @@ describe('空格子的正文', () => {
     expect(new Set(['s', ...cells.sectionBreaks?.map(({ sectionId }) => sectionId) ?? []]).size).toBe(3)
   })
 
+  it('造一个记一个：几处共用同一份 id，彼此也不相同', () => {
+    const ids = docContentIds(body)
+    const made = [emptyDocCells(ids, [undefined], false), emptyDocCells(ids, [undefined], false)]
+    expect([...ids.paragraphs]).toEqual(['p', ...made.map(cell => cell.paragraphs?.[0]?.paragraphId)])
+    expect([...ids.sections]).toEqual(['s', ...made.map(cell => cell.sectionBreaks?.[0]?.sectionId)])
+  })
+
   it('一格：没有行的标记', () => {
-    const cell = emptyDocCells(body, [undefined], false)
+    const cell = emptyDocCells(docContentIds(body), [undefined], false)
     expect(cell.dataStream).toBe(`${cellStart}\r\n${cellEnd}`)
     expect(cell.paragraphs).toMatchObject([{ startIndex: 1 }])
     expect(cell.sectionBreaks).toMatchObject([{ startIndex: 2 }])
@@ -90,7 +97,7 @@ describe('拷一份内容挪到别处', () => {
     const at = body.dataStream.indexOf('甲')
     body.textRuns = [{ st: at, ed: at + 1, ts: { bl: 1 } }]
     body.customRanges = [{ rangeId: 'link', rangeType: 0, startIndex: at, endIndex: at, properties: { url: 'https://example.com/' } }]
-    const copy = copyDocContent(body, at, at + 2)
+    const copy = copyDocContent(body, at, at + 2, docContentIds(body))
     expect(copy.dataStream).toBe('甲\r')
     expect(copy.textRuns).toEqual([{ st: 0, ed: 1, ts: { bl: 1 } }])
     expect(copy.customRanges).toMatchObject([{ startIndex: 0, endIndex: 0, properties: { url: 'https://example.com/' } }])

@@ -1,10 +1,12 @@
-// 表格的行列命令（M6-P4 S11 spec §3～§5）：真实的 docs 模型、历史与排版，命令按 SDK 的 id 执行。没有合并的格子时与 SDK 自己的命令逐项相同
-// （对照的一份跑的就是 SDK 的）；有合并的格子时，合并的范围随着行列变大变小，剩下的格子里的字一个不丢
+// 表格的行列命令（M6-P4 S11 spec §3～§5）：真实的 docs 模型、历史与排版，命令按 SDK 的 id 执行。没有合并的格子时，正文、属性与插入之后的光标都与
+// SDK 自己的命令相同（对照的一份跑的就是 SDK 的），只有删除之后的光标不同：SDK 总放回整张表格的第一格，平台放在顶上来的那一格；有合并的格子时，
+// 合并的范围随着行列变大变小，剩下的格子里的字一个不丢
 import type { IDocumentBody, IDocumentData } from '@univerjs/core'
 import type { LaidOutDoc, SelectedCells } from '../testing/doc-layout.test-support.ts'
 import type { DrawnTable } from '../testing/doc-table.test-support.ts'
 import { ICommandService } from '@univerjs/core'
 import { FUniver } from '@univerjs/core/facade'
+import { DocSelectionManagerService } from '@univerjs/docs'
 import { DocTableDeleteColumnsCommand, DocTableDeleteRowsCommand, DocTableDeleteTableCommand, DocTableInsertColumnCommand, DocTableInsertRowCommand, DocTableTabCommand } from '@univerjs/docs-ui'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { injectorOf, validateDocBodyStructure } from '../internal-api/common.ts'
@@ -102,7 +104,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-describe('没有合并的格子：与 SDK 自己的命令逐项相同', () => {
+describe('没有合并的格子：正文、属性与插入之后的光标都与 SDK 自己的命令相同', () => {
   const COMMANDS = [
     ['上方插入行', insertRow, BEFORE],
     ['下方插入行', insertRow, AFTER],
@@ -381,16 +383,25 @@ describe('Tab 与 Shift+Tab', () => {
     expect(drawTable(doc.snapshot())).toEqual(MERGED)
   })
 
-  it('没有合并时与 SDK 自己的一样', async () => {
+  it('没有合并时与 SDK 自己的一样：走到同一格，选中同样的字', async () => {
     for (const shift of [false, true]) {
       for (const text of PLAIN.flat()) {
         const [ours, sdk] = [open(tableDoc(PLAIN)), openWithSdk(tableDoc(PLAIN))]
-        for (const doc of [ours, sdk]) {
-          // SDK 的 Tab 选中下一格之后要重画，这里没有渲染：只比较正文
+        for (const doc of [ours, sdk])
           caretInto(doc, text)
+        // SDK 只是请界面把选区挪过去，这里没有界面：记下它要挪到哪里。没有请的，选区就是变更之后的那一处
+        const asked: (readonly (number | undefined)[])[] = []
+        const subscription = injectorOf(sdk.univer).get(DocSelectionManagerService).refreshSelection$.subscribe((request) => {
+          for (const { startOffset, endOffset } of request?.docRanges ?? [])
+            asked.push([startOffset, endOffset])
+        })
+        asked.length = 0
+        for (const doc of [ours, sdk])
           await run(doc, tab, { shift })
-        }
-        expect(withoutIds(ours.snapshot()), text).toEqual(withoutIds(sdk.snapshot()))
+        subscription.unsubscribe()
+        const step = `${text}，${shift ? 'Shift+Tab' : 'Tab'}`
+        expect(ours.selections(), step).toEqual(asked.length > 0 ? asked : sdk.selections())
+        expect(withoutIds(ours.snapshot()), step).toEqual(withoutIds(sdk.snapshot()))
       }
     }
   })

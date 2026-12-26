@@ -7,7 +7,7 @@ import type { IDocumentBody, IParagraphStyle, ITableCell } from '@univerjs/core'
 import type { DocBodyPatch, DocTablePatch } from '../internal-api/common.ts'
 import type { CellArea, DocTableGrid, DocTableSource } from './table-grid.ts'
 import { genTableSource } from '../internal-api/common-ui.ts'
-import { copyDocContent, emptyDocCells } from '../internal-api/common.ts'
+import { copyDocContent, docContentIds, emptyDocCells } from '../internal-api/common.ts'
 import { areaAt } from './table-grid.ts'
 
 export interface DocTable {
@@ -81,7 +81,7 @@ export function insertDocTableRow(table: DocTable, beside: CellArea, side: Inser
   const columns = Array.from({ length: columnCount }, (_, column) => ({ column, covered: cut.some(({ left, right }) => left <= column && column <= right) }))
   const at = rows[row]?.start ?? (rows.at(-1)?.end ?? 0) + 1
   return {
-    body: [{ at, removed: 0, inserted: emptyDocCells(body, columns.map(({ column }) => paragraphLike(table, near, column)), true) }],
+    body: [{ at, removed: 0, inserted: emptyDocCells(docContentIds(body), columns.map(({ column }) => paragraphLike(table, near, column)), true) }],
     source: [
       ...cut.map(({ top, left, bottom, right }) => replaceCell(table, top, left, resized(cellAt(table, top, left), bottom - top + 2, right - left + 1))),
       { kind: 'insert', path: ['tableRows', row], value: { ...blank().row, tableCells: columns.map(({ column, covered }) => newCell(covered ? COVERED : bordersLike(table, near, column))) } },
@@ -104,8 +104,9 @@ export function insertDocTableColumn(table: DocTable, beside: CellArea, side: In
   const added = widths[near] ?? 0
   const scaled = (value: number): number => value / (width + added) * width
   const first = covered.indexOf(false)
+  const ids = docContentIds(body)
   return {
-    body: places.map((at, row) => ({ at, removed: 0, inserted: emptyDocCells(body, [paragraphLike(table, row, near)], false) })),
+    body: places.map((at, row) => ({ at, removed: 0, inserted: emptyDocCells(ids, [paragraphLike(table, row, near)], false) })),
     source: [
       ...cut.map(({ top, left, bottom, right }) => replaceCell(table, top, left, resized(cellAt(table, top, left), bottom - top + 1, right - left + 2))),
       ...rows.map((_, row): DocTablePatch => ({ kind: 'insert', path: ['tableRows', row, 'tableCells', column], value: newCell(covered[row] === true ? COVERED : bordersLike(table, row, near)) })),
@@ -151,6 +152,7 @@ export function removeFromDocTable(table: DocTable, area: CellArea, what: 'rows'
 
   /** 挪到剩下的左上角的内容，按那一格 */
   const moved = new Map<string, IDocumentBody>()
+  const ids = docContentIds(body)
   const resizes = grid.merges.flatMap((merge) => {
     const { rows, columns } = remaining(kept, merge)
     const [row] = rows
@@ -160,7 +162,7 @@ export function removeFromDocTable(table: DocTable, area: CellArea, what: 'rows'
       return []
     const corner = grid.rows[merge.top]?.cells[merge.left]
     if ((row !== merge.top || column !== merge.left) && corner !== undefined)
-      moved.set(`${row},${column}`, copyDocContent(body, corner.start + 1, corner.end - 1))
+      moved.set(`${row},${column}`, copyDocContent(body, corner.start + 1, corner.end - 1, ids))
     return [replaceCell(table, row, column, resized(cellAt(table, merge.top, merge.left), rows.length, columns.length))]
   })
 

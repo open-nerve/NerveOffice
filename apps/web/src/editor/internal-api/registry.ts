@@ -908,11 +908,11 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
     ].join(''),
     regression: `单元测试 internal-api/doc-offsets.test.ts、doc-images/image-place.test.ts、${DOC_IMAGE_REGRESSION}；${DOC_PASTE_REGRESSION}；${DOC_TABLE_REGRESSION}`,
   })),
-  ...['editDocTable', 'emptyDocCells', 'copyDocContent', 'DocBodyPatch', 'DocTablePatch'].map(name => ({
+  ...['editDocTable', 'emptyDocCells', 'copyDocContent', 'docContentIds', 'DocBodyPatch', 'DocContentIds', 'DocTablePatch'].map(name => ({
     name,
     origin: '@univerjs/core 公开导出的 TextX、JSONX 与正文的切片的窄封装：把增删行列要改的几处写成一次变更（Facade 之外，经不连带表格的出口 common.ts）',
     sdk: { '@univerjs/core': ['createParagraphId', 'createSectionId', 'generateRandomId', 'getBodySliceForTextXAction', 'IDocumentBody', 'IParagraphStyle', 'JSONX', 'JSONXActions', 'JSONXPath', 'TextXAction', 'TextXActionType'] },
-    purpose: '文字文档表格的行列命令（M6-P4 S11 spec §4，doc-tables/）：正文与 tableSource 各改哪几处由平台算好，这里拼成 doc.mutation.rich-text-editing 要的 actions（editDocTable）；空格子的正文（emptyDocCells）；左上角的一格随着它的行列删掉时，内容拷一份挪到剩下的左上角（copyDocContent）。SDK 自己的四条命令不认合并的格子，拼变更的函数也没有导出',
+    purpose: '文字文档表格的行列命令（M6-P4 S11 spec §4，doc-tables/）：正文与 tableSource 各改哪几处由平台算好，这里拼成 doc.mutation.rich-text-editing 要的 actions（editDocTable）；空格子的正文（emptyDocCells）；左上角的一格随着它的行列删掉时，内容拷一份挪到剩下的左上角（copyDocContent）；新造的段落与分节符的 id 不与正文里的、彼此的相同，已有的一次改动只收一遍（docContentIds）。SDK 自己的四条命令不认合并的格子，拼变更的函数也没有导出',
     evidence: [
       '1.0.1 docs-ui 的 lib/es/index.js：DocTableInsertRowCommand、DocTableInsertColumnCommand、DocTableDeleteRowsCommand、DocTableDeleteColumnsCommand 都是正文一段 TextX，加上 tableSource.<id> 下 tableRows、tableCells、tableColumns 的逐处增删，不看 rowSpan、columnSpan；空格子的正文照 getInsertRowBody；',
       '右方插入列时，正文加在所在一列的后面，属性却插在它的前面（getInsertColumnActionsParams 交回的 columnIndex 是所在的一列），格子的底色、边框随之错一列；',

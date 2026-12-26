@@ -45,10 +45,19 @@ export function editDocTable(tableId: string, body: readonly DocBodyPatch[], sou
   return [jsonX.editOp(textX, ['body']), ...operations].reduce<JSONXActions>((all, operation) => JSONX.compose(all, operation), null)
 }
 
+/** 正文里已有的段落与分节符的 id：新造的不与它们相同，造一个记一个 */
+export interface DocContentIds {
+  readonly paragraphs: Set<string>
+  readonly sections: Set<string>
+}
+
+/** 一次改动只收一遍，各处共用：表格有上千行时，每一行都重收一遍要多花大半秒 */
+export function docContentIds({ paragraphs = [], sectionBreaks = [] }: IDocumentBody): DocContentIds {
+  return { paragraphs: new Set(paragraphs.map(({ paragraphId }) => paragraphId)), sections: new Set(sectionBreaks.map(({ sectionId }) => sectionId)) }
+}
+
 /** 空格子的正文，一格一项，给出它的段落样式；row 为真时是完整的一行 */
-export function emptyDocCells(body: IDocumentBody, styles: readonly (IParagraphStyle | undefined)[], row: boolean): IDocumentBody {
-  const paragraphIds = new Set((body.paragraphs ?? []).map(({ paragraphId }) => paragraphId))
-  const sectionIds = new Set((body.sectionBreaks ?? []).map(({ sectionId }) => sectionId))
+export function emptyDocCells(ids: DocContentIds, styles: readonly (IParagraphStyle | undefined)[], row: boolean): IDocumentBody {
   const first = row ? rowStart.length : 0
   const paragraphAt = (index: number): number => first + index * EMPTY_CELL.length + cellStart.length
   const cells = EMPTY_CELL.repeat(styles.length)
@@ -56,10 +65,10 @@ export function emptyDocCells(body: IDocumentBody, styles: readonly (IParagraphS
     dataStream: row ? `${rowStart}${cells}${rowEnd}` : cells,
     paragraphs: styles.map((style, index) => ({
       startIndex: paragraphAt(index),
-      paragraphId: createParagraphId(paragraphIds),
+      paragraphId: createParagraphId(ids.paragraphs),
       ...(style === undefined ? {} : { paragraphStyle: structuredClone(style) }),
     })),
-    sectionBreaks: styles.map((_, index) => ({ startIndex: paragraphAt(index) + 1, sectionId: createSectionId(sectionIds) })),
+    sectionBreaks: styles.map((_, index) => ({ startIndex: paragraphAt(index) + 1, sectionId: createSectionId(ids.sections) })),
   }
 }
 
@@ -67,12 +76,11 @@ export function emptyDocCells(body: IDocumentBody, styles: readonly (IParagraphS
  * 正文里 [start, end) 的一份，挪到别处用：文字、样式、链接与段落都照旧，段落与链接的 id 换新的。原来的一份随着它那一格删掉；撤销时它连同 id
  * 先插回来，那一刻这一份还在，id 相同的话 SDK 会给插回来的换一个
  */
-export function copyDocContent(body: IDocumentBody, start: number, end: number): IDocumentBody {
+export function copyDocContent(body: IDocumentBody, start: number, end: number, ids: DocContentIds): IDocumentBody {
   // 只收整个落在里面的表格等结构：getBodySlice 会把包着这一段的表格也截一段带上
   const copy = getBodySliceForTextXAction(body, start, end, false)
-  const paragraphIds = new Set((body.paragraphs ?? []).map(({ paragraphId }) => paragraphId))
   for (const paragraph of copy.paragraphs ?? [])
-    paragraph.paragraphId = createParagraphId(paragraphIds)
+    paragraph.paragraphId = createParagraphId(ids.paragraphs)
   for (const range of copy.customRanges ?? [])
     range.rangeId = generateRandomId()
   return copy

@@ -654,9 +654,9 @@ Codex 合并前评审 CX2：文字文档改了“段落设置”的行距之后�
 ## M6-P4 S11 的补充：接管文字文档表格的行列命令（2026-12-27）
 
 - **问题**：合并的格子只能随粘贴进来，SDK 画得对，它的四条行列命令与 Tab 却不看合并：增删之后合并的范围对不上，删行时丢字，Tab 停住；右方插入列还把底色、边框错开一列（[S11 spec](../v0.1/M6-文字文档/specs/P4-S11-合并的格子与行列命令.md) §1，UR-077～UR-079）。
-- **决定**：不打补丁。五条命令照 S3 换掉处理函数，要改哪几处由平台算好，正文与表格的属性在同一次变更里改，一步撤销。没有合并的表格与 SDK 自己的命令逐项相同。删除表格仍是 SDK 的。
+- **决定**：不打补丁。五条命令照 S3 换掉处理函数，要改哪几处由平台算好，正文与表格的属性在同一次变更里改，一步撤销。没有合并的表格，改出来的正文与属性、插入之后的光标都与 SDK 自己的命令相同；删除之后光标放在顶上来的那一格，SDK 总放回第一格。删除表格仍是 SDK 的。
 - **新增登记**（`common.ts`）：
-  - `editDocTable`、`emptyDocCells`、`copyDocContent`，类型 `DocBodyPatch`、`DocTablePatch`（`internal-api/doc-table-edit.ts`）：拼一次变更；空格子的正文；一段正文的拷贝，段落与链接换新的 id；
+  - `editDocTable`、`emptyDocCells`、`copyDocContent`、`docContentIds`，类型 `DocBodyPatch`、`DocContentIds`、`DocTablePatch`（`internal-api/doc-table-edit.ts`）：拼一次变更；空格子的正文；一段正文的拷贝，段落与链接换新的 id；正文里已有的 id，一次改动只收一遍；
   - `docSelectedCells`（`internal-api/doc-offsets.ts`）：选中的是哪几行哪几列，按画出来的范围。
 - **依赖的 SDK 行为**：
   - 合并写在左上角的一格（`rowSpan`、`columnSpan`），被盖住的格子也在数据流里，两项都写 0；
