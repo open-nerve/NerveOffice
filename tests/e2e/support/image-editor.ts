@@ -6,6 +6,7 @@ import { formulaSampleFor } from './capture-samples.ts'
 import { createUser } from './database.ts'
 import { probeSnapshot, setCellValue } from './editor-probe.ts'
 import { expect } from './fixtures.ts'
+import { placeholderPixels } from './image-placeholder.ts'
 import { imageSample } from './image-sample.ts'
 import { imageSnapshotForUrlCheck } from './image-snapshot-urls.ts'
 import { loginThroughApi } from './session.ts'
@@ -45,7 +46,7 @@ export function drawingsIn(snapshot: string): Record<string, ImageDrawing> {
 }
 
 /** 分析浏览器实际截图；WebKit 的 SDK 空表画布已禁止 getImageData，不能用画布读回代替可见像素。 */
-export async function imagePixels(page: Page, a1: string): Promise<{ red: number, blue: number, ink: number, imageWidth: number, imageHeight: number }> {
+export async function imagePixels(page: Page, a1: string): Promise<{ red: number, blue: number, ink: number, placeholder: number, imageWidth: number, imageHeight: number }> {
   const clip = await sheetCanvas(page).evaluate((canvas: HTMLCanvasElement, a1) => {
     const sheet = window.__nerveEditorProbe?.univerAPI.getActiveWorkbook().getActiveSheet()
     if (!sheet)
@@ -81,7 +82,7 @@ export async function imagePixels(page: Page, a1: string): Promise<{ red: number
       maxY = Math.max(maxY, y)
     }
   }
-  return { red, blue, ink, imageWidth: maxX < 0 ? 0 : maxX - minX + 1, imageHeight: maxY < 0 ? 0 : maxY - minY + 1 }
+  return { red, blue, ink, placeholder: placeholderPixels(data), imageWidth: maxX < 0 ? 0 : maxX - minX + 1, imageHeight: maxY < 0 ? 0 : maxY - minY + 1 }
 }
 
 export async function expectImagePixels(page: Page, a1: string, present = true): Promise<void> {
@@ -89,6 +90,14 @@ export async function expectImagePixels(page: Page, a1: string, present = true):
     const pixels = await imagePixels(page, a1)
     return present ? pixels.red > 10 && pixels.blue > 10 : pixels.red === 0 && pixels.blue === 0
   }, { message: `${a1} 的真实图片像素应${present ? '可见' : '被清除'}` }).toBe(true)
+}
+
+/** 等盖着 a1 的图片换成占位：红蓝两色都没有了，看得见占位的灰线（a1 要在图片的中间几行，占位的上下边上没有线） */
+export async function expectImagePlaceholderPixels(page: Page, a1: string): Promise<void> {
+  await expect.poll(async () => {
+    const { red, blue, placeholder } = await imagePixels(page, a1)
+    return red === 0 && blue === 0 && placeholder > 10
+  }, { message: `${a1} 的图片换成了占位` }).toBe(true)
 }
 
 /** 明确重试图片时，等“重新加载图片”可用、点击与等那次读取各自的时限（DEF-092）：原来没有单独的时限，按钮一直不可用时会等满整条用例 */

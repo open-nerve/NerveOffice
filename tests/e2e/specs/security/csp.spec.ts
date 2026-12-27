@@ -66,6 +66,33 @@ test.describe('US-M1-09 CSP 与安全头', () => {
     await testInfo.attach('csp-response-paths', { body: JSON.stringify({ editorScript, workerPaths: [...workers.keys()], checkedPaths: paths }), contentType: 'application/json' })
   })
 
+  test('夹具的对照：离开途中才开始加载的 blob 图片，WebKit 报在下一份文档上的那一条另记、不算违规；页面自己取 blob 地址照样算', async ({ page, browserName, cspViolations }) => {
+    cspViolations.expectViolations()
+    await page.goto('/login')
+    await page.evaluate(async () => {
+      const canvas = document.createElement('canvas')
+      canvas.width = canvas.height = 4
+      const bytes = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve))
+      if (bytes === null)
+        throw new Error('画布没有交出图片')
+      const url = URL.createObjectURL(bytes)
+      const shown = new Image()
+      shown.src = url
+      await shown.decode()
+      window.addEventListener('pagehide', () => {
+        new Image().src = url
+      })
+    })
+    expect(cspViolations.list(), '页面还在时加载 blob 图片不违规').toEqual([])
+    await page.reload()
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+    await expect.poll(() => cspViolations.ignored().length, '离开途中的图片：WebKit 报一条，别的浏览器不报').toBe(browserName === 'webkit' ? 1 : 0)
+    expect(cspViolations.list()).toEqual([])
+
+    await page.evaluate(async () => fetch(URL.createObjectURL(new Blob(['x']))).catch(() => {}))
+    await expect.poll(() => cspViolations.list().map(({ directive, blockedUri, beforeScripts }) => ({ directive, blockedUri, beforeScripts }))).toEqual([{ directive: 'connect-src', blockedUri: 'blob', beforeScripts: false }])
+  })
+
   test.describe('探针', { tag: '@test-build' }, () => {
     let target: TargetServer
 

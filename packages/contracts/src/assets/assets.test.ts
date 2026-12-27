@@ -16,6 +16,12 @@ describe('核对还能不能读的批量契约（M6-P5，DEF-088）', () => {
       expect(readableAssetsQuerySchema.safeParse(refused).success, JSON.stringify(refused).slice(0, 40)).toBe(false)
   })
 
+  it('先限长、再限个数、最后才去重：重复的标识同样占个数；太长的不拆开逐个看', () => {
+    expect(readableAssetsQuerySchema.safeParse({ ids: Array.from({ length: READABLE_ASSETS_MAX_IDS }).fill(ID).join(',') }).data).toEqual({ ids: [ID] })
+    expect(readableAssetsQuerySchema.safeParse({ ids: Array.from({ length: READABLE_ASSETS_MAX_IDS + 1 }).fill(ID).join(',') }).success).toBe(false)
+    expect(readableAssetsQuerySchema.safeParse({ ids: ','.repeat(100_000) }).error?.issues).toMatchObject([{ code: 'too_big', origin: 'string', path: ['ids'] }])
+  })
+
   it('响应只列标识：多出的字段丢弃，不是标识的不接受', () => {
     expect(readableAssetsResponseSchema.parse({ readable: [ID], future: true })).toEqual({ readable: [ID] })
     expect(readableAssetsResponseSchema.parse({ readable: [] })).toEqual({ readable: [] })

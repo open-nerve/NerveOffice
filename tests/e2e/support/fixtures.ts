@@ -4,6 +4,7 @@
 // 只看控制台会漏掉。每个文档加载之前挂上 securitypolicyviolation 的监听，经绑定函数报给测试进程（跨整页跳转、多个标签页都不丢），
 // 每个用例结束时断言一条违规都没有。另一台设备（anotherDevice）的浏览器上下文同样挂上，违规记进同一个列表（M2-P1 审查 B1）。
 // 限制：Worker 里的违规在 Worker 自己的作用域触发，这里收不到（WebKit 也不上报，00 号计划书 §11.3），由阳性对照与产物扫描覆盖。
+// 只有一种报告是浏览器的误报，另记一份、不算违规：WebKit 上，上一份文档离开途中才开始加载的图片（csp-violations.ts）。
 //
 // 页面错误（没接住的异常，Playwright 的 pageerror）同样由夹具收集（M2-P6 第 6 片复核 S6）：原来只有只读的用例断言"没有页面错误"，
 // 别的用例里应用抛了没接住的异常照样通过。按浏览器上下文收（weberror：这个上下文里每个页面的都算，跨整页跳转、多个标签页都不丢），
@@ -17,29 +18,22 @@
 // 自动保存照常运行：那里会跑的用例（没有 @test-build 的）要在自动保存照常运行时也成立（M3-P4 S6 逐条改过），本机用 E2E_AUTOSAVE=running 核对
 import type { BrowserContext, Page } from '@playwright/test'
 import type { AutosaveMode } from './autosave.ts'
+import type { CspViolation } from './csp-violations.ts'
 import process from 'node:process'
 import { test as base, expect } from '@playwright/test'
 import { applyAutosaveMode, autosaveModeScript } from './autosave.ts'
 import { watchContextCloseDiagnostic } from './context-close-diagnostic.ts'
+import { isLeavingImageNotice } from './csp-violations.ts'
 import { isLoginPopupTarget, watchLoginPopupDiagnostic } from './login-popup-diagnostic.ts'
 import { watchPageErrors } from './page-errors.ts'
 import { profileDirFor } from './persistent-profile.ts'
 import { isolateWebkitStorage } from './webkit-storage.ts'
 
-export interface CspViolation {
-  /** 违反的指令，例如 script-src、connect-src */
-  readonly directive: string
-  readonly blockedUri: string
-  /** 发生违规的页面 */
-  readonly documentUri: string
-  readonly sourceFile: string
-  readonly line: number
-  readonly sample: string
-}
-
 export interface CspViolations {
-  /** 到目前为止收到的违规 */
+  /** 到目前为止收到的违规，浏览器的误报除外 */
   readonly list: () => readonly CspViolation[]
+  /** 到目前为止按浏览器的误报排除掉的（csp-violations.ts）：排查时看 */
+  readonly ignored: () => readonly CspViolation[]
   /** 声明本用例预期有违规（CSP 阳性对照）：用例结束时不再断言为空，由用例自己检查收到的违规 */
   readonly expectViolations: () => void
   /** 本用例另开的浏览器上下文也收集，记进同一个列表（在它打开页面之前调用） */
@@ -59,6 +53,7 @@ function listenForViolations(binding: string): void {
       sourceFile: event.sourceFile,
       line: event.lineNumber,
       sample: event.sample,
+      beforeScripts: !performance.getEntriesByType('resource').some(({ name }) => new URL(name).pathname.endsWith('.js')),
     })
   })
 }
@@ -77,13 +72,18 @@ async function watchCspViolations(context: BrowserContext, report: (violation: C
  */
 export function cspViolationCollector(): { readonly cspViolations: CspViolations, readonly check: () => void } {
   const violations: CspViolation[] = []
+  const notices: CspViolation[] = []
   let expected = false
   const report = (violation: CspViolation) => {
-    violations.push(violation)
+    if (isLeavingImageNotice(violation))
+      notices.push(violation)
+    else
+      violations.push(violation)
   }
   return {
     cspViolations: {
       list: () => [...violations],
+      ignored: () => [...notices],
       expectViolations: () => {
         expected = true
       },

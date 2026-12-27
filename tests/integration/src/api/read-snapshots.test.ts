@@ -69,6 +69,7 @@ interface Probe {
 /** 每个登录之后的 GET 接口用能成功的参数发的请求。新加的 GET 接口要在这里登记一个，并且走只读快照 */
 const PROBES: Readonly<Record<string, (w: World) => Probe>> = {
   'GET /api/assets/:assetId': w => ({ who: 'amy', path: `/api/assets/${w.asset}` }),
+  'GET /api/assets/readable': w => ({ who: 'amy', path: `/api/assets/readable?ids=${w.asset}` }),
   'GET /api/admin/audit-events': () => ({ who: 'root', path: '/api/admin/audit-events' }),
   'GET /api/admin/invitations': () => ({ who: 'root', path: '/api/admin/invitations' }),
   'GET /api/admin/spaces': () => ({ who: 'root', path: '/api/admin/spaces' }),

@@ -168,6 +168,8 @@ describe('选中碰到合并的几格，退格（补丁 UR-080）', () => {
 })
 
 const TABLES = 80
+/** 一条用例排几张：分开排，慢的机器上一条也不久（2026-12-27 main 的 CI #130 合在一条里超过 5 秒） */
+const PER_CASE = 10
 const DRAGS = 4
 
 /** 从哪里到哪里：null 是表格外面，起点在上面、终点在下面 */
@@ -180,9 +182,9 @@ function afterBackspace(table: DrawnTable, { top, left, bottom, right }: CellAre
   return table.map((line, row) => line.map((text, column) => top <= row && row <= bottom && left <= column && column <= right && text !== '←' && text !== '↑' ? '' : text))
 }
 
-it(`${TABLES} 张随机合并的表格，各拖着选中 ${DRAGS} 次再退格：清空、去掉的正好是画出来的`, async () => {
+it.each(Array.from({ length: TABLES / PER_CASE }, (_, index) => index * PER_CASE + 1))(`${TABLES} 张随机合并的表格，从第 %i 张起 ${PER_CASE} 张，各拖着选中 ${DRAGS} 次再退格：清空、去掉的正好是画出来的`, async (first) => {
   const { tableStart } = DOC_TABLE_TOKENS
-  for (let seed = 1; seed <= TABLES; seed += 1) {
+  for (let seed = first; seed < first + PER_CASE; seed += 1) {
     const roll = dice(seed)
     const table = randomTable(roll)
     const visible = table.flatMap((row, top) => row.flatMap((text, column) => text.startsWith('字') ? [[top, column] as const] : []))

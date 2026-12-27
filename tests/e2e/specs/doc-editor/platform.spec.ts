@@ -1,17 +1,17 @@
 // US-M6-14 平台功能在文字文档上的完整链路（M6-P5 S2、S3、S5；P5 设计 §3.2、§3.3、§3.5）。
 // 目录、授权、回收站与历史的规则与类型无关，逐条的用例在 specs/documents、specs/history（表格）；这里每样走一条，核对文字文档自己的几样：
 // - 历史预览用的是文字文档的编辑器：有大纲、画得出图片，不写任何内容；排不出来的一版说明不能预览，不是一片空白；撤权之后清掉；
-// - 恢复为副本、复制：内容与图片相同，之后两份各自编辑；搜索、与我共享、回收站、转移页都写着类型；
+// - 恢复为副本、复制：内容与图片相同，之后改副本不影响原来那份；搜索、与我共享、回收站、转移页都写着类型；
 // - 删除之后恢复、停用者的文档转移到团队空间：内容不变，图片读得出来；
 // - 没见过的类型（升级之后还开着的旧页面）：列表与编辑器页都请人刷新，不整页出错。
 import type { Page, Request } from '@playwright/test'
 import { documentPagePath, historyPreviewPagePath } from '@nerve-office/contracts'
 import { clickNeedingConnection } from '../../support/connection-click.ts'
 import { createDocDocument, createTeamSpace, createUser, editLeaseEpoch, grantDocument } from '../../support/database.ts'
-import { DOC_VIEWPORT } from '../../support/doc-editing.ts'
+import { clickAt, DOC_VIEWPORT, stream } from '../../support/doc-editing.ts'
 import { DOC_HISTORY_TITLE, prepareDocHistory } from '../../support/doc-history.ts'
 import { expectSampleImagesPainted } from '../../support/doc-images.ts'
-import { focusDoc } from '../../support/doc-probe.ts'
+import { docSnapshot, focusDoc } from '../../support/doc-probe.ts'
 import { convergedTemplate } from '../../support/doc-roundtrip.ts'
 import { expect, test } from '../../support/fixtures.ts'
 import { searchList } from '../../support/list-search.ts'
@@ -26,14 +26,8 @@ function outlineItems(page: Page) {
   return page.getByRole('navigation', { name: '文档大纲', exact: true }).getByRole('button')
 }
 
-/** 正文，不管 unitId：两份文档的快照只差它 */
-function withoutUnitId(text: string): string {
-  const { id: _, ...rest } = JSON.parse(text) as { readonly id: string }
-  return JSON.stringify(rest)
-}
-
 test.describe('US-M6-14 平台功能（M6-P5）', { tag: '@test-build' }, () => {
-  test('US-M6-14 文字文档的历史：列表写着类型；预览只读，有大纲、画得出图片，不拿编辑权、不写任何内容；恢复出来的副本内容相同，之后两份各自编辑', async ({ page, context }) => {
+  test('US-M6-14 文字文档的历史：列表写着类型；预览只读，有大纲、画得出图片，不拿编辑权、不写任何内容；恢复出来的副本内容相同，之后改副本不影响原来那份', async ({ page, context }) => {
     const scene = await prepareDocHistory(page, 'doc-platform-history')
     await openAndEnterEditing(page, scene.documentId, 'steady')
     await focusDoc(page)
@@ -58,7 +52,10 @@ test.describe('US-M6-14 平台功能（M6-P5）', { tag: '@test-build' }, () => 
     await expect(outlineItems(preview)).toHaveText(['文档标题', '一级标题', '二级标题', '三级标题', '四级标题', '五级标题'])
     await expectSampleImagesPainted(preview)
     await expect(preview.getByRole('button', { name: '编辑', exact: true })).toHaveCount(0)
+    const shown = await docSnapshot(preview)
+    await clickAt(preview, (await stream(preview)).indexOf('居中段落') + 2)
     await preview.keyboard.type('只读不能写')
+    expect(await docSnapshot(preview), '点进正文键入，什么也没有写进去').toBe(shown)
     context.off('request', record)
     const requests = observed.filter(request => request.frame().page() === preview).map(request => `${request.method()} ${new URL(request.url()).pathname}`)
     expect(requests.filter(value => /^(?:POST|PUT|PATCH|DELETE) |edit-lease|local-key|open-check-failures/.test(value)), '预览不写、不拿编辑权').toEqual([])
@@ -67,11 +64,11 @@ test.describe('US-M6-14 平台功能（M6-P5）', { tag: '@test-build' }, () => 
     await preview.close()
 
     await row.getByRole('button', { name: '恢复为副本', exact: true }).click()
-    await list.getByRole('button', { name: '恢复到这里', exact: true }).click()
+    await clickNeedingConnection(list, list.getByRole('button', { name: '恢复到这里', exact: true }), '恢复到这里')
     const link = list.getByRole('link', { name: '打开新副本', exact: true })
     await expect(link).toBeVisible()
     const copyId = (await link.getAttribute('href') ?? '').split('/').at(-1) ?? ''
-    expect(withoutUnitId((await savedContent(list, copyId)).text), '副本是那一版的内容').toBe(withoutUnitId(scene.text))
+    expect((await savedContent(list, copyId)).text, '副本是那一版的内容，逐字节相同').toBe(scene.text)
     await openAndEnterEditing(list, copyId, 'steady')
     await expectSampleImagesPainted(list)
     await focusDoc(list)
@@ -81,7 +78,7 @@ test.describe('US-M6-14 平台功能（M6-P5）', { tag: '@test-build' }, () => 
     await list.close()
   })
 
-  test('US-M6-14 SDK 排不出来的一版历史：说明不能预览，不是一片空白；撤权之后打开着的预览清掉', async ({ page, anotherDevice, pageErrors }) => {
+  test('US-M6-14 SDK 排不出来的一版历史：说明不能预览，不是一片空白', async ({ page, pageErrors }) => {
     // SDK 排版抛出来的错误
     pageErrors.expectErrors()
     const template = JSON.parse(convergedTemplate('doc-all')) as { readonly tableSource: Record<string, { tableColumns: { size: object }[] }> }
@@ -91,7 +88,9 @@ test.describe('US-M6-14 平台功能（M6-P5）', { tag: '@test-build' }, () => 
     await page.goto(historyPreviewPagePath(broken.documentId, broken.history.id))
     await expect(page.getByRole('alert').filter({ hasText: '无法预览' })).toBeVisible()
     await expect(page.locator('#document-editor')).toBeHidden()
+  })
 
+  test('US-M6-14 撤权之后，打开着的历史预览清掉，说明历史已不可用', async ({ page, anotherDevice }) => {
     const scene = await prepareDocHistory(page, 'doc-platform-revoke')
     const editor = await createUser('doc-platform-editor')
     await grantDocument(scene.documentId, editor, 'editor', scene.owner)
@@ -106,7 +105,7 @@ test.describe('US-M6-14 平台功能（M6-P5）', { tag: '@test-build' }, () => 
     await expect(outlineItems(anotherDevice)).toHaveCount(0)
   })
 
-  test('US-M6-14 复制、搜索与分享：副本的内容与图片相同，之后两份各自编辑；查看者从“与我共享”打开，只读，图片读得出来', async ({ page, anotherDevice }) => {
+  test('US-M6-14 复制、搜索与分享：副本的内容与图片相同，之后改副本不影响原来那份；查看者从“与我共享”打开，只读，图片读得出来', async ({ page, anotherDevice }) => {
     const { owner, documentId, text } = await prepareDocHistory(page, 'doc-platform-copy')
 
     await test.step('列表里复制，之后只改副本', async () => {
@@ -116,7 +115,7 @@ test.describe('US-M6-14 平台功能（M6-P5）', { tag: '@test-build' }, () => 
       await clickNeedingConnection(page, page.getByRole('form', { name: '复制' }).getByRole('button', { name: '复制到这里', exact: true }), '复制到这里')
       await expect(page.getByText(`已复制出「${DOC_HISTORY_TITLE} 的副本」`)).toBeVisible()
       const copyId = (await page.getByRole('link', { name: '打开副本', exact: true }).getAttribute('href') ?? '').split('/').at(-1) ?? ''
-      expect(withoutUnitId((await savedContent(page, copyId)).text)).toBe(withoutUnitId(text))
+      expect((await savedContent(page, copyId)).text, '逐字节相同').toBe(text)
       await openAndEnterEditing(page, copyId, 'steady')
       await expectSampleImagesPainted(page)
       await focusDoc(page)

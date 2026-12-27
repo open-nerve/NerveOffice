@@ -138,6 +138,43 @@ describe('SDK 单元格缓存属于当前图片实例', () => {
     }
   })
 
+  it('US-M6-14 页面隐藏、断网时不核对；回到前台、恢复联网当即核对；销毁之后都不再问（DEF-088）', async () => {
+    vi.useFakeTimers()
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
+    try {
+      const h = setup()
+      new ImageCacheMap(h.injector).getImage(ImageSourceType.URL, SOURCE)
+      await vi.advanceTimersByTimeAsync(0)
+
+      visibility.mockReturnValue('hidden')
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(readableAssets).not.toHaveBeenCalled()
+      visibility.mockReturnValue('visible')
+      document.dispatchEvent(new Event('visibilitychange'))
+      expect(readableAssets).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(0)
+
+      online.mockReturnValue(false)
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(readableAssets).toHaveBeenCalledTimes(1)
+      online.mockReturnValue(true)
+      window.dispatchEvent(new Event('online'))
+      expect(readableAssets).toHaveBeenCalledTimes(2)
+      await vi.advanceTimersByTimeAsync(0)
+
+      h.adapter.dispose()
+      document.dispatchEvent(new Event('visibilitychange'))
+      window.dispatchEvent(new Event('online'))
+      expect(readableAssets).toHaveBeenCalledTimes(2)
+    }
+    finally {
+      visibility.mockRestore()
+      online.mockRestore()
+      vi.useRealTimers()
+    }
+  })
+
   it('US-M6-14 读不到了的只有正文里已经删掉的：像素照样清掉，不关正在看的放大预览，也不提示（DEF-088）', async () => {
     vi.useFakeTimers()
     try {

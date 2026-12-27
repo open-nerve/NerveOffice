@@ -70,6 +70,11 @@ async function documentWith(assets: readonly string[], spaceId = owner.account.p
   return id
 }
 
+/** 这份文档换成只引用这一张 */
+async function relink(documentId: string, asset: string): Promise<void> {
+  await database.query(async client => client.query('UPDATE document_asset_links SET asset_id = $2 WHERE document_id = $1', [documentId, asset]))
+}
+
 async function readable(ids: readonly string[], who: Client): Promise<readonly string[]> {
   const response = await asUser(app.baseUrl, who.session, `/api/assets/readable?ids=${ids.join(',')}`)
   expect(response.status).toBe(200)
@@ -89,7 +94,7 @@ async function readOneByOne(ids: readonly string[], who: Client): Promise<string
 }
 
 describe('US-M6-14 核对正在显示的图片还能不能读（DEF-088）', () => {
-  it('五个人、十种来路：列出来的正好是逐张读得到的那些', async () => {
+  it('五个人、十三种来路：列出来的正好是逐张读得到的那些', async () => {
     const team = await createTeamSpace(database, { name: '核对图片的团队', createdBy: administrator.account.id, members: { [owner.account.id]: 'admin', [member.account.id]: 'viewer' } })
     const everyone = await createTeamSpace(database, { name: '全员可见、已归档', createdBy: administrator.account.id, members: { [owner.account.id]: 'admin' } })
     const assets = {
@@ -102,6 +107,10 @@ describe('US-M6-14 核对正在显示的图片还能不能读（DEF-088）', () 
       trashed: await upload(),
       history: await upload(),
       expiredHistory: await upload(),
+      // 同一份文档里各一张：现在用着的、只剩历史的、历史过了期的
+      sameDocument: await upload(),
+      sameDocumentHistory: await upload(),
+      sameDocumentExpired: await upload(),
       missing: randomUUID(),
     }
     await documentWith([assets.personal])
@@ -112,16 +121,23 @@ describe('US-M6-14 核对正在显示的图片还能不能读（DEF-088）', () 
     await setSpaceState(database, everyone, { visibleToAll: true, status: 'archived' })
     const trashed = await documentWith([assets.trashed], team)
     expect((await asUser(app.baseUrl, owner.session, `/api/documents/${trashed}`, { method: 'DELETE' })).status).toBe(204)
-    // 只剩历史引用的两张：可编辑的人能看历史，只读的人不能；过了期的谁都不能
+    // 只剩历史引用的：可编辑的人能看历史，只读的人不能；过了期的谁都不能。读得到这份文档现在用的图片，不等于读得到它历史里的
     at = new Date('2026-12-19T08:00:00Z')
     const expired = await documentWith([assets.expiredHistory])
+    const mixed = await documentWith([assets.sameDocumentExpired])
     await captureHistory(app, expired)
+    await captureHistory(app, mixed)
     at = new Date('2026-12-27T08:00:00Z')
     const kept = await documentWith([assets.history])
+    await relink(mixed, assets.sameDocumentHistory)
     await captureHistory(app, kept)
+    await captureHistory(app, mixed)
+    await relink(mixed, assets.sameDocument)
     await database.query(async client => client.query('DELETE FROM document_asset_links WHERE document_id = ANY($1::uuid[])', [[expired, kept]]))
     await setGrant(database, { documentId: kept, userId: reader.account.id, role: 'editor', grantedBy: owner.account.id })
     await setGrant(database, { documentId: kept, userId: outsider.account.id, role: 'viewer', grantedBy: owner.account.id })
+    await setGrant(database, { documentId: mixed, userId: reader.account.id, role: 'viewer', grantedBy: owner.account.id })
+    await setGrant(database, { documentId: mixed, userId: member.account.id, role: 'editor', grantedBy: owner.account.id })
 
     const ids = Object.values(assets)
     const names = (found: readonly string[]): string[] => Object.entries(assets).flatMap(([name, id]) => found.includes(id) ? [name] : [])
@@ -134,9 +150,9 @@ describe('US-M6-14 核对正在显示的图片还能不能读（DEF-088）', () 
     expect(batch).toEqual(single)
     // 样本本身区分得开：不是谁都读得到，也不是谁都读不到
     expect(batch).toEqual({
-      owner: ['justUploaded', 'personal', 'shared', 'team', 'archived', 'history'],
-      reader: ['shared', 'archived', 'history'],
-      member: ['team', 'archived'],
+      owner: ['justUploaded', 'personal', 'shared', 'team', 'archived', 'history', 'sameDocument', 'sameDocumentHistory'],
+      reader: ['shared', 'archived', 'history', 'sameDocument'],
+      member: ['team', 'archived', 'sameDocument', 'sameDocumentHistory'],
       outsider: ['archived'],
       administrator: ['archived'],
     })
@@ -151,17 +167,22 @@ describe('US-M6-14 核对正在显示的图片还能不能读（DEF-088）', () 
     expect(await readable([asset], reader)).toEqual([])
   })
 
-  it('不读文件；语句的条数与图片张数无关，看不到的与不存在的执行同样的语句', async () => {
+  it('不读文件；语句的条数与图片张数、文档份数无关，看不到的与不存在的执行同样的语句', async () => {
     const files = vi.spyOn(app.runtime.get(AssetReadService), 'readAuthorized')
     const hidden = await upload()
     await documentWith([hidden])
+    const more = [await upload(), await upload(), await upload()]
+    for (const asset of more)
+      await captureHistory(app, await documentWith([asset]))
     const many = [hidden, ...Array.from({ length: READABLE_ASSETS_MAX_IDS - 1 }, () => randomUUID())]
     const capture = captureStatements(database.name)
     try {
-      const statements = async (ids: readonly string[]): Promise<readonly string[]> => (await capture.during(async () => expect(await readable(ids, outsider)).toEqual([]))).statements
-      const one = await statements([hidden])
-      expect(await statements([randomUUID()])).toEqual(one)
-      expect(await statements(many)).toEqual(one)
+      const statements = async (ids: readonly string[], who: Client, found: readonly string[]): Promise<readonly string[]> => (await capture.during(async () => expect((await readable(ids, who)).toSorted()).toEqual(found.toSorted()))).statements
+      const one = await statements([hidden], outsider, [])
+      expect(await statements([randomUUID()], outsider, [])).toEqual(one)
+      expect(await statements(many, outsider, [])).toEqual(one)
+      // 都读得到，分属几份文档、各有历史：与只问一张相同
+      expect(await statements(more, owner, more)).toEqual(await statements(more.slice(0, 1), owner, more.slice(0, 1)))
     }
     finally {
       capture.restore()

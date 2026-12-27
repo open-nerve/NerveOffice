@@ -238,37 +238,55 @@ test.describe('US-M6-07 文字文档的查找与替换（M6-P3 S5）@test-build'
     })
   })
 
-  test('US-M6-07 查找还没搜完就回到正文：光标留在点的地方，拖选的还是拖过的字，接着打的字写在那里；找到的照常标出来，按回车照旧跳到下一处（DEF-106）', async ({ page }) => {
+  test('US-M6-07 查找还没搜完就回到正文：光标留在点的地方（后面还有没有要找的词都一样），拖选的还是拖过的字，接着打的字写在那里；找到的照常标出来，按回车照旧跳到下一处（DEF-106）', async ({ page }) => {
+    await page.clock.install()
     await openSample(page, 'dfr-late')
     const original = await stream(page)
-    const at = original.indexOf('句中') + 1
-    // 查找框停下输入 500 毫秒才搜：点的地方先算好，打完字马上点下去，搜完的时候已经在正文里
-    const caret = await caretPoint(page, '句中', 1)
+    const matches = allIndexesOf(original, TERM)
+    const middle = original.indexOf('句中') + 1
+    const last = original.indexOf('网址。') + '网址。'.length
+    expect(last, '前提：后面没有要找的词了').toBeGreaterThan(matches.at(-1)!)
+    // 点的地方先算好
+    const points = { middle: await caretPoint(page, '句中', 1), last: await caretPoint(page, '网址。', '网址。'.length) }
     const from = await caretPoint(page, '第二处', 0)
     const to = await caretPoint(page, '第二处', 2)
     await setDocSelection(page, TITLE, 0)
     await pressUniverShortcut(page, 'F')
     await expect(findDialog(page)).toBeVisible()
 
-    await test.step('打完字就点进正文：搜完之后光标还在点的地方，接着打的字写在那里', async () => {
-      await findInput(page).fill(TERM)
-      await page.mouse.click(caret.x + 1, caret.y + LINE_INSET)
-      const matches = allIndexesOf(original, TERM)
-      expect(await currentIndex(page, matches.length), '个数照常显示，从光标往后的第一处算起').toBe(matches.findIndex(start => start >= at))
-      expect((await docViewState(page))?.selection, '光标还在点的地方').toEqual({ start: at, end: at })
-      await page.keyboard.insertText('新')
-      await expect.poll(async () => stream(page), { message: '打的字在点的地方，找到的词没有被换掉' }).toBe(inserted(original, at, '新'))
-      await wait(page, QUIET_MS)
-      await undoOrRedo(page, 'univer.command.undo')
-      expect(await stream(page)).toBe(original)
-    })
+    /** 查找框停下输入 500 毫秒才搜：打完字就把页面的时间停住，做完 act 再放开，所以 act 一定在搜完之前 */
+    const beforeSearched = async (text: string, act: () => Promise<void>): Promise<void> => {
+      await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000))
+      await findInput(page).fill(text)
+      await act()
+      await page.clock.resume()
+    }
+
+    for (const [name, at, caret, current] of [
+      ['点在句子中间', middle, points.middle, matches.findIndex(start => start >= middle)],
+      ['点在最后一处要找的词之后', last, points.last, 0],
+    ] as const) {
+      await test.step(`打完字就点进正文，${name}：搜完之后光标还在点的地方，接着打的字写在那里`, async () => {
+        await beforeSearched(TERM, async () => page.mouse.click(caret.x + 1, caret.y + LINE_INSET))
+        expect(await currentIndex(page, matches.length), '个数照常显示，从光标往后的第一处算起，后面没有就从头算').toBe(current)
+        expect((await docViewState(page))?.selection, '光标还在点的地方').toEqual({ start: at, end: at })
+        await page.keyboard.insertText('新')
+        await expect.poll(async () => stream(page), { message: '打的字在点的地方，找到的词没有被换掉' }).toBe(inserted(original, at, '新'))
+        await wait(page, QUIET_MS)
+        await undoOrRedo(page, 'univer.command.undo')
+        expect(await stream(page)).toBe(original)
+        await findInput(page).fill('')
+        await expect(findDialog(page), '清空查找框：个数不再显示').not.toContainText(`/${matches.length}`)
+      })
+    }
 
     await test.step('按着鼠标拖选的时候搜完：选中的还是拖过的字', async () => {
       const start = original.indexOf('第二处')
-      await findInput(page).fill('网址')
-      await page.mouse.move(from.x + 1, from.y + LINE_INSET)
-      await page.mouse.down()
-      await page.mouse.move(to.x + 1, to.y + LINE_INSET, { steps: 4 })
+      await beforeSearched('网址', async () => {
+        await page.mouse.move(from.x + 1, from.y + LINE_INSET)
+        await page.mouse.down()
+        await page.mouse.move(to.x + 1, to.y + LINE_INSET, { steps: 4 })
+      })
       await expect(findDialog(page), '还没松开就搜完了').toContainText('1/1')
       await page.mouse.up()
       expect((await docViewState(page))?.selection, '选中的是拖过的两个字').toEqual({ start, end: start + 2 })
@@ -280,6 +298,30 @@ test.describe('US-M6-07 文字文档的查找与替换（M6-P3 S5）@test-build'
       await expect.poll(async () => (await docViewState(page))?.selection).toEqual({ start, end: start + 2 })
       await closeFind(page)
     })
+  })
+
+  test('US-M6-07 查找面板开着，在正文里把最后一处改成别的字，停一下再接着打：字都写在光标那里，不会跳回第一处、换掉它（DEF-106）', async ({ page }) => {
+    await openSample(page, 'dfr-edit-last')
+    const original = await stream(page)
+    const matches = allIndexesOf(original, TERM)
+    const start = matches.at(-1)!
+    const end = await caretPoint(page, '旧词网址', TERM.length)
+    await setDocSelection(page, TITLE, 0)
+    await openFindFromRibbon(page)
+    await findInput(page).fill(TERM)
+    await expectCurrent(page, matches, await currentIndex(page, matches.length))
+    await pressInFind(page, 'Shift+Enter', 'ui.operation.go-to-previous-match')
+    await expectCurrent(page, matches, matches.length - 1)
+
+    await page.mouse.click(end.x + 1, end.y + LINE_INSET)
+    await expect.poll(async () => (await docViewState(page))?.selection).toEqual({ start: start + TERM.length, end: start + TERM.length })
+    for (const _ of TERM)
+      await page.keyboard.press('Backspace')
+    await page.keyboard.insertText('新')
+    expect(await currentIndex(page, matches.length - 1), '重新匹配：少了一处').toBe(0)
+    expect((await docViewState(page))?.selection, '光标还在刚打的字之后').toEqual({ start: start + 1, end: start + 1 })
+    await page.keyboard.insertText('词语')
+    await expect.poll(async () => stream(page)).toBe(`${original.slice(0, start)}新词语${original.slice(start + TERM.length)}`)
   })
 
   test('US-M6-07 替换：从查找面板展开替换，逐个替换只换当前一处；全部替换先确认、合成一次修改，撤销一次全部恢复、重做一次全部换回；保存重开一致', async ({ page }) => {

@@ -595,6 +595,15 @@ describe('视图状态在开始切换的那一刻取出（M6-P2 S5，需求方 2
     expect(context.factory.last().input).toMatchObject({ access: 'read', viewState: { index: 1 } })
   })
 
+  it('先让编辑器收尾输入、再取：收尾撤回打到一半的拼音，光标随之回到拼音之前（M6-P5），取的是收尾之后的', async () => {
+    const context = setup()
+    await editing(context)
+    const writer = context.factory.last()
+    writer.onSettle = () => writer.moveView({ index: 66 })
+    await context.mode.exit()
+    expect(context.factory.last().input).toMatchObject({ access: 'read', viewState: { index: 66 } })
+  })
+
   it('失去编辑权：开始时就取出；页面收到“模式变了”的通知才改版面，这时视图随之变了，只读重建时用的仍是那一刻的', async () => {
     const context = setup()
     await editing(context)

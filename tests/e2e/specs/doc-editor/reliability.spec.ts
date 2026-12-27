@@ -34,7 +34,10 @@ async function toParagraphEnd(page: Page, text = '居中段落'): Promise<number
   return at
 }
 
-/** 打一半拼音停在那里，核对它在内存里的正文中（交出、失去编辑权时要从这里拿掉） */
+/**
+ * 打一半拼音停在那里，核对它在内存里的正文中（交出、失去编辑权时要从这里拿掉）。合成的组字不随失焦结束：真实的输入法在旧页失去焦点时
+ * 多半先把打着的字母上屏（M6 总设计 §2.3 的核对：点工具栏时这样），成了普通的文字。所以人真会碰到的是走开、在别的设备上接手，不是切到另一个标签页
+ */
 async function leaveComposing(page: Page, before: string, at: number): Promise<void> {
   await dispatchImeGroups(page, composingGroups(PINYIN))
   await expect.poll(async () => stream(page), { message: '组字中 SDK 把拼音写进正文' }).toBe(inserted(before, at, PINYIN.at(-1) ?? ''))
@@ -90,7 +93,8 @@ async function storedType(documentId: string): Promise<{ readonly type: string, 
 }
 
 test.describe('US-M6-15 文字文档的可靠性（M6-P5）', { tag: '@test-build' }, () => {
-  test('US-M6-15 断网时接着写：拼音打到一半断的网，选定的字照样进正文；存在本机、说明已离线，不发保存；恢复联网之后自动同步，一个字不少', async ({ page, context }) => {
+  test('US-M6-15 断网时接着写：拼音打到一半断的网，选定的字照样进正文；存在本机、说明已离线，过了一分钟也不发保存；恢复联网之后自动同步一次，一个字不少', async ({ page, context }) => {
+    await page.clock.install()
     const author = await createUser('doc-offline', '作者')
     const documentId = await openDoc(page, 'doc-offline', undefined, author)
     const secret = await currentLocalKey(page)
@@ -107,12 +111,16 @@ test.describe('US-M6-15 文字文档的可靠性（M6-P5）', { tag: '@test-buil
       expect(await stream(page)).toBe(expected)
       await expectLocalStream(page, { userId: author.id, documentId }, secret, expected)
       await expect(page.locator('[data-slot="local-save-status"] summary')).toHaveText('已离线，修改已保存在本机')
+      // 停下 2 秒就该上传了：拨过一分钟再看
+      await page.clock.fastForward(60_000)
+      await expect(page.locator('[data-slot="local-save-status"] summary')).toHaveText('已离线，修改已保存在本机')
       expect(writes.saves, '断网时不发保存').toHaveLength(0)
     }
     finally {
       await context.setOffline(false)
     }
     await expect(saveStatus(page)).toHaveText('已保存到云端')
+    expect(writes.saves, '同步一次').toHaveLength(1)
     expect(await savedStream(page, documentId)).toBe(expected)
   })
 
@@ -265,6 +273,7 @@ test.describe('US-M6-15 文字文档的可靠性（M6-P5）', { tag: '@test-buil
     await expectSampleImagesPainted(page)
   })
 
+  // 本机的那一份要到下一次打开平台页才清掉：照现在的行为写，DEF-108 改成得知就清掉时，这一条随之改
   test('US-M6-15 编辑时被取消授权：说明读不到了，本页换成只读、还是自己的内容，没有副本；下一次打开平台页，本机的草稿清掉、说明原因；恢复授权之后照常打开', async ({ page, anotherDevice }) => {
     const { author, other, documentId } = await sharedDoc(page, 'doc-revoked')
     await saveAndWait(page)

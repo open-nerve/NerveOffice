@@ -13,17 +13,19 @@ const MATCHES: readonly IFindMatch[] = [1, 2, 3].map(range => ({ provider: 'test
 
 type Moved = (direction: 'next' | 'previous', params?: IFindMoveParams) => void
 
-/** 找到三处；moved 记下每次跳转的参数 */
+/** 找到三处；moved 记下每次跳转的参数。afterLast 为真时光标在最后一处之后：照 docs-find-replace 的模型，往后找不到、又没说可以绕回去时交回 null */
 class FakeModel extends FindModel {
   readonly unitId = UNIT
   readonly matchesUpdate$ = new Subject<IFindMatch[]>()
   readonly activelyChangingMatch$ = new Subject<IFindMatch>()
   private readonly moved: Moved
+  private readonly afterLast: boolean
   private position = -1
 
-  constructor(moved: Moved) {
+  constructor(moved: Moved, afterLast: boolean) {
     super()
     this.moved = moved
+    this.afterLast = afterLast
   }
 
   getMatches(): IFindMatch[] {
@@ -32,6 +34,8 @@ class FakeModel extends FindModel {
 
   moveToNextMatch(params?: IFindMoveParams): IFindMatch | null {
     this.moved('next', params)
+    if (this.afterLast && params?.loop !== true && params?.ignoreSelection !== true)
+      return null
     this.position = (this.position + 1) % MATCHES.length
     return MATCHES[this.position] ?? null
   }
@@ -64,8 +68,8 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-/** 真的查找服务，面板开着；before 为真时提供者先登记、后装上 */
-function setUp({ inBody, before = false, found }: { inBody: () => boolean, before?: boolean, found?: Promise<void> }) {
+/** 真的查找服务，面板开着；before 为真时提供者先登记、后装上；afterLast 见 FakeModel */
+function setUp({ inBody, before = false, found, afterLast = false }: { inBody: () => boolean, before?: boolean, found?: Promise<void>, afterLast?: boolean }) {
   const univer = new Univer()
   cleanups.push(() => univer.dispose())
   const injector = injectorOf(univer)
@@ -74,9 +78,12 @@ function setUp({ inBody, before = false, found }: { inBody: () => boolean, befor
   injector.get(IUniverInstanceService).focusUnit(UNIT)
   const service = injector.get(IFindReplaceService)
   const moved = vi.fn<Moved>()
+  const models: FakeModel[] = []
   const find = vi.fn(async (_query: IFindQuery): Promise<FindModel[]> => {
     await found
-    return [new FakeModel(moved)]
+    const model = new FakeModel(moved, afterLast)
+    models.push(model)
+    return [model]
   })
   const provider = {
     capabilities: { caseSensitive: true, matchesTheWholeWord: true, matchesTheWholeCell: false, findDirection: false, findScope: false, findBy: false },
@@ -99,7 +106,12 @@ function setUp({ inBody, before = false, found }: { inBody: () => boolean, befor
     service.changeFindString(text)
     await vi.advanceTimersByTimeAsync(250)
   }
-  return { service, provider, find, installed, moved, search, state: () => state }
+  /** 正文改动之后，模型重新匹配、报上来，过了 SDK 的防抖 */
+  const rematch = async (): Promise<void> => {
+    models.at(-1)?.matchesUpdate$.next([...MATCHES])
+    await vi.advanceTimersByTimeAsync(250)
+  }
+  return { service, provider, find, installed, moved, search, rematch, state: () => state }
 }
 
 describe('查找的结果回来时', () => {
@@ -115,6 +127,29 @@ describe('查找的结果回来时', () => {
     await f.search('字')
     expect(f.moved.mock.calls).toEqual([['next', { stayIfOnMatch: true, noFocus: true }]])
     expect(f.state()).toEqual({ matchesCount: 3, matchesPosition: 1 })
+  })
+
+  it.each([
+    ['已经回到正文，点在最后一处之后：SDK 往后找不到、退回第一处的那一次同样不动光标', true, { ignoreSelection: true, noFocus: true }],
+    ['焦点还在查找框里：照旧退回第一处、跳过去', false, { ignoreSelection: true }],
+  ] as const)('%s', async (_name, inBody, fallback) => {
+    const f = setUp({ inBody: () => inBody, afterLast: true })
+    await f.search('字')
+    expect(f.moved.mock.calls).toEqual([['next', { stayIfOnMatch: true, noFocus: inBody }], ['next', fallback]])
+    expect(f.state()).toEqual({ matchesCount: 3, matchesPosition: 1 })
+  })
+
+  it.each([
+    ['在正文里改掉最后一处，SDK 重新匹配：同样只更新个数与第几处', true, { ignoreSelection: true, noFocus: true }],
+    ['从面板上替换掉最后一处：照旧绕回第一处', false, { ignoreSelection: true }],
+  ] as const)('%s', async (_name, inBody, fallback) => {
+    let typing = false
+    const f = setUp({ inBody: () => typing, afterLast: true })
+    await f.search('字')
+    f.moved.mockClear()
+    typing = inBody
+    await f.rematch()
+    expect(f.moved.mock.calls).toEqual([['next', { stayIfOnMatch: true, noFocus: true }], ['next', fallback]])
   })
 
   it('看的是搜完的那一刻，不是交出去的那一刻', async () => {

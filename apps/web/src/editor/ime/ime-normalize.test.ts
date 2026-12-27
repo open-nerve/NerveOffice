@@ -461,6 +461,17 @@ describe('撤回还没选定的组字（withdraw）', () => {
     expect(h().composing()).toBe(false)
   })
 
+  it('离开没成、同一次组字接着来，又一次离开：照样撤回，撤的是接着打的那一串', async () => {
+    await compose(h(), ['ni'])
+    h().normalizer.withdraw()
+    await h().native(h().input, composition('compositionupdate', 'ni hao'))
+    h().received.length = 0
+    h().normalizer.withdraw()
+    expect(compositionsAtSdk(h())).toEqual(['compositionend:（补）'])
+    expect(h().received.at(-1)?.previous).toBe('ni hao')
+    expect(h().composing()).toBe(false)
+  })
+
   it('撤回之后当即选定：同样先补发开始；取消（文字为空的 end）与新的组字原样放行', async () => {
     await compose(h(), ['ni'])
     h().normalizer.withdraw()

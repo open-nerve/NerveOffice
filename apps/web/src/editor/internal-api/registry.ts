@@ -709,8 +709,8 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
       '@univerjs/core': ['IDisposable', 'Injector', 'toDisposable', 'Univer'],
       '@univerjs/find-replace': ['FindModel', 'IFindReplaceProvider', 'IFindReplaceService'],
     },
-    purpose: '文字文档的查找（M6-P5 S1，DEF-106，UR-082）：查找框停下输入 500 毫秒才搜，搜完就把正文的选区改成第一处、画面滚过去，不看用户有没有回到正文，接着打的字换掉了找到的词。在提供者登记的那一刻包一层 find：搜出来的模型自动跳到第一处时，光标已经在正文里就加 noFocus，只更新个数与高亮。用户按下一处、上一处，逐个替换照旧跳过去',
-    evidence: '1.0.1 find-replace 的 lib/es/index.js：FindDialog 的 onFindStringChange 防抖 500 毫秒，FindReplaceModel 对 stateUpdates$ 节流 200 毫秒；_startSearching 等各提供者的 find 之后调用 _moveToInitialMatch，它以 { stayIfOnMatch: true, noFocus } 调用模型的 moveToNextMatch，只有正文改动之后重新匹配时 noFocus 才为真；用户的下一处只带 loop。docs-find-replace 的 _activate 在 noFocus 时只重画高亮，否则 _focusMatch 改选区并滚动；提供者每次 find 新建一份 DocsFindModel，由 DocsFindReplaceController 在 onSteady 登记',
+    purpose: '文字文档的查找（M6-P5 S1，DEF-106，UR-082）：查找框停下输入 500 毫秒才搜，搜完就把正文的选区改成第一处、画面滚过去，不看用户有没有回到正文，接着打的字换掉了找到的词。在提供者登记的那一刻包一层 find：搜完、正文改动之后重新匹配时，SDK 自己挪的那几次（moveToNextMatch 不带 loop），光标已经在正文里就加 noFocus，只更新个数与高亮。用户按下一处、上一处，从面板上逐个替换照旧跳过去',
+    evidence: '1.0.1 find-replace 的 lib/es/index.js：FindDialog 的 onFindStringChange 防抖 500 毫秒，FindReplaceModel 对 stateUpdates$ 节流 200 毫秒；_startSearching 等各提供者的 find 之后调用 _moveToInitialMatch，它以 { stayIfOnMatch: true, noFocus } 调用模型的 moveToNextMatch，只有正文改动之后重新匹配时 noFocus 才为真；光标后面没有匹配时交回 null，再经 _moveToNextUnitMatch 以 { ignoreSelection: true } 调一次，不带 noFocus，选区被挪到第一处；用户的下一处带 loop（只有一份文档时为真，一定找得到，走不到退路）。docs-find-replace 的 _activate 在 noFocus 时只重画高亮，否则 _focusMatch 改选区并滚动；提供者每次 find 新建一份 DocsFindModel，由 DocsFindReplaceController 在 onSteady 登记',
     regression: '单元测试 internal-api/doc-find.test.ts（真的查找服务）、doc-editor.test.ts；E2E tests/e2e/specs/doc-editor/find-replace.spec.ts 的“查找还没搜完就回到正文”（US-M6-07，本机三个浏览器）',
   },
   {
