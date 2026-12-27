@@ -69,6 +69,17 @@ describe('本机恢复提示', () => {
     expect(screen.getAllByRole('button')).toHaveLength(1)
   })
 
+  it('核实时又读得到、之后会话再确认了一次：说明叫人重新检查，重新检查与重新加载都给', () => {
+    const p = { ...props({ ...VIEW, problem: 'invalidated' }), reading: false, unreadable: true }
+    render(<RecoveryNotice {...p} />)
+    expect(screen.getByText('本机草稿的清理结果未能确认，请重新检查')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: '重新检查本机修改' }))
+    fireEvent.click(screen.getByRole('button', { name: '重新加载' }))
+    expect(p.onRetry).toHaveBeenCalledOnce()
+    expect(p.onReload).toHaveBeenCalledOnce()
+    expect(screen.getAllByRole('button')).toHaveLength(2)
+  })
+
   it('读不到了、已经清掉：只有说明，没有按钮', () => {
     render(<RecoveryNotice {...{ ...props({ ...VIEW, stage: 'finished', decision: { kind: 'remove', reason: 'unreadable' }, cleanup: { kind: 'absent' } }), reading: false, unreadable: true }} />)
     expect(screen.getByText('已无法访问这份文档，对应的本机草稿已清除')).toBeVisible()

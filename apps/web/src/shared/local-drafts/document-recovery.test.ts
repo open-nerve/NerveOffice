@@ -716,8 +716,26 @@ describe('上一次检查有没有得出结论（recoveryConcluded，M6-P5 S9）
     ['本机存储读不出', { decision: { kind: 'preserve', reason: 'storage' } }],
     ['没删成', { decision: { kind: 'remove', reason: 'unreadable' }, cleanup: { kind: 'quota' } }],
     ['中途作废（正在确认会话）', { decision: { kind: 'none' }, problem: 'invalidated' }],
+    ['还在查，判定是上一次的', { stage: 'checking', decision: { kind: 'none' }, operation: 'discover' }],
   ] satisfies [string, Partial<RecoveryView>][])('%s：没有结论，以后可以再查', (_case, patch) => {
     expect(recoveryConcluded({ ...VIEW, ...patch })).toBe(false)
+  })
+
+  // 点掉另一条提示会清掉“作废”的说明，留下上一次的判定（M6-P5 S9 复验）
+  it('查到一半被会话确认打断，之后使用者点掉了另一条提示：判定还是上一次的，仍算没有结论', async () => {
+    const h = await fixture()
+    h.observe.mockResolvedValueOnce({ ...h.original, record: { kind: 'absent' } })
+    await h.recovery.discover()
+    expect(recoveryConcluded(h.recovery.view())).toBe(true)
+    const answer = deferred<RecoveryAccessFacts>()
+    h.facts.mockReturnValueOnce(answer.promise)
+    const checking = h.recovery.discover()
+    h.recovery.suspend()
+    answer.resolve(FACTS)
+    await checking
+    await h.recovery.acknowledge(NOW)
+    expect(h.recovery.view()).toMatchObject({ decision: { kind: 'none' }, problem: undefined, operation: undefined })
+    expect(recoveryConcluded(h.recovery.view())).toBe(false)
   })
 })
 

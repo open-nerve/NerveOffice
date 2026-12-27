@@ -1,7 +1,7 @@
 // 编辑模式的通用核心（M6-P1 S8 spec §1.3、§1.4、§1.7）：用不带任何表格成员的假编辑器（只有会话层要的保存、槽位与打开自检）与空扩展，
 // 核对核心自己能走通打开、进入、保存、退出、交接回应、失去编辑权、刷新与卸载；再核对扩展的各个挂点在原来调用表格代码的位置、按原来的先后被调用。
 // 表格的全部行为（核心加表格的扩展）由 sheet-editor/sheet-edit-mode.test.ts 覆盖
-import type { AcquiredEditLease, CreatedDocument, EditRequestOutcome, HandedOverEditLease, RenewedEditLease, SaveContentResponse } from '@nerve-office/contracts'
+import type { AcquiredEditLease, CreatedDocument, DocumentEditor, EditRequestOutcome, HandedOverEditLease, RenewedEditLease, SaveContentResponse } from '@nerve-office/contracts'
 import type { ConnectionState } from '../../shared/lib/connection-state.ts'
 import type { DocumentRecovery, RecoveryView } from '../../shared/local-drafts/document-recovery.ts'
 import type { AutosavePage, AutosaveTuning } from './autosave.ts'
@@ -9,6 +9,7 @@ import type { ActionTarget, EditMode, EditModeApi, EditModeExtension, EditModeHo
 import type { FetchedEditStatus, LoadedContent } from './editor-api.ts'
 import type { SlotCreateInput } from './editor-slot.ts'
 import type { OpenCheck, OpenCheckContext } from './open-check-report.ts'
+import { EDIT_TAB_HANDOVER_ACK_MS } from '@nerve-office/contracts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { clientFormatOf } from '../../shared/api/client-format.ts'
 import { ApiError } from '../../shared/api/index.ts'
@@ -87,8 +88,11 @@ const COPY: CreatedDocument = {
   replayed: false,
 }
 
-function status(revision: number): FetchedEditStatus {
-  return { status: { revision, editor: null, canEdit: true, canTakeOver: false, formulasPending: false, request: null, reservation: null, interruption: null }, serverTime: Date.parse('2026-11-21T03:03:10.000Z') }
+/** 本人在另一个标签页里编辑 */
+const SELF_EDITING: DocumentEditor = { holder: { id: USER_ID, username: 'amy', displayName: '艾米' }, lastActiveAt: '2026-11-21T03:03:00.000Z', sameUser: true, sameSession: true }
+
+function status(revision: number, editor: DocumentEditor | null = null): FetchedEditStatus {
+  return { status: { revision, editor, canEdit: true, canTakeOver: false, formulasPending: false, request: null, reservation: null, interruption: null }, serverTime: Date.parse('2026-11-21T03:03:10.000Z') }
 }
 
 /** 编辑器的生命周期的阶段、视图状态与创建的选项：都是这个文件自己的，与表格无关 */
@@ -743,6 +747,34 @@ describe('读不到了：本机没同步的那一份当即交给恢复流程清�
     await context.time.advance(READING_CHECK_INTERVAL_MS * 2)
     expect(modeOf(context).kind).toBe('editing')
     expect(recovery.discover).toHaveBeenCalledTimes(asked)
+  })
+
+  // 开始进入编辑时歇着的检查作废；没能进入时要从头再来，不能因为“早就知道读不到”就不查了
+  it('“在此编辑”途中得知读不到、核实没有结论，接手又得到 404：回到阅读之后从头再交', async () => {
+    const browser = fakeBrowser()
+    await sameBrowserFor(DOCUMENT_ID, browser.tab('other')).tryHold()
+    const recovery = fakeRecovery()
+    const context = setup({ recovery, browser, api: { editStatus: async () => status(3, SELF_EDITING) }, editLease: { acquire: async () => {
+      throw NOT_FOUND
+    } } })
+    await opened(context)
+    // 下一次检查落在等那个标签页回应的时间里（它一直不回应）
+    await context.time.advance(READING_CHECK_INTERVAL_MS - EDIT_TAB_HANDOVER_ACK_MS / 2)
+    const taking = context.mode.takeOver()
+    await settle()
+    const inconclusive = async (): Promise<void> => recovery.set({ decision: { kind: 'preserve', reason: 'offline' } })
+    recovery.discover.mockImplementationOnce(inconclusive).mockImplementationOnce(inconclusive)
+    context.api.editStatus.mockRejectedValue(NOT_FOUND)
+    await context.time.advance(EDIT_TAB_HANDOVER_ACK_MS / 2)
+    expect(modeOf(context)).toMatchObject({ kind: 'reading', gone: true })
+    expect(context.editLease.acquire).not.toHaveBeenCalled()
+    expect(recovery.discover, '没有结论，歇着').toHaveBeenCalledTimes(2)
+    await context.time.advance(EDIT_TAB_HANDOVER_ACK_MS / 2)
+    await taking
+    await settle()
+    expect(context.editLease.acquire).toHaveBeenCalledOnce()
+    expect(modeOf(context)).toMatchObject({ kind: 'reading', gone: true, takeover: undefined })
+    expect(recovery.discover).toHaveBeenCalledTimes(3)
   })
 
   it('还读得到时失去编辑权，之后放弃本页的修改、另存为副本才得到 404：同样交给它', async () => {

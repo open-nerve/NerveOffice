@@ -190,6 +190,20 @@ describe('本机没同步的那一份什么时候交给恢复流程检查（M6-P
     expect(h.time.pending()).toBe(0)
   })
 
+  it('到时间的那一刻使用者自己点的检查正在做：等它做完；它也没有结论，照样再交', async () => {
+    const h = setup({ results: [OFFLINE, OFFLINE] })
+    h.setView({ stage: 'ready', decision: { kind: 'none' } })
+    h.check.start()
+    await settle()
+    // 自己点的：判定还是上一次的（恢复流程开始查时只换 stage 与 operation）
+    h.setView({ stage: 'checking', decision: { kind: 'none' }, problem: undefined, operation: 'discover' })
+    await h.time.advance(READING_CHECK_INTERVAL_MS)
+    expect(h.discover).toHaveBeenCalledTimes(2)
+    h.setView({ problem: 'invalidated', operation: undefined })
+    await settle()
+    expect(h.discover).toHaveBeenCalledTimes(3)
+  })
+
   it('作废之后不再交：还等着的、歇着的、正在做的都一样；之后重新开始，从头算', async () => {
     const waiting = setup()
     waiting.signal({ reachable: false })

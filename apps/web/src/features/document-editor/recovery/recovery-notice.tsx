@@ -102,7 +102,7 @@ export function RecoveryNotice(props: RecoveryNoticeProps) {
   const discard = reading && actionable && view?.copy.kind !== 'done'
   const retryCleanup = view !== undefined && !changed && (view.cleanup?.kind === 'quota' || view.cleanup?.kind === 'failed' || view.cleanup?.kind === 'unavailable')
   const readableAgain = props.unreadable && ready && (actionable || decision?.kind === 'confirmed' || (decision?.kind === 'preserve' && decision.reason === 'server'))
-  const retry = (props.reading || props.unreadable) && !readableAgain && view !== undefined && (changed || decision?.kind === 'preserve' || decision?.kind === 'refresh-key' || view.problem !== undefined)
+  const retry = (props.reading || props.unreadable) && view !== undefined && (changed || (!readableAgain && (decision?.kind === 'preserve' || decision?.kind === 'refresh-key' || view.problem !== undefined)))
   const reload = readableAgain || (decision?.kind === 'preserve' && decision.reason === 'newer-format') || (view?.copy.kind === 'refused' && view.copy.refusal === 'outdated')
   const lines = view === undefined
     ? []

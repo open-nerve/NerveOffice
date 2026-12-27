@@ -855,7 +855,7 @@ export function createEditMode<Editor extends ModeEditor<View, Stage>, View, Sta
   /** 会话的代次：会话（或者本机草稿的代次）变了就加一，在撤销扩展之前（动作目标据此作废，原来 CSV 目标的 csvSessionGeneration） */
   let sessionGeneration = 0
   let session: PageSession = 'active'
-  /** 得知读不到了、之后还没有得知又读得到：变了就重新检查本机没同步的那一份（localCheck） */
+  /** 得知读不到了、之后还没有得知又读得到：变了就重新检查本机没同步的那一份（localCheck）。开始换编辑器时忘掉（setMode） */
   let unreadable = false
   let localGeneration = options.localDrafts?.permit?.()?.generation
   let markerStopped = false
@@ -1055,7 +1055,7 @@ export function createEditMode<Editor extends ModeEditor<View, Stage>, View, Sta
    * - 先让现在的编辑器收尾输入（M6-P3 S10，S3 独立审查 I-1，需求方 2026-12-12 定）：补发待发的组字结束、关上平台的菜单，之后的输入由屏障拦下；
    * - 再取出视图状态（M6-P2 S5，需求方 2026-12-02 定；编辑器的视口可能随版面变）：槽位从现在的编辑器留住它，重建时用这一份；
    *   回到不换编辑器的状态时作废（没走到重建，或者已经用过）；
-   * - 还没有结论的本机检查作废：进入编辑时由恢复流程自己重新判断。
+   * - 还没有结论的本机检查作废，得知的读不读得到也一并忘掉：进入编辑时由恢复流程自己重新判断；没能进入的，回到阅读时从头再查。
    * 阅读时读得到与否变了（包括失去编辑权之后得知读不到、重新加载回到阅读又读得到了），通知页面之后重新检查本机的那一份（localCheck）；
    * 失去编辑权时在 lose 里，要等本机在途的写入有结果
    */
@@ -1065,6 +1065,7 @@ export function createEditMode<Editor extends ModeEditor<View, Stage>, View, Sta
       settleInput()
       slot.holdViewState()
       localCheck?.cancel()
+      unreadable = false
     }
     else if (!switchingMode(next)) {
       slot.dropHeldViewState()

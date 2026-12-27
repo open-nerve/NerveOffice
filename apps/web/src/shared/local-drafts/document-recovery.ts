@@ -131,10 +131,10 @@ const INVALIDATED: ObservedRemoveResult = { kind: 'failed', error: { name: 'Reco
 
 /**
  * 上一次检查有没有得出结论：本机没有、已经清掉，或者还读得到（不论接着能做什么）。连不上服务端、会话没有确认、本机存储读不出、中途作废、
- * 没删成的都没有结论，以后可以再查一次
+ * 没删成的都没有结论，以后可以再查一次。还在查、查到一半作废的（stage 停在 checking），判定是上一次的，同样不算
  */
 export function recoveryConcluded({ stage, decision, problem }: RecoveryView): boolean {
-  if (problem !== undefined || decision === undefined)
+  if (stage === 'checking' || problem !== undefined || decision === undefined)
     return false
   if (decision.kind === 'preserve')
     return decision.reason !== 'offline' && decision.reason !== 'session' && decision.reason !== 'storage'
