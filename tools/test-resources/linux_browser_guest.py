@@ -9,7 +9,7 @@ import sys
 import time
 
 from lifecycle import Store, group_alive, open_paths
-from linux_browser_evidence import SUITES, group_command, installed_patches, linux_profile, pinned_pnpm, read_json, validate_group, verify_source, write_json
+from linux_browser_evidence import SUITES, group_command, installed_patches, linux_profile, pinned_playwright, pinned_pnpm, read_json, validate_group, verify_source, write_json
 from report_safety import MAX_JSON_BYTES
 
 
@@ -146,7 +146,7 @@ def main(suite='calibration'):
         if install_dependencies(repo, root, execute) != 0:
             return 1
         versions['playwright'] = read_json(repo / 'tests/e2e/node_modules/@playwright/test/package.json')['version']
-        if versions['playwright'] != '1.63.0':
+        if versions['playwright'] != pinned_playwright(repo):
             raise ValueError('guest-playwright-mismatch')
         write_json(evidence / 'versions.json', versions)
         patches = installed_patches(repo)

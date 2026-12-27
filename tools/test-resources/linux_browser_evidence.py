@@ -42,6 +42,14 @@ def pinned_pnpm(repo):
     return match[1]
 
 
+def pinned_playwright(repo):
+    """工作区目录（pnpm-workspace.yaml 的 catalog）写明的 Playwright 版本；浏览器镜像与它一起升级（linux-browser.ts 的 PLAYWRIGHT_IMAGE）。"""
+    pins = re.findall(r"^  '@playwright/test': (\S+)$", (Path(repo) / 'pnpm-workspace.yaml').read_text(encoding='utf-8'), re.M)
+    if len(pins) != 1 or re.fullmatch(r'\d+\.\d+\.\d+', pins[0]) is None:
+        raise ValueError('playwright-pin')
+    return pins[0]
+
+
 FULL_SUITES = ('chromium', 'webkit')
 SUITES = ('calibration', 'selftest', *FULL_SUITES)
 
@@ -392,7 +400,7 @@ def validate_guest_evidence(root, suite='calibration'):
     if not host or evidence('patches-before.json') != host or evidence('patches-after.json') != host:
         raise ValueError('guest-sdk-proof')
     versions = evidence('versions.json')
-    expected_versions = {'platform': 'Linux', 'machine': 'aarch64', 'node': 'v24.21.0', 'pnpm': pinned_pnpm(REPO), 'playwright': '1.63.0'}
+    expected_versions = {'platform': 'Linux', 'machine': 'aarch64', 'node': 'v24.21.0', 'pnpm': pinned_pnpm(REPO), 'playwright': pinned_playwright(REPO)}
     if any(versions.get(key) != value for key, value in expected_versions.items()) or 'VERSION_ID="24.04"' not in versions.get('osRelease', ''):
         raise ValueError('guest-version-proof')
     for phase in ('before-install', 'after-pnpm'):

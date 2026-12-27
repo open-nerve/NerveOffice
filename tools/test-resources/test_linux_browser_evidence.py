@@ -297,7 +297,7 @@ class EvidenceTests(unittest.TestCase):
             'source-after.json': {'head': 'fixture-head', 'files': 1, 'verified': True},
             'patches-before.json': patches, 'patches-after.json': patches,
             'versions.json': {'platform': 'Linux', 'machine': 'aarch64', 'node': 'v24.21.0', 'pnpm': subject.pinned_pnpm(subject.REPO),
-                              'playwright': '1.63.0', 'osRelease': 'VERSION_ID="24.04"'},
+                              'playwright': subject.pinned_playwright(subject.REPO), 'osRelease': 'VERSION_ID="24.04"'},
             'execution.json': execution_fixture(),
             'preflight-before-install.json': {'version': 1, 'phase': 'before-install', 'completeQueryPassed': True},
             'preflight-after-pnpm.json': {'version': 1, 'phase': 'after-pnpm', 'completeQueryPassed': True},
@@ -343,6 +343,16 @@ class EvidenceTests(unittest.TestCase):
             manifest.write_text(value)
             with self.subTest(value=value), self.assertRaisesRegex(ValueError, 'pnpm-pin'):
                 subject.pinned_pnpm(self.root)
+
+    def test_playwright_version_is_the_exact_pin_of_the_workspace_catalog(self):
+        workspace = self.root / 'pnpm-workspace.yaml'
+        workspace.write_text("catalog:\n  '@playwright/test': 1.23.4\n  eslint-plugin-playwright: 2.0.0\n")
+        self.assertEqual(subject.pinned_playwright(self.root), '1.23.4')
+        for value in ('catalog: {}\n', "catalog:\n  '@playwright/test': ^1.23.4\n",
+                      "catalog:\n  '@playwright/test': 1.23.4\ncatalogs:\n  '@playwright/test': 1.23.5\n"):
+            workspace.write_text(value)
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, 'playwright-pin'):
+                subject.pinned_playwright(self.root)
 
     def test_unexpected_group_is_retained_instead_of_ignored(self):
         root = self.root / 'owned'; group = root / 'evidence/groups/unapproved'

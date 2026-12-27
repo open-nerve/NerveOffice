@@ -1,7 +1,7 @@
 // 测试专用补证（M5-P8，需求方 2026-11-12 批准）：固定用例所在的工作进程里，只在这条用例期间把 Playwright 与浏览器之间的协议消息接到
 // 内存里的过滤器。只留与关闭页面、关闭 context 有关的命令、回复与事件（含关闭前的截图）的方法名、编号、时刻、目标类型与截短的标识，
 // 各方法名的计数，以及关闭开始前后的方法名序列；参数、结果、地址、标题、Cookie、请求与回复内容不保存，原始消息不落盘、不输出。
-// 接法：这个进程已经加载的 playwright-core 1.63.0 从 lib/coreBundle 导出的内部日志对象（utils.debugLogger）。Playwright 每条协议消息
+// 接法：这个进程已经加载的 playwright-core 1.64.1 从 lib/coreBundle 导出的内部日志对象（utils.debugLogger）。Playwright 每条协议消息
 // 都先问它 isEnabled，再交给它的 log；版本或形状不符就不安装，只登记原因。不发任何协议命令，不改变关闭、等待或重试。
 import type { BrowserContext, TestInfo } from '@playwright/test'
 import { Buffer } from 'node:buffer'
@@ -16,7 +16,7 @@ export const PROTOCOL_FILE = 'context-close-protocol.json'
 export const PROTOCOL_ATTACHMENT = 'context-close-protocol'
 export const PROTOCOL_INCOMPLETE = 'context-close-protocol-incomplete'
 /** 接法依赖的 playwright-core 版本；升级之后单元测试会失败，提醒重新核对接法 */
-export const PROTOCOL_CORE_VERSION = '1.63.0'
+export const PROTOCOL_CORE_VERSION = '1.64.1'
 export const PROTOCOL_MAX_BYTES = 192 * 1024
 /** 关闭开始之后整份重写的时刻（毫秒）：卡住时逐次留下当时仍在等待回复的命令 */
 const CHECKPOINTS_MS = [2_000, 10_000, 30_000, 90_000, 200_000]
@@ -33,7 +33,7 @@ const SEND_METHOD = /^\{"id":\d{1,15},"method":"([A-Z][A-Za-z]{0,39}\.[A-Za-z]{1
 const EVENT_METHOD = /^\{"method":"([A-Z][A-Za-z]{0,39}\.[A-Za-z]{1,60})"/
 const ERROR_HEAD = /^\{"id":-?\d{1,15},"error":(?:\{"code":(-?\d{1,9}))?/
 /**
- * Playwright 1.63 平稳关浏览器时（attemptToGracefullyCloseBrowser）把 Browser.close 直接写进管道、不经日志，编号固定为 -9999
+ * Playwright 1.64 平稳关浏览器时（attemptToGracefullyCloseBrowser）把 Browser.close 直接写进管道、不经日志，编号固定为 -9999
  * （CR 的 kBrowserCloseMessageId）；只有它的回复进日志。认出这条回复，看得到浏览器还回不回应平稳关闭
  */
 const GRACEFUL_CLOSE_ID = -9999

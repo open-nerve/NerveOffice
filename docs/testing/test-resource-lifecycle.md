@@ -26,7 +26,7 @@ pnpm store 固定查询 runner 用户目录下 `setup-pnpm/node_modules/.bin/sto
 
 **协议记录**（`context-close-protocol.ts`，同一开关、同一 attempt、同一归属）：另独占创建 `context-close-protocol.json`（0600，最多 192 KiB），在这条用例所在的工作进程里、只在这条用例期间，把 Playwright 与浏览器之间的协议消息接到内存里的过滤器。
 
-- 接法：从 Node 的模块缓存里取这个进程已经加载的、恰好一份 playwright-core，版本须为 1.63.0（它旁边的 `package.json`），取它从 `lib/coreBundle` 导出的内部日志对象 `utils.debugLogger`，只替换 `isEnabled`/`log` 对 `protocol` 的处理，其余名字原样交还。协议日志已在别处开启、版本或形状不符、接法出错（`tap-failed`）都不安装：写一份 `state: stopped` 的文件写明原因，并登记 `context-close-protocol-incomplete` 注解，不影响用例。不设 `DEBUG`、`DEBUG_FILE` 等环境变量，不经管道或文件，不发任何协议命令。
+- 接法：从 Node 的模块缓存里取这个进程已经加载的、恰好一份 playwright-core，版本须为 1.64.1（它旁边的 `package.json`），取它从 `lib/coreBundle` 导出的内部日志对象 `utils.debugLogger`，只替换 `isEnabled`/`log` 对 `protocol` 的处理，其余名字原样交还。协议日志已在别处开启、版本或形状不符、接法出错（`tap-failed`）都不安装：写一份 `state: stopped` 的文件写明原因，并登记 `context-close-protocol-incomplete` 注解，不影响用例。不设 `DEBUG`、`DEBUG_FILE` 等环境变量，不经管道或文件，不发任何协议命令。
 - 只留与关闭页面、关闭 context 有关的命令、回复与事件（含 `Page.captureScreenshot`、`Page.stopScreencast` 与 `Target.disposeBrowserContext`）：
   - 方法名、编号、时刻、类别（发出、回复、事件）、会话与目标的类型、截短到 8 位的标识（目标、会话、context、打开者）与等待时长；
   - 少量布尔与枚举值：是否已附着、是否等待调试器、关闭是否成功、截图格式与是否超出视口、新建目标是否新窗口与是否后台、对话框的类型与是否由浏览器处理、对话框是否接受与结果、崩溃的状态与错误码、`Inspector.detached` 的原因；
@@ -271,14 +271,14 @@ E2E 的 `pack_ci_profiles.py` 只对原清单中的便携 profile 建立独立 `
   - WebKit 拆两片（M6-P2 S11，需求方 2026-12-05 决定）。托管 Mac 上连续起约一千个 WebKit 浏览器之后，各种操作一次停 10～16 秒（#13～#15），一片跑不完。拆法如下：
     - `e2e-webkit` 的两片用 `E2E_PART=browsers:<片>/2`，按 Playwright 的分片各跑一半浏览器项目。
     - `e2e-webkit-crash` 用 `E2E_PART=after-browsers`，只跑崩溃项目，不再依赖浏览器项目，由 `needs` 排在两片都通过之后。WebKit 那片原来就没有重启项目，它只在 Chromium 那片。
-    - 分片的 job 里只定义浏览器项目。原因：Playwright 1.63 先摘下被依赖的项目再分片，之后把它们整个放回；留着崩溃项目，两片会各自把浏览器项目整个跑一遍。
+    - 分片的 job 里只定义浏览器项目。原因：Playwright 1.64 先摘下被依赖的项目再分片，之后把它们整个放回；留着崩溃项目，两片会各自把浏览器项目整个跑一遍。
     - 三者合起来恰好是原来的 WebKit 一片：`playwright-projects.test.ts` 按 Playwright 的实际列举核对两片不重叠、合起来恰好是原来的浏览器项目，`after-browsers` 恰好是原来的崩溃项目；`mac-workflow.test.ts` 核对每个浏览器的用例恰好跑一次。
     - 用例、断言与时限不变。
 - **上传**：每个 job 上传 E2E 的 JSON/HTML 与结果目录（不含持久资料目录）、覆盖率报告和本轮台账 `run.json`，供原件核对；跑 WebKit 的 job 另传系统进程的记录（`tests/e2e/process-samples/`）。
 
 ## P6 Linux 固定校准与自检
 
-`pnpm test:e2e:linux` 使用 `tools/src/deploy/linux-browser-cli.ts`，外层仍是 `run.py container`。只接受固定范围；校准 1 条通过才运行其余 13 条，Chromium、单 worker、原断言/超时/重试/trace/截图不变。Node 24.21.0、Playwright 1.63.0、Ubuntu 24.04 和 Linux arm64 固定，pnpm 用根 `package.json` 写明的版本。独立提交源码副本与数据库，安装 SDK 的全部补丁字节与宿主前后核对，未提交源码拒绝运行。
+`pnpm test:e2e:linux` 使用 `tools/src/deploy/linux-browser-cli.ts`，外层仍是 `run.py container`。只接受固定范围；校准 1 条通过才运行其余 13 条，Chromium、单 worker、原断言/超时/重试/trace/截图不变。Node 24.21.0、Ubuntu 24.04 和 Linux arm64 固定，pnpm 用根 `package.json` 写明的版本，Playwright 用工作区目录（`pnpm-workspace.yaml`）写明的版本，浏览器镜像与它一起升级（`linux-browser.ts` 的 `PLAYWRIGHT_IMAGE`）。独立提交源码副本与数据库，安装 SDK 的全部补丁字节与宿主前后核对，未提交源码拒绝运行。
 
 2026-11-02 用户批准的 `pnpm test:e2e:linux:selftest` 通过同一入口选择固定 `selftest` 配置：`editor/selftest.spec.ts` 与 `editor/selftest-next.spec.ts`，共 29 条、Chromium、单 worker、默认自动保存，仅加 `--max-failures=1` 使首错后停止。原重试、trace、截图、超时、容量和断言保持。受跟踪 `tools/test-resources/linux-browser-profiles.json` 是宿主计划、guest 执行及收集的同一来源；命令行拒绝任意范围与额外参数。guest 原始执行证明中的配置名和完整命令必须与宿主选择相符，29 条均须首过，无重试/flaky/跳过；额外组不能忽略，保留原件并阻止环境释放。不自动重跑，不扩大到其他平台或完整 Gate。
 
