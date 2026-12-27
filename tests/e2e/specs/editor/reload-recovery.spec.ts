@@ -1,5 +1,5 @@
 // M4-P3 S5：新页面先阅读，明确恢复采用新身份。旧版记号仅作为迁移/副本隔离反例夹具。
-import type { BrowserContext, Dialog, Locator, Page, Request, Route } from '@playwright/test'
+import type { BrowserContext, Dialog, Page, Request, Route } from '@playwright/test'
 import type { DiskDraft } from '../../support/local-draft.ts'
 import type { DraftKey } from '../../support/outbox-probe.ts'
 import type { Workbook } from '../../support/sheet.ts'
@@ -15,7 +15,7 @@ import { currentLocalKey, diskSnapshot, readLocalDisk } from '../../support/loca
 import { recoverySnapshot, seedRecovery } from '../../support/local-recovery.ts'
 import { openOutboxProbe, probe } from '../../support/outbox-probe.ts'
 import { actAs, loginThroughApi, loginThroughUi } from '../../support/session.ts'
-import { cellOf, clickEditEntry, clickToEdit, createSheetThroughApi, EDITOR_TEST_TIMEOUT, openAndEnterEditing, saveAndWait, savedContent, saveStatus, takeOverHereButton, typeInCell, waitForEditorAccess } from '../../support/sheet.ts'
+import { cellOf, clickToEdit, confirmRecovery, createSheetThroughApi, EDITOR_TEST_TIMEOUT, openAndEnterEditing, saveAndWait, savedContent, saveStatus, typeInCell, waitForEditorAccess } from '../../support/sheet.ts'
 
 test.describe.configure({ timeout: EDITOR_TEST_TIMEOUT })
 
@@ -86,21 +86,6 @@ async function readySeededReload(page: Page, key: DraftKey, disk: DiskDraft, cha
     sessionStorage.setItem(storageKey, JSON.stringify(marker))
     history.replaceState(null, '', `/documents/${documentId}`)
   }, { storageKey: markerKey(key), marker, documentId: key.documentId })
-}
-
-/** 只选界面实际提供的明确入口；持久恢复仍经过原有租约与文档锁。 */
-async function confirmRecovery(page: Page): Promise<'restore' | 'takeover-self'> {
-  const restore = page.locator('[data-slot="recovery-notice"]').getByRole('button', { name: '恢复并编辑', exact: true })
-  const takeover = takeOverHereButton(page)
-  const enabled = async (button: Locator): Promise<boolean> => await button.isVisible() && await button.isEnabled()
-  await expect.poll(async () => await enabled(restore) || await enabled(takeover)).toBe(true)
-  if (await enabled(restore)) {
-    await clickEditEntry(page, restore, '恢复并编辑')
-    return 'restore'
-  }
-  await expect(page.locator('[data-slot="recovery-notice"]').getByRole('button', { name: '另存为副本', exact: true })).toBeEnabled()
-  await clickEditEntry(page, takeover, '在此编辑')
-  return 'takeover-self'
 }
 
 async function blockedNavigation(page: Page, documentId: string, navigation: 'reload' | 'navigate'): Promise<void> {

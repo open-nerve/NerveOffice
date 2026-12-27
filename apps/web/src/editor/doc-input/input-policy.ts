@@ -30,7 +30,8 @@ export interface DocInputPolicy {
   readonly connect: (document: SlashDocument) => void
   /**
    * 收尾（M6-P3 S10，S3 独立审查 I-1）：编辑器开始切换、交互屏障拦下输入之前调用。归一当即补发待发的 compositionend（屏障挂着时补发的也到不了 SDK），
-   * 平台的 `/` 菜单开着就关上（之后的按键到不了它，开着就成了点不动的菜单）。监听不动；出错时上报；可以重复调用
+   * 还没选定的组字撤回（M6-P5 S6：不把拼音留在交出去的正文里），平台的 `/` 菜单开着就关上（之后的按键到不了它，开着就成了点不动的菜单）。
+   * 监听不动；出错时上报；可以重复调用
    */
   readonly settle: () => void
   /** 先撤掉策略自己的监听，再销毁归一（有待发的 compositionend 先补发），最后销毁菜单；可以重复调用 */
@@ -80,7 +81,7 @@ export function installDocInputPolicy({ unitId, view, report = error => reportEr
   return {
     connect: document => slash.connect(document),
     settle() {
-      normalizer.settle()
+      normalizer.withdraw()
       try {
         menu.close()
       }

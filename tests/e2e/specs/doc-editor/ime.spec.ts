@@ -311,6 +311,60 @@ test.describe('US-M6-10 组字刚选定就开始离开编辑（装着输入策�
   })
 })
 
+// 还没选定就开始离开编辑（M6-P5 S6）：组字中 SDK 已经把拼音写在正文里，离开之后没有下一次捕获来覆盖它，所以输入策略收尾时先撤回这次组字。
+// 离开成了的在 reliability.spec.ts（交接、被接管、空闲释放）；这里是退出没成、留在编辑
+test.describe('US-M6-10 拼音打到一半就开始离开编辑（装着输入策略）', { tag: '@test-build' }, () => {
+  /** 打了字、保存的请求按断网失败，拼音打到一半时开始退出：退出没成，留在编辑。交回还没有组字时的正文与光标的位置 */
+  async function exitWhileComposing(page: Page, prefix: string, compose: () => Promise<void>): Promise<{ readonly typed: string, readonly caret: number }> {
+    const documentId = await openDocAll(page, prefix)
+    await setDocSelection(page, PLAIN_SPOT.text, PLAIN_SPOT.offset)
+    const before = await docSnapshot(page)
+    const at = spotOffset(before, PLAIN_SPOT)
+    await page.keyboard.insertText('先打的字')
+    const typed = inserted(bodyOf(before).dataStream, at, '先打的字')
+    const caret = at + '先打的字'.length
+    await compose()
+    await expect.poll(async () => bodyOf(await docSnapshot(page)).dataStream, { message: '组字中 SDK 把拼音写进正文' }).toBe(inserted(typed, caret, 'ni'))
+    const isContent = (url: URL): boolean => url.pathname === `/api/documents/${documentId}/content`
+    await page.route(isContent, async route => route.request().method() === 'PUT' ? route.abort('internetdisconnected') : route.continue())
+    // 只派发 click，焦点不离开正文：输入法不会因为失焦自己结束组字
+    await clickNeedingConnection(page, exitEditButton(page), '退出编辑', {
+      started: async () => exitingStarted(page),
+      trigger: async () => exitEditButton(page).evaluate((button: HTMLElement) => button.click()),
+    })
+    await expect(saveStatus(page), '保存失败，留在编辑').toHaveText('保存失败，稍后自动重试')
+    await waitForEditorAccess(page, 'edit')
+    await page.unroute(isContent)
+    expect(bodyOf(await docSnapshot(page)).dataStream, '拼音撤回，打好的字都在').toBe(typed)
+    return { typed, caret }
+  }
+
+  test('退出没成、留在编辑：拼音已经撤回；同一次组字接着来，选定之后上屏在原处，之后照常打字', async ({ page }) => {
+    const { typed, caret } = await exitWhileComposing(page, 'ime-exit-half', async () => dispatchImeGroups(page, composingGroups(['n', 'ni'])))
+    // 浏览器不知道已经撤回：没有新的 compositionstart，直接是下一次 update
+    const [, ...rest] = composingGroups(['ni', 'ni hao'])
+    await dispatchImeGroups(page, [...rest, commitGroup('webkit', PINYIN.commit)])
+    const composed = inserted(typed, caret, PINYIN.commit)
+    await expect.poll(async () => bodyOf(await docSnapshot(page)).dataStream, { message: '选定之后上屏在原处' }).toBe(composed)
+    await page.keyboard.insertText('x')
+    await expect.poll(async () => bodyOf(await docSnapshot(page)).dataStream, { message: '之后照常打字' }).toBe(inserted(composed, caret + PINYIN.commit.length, 'x'))
+  })
+
+  test('Chromium 的交叉核对：浏览器自己的组字（CDP）打到一半，退出没成之后接着组字、选定，上屏在原处', async ({ page, browserName }) => {
+    // eslint-disable-next-line playwright/no-skipped-test -- WebKit 没有驱动输入法的接口（同上）；WebKit 上由合成的事件核对
+    test.skip(browserName !== 'chromium', '只有 Chromium 内核有 CDP 的输入法接口')
+    let composition: Awaited<ReturnType<typeof startComposition>> | undefined
+    const { typed, caret } = await exitWhileComposing(page, 'ime-exit-cdp', async () => {
+      composition = await startComposition(page, browserName)
+      await composition.update('n')
+      await composition.update('ni')
+    })
+    await composition?.update('ni hao')
+    await composition?.commit(PINYIN.commit)
+    await expect.poll(async () => bodyOf(await docSnapshot(page)).dataStream).toBe(inserted(typed, caret, PINYIN.commit))
+  })
+})
+
 test.describe('US-M6-10 SDK 行为的对照：地址带 inputPolicy=off（不装输入策略）', { tag: '@test-build' }, () => {
   test('WebKit 的顺序：上屏正确，撤销却按拼音的长度多删、重做插回拼音（SDK 1.0.1 的缺陷仍在，DEF-013 的 3z2rqh；上游修好时这条报出，届时评估去掉归一）', async ({ page }) => {
     await openDocAll(page, 'ime-off-webkit', '?inputPolicy=off')

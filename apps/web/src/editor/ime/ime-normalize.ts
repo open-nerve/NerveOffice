@@ -29,6 +29,9 @@
 //   在同一个元素上补发文字为空的 end（SDK 按整次组字攒下的撤销信息撤回已写进正文的组字文字，不进历史，复位），再调用 commit，
 //   由装配的一方写进提交的文字。补发空的 end 出错时把原来的 end 原样补发，退回 SDK 的默认行为（end 不触发 SDK 的菜单）；
 // - 接管点出错时接住、上报，按没有接管走；commit 出错时上报（SDK 的组字已撤回，这次提交的文字没有写进正文）
+// 撤回还没选定的组字（withdraw，M6-P5 S6，文字文档停止输入时用）：组字中 SDK 已经把拼音写在正文里，靠组字结束那次修改之后的捕获覆盖（计划书 §7.3）；
+// 编辑权交出、失去之后没有下一次捕获，拼音就留在文档里。补发文字为空的 end，与接管点同一条路：SDK 撤回写进去的文字、恢复组字之前的选区，不进历史。
+// 浏览器不知道这次组字已经撤回：离开没成、留在编辑时，同一次组字可能接着来而没有新的 compositionstart，SDK 没有开始就不知道写在哪里，先补发一次
 
 /** 待发期间先补发、再放行的事件：不论目标在哪里（组字事件与页面隐藏另行处理） */
 const FLUSH_EVENTS = ['keydown', 'keyup', 'beforeinput', 'input', 'pointerdown', 'mousedown', 'paste', 'cut', 'drop', 'blur', 'focusout', 'pagehide'] as const
@@ -61,6 +64,11 @@ export interface ImeNormalizer {
    * 编辑器开始切换、交互屏障拦下输入之前调用：屏障排在这里的监听之前，挂着时补发的事件同样到不了 SDK
    */
   readonly settle: () => void
+  /**
+   * 收尾，并撤回还没选定的组字（见文件头）：有待发的 compositionend 照 settle 补发；认得的输入框上还在组字的，SDK 撤回写进去的文字。
+   * 监听不动；没有在组字时同 settle；可以重复调用
+   */
+  readonly withdraw: () => void
   /** 有待发的 compositionend 先补发，再撤掉监听；可以重复调用 */
   readonly dispose: () => void
 }
@@ -86,6 +94,10 @@ export function normalizeImeEvents(view: Window, options: ImeNormalizeOptions): 
   const ours = new WeakSet<Event>()
   /** 这份文档的隐藏输入框上这次组字最后一次非空的 update 的文字（SDK 也忽略空的 update） */
   let lastUpdate = ''
+  /** 正在组字的输入框（认得的）；没有组字、已经撤回时为 undefined */
+  let composing: EventTarget | undefined
+  /** 撤回了、浏览器还没有派发新的 compositionstart：同一次组字可能接着来 */
+  let withdrawn = false
   let pending: PendingEnd | undefined
   let disposed = false
 
@@ -98,7 +110,7 @@ export function normalizeImeEvents(view: Window, options: ImeNormalizeOptions): 
     }
   }
 
-  const supply = (target: EventTarget, type: 'compositionupdate' | 'compositionend', data: string): void => {
+  const supply = (target: EventTarget, type: 'compositionstart' | 'compositionupdate' | 'compositionend', data: string): void => {
     const event = new CompositionEvent(type, { data, bubbles: true, composed: true })
     ours.add(event)
     target.dispatchEvent(event)
@@ -167,9 +179,18 @@ export function normalizeImeEvents(view: Window, options: ImeNormalizeOptions): 
     if (!(event instanceof CompositionEvent) || !options.isDocInput(event.target))
       return
     const { data, target } = event
+    if (target === null)
+      return
     if (event.type === 'compositionstart') {
       lastUpdate = ''
+      composing = target
+      withdrawn = false
       return
+    }
+    if (withdrawn && data !== '') {
+      withdrawn = false
+      supply(target, 'compositionstart', '')
+      composing = target
     }
     if (event.type === 'compositionupdate') {
       if (takeover !== undefined && asks(() => takeover.withholdUpdate(event))) {
@@ -182,7 +203,9 @@ export function normalizeImeEvents(view: Window, options: ImeNormalizeOptions): 
     }
     const last = lastUpdate
     lastUpdate = ''
-    if (data === '' || target === null)
+    composing = undefined
+    withdrawn = false
+    if (data === '')
       return
     if (takeover !== undefined && asks(() => takeover.claimEnd(data)))
       takeOverEnd(event, target, data, takeover.commit)
@@ -210,6 +233,16 @@ export function normalizeImeEvents(view: Window, options: ImeNormalizeOptions): 
 
   return {
     settle: () => guarded(flush),
+    withdraw: () => guarded(() => {
+      flush()
+      const target = composing
+      if (target === undefined)
+        return
+      composing = undefined
+      lastUpdate = ''
+      withdrawn = true
+      supply(target, 'compositionend', '')
+    }),
     dispose() {
       if (disposed)
         return

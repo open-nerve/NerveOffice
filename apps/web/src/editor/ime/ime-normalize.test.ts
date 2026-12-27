@@ -417,6 +417,77 @@ describe('收尾（settle）', () => {
   })
 })
 
+// 文字文档停止输入时用（M6-P5 S6）：组字中 SDK 已经把拼音写在正文里，编辑权交出、失去之后没有下一次捕获来覆盖它
+describe('撤回还没选定的组字（withdraw）', () => {
+  it('组字中：SDK 收到补发的、文字为空的 end（它据此撤回写进正文的拼音），组合观察随之结束；可以重复调用', async () => {
+    await compose(h(), ['ni', 'ni hao'])
+    h().normalizer.withdraw()
+    h().normalizer.withdraw()
+    expect(compositionsAtSdk(h())).toEqual(['compositionstart:', 'compositionupdate:ni', 'compositionupdate:ni hao', 'compositionend:（补）'])
+    expect(h().received.at(-1)?.previous, 'SDK 记下的是最后一次组字的文字：撤回的就是它').toBe('ni hao')
+    expect(h().composing()).toBe(false)
+  })
+
+  it('选定了、end 还待发：照收尾补发待发的那一次，不撤回', async () => {
+    await compose(h(), ['ni'])
+    await commitWebkit(h(), '你')
+    h().normalizer.withdraw()
+    expect(compositionsAtSdk(h()).slice(-2)).toEqual(['compositionupdate:你（补）', 'compositionend:你（补）'])
+  })
+
+  it('没有在组字（还没开始、选定了、取消了）、在别的元素上组字：什么也不做', async () => {
+    h().normalizer.withdraw()
+    await compose(h(), ['ni'])
+    await commitChrome(h(), '你')
+    h().normalizer.withdraw()
+    await compose(h(), ['ha'])
+    await h().native(h().input, composition('compositionend', ''))
+    h().normalizer.withdraw()
+    await h().native(h().other, composition('compositionstart', ''))
+    await h().native(h().other, composition('compositionupdate', 'zai'))
+    h().normalizer.withdraw()
+    expect(compositionsAtSdk(h()).filter(item => item.endsWith('（补）'))).toEqual([])
+    expect(h().composing(), '别的元素上的组字还在').toBe(true)
+  })
+
+  it('撤回之后同一次组字接着来（浏览器不知道已经撤回，不再派发开始）：先补发开始，再放行；选定照常归一', async () => {
+    await compose(h(), ['ni'])
+    h().normalizer.withdraw()
+    h().received.length = 0
+    await h().native(h().input, composition('compositionupdate', 'ni hao'))
+    await commitWebkit(h(), '你好')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(compositionsAtSdk(h())).toEqual(['compositionstart:（补）', 'compositionupdate:ni hao', 'compositionupdate:你好（补）', 'compositionend:你好（补）'])
+    expect(h().composing()).toBe(false)
+  })
+
+  it('撤回之后当即选定：同样先补发开始；取消（文字为空的 end）与新的组字原样放行', async () => {
+    await compose(h(), ['ni'])
+    h().normalizer.withdraw()
+    h().received.length = 0
+    await commitWebkit(h(), '你')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(compositionsAtSdk(h())).toEqual(['compositionstart:（补）', 'compositionupdate:你（补）', 'compositionend:你（补）'])
+
+    await compose(h(), ['hao'])
+    h().normalizer.withdraw()
+    h().received.length = 0
+    await h().native(h().input, composition('compositionend', ''))
+    await compose(h(), ['ma'])
+    expect(compositionsAtSdk(h())).toEqual(['compositionend:', 'compositionstart:', 'compositionupdate:ma'])
+  })
+
+  it('补发出错：上报，不抛出', async () => {
+    await compose(h(), ['ni'])
+    const failure = new Error('补发失败')
+    vi.spyOn(h().input, 'dispatchEvent').mockImplementation(() => {
+      throw failure
+    })
+    expect(() => h().normalizer.withdraw()).not.toThrow()
+    expect(h().reported).toEqual([failure])
+  })
+})
+
 describe('出错时输入不能停下（P3 设计 §3.12）', () => {
   it('补发 update 失败：上报，并把拦下的 compositionend 原样补发一次（退回 SDK 的默认行为）', async () => {
     await compose(h(), ['ni'])

@@ -27,7 +27,7 @@ import { createUser, editLeaseEndReason, editLeaseEpoch, editLeaseTakeover } fro
 import { expect, test } from '../../support/fixtures.ts'
 import { currentLocalKey, diskSnapshot, readLocalDisk } from '../../support/local-draft.ts'
 import { actAs, loginThroughApi } from '../../support/session.ts'
-import { blockSaves, cellOf, createSheetThroughApi, deafenHandover, editingNotice, EDITOR_TEST_TIMEOUT, enterEditButton, isSaveRequest, lostNotice, openAndEnterEditing, openReader, saveAndWait, saveButton, savedContent, statusRegion, takeOverHere, takeOverHereButton, typeInCell, waitForEditorAccess, waitForLostToReading } from '../../support/sheet.ts'
+import { blockSaves, cellOf, copiedDocumentId, createSheetThroughApi, deafenHandover, editingNotice, EDITOR_TEST_TIMEOUT, enterEditButton, isSaveRequest, lostNotice, openAndEnterEditing, openReader, saveAndWait, saveButton, savedContent, statusRegion, takeOverHere, takeOverHereButton, typeInCell, waitForEditorAccess } from '../../support/sheet.ts'
 
 // 打开编辑器的用例：整份 spec 放宽时限（support/sheet.ts 里有实测数字与理由）
 test.describe.configure({ timeout: EDITOR_TEST_TIMEOUT })
@@ -101,14 +101,6 @@ async function holdsDocumentLock(page: Page, documentId: string): Promise<boolea
       return self !== undefined && held.some(lock => lock.name === name && lock.clientId === self)
     })
   }, `nerve-doc:${documentId}`)
-}
-
-/** 另存为副本之后的说明里新文档的 id（链接在新标签页打开它） */
-async function copiedDocumentId(page: Page): Promise<string> {
-  await waitForLostToReading(page)
-  const link = page.locator('#editor-chrome').getByRole('status').filter({ hasText: '已另存为副本' }).getByRole('link', { name: '打开副本（新标签页）', exact: true })
-  await expect(link).toBeVisible()
-  return (await link.getAttribute('href') ?? '').split('/').at(-1) ?? ''
 }
 
 async function handoverLog(page: Page): Promise<HandoverLogEntry[]> {

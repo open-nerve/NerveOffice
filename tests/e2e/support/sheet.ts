@@ -181,6 +181,14 @@ export async function waitForLostToReading(page: Page): Promise<void> {
   await waitForEditorAccess(page, 'read')
 }
 
+/** 失去编辑权之后另存为副本：回到阅读之后，说明里新文档的 id（链接在新标签页打开它） */
+export async function copiedDocumentId(page: Page): Promise<string> {
+  await waitForLostToReading(page)
+  const link = chrome(page).getByRole('status').filter({ hasText: '已另存为副本' }).getByRole('link', { name: '打开副本（新标签页）', exact: true })
+  await expect(link).toBeVisible()
+  return (await link.getAttribute('href') ?? '').split('/').at(-1) ?? ''
+}
+
 /** 编辑器容器的状态与 access、页头看得见的状态，一次读出：判断点下去的这一下开始了没有（DEF-096，support/connection-click.ts） */
 async function switchSignals(page: Page): Promise<{ readonly state: string | null, readonly access: string | null, readonly status: string }> {
   return page.evaluate(({ surface, access }) => {
@@ -255,6 +263,25 @@ export async function clickToEdit(page: Page, button: Locator, name: string, sta
  */
 export async function clickEditEntry(page: Page, button: Locator, name: string, options: { readonly press?: string } = {}): Promise<void> {
   await clickNeedingConnection(page, button, name, { ...options, started: async () => enteringStarted(page) })
+}
+
+/**
+ * 本机有没同步的修改时进入编辑：点界面此刻给出的那个入口，不等结果。编辑权空着时是恢复说明里的"恢复并编辑"；还在自己名下（离开时没能放开）
+ * 时是页头的"在此编辑"，恢复说明里同时给"另存为副本"。交回点的是哪一个
+ */
+export async function confirmRecovery(page: Page): Promise<'restore' | 'takeover-self'> {
+  const notice = page.locator('[data-slot="recovery-notice"]')
+  const restore = notice.getByRole('button', { name: '恢复并编辑', exact: true })
+  const takeover = takeOverHereButton(page)
+  const enabled = async (button: Locator): Promise<boolean> => await button.isVisible() && await button.isEnabled()
+  await expect.poll(async () => await enabled(restore) || await enabled(takeover)).toBe(true)
+  if (await enabled(restore)) {
+    await clickEditEntry(page, restore, '恢复并编辑')
+    return 'restore'
+  }
+  await expect(notice.getByRole('button', { name: '另存为副本', exact: true })).toBeEnabled()
+  await clickEditEntry(page, takeover, '在此编辑')
+  return 'takeover-self'
 }
 
 /**

@@ -116,7 +116,7 @@ export interface DocEditor {
   readonly settlePanels: () => Promise<void>
   /**
    * 收尾输入（M6-P3 S10，S3 独立审查 I-1）：编辑模式开始切换（退出编辑、失去编辑权等）、页面挂上交互屏障之前调用。输入策略当即补发待发的
-   * 组字结束、关上平台的 `/` 菜单（doc-input/input-policy.ts 的 settle）；还没做完的图片插入当即取消（M6-P4 S4 spec §3）：切换里最后一次
+   * 组字结束、撤回还没选定的组字、关上平台的 `/` 菜单（doc-input/input-policy.ts 的 settle）；还没做完的图片插入当即取消（M6-P4 S4 spec §3）：切换里最后一次
    * 捕获之后还要等释放编辑权，这时插进来的不会保存。阅读时与销毁之后什么也不做
    */
   readonly settleInput: () => void
