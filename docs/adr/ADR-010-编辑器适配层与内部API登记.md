@@ -567,7 +567,7 @@ Codex 合并前评审 CX2：文字文档改了“段落设置”的行距之后�
   - `mergeContinuousRanges` 去掉 id 里 `$` 起的部分，合并相邻且地址相同的几截，再重新编号。contracts 的 `checkDocLinkRange` 据此放宽 id 的写法。
 - **不打补丁**。`@univerjs/design` 的 `Button`、`Input` 加进公开值的白名单（`eslint.config.ts`），平台的对话框用它们画。
 - **测试**：`internal-api/` 下 `commands`、`doc-menu`（用 docs-hyper-link-ui 真实的菜单表）、`doc-link-edit`（真实的 JSONX 执行与撤销）、`doc-view` 各一份，`doc-links/link-policy.test.ts` 用真实的 docs 插件走完整流程；E2E `specs/doc-editor/links.spec.ts`。
-- **移除条件**：上游的表单改用可以由宿主给出的地址规则、写不成时留着输入，并修复 UR-055 之后，再评估退回 SDK 的表单。
+- **移除条件**：上游的表单改用可以由宿主给出的地址规则、写不成时留着输入，并修复 UR-055 之后，再评估退回 SDK 的表单。UR-066 修好之后，`doc-dialog.ts` 可以退回 Facade 的写法：`doc-dialog.test.ts` 有一条核对 SDK 的那两处，改了会先失败。
 
 ## M6-P4 S4 的补充：接管文字文档插入图片的命令（2026-12-26）
 
@@ -592,7 +592,7 @@ Codex 合并前评审 CX2：文字文档改了“段落设置”的行距之后�
   - 焦点在对话框、查找框这类输入框里时，SDK 刷新选区不抢焦点（`_shouldPreserveExternalFocus`）；
   - 隐藏输入框得到焦点时，SDK 当即让图片响应点击（UR-056）；`doc.command.move-inline-drawing` 只带 `needRefreshDrawings` 时只重画图片（P3 起表格守卫就用；UR-058 起初也用它，S10 起改为补排一次）；
 - **测试**：`internal-api/` 下 `doc-image-edit`（与 SDK 自己的写法逐项对照）、`doc-offsets`、`doc-image-keys`、`drawing-panel`、`image-size` 各一份，`doc-images/image-policy.test.ts` 用真实的 docs 插件走完整流程；E2E `specs/doc-editor/images.spec.ts`。
-- **移除条件**：上游逐张上传、按上传的响应定尺寸、插入那一刻再定位置，并且会用、会清段落把手的位置之后，再评估退回 SDK 的流程。
+- **移除条件**：上游逐张上传、按上传的响应定尺寸、插入那一刻再定位置，并且会用、会清段落把手的位置之后，再评估退回 SDK 的流程。点图片之前先放回焦点（`image-click-focus.ts`）另看 UR-056：单元测试用的是替身，看不出上游改了；升级时去掉它，`images.spec.ts` 的“第一次点图片就选中它”照样通过就不用留。
 
 ## M6-P4 S5 的补充：文字文档粘贴的入口与拖放的位置（2026-12-26）
 
@@ -625,7 +625,7 @@ Codex 合并前评审 CX2：文字文档改了“段落设置”的行距之后�
   - `onBeforePaste` 能改正文与随它的数据，不能取消；`doc.command.inner-paste` 不看正文是不是空的，所以空的在执行前取消；
   - `inner-paste` 收 `tableSource` 与 `drawings`，不收 `lists`：文档自己定义的编号带不过去，换成预设的。
 - **测试**：`internal-api/` 下 `doc-clipboard`、`paste-values`、`doc-view`、`doc-offsets`；`doc-paste/` 各模块一份，另有随机拼的内容；E2E `specs/doc-editor/paste.spec.ts`。SDK 升级时先看 `replaceDocHtmlConverter` 与这份用例。
-- **移除条件**：SDK 给出替换 HTML 转换的公开接口之后，不再动私有字段；转换与清洗的规则是平台策略，留着。
+- **移除条件**：SDK 给出替换 HTML 转换的公开接口之后，不再动私有字段；转换与清洗的规则是平台策略，留着。例外是 UR-059：上游修好的那次升级里就要去掉 `copied-cells.ts` 的后移，否则移两次，链接又错位。它的单元测试用 1.0.1 的手写数据，看不出上游改了；每次升级都要跑 `paste.spec.ts` 的“表格里的几格”。
 
 ## M6-P4 S10 的补充：浮动图片的位置与绕排（2026-12-26）
 
@@ -649,7 +649,7 @@ Codex 合并前评审 CX2：文字文档改了“段落设置”的行距之后�
   - 带 `debounce: true` 的几次变更合成一步撤销，`flushPendingChanges` 收口；
   - 图片侧栏是一个 `div`，里面依次是三块。
 - **测试**：`internal-api/doc-image-layout.test.ts` 在 jsdom 里跑 SDK 真实的排版，钉住上面几条；`doc-images/image-float.test.ts`；E2E `specs/doc-editor/image-float.spec.ts`。SDK 升级时先看这三份。
-- **移除条件**：上游修好 UR-068～UR-073 之后，退回 SDK 的两条命令；位置的写法与 DEF-105 一起定。
+- **移除条件**：上游修好 UR-057、UR-058、UR-068～UR-073 之后，退回 SDK 的两条命令；位置的写法与 DEF-105 一起定。
 
 ## M6-P4 S11 的补充：接管文字文档表格的行列命令（2026-12-27）
 

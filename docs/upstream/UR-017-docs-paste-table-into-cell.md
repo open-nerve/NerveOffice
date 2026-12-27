@@ -3,6 +3,8 @@
 > 状态：草稿（提交之前需求方确认）｜上游仓库：dream-num/univer｜提交方式：公开 issue
 > 出处：M0-P5 报告 §4.2"粘贴：其他目标"表、§4.3 转换偏差表最后一行、§6"上游报告"第 7 条；用例 `spikes/m0/e2e/v13-paste.spec.ts`（"V13 粘贴：word-win / web-article / google-docs / plain → cell"，结果 `spikes/m0/e2e/results/v13/paste/*-cell-platform.json`）与 `spikes/m0/e2e/v13-capabilities.spec.ts`（C5 的"单元格里粘贴含表格的内容"步骤，结果 `spikes/m0/e2e/results/v13/capabilities/*-C5-platform.json`）；没有专属的 DEF（关联 DEF-006 真实来源的粘贴复核）｜发现版本：1.0.0｜1.0.1 核对：仍然存在（依据：已安装的 `@univerjs/docs-ui@1.0.1` 发布包 `lib/es/index.js` 里，`InnerPasteCommand` 仍有 `if (hasTable && (hasRangeInTable(selections) || rectRanges.some((range) => !range.spanEntireTable))) return false;`，粘贴控制器仍是 `legacyPaste(...).catch(() => void 0)`、不看结果；npm 上的 1.0.2（当前 latest）同样；GitHub dev 分支上这两个文件自 2026-09-22 起没有新提交）
 
+2026-12-27 补充：M6-P4 S6 起，平台在粘贴的清洗里把表格拆成文字放进单元格，并说明表格没有保留（`apps/web/src/editor/doc-paste/`，[S6 spec](../v0.1/M6-文字文档/specs/P4-S6-粘贴与复制.md)）。下面写的“平台目前没有规避”是 M0 时的情形。
+
 ## 摘要（中文）
 
 光标在文字文档的表格单元格里时，粘贴任何含表格的 HTML（从 Word、Google Docs、网页复制的内容，或者只有一张表格的片段），SDK 整体放弃这次粘贴：不嵌套表格是 SDK 的既定限制，但连其中的文字也不粘贴；粘贴事件的默认行为已经被阻止，界面上没有任何提示，用户看到的就是"按了粘贴没反应"，容易以为剪贴板是空的。只含纯文本的剪贴板在单元格里可以正常粘贴。平台目前没有规避：P5 把它归入粘贴的转换偏差，对应 00 号计划书 §4.5 的已知限制"从其他应用粘贴到文字文档时，部分格式可能丢失或改变"，由 M6 决定是在平台的粘贴清洗里把表格拆成文字，还是等上游修复。证据状况：M0 的记录是在平台配置下取得的（Chromium、Chrome、WebKit 三个浏览器一致），平台的粘贴钩子不改动表格，这几次粘贴也没有留下任何平台处理记录，放弃发生在 SDK 的 `InnerPasteCommand` 里；提交前用 SDK 默认配置重跑一次、补 StackBlitz 复现链接与 `npx envinfo` 输出（待补充），重跑之后可以删掉正文 Environment 里关于钩子的那句说明。
