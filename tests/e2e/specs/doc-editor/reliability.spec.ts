@@ -273,8 +273,7 @@ test.describe('US-M6-15 文字文档的可靠性（M6-P5）', { tag: '@test-buil
     await expectSampleImagesPainted(page)
   })
 
-  // 本机的那一份要到下一次打开平台页才清掉：照现在的行为写，DEF-108 改成得知就清掉时，这一条随之改
-  test('US-M6-15 编辑时被取消授权：说明读不到了，本页换成只读、还是自己的内容，没有副本；下一次打开平台页，本机的草稿清掉、说明原因；恢复授权之后照常打开', async ({ page, anotherDevice }) => {
+  test('US-M6-15 编辑时被取消授权：说明读不到了，本机没同步的那一份当场清掉；本页换成只读、还是自己的内容，没有副本；恢复授权之后照常打开', async ({ page, anotherDevice }) => {
     const { author, other, documentId } = await sharedDoc(page, 'doc-revoked')
     await saveAndWait(page)
     await page.close()
@@ -292,15 +291,17 @@ test.describe('US-M6-15 文字文档的可靠性（M6-P5）', { tag: '@test-buil
     const lost = lostNotice(anotherDevice)
     await expect(lost).toContainText('你已无法访问这份文档')
     await expect(lost.getByRole('button')).toHaveCount(0)
+    // 不等下一次打开平台页（DEF-108）
+    const recovery = anotherDevice.locator('[data-slot="recovery-notice"]')
+    await expect(recovery).toHaveText('已无法访问这份文档，对应的本机草稿已清除')
+    expect((await readLocalDisk(anotherDevice, key)).draft, '本机不留').toBeNull()
     await waitForEditorAccess(anotherDevice, 'read', 'steady')
     expect(await stream(anotherDevice), '还能把自己写的复制出来').toBe(mine)
 
-    await anotherDevice.goto('/')
-    await expect(anotherDevice.getByText('已无法访问这份文档，对应的本机草稿已清除', { exact: true })).toBeVisible()
-    await expect.poll(async () => (await readLocalDisk(anotherDevice, key)).draft, { message: '本机不留' }).toBeNull()
     await grantDocument(documentId, other, 'editor', author)
     await openReader(anotherDevice, documentId, 'steady')
     expect(await stream(anotherDevice)).toBe(base)
+    await expect(recovery, '没有要恢复的').toHaveText('')
   })
 
   test('US-M6-15 本机草稿页：没同步的文字文档写着类型；另存出来的副本是文字文档，内容是本机那一份、图片读得出来；放弃之后本机不留，云端不变', async ({ page }) => {

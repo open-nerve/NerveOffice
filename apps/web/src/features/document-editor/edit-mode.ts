@@ -846,6 +846,8 @@ export function createEditMode<Editor extends ModeEditor<View, Stage>, View, Sta
   /** 会话的代次：会话（或者本机草稿的代次）变了就加一，在撤销扩展之前（动作目标据此作废，原来 CSV 目标的 csvSessionGeneration） */
   let sessionGeneration = 0
   let session: PageSession = 'active'
+  /** 得知这份文档读不到了，这台设备上没同步的那一份还没交给恢复流程清理（discardUnreadable） */
+  let unreadable = false
   let localGeneration = options.localDrafts?.permit?.()?.generation
   let markerStopped = false
   let disposed = false
@@ -1034,10 +1036,12 @@ export function createEditMode<Editor extends ModeEditor<View, Stage>, View, Sta
    * 开始切换的那一刻（进入换编辑器的状态、通知页面之前；页面收到通知才挂上交互屏障、改页头）：
    * - 先让现在的编辑器收尾输入（M6-P3 S10，S3 独立审查 I-1，需求方 2026-12-12 定）：补发待发的组字结束、关上平台的菜单，之后的输入由屏障拦下；
    * - 再取出视图状态（M6-P2 S5，需求方 2026-12-02 定；编辑器的视口可能随版面变）：槽位从现在的编辑器留住它，重建时用这一份；
-   *   回到不换编辑器的状态时作废（没走到重建，或者已经用过）
+   *   回到不换编辑器的状态时作废（没走到重建，或者已经用过）。
+   * 阅读时得知读不到了，通知页面之后清理本机的那一份（discardUnreadable）；失去编辑权时在 lose 里，要等本机在途的写入有结果
    */
   function setMode(next: EditModeState): void {
     const wasReading = mode.kind === 'reading'
+    const wasGone = mode.kind === 'reading' && mode.gone
     if (!switchingMode(mode) && switchingMode(next)) {
       settleInput()
       slot.holdViewState()
@@ -1051,6 +1055,23 @@ export function createEditMode<Editor extends ModeEditor<View, Stage>, View, Sta
     else if (!wasReading)
       checks.checkNow()
     notify()
+    if (next.kind === 'reading' && next.gone !== wasGone) {
+      unreadable = next.gone
+      discardUnreadable()
+    }
+  }
+
+  /**
+   * 这份文档读不到了（保存、续租、申请、检查得到 404）：这台设备上没同步的那一份随之删掉，并说明原因（M4 总设计 §6.6，A06；M6-P5 S9，
+   * DEF-108，需求方 2026-12-27 定）。交给恢复流程：它再向服务端核实一次，真读不到了才删，没删成时给出重试。正在确认会话、不是本人时先不做，
+   * 等确认是本人（页面信号）再做；它正忙（例如正在另存副本）时不接新的，等它有结果再做；页面关掉了就由启动维护处理
+   */
+  function discardUnreadable(): void {
+    const { recovery } = options
+    if (recovery === undefined || !unreadable || disposed || session !== 'active' || !options.autosave.page.sessionWritable() || recovery.view().operation !== undefined)
+      return
+    unreadable = false
+    void recovery.discover()
   }
 
   /** 让现在的编辑器收尾输入（见 ModeEditor 的 settleInput）：出错时上报，照常切换 */
@@ -2181,16 +2202,25 @@ export function createEditMode<Editor extends ModeEditor<View, Stage>, View, Sta
       return
     const readable = loss.kind !== 'not-found'
     const lostMode: LostMode = { kind: 'lost', loss, unsaved: true, readable, checking: false, captureFailed: false, inputLeft, reopenFailed: false, copy: { kind: 'idle' }, reload: { kind: 'idle' } }
+    /** 读不到了：本机的那一份随之清掉，等旧宿主关上（closed），在途的写入不会晚到 */
+    const discardAfter = async (closed: Promise<void> | undefined): Promise<void> => {
+      if (readable)
+        return
+      await closed
+      unreadable = true
+      discardUnreadable()
+    }
     if (ref === undefined || draft === undefined) {
       // 捕获失败：编辑器留着（用户还能复制出来），不自动重建，不给副本（P2 设计 §7 的风险表）。有没有没保存的修改照保存的状态机说
       // （离开提示随之）
-      draft?.discardKey()
+      const closed = draft?.discardKey()
       const located = await location
       if (loss.kind === 'taken-over')
         shownLoss = located
       if (!still(token))
         return
       begin({ ...lostMode, loss: shownLoss, unsaved: saver?.hasUnsavedWork() ?? false, captureFailed: true })
+      await discardAfter(closed)
       return
     }
     // 在途的保存先有结果：它可能正好把本页的内容存上了
@@ -2215,14 +2245,15 @@ export function createEditMode<Editor extends ModeEditor<View, Stage>, View, Sta
       return
     // 结果未知的保存：还读得到时先原样重发它，核对它其实提交了没有（读不到了时核对不了：重放也要求能访问）
     const checkFirst = readable && saver?.hasUnknownOutcome() === true
-    const handOff = (): void => {
+    /** 正文转到内存里，关上旧宿主。交回的在它关上时兑现 */
+    const handOff = async (): Promise<void> => {
       const owned = editing.takeDraft()
       // 唯一来源已经取出；停止原保存只释放它的上传 pin，不再销毁转交的来源。
       editing.stopSaving()
       if (owned === undefined)
         return
-      // 失效后只需要保留正文。结束密钥与旧宿主的生命周期，不删除原文档的持久记录。
-      owned.discardKey()
+      // 失效后只需要保留正文。结束密钥与旧宿主的生命周期，不删除原文档的持久记录（读不到了的另行清理）。
+      const closed = owned.discardKey()
       lostCopy = {
         ...createLostCopyFlow({ documentId, draft: owned, ref, lostAt, title: options.title, newId: options.newId, conflictCopy: api.conflictCopy, onSessionProblem: hooks.writeProblem }),
         cleanup: async () => {
@@ -2230,16 +2261,18 @@ export function createEditMode<Editor extends ModeEditor<View, Stage>, View, Sta
             await options.recovery?.cleanupCurrentCopy({ writeEpoch, draftSeq: ref.draftSeq })
         },
       }
+      await closed
     }
-    if (!checkFirst)
-      handOff()
+    const closed = checkFirst ? undefined : handOff()
     const checkToken = begin({ ...lostMode, loss: shownLoss, unsaved, checking: checkFirst, reopenFailed: created === undefined })
-    if (!checkFirst || saver === undefined)
+    if (!checkFirst || saver === undefined) {
+      await discardAfter(closed)
       return
+    }
     await saver.replayUnknownOutcome()
     if (still(checkToken) && mode.kind === 'lost') {
       const remaining = mode.inputLeft || saver.hasUnsavedWork()
-      handOff()
+      void handOff()
       setMode({ ...mode, checking: false, unsaved: remaining })
     }
   }
@@ -2364,6 +2397,9 @@ export function createEditMode<Editor extends ModeEditor<View, Stage>, View, Sta
   }
 
   // ---- 对外 ----
+
+  // 得知读不到了、当时还不能清理的（discardUnreadable）：确认了会话是本人、恢复流程忙完了，接着做
+  const stopFollowing = [options.autosave.page.onChange(discardUnreadable), options.recovery?.subscribe(discardUnreadable)]
 
   return {
     view: () => current,
@@ -2624,6 +2660,8 @@ export function createEditMode<Editor extends ModeEditor<View, Stage>, View, Sta
       disposed = true
       extension.dispose()
       options.recovery?.suspend()
+      for (const stop of stopFollowing)
+        stop?.()
       generation += 1
       checks.dispose()
       tabs.dispose()

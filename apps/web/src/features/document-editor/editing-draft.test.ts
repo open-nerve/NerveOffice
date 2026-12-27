@@ -108,7 +108,7 @@ describe('进入编辑准备唯一内容来源', () => {
     draft.observeVersion(2)
     draft.suspend()
     await draft.resume()
-    draft.discardKey()
+    await draft.discardKey()
     expect(await draft.readLatest()).toMatchObject({ snapshot: '内存内容' })
     expect(h.fetch).not.toHaveBeenCalled()
     expect(h.host).not.toHaveBeenCalled()
@@ -419,9 +419,12 @@ describe('来源跟随会话和有效密钥版本', () => {
     const held = deferred<LocalKeyHandle>()
     h.fetch.mockReturnValueOnce(held.promise)
     draft.observeVersion(2)
-    draft.discardKey()
+    // 兑现时旧宿主已经关上：读不到了的文档要等它，之后才清理本机的那一份（M6-P5 S9，DEF-108）
+    const closed = draft.discardKey()
+    expect(h.hosts[0]!.broken()).toBe(false)
     held.resolve(await newKey(2))
-    await vi.waitFor(() => expect(h.hosts[0]!.broken()).toBe(true))
+    await closed
+    expect(h.hosts[0]!.broken()).toBe(true)
     expect(h.keeper.current()).toBeUndefined()
     expect(await draft.readLatest()).toMatchObject({ snapshot: '退出时内容' })
     draft.observeVersion(3)

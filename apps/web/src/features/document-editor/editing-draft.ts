@@ -19,7 +19,8 @@ interface DraftLifecycle {
   /** 本轮恢复仍有效才为 true；合法内存退路也可继续。false 不授予上传/持久恢复资格。 */
   readonly resume: () => Promise<boolean>
   readonly observeVersion: (version: number | null) => void
-  readonly discardKey: () => void
+  /** 停写、清钥，正文留在内存。兑现时旧宿主已经关上，不会再有这一份的写入；从不失败（出错已上报） */
+  readonly discardKey: () => Promise<void>
   readonly dispose: () => void
 }
 
@@ -282,7 +283,7 @@ export function prepareEditingDraft(configuration: EditingDraftOptions): Editing
       if (!paused && !hostChanges.has(generation) && persistent !== undefined && keeper.current() === undefined)
         void ensure().catch(report)
     },
-    discardKey: () => {
+    discardKey: async () => {
       if (!live())
         return
       generation += 1
@@ -296,6 +297,7 @@ export function prepareEditingDraft(configuration: EditingDraftOptions): Editing
         discarding = persistent.discardKey().catch(report)
       }
       keeper.discard()
+      await discarding
     },
     dispose,
   }

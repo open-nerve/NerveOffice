@@ -2,6 +2,7 @@
 // 核对核心自己能走通打开、进入、保存、退出、交接回应、失去编辑权、刷新与卸载；再核对扩展的各个挂点在原来调用表格代码的位置、按原来的先后被调用。
 // 表格的全部行为（核心加表格的扩展）由 sheet-editor/sheet-edit-mode.test.ts 覆盖
 import type { AcquiredEditLease, CreatedDocument, EditRequestOutcome, HandedOverEditLease, RenewedEditLease, SaveContentResponse } from '@nerve-office/contracts'
+import type { DocumentRecovery, RecoveryView } from '../../shared/local-drafts/document-recovery.ts'
 import type { AutosavePage, AutosaveTuning } from './autosave.ts'
 import type { ActionTarget, EditMode, EditModeApi, EditModeExtension, EditModeHost, EditModeState, ModeEditor, StableContext } from './edit-mode.ts'
 import type { FetchedEditStatus, LoadedContent } from './editor-api.ts'
@@ -17,6 +18,7 @@ import { HEARTBEAT_MS } from './edit-lease.ts'
 import { createEditMode } from './edit-mode.ts'
 import { deferred } from './editing-session.test-support.ts'
 import { memoryIssuedRequest } from './issued-request.test-support.ts'
+import { READING_CHECK_INTERVAL_MS } from './reading-checks.ts'
 import { fakeBrowser } from './same-browser.test-support.ts'
 import { channelNameOf, sameBrowserFor } from './same-browser.ts'
 
@@ -59,6 +61,8 @@ const ACQUIRED: AcquiredEditLease = { token: TOKEN, writeEpoch: 7, revision: 3, 
 const RENEWED: RenewedEditLease = { expiresAt: '2026-11-21T03:01:40.000Z', request: null, localKeyVersion: null }
 const SAVED: SaveContentResponse = { revision: 4, savedAt: '2026-11-21T03:00:00.000Z', unchanged: false }
 const DENIED = new ApiError(403, 'PERMISSION_DENIED', '空间已归档，只能查看')
+/** 读不到了：删除、移走，或者失去了访问权限 */
+const NOT_FOUND = new ApiError(404, 'NOT_FOUND', '内容不存在，或者你没有访问权限')
 const REQUEST_PENDING: EditRequestOutcome = { kind: 'pending', id: REQUEST_ID, requestedAt: '2026-11-21T03:01:00.000Z', expiresAt: '2026-11-21T03:11:00.000Z', holder: { holder: { id: '0199a2c4-1f2e-7a3b-8c4d-0000000000e2', username: 'ben', displayName: '本' }, lastActiveAt: '2026-11-21T03:00:00.000Z', sameUser: false, sameSession: false } }
 
 /** 另存为副本得到的新文档 */
@@ -256,6 +260,40 @@ interface Setup {
   readonly browser?: ReturnType<typeof fakeBrowser>
   /** 扩展的工厂：默认是空扩展。events 与编辑器的销毁共用（排先后） */
   readonly extension?: (host: TestHost, events: string[]) => EditModeExtension<Options, Extra>
+  /** 页面的信号：默认在线、会话确认是本人，不通知 */
+  readonly page?: Partial<AutosavePage>
+  readonly recovery?: DocumentRecovery
+}
+
+/** 本机恢复流程的替身：进入编辑时没有要恢复的；记下什么时候要它重新检查（读不到了的由它核实、清理）。同真的一样，正忙时不接新的 */
+function fakeRecovery() {
+  const nothing = async (): Promise<void> => {}
+  const listeners = new Set<() => void>()
+  let operation: RecoveryView['operation']
+  return {
+    /** 换成正在做的操作（undefined 是做完了），通知页面 */
+    setOperation: (next: RecoveryView['operation']) => {
+      operation = next
+      for (const listener of [...listeners])
+        listener()
+    },
+    view: () => ({ stage: 'unchecked', decision: undefined, updatedAt: undefined, operation, cleanup: undefined, copy: { kind: 'idle' }, notice: undefined, problem: undefined }),
+    subscribe: (listener) => {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+    discover: vi.fn(nothing),
+    beginRestore: () => async () => ({ kind: 'none' }),
+    restored: () => {},
+    copy: nothing,
+    cleanupCurrentCopy: vi.fn(nothing),
+    beginDiscard: () => undefined,
+    discard: nothing,
+    retryCleanup: nothing,
+    acknowledge: nothing,
+    suspend: () => {},
+    dispose: () => {},
+  } satisfies DocumentRecovery & { readonly setOperation: (next: RecoveryView['operation']) => void }
 }
 
 const modes: EditMode<Stage, Extra>[] = []
@@ -295,7 +333,7 @@ function setup(options: Setup = {}) {
       cancel: vi.fn(async (): Promise<void> => {}),
     },
   } satisfies EditModeApi
-  const page: AutosavePage = { visible: () => true, online: () => true, sessionWritable: () => true, onChange: () => () => {} }
+  const page: AutosavePage = { visible: () => true, online: () => true, sessionWritable: () => true, onChange: () => () => {}, ...options.page }
   // 定时的上传暂停（与表格的用例一样）：按保存、退出与交出时才上传
   const tuning: AutosaveTuning = { limits: () => DEFAULT_AUTOSAVE_LIMITS, held: () => true, onChange: () => () => {} }
   let host: TestHost | undefined
@@ -322,6 +360,7 @@ function setup(options: Setup = {}) {
     sameBrowser: sameBrowserFor(DOCUMENT_ID, browser.tab('this')),
     pendingSave: { write: vi.fn(), read: vi.fn(() => undefined), clear: vi.fn() },
     issuedRequest: memoryIssuedRequest(DOCUMENT_ID).marker,
+    recovery: options.recovery,
     reportError,
   })
   modes.push(mode)
@@ -551,6 +590,149 @@ describe('开始切换时先让编辑器收尾输入（M6-P3 S10）', () => {
     await context.mode.exit()
     expect(modeOf(context).kind).toBe('reading')
     expect(context.reportError).toHaveBeenCalledWith(failure)
+  })
+})
+
+// M6-P5 S9（DEF-108，需求方 2026-12-27 定）：得知读不到了，这台设备上没同步的那一份随之删掉（M4 总设计 §6.6，A06）。核实与删除由恢复流程做
+// （shared/local-drafts/document-recovery.test.ts），这里核对什么时候交给它；等旧的本机宿主关上在 sheet-edit-mode.test.ts 核对
+describe('读不到了：本机没同步的那一份当即交给恢复流程清理（M6-P5 S9，DEF-108）', () => {
+  it.each(['续租', '保存'] as const)('编辑中%s得到 404：以只读显示本页的内容、说明之后交给它，只交一次', async (way) => {
+    const recovery = fakeRecovery()
+    const context = setup({ recovery })
+    await editing(context)
+    context.factory.last().edit('本页的')
+    let modeAtDiscover: string | undefined
+    recovery.discover.mockImplementationOnce(async () => {
+      modeAtDiscover = modeOf(context).kind
+    })
+    context.editLease.renew.mockRejectedValue(NOT_FOUND)
+    context.api.save.mockRejectedValue(NOT_FOUND)
+    if (way === '保存')
+      await context.mode.save()
+    else
+      await context.time.advance(HEARTBEAT_MS)
+    await settle()
+    expect(modeOf(context)).toMatchObject({ kind: 'lost', loss: { kind: 'not-found' }, readable: false, unsaved: true })
+    expect(context.factory.last().input).toMatchObject({ access: 'read', snapshot: textOf('本页的') })
+    expect(recovery.discover).toHaveBeenCalledOnce()
+    expect(modeAtDiscover).toBe('lost')
+    await context.time.advance(HEARTBEAT_MS * 3)
+    expect(recovery.discover).toHaveBeenCalledOnce()
+  })
+
+  it('捕获不了本页的内容（编辑器留着，还能复制）：照样清理', async () => {
+    const recovery = fakeRecovery()
+    const context = setup({ recovery })
+    await editing(context)
+    vi.spyOn(context.factory.last().editor, 'capture').mockImplementation(() => {
+      throw new Error('捕获出错')
+    })
+    context.editLease.renew.mockRejectedValue(NOT_FOUND)
+    await context.time.advance(HEARTBEAT_MS)
+    await settle()
+    expect(modeOf(context)).toMatchObject({ kind: 'lost', captureFailed: true })
+    expect(recovery.discover).toHaveBeenCalledOnce()
+  })
+
+  it('还读得到的失效（只能查看了）：不清理，可以另存为副本', async () => {
+    const recovery = fakeRecovery()
+    const context = setup({ recovery })
+    await editing(context)
+    context.editLease.renew.mockRejectedValue(DENIED)
+    await context.time.advance(HEARTBEAT_MS)
+    await settle()
+    expect(modeOf(context)).toMatchObject({ kind: 'lost', readable: true })
+    expect(recovery.discover).not.toHaveBeenCalled()
+  })
+
+  it('阅读中检查得到 404：交一次，一直读不到也不重复；恢复访问之后又读不到了，再交一次', async () => {
+    const recovery = fakeRecovery()
+    const context = setup({ recovery })
+    await opened(context)
+    expect(recovery.discover).not.toHaveBeenCalled()
+    context.api.editStatus.mockRejectedValue(NOT_FOUND)
+    await context.time.advance(READING_CHECK_INTERVAL_MS)
+    await context.time.advance(READING_CHECK_INTERVAL_MS)
+    expect(modeOf(context)).toMatchObject({ kind: 'reading', gone: true })
+    expect(recovery.discover).toHaveBeenCalledOnce()
+    context.api.editStatus.mockResolvedValue(status(3))
+    await context.time.advance(READING_CHECK_INTERVAL_MS)
+    expect(modeOf(context)).toMatchObject({ kind: 'reading', gone: false })
+    context.api.editStatus.mockRejectedValue(NOT_FOUND)
+    await context.time.advance(READING_CHECK_INTERVAL_MS)
+    expect(recovery.discover).toHaveBeenCalledTimes(2)
+  })
+
+  it('点“编辑”申请编辑权得到 404：同样', async () => {
+    const recovery = fakeRecovery()
+    const context = setup({ recovery, editLease: { acquire: async () => {
+      throw NOT_FOUND
+    } } })
+    await opened(context)
+    context.api.editStatus.mockRejectedValue(NOT_FOUND)
+    await context.mode.enter()
+    await settle()
+    expect(modeOf(context)).toMatchObject({ kind: 'reading', gone: true })
+    expect(recovery.discover).toHaveBeenCalledOnce()
+  })
+
+  it('恢复流程正忙（正在另存副本）时得知：等它有结果再交，只交一次', async () => {
+    const recovery = fakeRecovery()
+    const context = setup({ recovery })
+    await opened(context)
+    recovery.setOperation('copy')
+    context.api.editStatus.mockRejectedValue(NOT_FOUND)
+    await context.time.advance(READING_CHECK_INTERVAL_MS)
+    expect(modeOf(context)).toMatchObject({ kind: 'reading', gone: true })
+    expect(recovery.discover, '正忙时它不接新的').not.toHaveBeenCalled()
+    recovery.setOperation(undefined)
+    expect(recovery.discover).toHaveBeenCalledOnce()
+    recovery.setOperation('discover')
+    recovery.setOperation(undefined)
+    expect(recovery.discover).toHaveBeenCalledOnce()
+  })
+
+  it('正在确认会话时先不做，确认是本人之后再做；换了人、页面关掉了不做', async () => {
+    let writable = true
+    const listeners = new Set<() => void>()
+    const signal = (next: boolean): void => {
+      writable = next
+      for (const listener of listeners)
+        listener()
+    }
+    const page: Partial<AutosavePage> = {
+      sessionWritable: () => writable,
+      onChange: (listener) => {
+        listeners.add(listener)
+        return () => listeners.delete(listener)
+      },
+    }
+    const recovery = fakeRecovery()
+    const context = setup({ recovery, page })
+    await opened(context)
+    signal(false)
+    context.api.editStatus.mockRejectedValue(NOT_FOUND)
+    await context.time.advance(READING_CHECK_INTERVAL_MS)
+    expect(modeOf(context)).toMatchObject({ kind: 'reading', gone: true })
+    expect(recovery.discover, '正在确认会话').not.toHaveBeenCalled()
+    context.mode.setSession('other-user')
+    signal(true)
+    expect(recovery.discover, '换了人').not.toHaveBeenCalled()
+    context.mode.setSession('active')
+    signal(true)
+    expect(recovery.discover, '确认是本人').toHaveBeenCalledOnce()
+
+    const closing = fakeRecovery()
+    const closed = setup({ recovery: closing, page })
+    await opened(closed)
+    signal(false)
+    closed.api.editStatus.mockRejectedValue(NOT_FOUND)
+    await closed.time.advance(READING_CHECK_INTERVAL_MS)
+    const before = listeners.size
+    closed.mode.dispose()
+    expect(listeners.size, '不再听页面的信号').toBeLessThan(before)
+    signal(true)
+    expect(closing.discover).not.toHaveBeenCalled()
   })
 })
 

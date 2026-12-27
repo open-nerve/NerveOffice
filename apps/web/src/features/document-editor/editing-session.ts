@@ -661,7 +661,7 @@ export function createEditingSession(options: EditingSessionOptions): EditingSes
           options.reportError(error)
         }
       }
-      preparation?.discardKey()
+      void preparation?.discardKey()
     },
     lossWithLocalEvidence: loss => lock?.stolen() === true ? supersededLoss(loss) : loss,
     locateTakeover: async (loss, waitMs) => {

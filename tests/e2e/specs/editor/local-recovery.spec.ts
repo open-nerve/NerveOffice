@@ -15,7 +15,7 @@ import { currentLocalKey, readLocalDisk } from '../../support/local-draft.ts'
 import { recoverySnapshot, seedRecovery } from '../../support/local-recovery.ts'
 import { DAY_MS, probe, probeDatabase } from '../../support/outbox-probe.ts'
 import { actAs, loginThroughApi, loginThroughUi } from '../../support/session.ts'
-import { cellOf, clickToEdit, createSheetThroughApi, EDITOR_TEST_TIMEOUT, enterEditButton, enterEditing, exitEditing, openAndEnterEditing, openReader, savedContent, saveStatus, waitForEditorAccess } from '../../support/sheet.ts'
+import { cellOf, clickToEdit, createSheetThroughApi, EDITOR_TEST_TIMEOUT, enterEditButton, enterEditing, exitEditing, lostNotice, openAndEnterEditing, openReader, savedContent, saveStatus, typeInCell, waitForEditorAccess } from '../../support/sheet.ts'
 
 test.describe.configure({ timeout: EDITOR_TEST_TIMEOUT })
 
@@ -258,6 +258,36 @@ test.describe('US-M4-03 手动恢复与冲突处理', { tag: '@test-build' }, ()
     await expect(notice(page).getByText('已无法访问这份文档，对应的本机草稿已清除')).toBeVisible()
     expect((await readLocalDisk(page, h.key)).draft).toBeNull()
     expect((await page.request.get(`/api/documents/${h.documentId}`)).status()).toBe(404)
+  })
+
+  // DEF-108（M6-P5 S9；需求方 2026-12-27 决定在 P5 修）：M4 总设计 §6.6 写的是“得知之后，读不到就删除”，原来漏了正开着的页面，要等之后打开
+  // 平台页才清。文字文档的同一条在 specs/doc-editor/reliability.spec.ts
+  test('编辑中得知读不到了（文档被删除，保存得到 404）：没同步的那一份当场清掉、说明原因；页面上还是自己写的，可以复制出来', async ({ page }) => {
+    const h = await documentFor(page, 'recovery-gone-edit')
+    await openAndEnterEditing(page, h.documentId, 'steady')
+    await typeInCell(page, 'A1', '还没同步的')
+    await expect.poll(async () => (await readLocalDisk(page, h.key)).draft, { message: '已经存在本机' }).not.toBeNull()
+    await actAs(page, 'DELETE', `/api/documents/${h.documentId}`)
+    await page.keyboard.press('ControlOrMeta+s')
+    await expect(lostNotice(page)).toContainText('你已无法访问这份文档')
+    await expect(notice(page).getByText('已无法访问这份文档，对应的本机草稿已清除')).toBeVisible()
+    expect((await readLocalDisk(page, h.key)).draft).toBeNull()
+    await waitForEditorAccess(page, 'read', 'steady')
+    expect(await shownCell(page, 'A1')).toBe('还没同步的')
+  })
+
+  test('阅读中得知读不到了：提示里没同步的那一份同样当场清掉，不再提供恢复', async ({ page }) => {
+    const h = await documentFor(page, 'recovery-gone-read')
+    await seedRecovery(page, h.key, recoverySnapshot(h.cloud.text, '没同步的'))
+    await page.clock.install()
+    await openReader(page, h.documentId)
+    await expect(notice(page).getByRole('button', { name: '恢复并编辑' })).toBeVisible()
+    await actAs(page, 'DELETE', `/api/documents/${h.documentId}`)
+    // 阅读时每 30 秒检查一次
+    await page.clock.fastForward(30_000)
+    await expect(notice(page).getByText('已无法访问这份文档，对应的本机草稿已清除')).toBeVisible()
+    await expect(notice(page).getByRole('button')).toHaveCount(0)
+    expect((await readLocalDisk(page, h.key)).draft).toBeNull()
   })
 
   test('旧钥先刷新再判定，不把新版本原件当作损坏', async ({ page, anotherDevice }) => {
