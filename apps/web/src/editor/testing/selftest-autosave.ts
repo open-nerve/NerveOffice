@@ -458,6 +458,30 @@ export function captureTimingProblems(captures: readonly CaptureEntry[], changes
   return problems
 }
 
+/** 组字中的捕获合不合规则：problem 是不合规则的说明，没有时 undefined；text 给通过的说明 */
+export interface ComposingCaptures {
+  readonly problem: string | undefined
+  readonly text: string
+}
+
+/**
+ * 组字中（startAt 到 endAt）的捕获合不合规则（设计 §3.2）：静默不算数，只有从第一处没捕获的修改起满了上限才照存一次。
+ * 自检的组字不到 2 秒，比上限短，正常一次也没有；托管 Mac 的虚拟机里整页偶尔停十几秒（WebKit 等图形进程，M6-P3 实施记录），组字被拖过上限，
+ * 醒来就照上限捕获一次，那一次合规则，写进说明。组字开始时没有未捕获的修改（各场景开始之前核对过），第一处修改不早于组字开始，
+ * 从组字开始（之后各次从上一次捕获）算起
+ */
+export function composingCaptures(captures: readonly CaptureEntry[], { startAt, endAt }: { readonly startAt: number, readonly endAt: number }, { captureMaxMs }: Pick<AutosaveControlLimits, 'captureMaxMs'>): ComposingCaptures {
+  const during = captures.filter(capture => capture.at >= startAt && capture.at < endAt)
+  const [first] = during
+  if (first === undefined)
+    return { problem: undefined, text: '组字中没有捕获' }
+  const firstAt = Math.round(first.at - startAt)
+  const capped = during.every((capture, index) => capture.trigger === 'cap' && capture.at - (during[index - 1]?.at ?? startAt) >= captureMaxMs)
+  return capped
+    ? { problem: undefined, text: `组字被整页的停顿拖到 ${Math.round(endAt - startAt)} ms、过了上限（${captureMaxMs} ms），照上限捕获了 ${during.length} 次（第一次 +${firstAt} ms），不到上限时没有捕获` }
+    : { problem: `组字中捕获了 ${during.length} 次（第一次 +${firstAt} ms，${triggerText(first.trigger)}）：组字中不到上限（${captureMaxMs} ms）不应捕获`, text: '' }
+}
+
 /** 捕获与上传的经过的一条（给说明）：原因与相对 origin 的毫秒数 */
 function timelineText(entry: AutosaveLogEntry, origin: number): string {
   switch (entry.kind) {

@@ -26,7 +26,7 @@ import type { Session } from './selftest-session.ts'
 import { FORMULA_PROTOCOL, NOTE_TEXTAREA_SELECTOR } from '../internal-api/index.ts'
 import { BIG_SHEET, cellCount } from './capture-samples.ts'
 import { sameContent } from './content-compare.ts'
-import { autosaveControl, autosaveTimeline, capturesIn, captureTimingProblems, confirmed, describeAutosave, detectedChanges, hiddenSavePreludeProblem, requestOf, triggerText, untilCaughtUp, untilUploaded, uploadsIn, watchCaptures } from './selftest-autosave.ts'
+import { autosaveControl, autosaveTimeline, capturesIn, captureTimingProblems, composingCaptures, confirmed, describeAutosave, detectedChanges, hiddenSavePreludeProblem, requestOf, triggerText, untilCaughtUp, untilUploaded, uploadsIn, watchCaptures } from './selftest-autosave.ts'
 import { changesAfter, checkEditing, facade, round, sheetNamed, sleep } from './selftest-capture-common.ts'
 import { isVisible, nextFrames, waitFor } from './selftest-dom.ts'
 import { formulaTimingScenario } from './selftest-formulas.ts'
@@ -592,9 +592,9 @@ async function compositionScenario(session: Session): Promise<void> {
     const { upload } = await untilUploaded(session, probe.changeSeq(), { timeoutMs: 20_000 })
     const log = control.log()
     const captures = capturesIn(log)
-    const during = captures.filter(capture => capture.at >= startAt && capture.at < endAt)
-    if (during.length > 0)
-      fail(`组字中捕获了 ${during.length} 次（第一次 +${round((during[0]?.at ?? startAt) - startAt)} ms，${triggerText(during[0]?.trigger ?? '?')}）：组字中不应捕获`)
+    const composing = composingCaptures(captures, { startAt, endAt }, control.limits())
+    if (composing.problem !== undefined)
+      fail(composing.problem)
     const first = captures.find(capture => capture.at >= endAt)
     if (first === undefined)
       fail('组合结束之后没有捕获')
@@ -605,7 +605,7 @@ async function compositionScenario(session: Session): Promise<void> {
     if (note !== target.text)
       fail(`服务器上的批注是 ${JSON.stringify(note)}（应当是选定的"${target.text}"）`)
     session.timings.push({ id: 'composition', ms: { compositionEnd: round(endAt - startAt), firstCapture: round(first.at - startAt), uploaded: round(upload.at - startAt) } })
-    return `组字中没有捕获；组合结束之后 +${round(first.at - endAt)} ms 捕获（${triggerText(first.trigger)}）、+${round(upload.at - endAt)} ms 上传存上（${triggerText(upload.trigger)}），服务器上的批注是选定的"${target.text}"（共 ${captures.length} 次捕获）`
+    return `${composing.text}；组合结束之后 +${round(first.at - endAt)} ms 捕获（${triggerText(first.trigger)}）、+${round(upload.at - endAt)} ms 上传存上（${triggerText(upload.trigger)}），服务器上的批注是选定的"${target.text}"（共 ${captures.length} 次捕获）`
   })
 }
 

@@ -35,7 +35,7 @@ import { compositionCommitEvents, compositionStartEvents, compositionStepEvents,
 import { pasteScenario } from './doc-selftest-paste.ts'
 import { slashScenario } from './doc-selftest-slash.ts'
 import { compositionOrderOf } from './ime-records.ts'
-import { autosaveControl, capturesIn, holdTimedAutosave, triggerText, untilUploaded } from './selftest-autosave.ts'
+import { autosaveControl, capturesIn, composingCaptures, holdTimedAutosave, triggerText, untilUploaded } from './selftest-autosave.ts'
 import { byExactText, byRole, centerOf, isShown, isVisible, nextFrames, pointerDownAt, pressKeys, rightClickAt, waitFor } from './selftest-dom.ts'
 import { isDocSelftestScenario } from './selftest-report.ts'
 import { deliverReport, hiddenFailure, notReadyProblem, selftestReportOf, selftestRunOf, selftestTarget, watchHidden } from './selftest-run.ts'
@@ -655,9 +655,9 @@ async function compositionScenario(session: DocSession): Promise<void> {
       fail(`组合结束之后正文不是在“${before}”前面插入选定的“${commit}”的样子；${seenSince(probe, mark)}`)
     const { upload } = await untilUploaded(session, probe.changeSeq(), { timeoutMs: COMPOSITION_UPLOAD_MS })
     const captures = capturesIn(control.log())
-    const during = captures.filter(capture => capture.at >= startAt && capture.at < endAt)
-    if (during.length > 0)
-      fail(`组字中捕获了 ${during.length} 次（第一次 +${Math.round((during[0]?.at ?? startAt) - startAt)} ms，${triggerText(during[0]?.trigger ?? '?')}）：组字中不应捕获`)
+    const composing = composingCaptures(captures, { startAt, endAt }, control.limits())
+    if (composing.problem !== undefined)
+      fail(composing.problem)
     const first = captures.find(capture => capture.at >= endAt)
     if (first === undefined)
       fail('组合结束之后没有捕获')
@@ -667,7 +667,7 @@ async function compositionScenario(session: DocSession): Promise<void> {
     if (stored !== expected)
       fail(`服务器上的正文不是在“${before}”前面插入选定的“${commit}”的样子：落笔处是“${stored.slice(at, at + commit.length + before.length)}”`)
     session.timings.push({ id: 'composition', ms: { compositionEnd: Math.round(endAt - startAt), firstCapture: Math.round(first.at - startAt), uploaded: Math.round(upload.at - startAt) } })
-    return `组字中没有捕获；组合结束之后 +${Math.round(first.at - endAt)} ms 捕获（${triggerText(first.trigger)}）、+${Math.round(upload.at - endAt)} ms 上传存上（${triggerText(upload.trigger)}），服务器上的正文在落笔处是选定的“${commit}”（共 ${captures.length} 次捕获）`
+    return `${composing.text}；组合结束之后 +${Math.round(first.at - endAt)} ms 捕获（${triggerText(first.trigger)}）、+${Math.round(upload.at - endAt)} ms 上传存上（${triggerText(upload.trigger)}），服务器上的正文在落笔处是选定的“${commit}”（共 ${captures.length} 次捕获）`
   }, COMPOSITION_UPLOAD_MS + CHECK_TIMEOUT_MS)
   // 组字之后的撤销、重做（M6-P3 S7，P3 设计 §3.9）：上一项等过了上传，组字早已单独进了历史（SDK 合并历史的间隔是 300 毫秒）
   await check(session, 'composition.undo-redo', async () => {

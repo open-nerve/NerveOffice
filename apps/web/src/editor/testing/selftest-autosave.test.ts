@@ -1,6 +1,7 @@
 import type { AutosaveLogEntry } from './autosave-control.ts'
+import type { CaptureEntry } from './selftest-autosave.ts'
 import { describe, expect, it } from 'vitest'
-import { hiddenSavePreludeProblem } from './selftest-autosave.ts'
+import { composingCaptures, hiddenSavePreludeProblem } from './selftest-autosave.ts'
 
 const first: AutosaveLogEntry = { kind: 'capture', trigger: 'control', at: 10, seq: 1, formulasPending: false, bytes: 20, durationMs: 1 }
 const second: AutosaveLogEntry = { ...first, trigger: 'hidden', at: 30, seq: 2 }
@@ -69,5 +70,38 @@ describe('自检的首笔确认与隐藏交错', () => {
   it('还没确认隐藏保存时不能提前 clean，已确认后也不能仍 saving', () => {
     expect(hiddenSavePreludeProblem([first, second, firstSaved], { ...hidden, save: 'clean' })).toContain('应当是 saving')
     expect(hiddenSavePreludeProblem([first, second, firstSaved, secondSaved], hidden)).toContain('应当是 clean')
+  })
+})
+
+// 组字中不捕获，只有从第一处修改起满了上限才照存一次（M3-P4 设计 §3.2）。托管 Mac #24 上整页停了约 15 秒，自检的组字被拖过上限
+describe('组字中的捕获', () => {
+  const limits = { captureMaxMs: 3_000 }
+  const capture = (trigger: string, at: number): CaptureEntry => ({ kind: 'capture', trigger, at, seq: 5, formulasPending: false, bytes: 20, durationMs: 1 })
+
+  it('组字比上限短，一次也没有；组字之前与结束之后的不算', () => {
+    const captures = [capture('quiet', 900), capture('quiet', 3_800)]
+    expect(composingCaptures(captures, { startAt: 1_000, endAt: 2_700 }, limits)).toEqual({ problem: undefined, text: '组字中没有捕获' })
+  })
+
+  it('组字中静默满了就捕获：不合规则', () => {
+    const { problem } = composingCaptures([capture('quiet', 2_400), capture('quiet', 3_800)], { startAt: 1_000, endAt: 2_700 }, limits)
+    expect(problem).toBe('组字中捕获了 1 次（第一次 +1400 ms，静默）：组字中不到上限（3000 ms）不应捕获')
+  })
+
+  it('不到上限就按上限捕获：不合规则', () => {
+    expect(composingCaptures([capture('cap', 3_999)], { startAt: 1_000, endAt: 5_000 }, limits).problem).toContain('组字中捕获了 1 次（第一次 +2999 ms，上限）')
+  })
+
+  it('整页停顿把组字拖过了上限，醒来照上限捕获一次：合规则，说明里如实写明', () => {
+    expect(composingCaptures([capture('cap', 16_702), capture('quiet', 18_900)], { startAt: 1_000, endAt: 17_800 }, limits)).toEqual({
+      problem: undefined,
+      text: '组字被整页的停顿拖到 16800 ms、过了上限（3000 ms），照上限捕获了 1 次（第一次 +15702 ms），不到上限时没有捕获',
+    })
+  })
+
+  it('过了上限之后，下一次照样要再满一个上限', () => {
+    const span = { startAt: 1_000, endAt: 20_000 }
+    expect(composingCaptures([capture('cap', 16_702), capture('cap', 17_000)], span, limits).problem).toContain('组字中捕获了 2 次')
+    expect(composingCaptures([capture('cap', 16_702), capture('cap', 19_800)], span, limits).problem).toBeUndefined()
   })
 })
