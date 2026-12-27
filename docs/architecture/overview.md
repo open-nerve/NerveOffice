@@ -471,7 +471,7 @@ S1–S5 已验收；S6 独立审查的唯一 Important（连续两轮组字竞�
 | 提交钩子（lefthook） | 每次提交 | 暂存文件的 `eslint --fix`；去掉提交说明里的 AI 署名 |
 | `pnpm verify --fast` | pre-push | lint、类型检查、单元测试、静态检查（精确版本、包管理配置、故事对照、迁移只向前、表定义与迁移同步） |
 | `pnpm verify` | 合并到 main 之前 | lint、类型检查、静态检查；启动开发数据库；单元与集成测试合在一起跑并统计覆盖率；清理并构建；依赖图与许可、产物扫描与第三方许可清单、首屏体积预算；前端的测试构建；E2E（本机三个浏览器，真实后端与数据库） |
-| CI（`.github/workflows/ci.yml`） | 推送 main；每周一次；手动 | 三个 job 并行：`verify`（`pnpm verify --ci --scope=no-e2e`：PostgreSQL 服务容器，E2E 之外的全部门禁，含依赖漏洞扫描）；`e2e`（`pnpm verify --ci --scope=e2e`，按浏览器分成 Chromium、Chrome、WebKit、Edge 四个并行的任务）；`container`（`pnpm test:e2e:container`：构建生产镜像，起测试环境，跑 Chromium 的 E2E 与重启用例）。失败的步骤、汇总与失败的 E2E 用例写成 GitHub 注解，不登录也能读取 |
+| CI（`.github/workflows/ci.yml`） | 推送 main；每周一次；手动 | 三个 job 并行：`verify`（`pnpm verify --ci --scope=no-e2e`：PostgreSQL 服务容器，E2E 之外的全部门禁，含依赖漏洞扫描）；`e2e`（`pnpm verify --ci --scope=e2e`，按浏览器分成 Chromium、Chrome、WebKit、Edge，每个再拆三段并行：浏览器项目两片、崩溃与重启一段，M6-P6 起）；`container`（`pnpm test:e2e:container`：构建生产镜像，起测试环境，跑 Chromium 的 E2E 与重启用例）。失败的步骤、汇总与失败的 E2E 用例写成 GitHub 注解，不登录也能读取 |
 | 托管 Mac（`.github/workflows/mac.yml`，M5-P8） | 推送当期 Phase 的唯一分支；合并后手动触发；不随 main 推送、不定时 | 门禁的 job 都在 GitHub 托管的 Apple 芯片 Mac（`macos-26`）上：`verify`（`pnpm verify --keep-going --scope=no-e2e --external-db`）与 E2E 的几个 job（`--scope=e2e`）。E2E 原来按 Chromium、Chrome、WebKit 分三个 job；M6-P2 起 WebKit 的浏览器项目按 Playwright 的分片拆两个 job，崩溃项目一个 job 排在两片都通过之后，跑 WebKit 的 job 另记系统进程（需求方 2026-12-05 决定）。照开发机的方式运行：不设 `CI` 与托管资源策略，资源工具用严格本机模式；数据库由工作流用 Homebrew 的同版本 PostgreSQL 按开发库的设置提供；没有 Docker，生产容器 E2E 由上一行的 Linux CI 覆盖。每个 job 开头把虚拟机的网络地址固定住、收尾核对没有断过（M6-P3，需求方 2026-12-25 决定），开始与结束时记环境事实（notice 注解） |
 
 A01 等检查（`pnpm gate <名称>`）：

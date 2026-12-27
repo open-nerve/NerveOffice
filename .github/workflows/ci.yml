@@ -2,8 +2,9 @@
 # 与之并行的 container job 用生产镜像跑容器 E2E（P5）。全部 job 都通过才算 CI 全绿。
 # 门禁分成两类 job（M2-P4；本机仍是一条 pnpm verify）：
 # - verify：除 E2E 之外的全部步骤（--scope=no-e2e）；
-# - e2e：按浏览器分片（--scope=e2e，每片一个浏览器），四片并行。
-#   分片之前一个 job 要 37 分钟，时限是 45 分钟（M2-P3 合并之后的实测），再加用例就会超时。
+# - e2e（--scope=e2e）：四个浏览器，每个拆成三段并行：浏览器项目对半分两片，崩溃与重启项目单独一段（E2E_PART，playwright.config.ts）。
+#   原来一个浏览器一片，M6-P5 合入时 Chromium、Edge 两片跑满整批的 90 分钟被停下（M6-P6 S1）；拆开之后用例、断言、时限都不变。
+#   几段合起来恰好是原来那一片，由 tests/e2e/support/playwright-projects.test.ts 按实际列举核对；
 #   两个 scope 合起来与完整的一套完全相同，由 tools/src/verify/plan.test.ts 的用例守住。
 # 各个 Action 按提交的 SHA 锁定，注释里写对应的版本。
 name: CI
@@ -128,10 +129,10 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
-  # E2E：按浏览器分片并行（M2-P4）。每片自己构建（E2E 要用构建产物），跑一个浏览器的全部用例；
-  # 重启用例（US-M1-10）只在带 chromium 的那一片里跑一次（playwright.config.ts）
+  # E2E：按浏览器并行（M2-P4），每个浏览器再拆三段（M6-P6）。每段自己构建（E2E 要用构建产物）；
+  # 重启用例（US-M1-10）只在 chromium 的崩溃与重启一段里跑一次（playwright.config.ts）
   e2e:
-    name: pnpm verify --ci --scope=e2e（${{ matrix.browser }}）
+    name: pnpm verify --ci --scope=e2e（${{ matrix.browser }} ${{ matrix.part == 'crash' && '崩溃与重启' || format('{0}/2', matrix.part) }}）
     runs-on: ubuntu-24.04
     # WebKit 整批 120 分钟，其他分片仍为 90 分钟；独立 15 分钟收尾与最多 1 分钟强制核验保持。
     # 外层 step/job 同步给 WebKit 增加 30 分钟；原单例时限、次数、重试与资源限制不变。
@@ -140,6 +141,7 @@ jobs:
       fail-fast: false
       matrix:
         browser: [chromium, chrome, webkit, msedge]
+        part: ['1', '2', crash]
     services:
       postgres:
         # 与 deploy/dev/compose.yaml 同一个镜像（18.7-alpine 的多架构索引摘要）
@@ -162,6 +164,7 @@ jobs:
       NERVE_TEST_LSOF_MODE: github-ubuntu-sudo
       NERVE_TEST_DATABASE_URL: postgres://nerve:nerve_ci_only@127.0.0.1:5432/nerve_office
       E2E_BROWSERS: ${{ matrix.browser }}
+      E2E_PART: ${{ matrix.part == 'crash' && 'after-browsers' || format('browsers:{0}/2', matrix.part) }}
       E2E_LOGIN_POPUP_DIAGNOSTIC: ${{ matrix.browser == 'webkit' && '1' || '' }}
       E2E_CONTEXT_CLOSE_DIAGNOSTIC: ${{ (matrix.browser == 'chrome' || matrix.browser == 'msedge') && '1' || '' }}
     steps:
@@ -203,7 +206,7 @@ jobs:
         id: e2e-prepare
         env:
           # runner 上下文仅在步骤环境可用。目录仍在 outputDir 外，重跑也不覆盖旧记录。
-          NERVE_CI_E2E_STATE: ${{ runner.temp }}/nerve-e2e-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.browser }}
+          NERVE_CI_E2E_STATE: ${{ runner.temp }}/nerve-e2e-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.browser }}-${{ matrix.part }}
         run: |
           node tools/src/ci/e2e-cli.ts prepare
           printf 'NERVE_CI_E2E_STATE=%s\n' "$NERVE_CI_E2E_STATE" >> "$GITHUB_ENV"
@@ -237,7 +240,7 @@ jobs:
         if: always() && steps.e2e-quiescence.outcome == 'success' && steps.e2e-report-check.outcome == 'success' && steps.profile-archive.outcome == 'success'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: e2e-reports-${{ matrix.browser }}-${{ github.run_id }}
+          name: e2e-reports-${{ matrix.browser }}-${{ matrix.part }}-${{ github.run_id }}
           path: |
             tests/e2e/playwright-report/
             tests/e2e/test-results/
@@ -258,7 +261,7 @@ jobs:
         if: always() && steps.e2e-diagnostics-prepare.outcome == 'success'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: e2e-supervisor-${{ matrix.browser }}-${{ github.run_id }}
+          name: e2e-supervisor-${{ matrix.browser }}-${{ matrix.part }}-${{ github.run_id }}
           path: ${{ env.NERVE_CI_E2E_STATE }}-diagnostics/
           retention-days: 14
           if-no-files-found: error

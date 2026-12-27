@@ -213,7 +213,7 @@ full10因启动时已使用旧包装器，曾由`guard-archive-review.py`独立�
 
 ## CI 安装前的小型能力预检
 
-现有 verify、四浏览器分片及 container job 在检出代码后、安装 Node/pnpm/依赖/浏览器之前，运行 `python3 -B tools/test-resources/run.py ci-preflight -- /usr/bin/true`。只创建本轮预登记的 KiB 级目录，使用下面明确批准的托管 VM 策略，不再注入服务 ID。预检只能说明当前登记、查询、稳定导出及预算路径可用，不替代真实测试结束时的核验，也不独立证明所有外部引用均可识别。
+现有 verify、E2E 的各片（四个浏览器，M6-P6 起每个再拆三段）及 container job 在检出代码后、安装 Node/pnpm/依赖/浏览器之前，运行 `python3 -B tools/test-resources/run.py ci-preflight -- /usr/bin/true`。只创建本轮预登记的 KiB 级目录，使用下面明确批准的托管 VM 策略，不再注入服务 ID。预检只能说明当前登记、查询、稳定导出及预算路径可用，不替代真实测试结束时的核验，也不独立证明所有外部引用均可识别。
 
 紧接的 `ci_preflight_receipt.py` 步骤使用 `if: always()`，无需 pnpm，向原 job 日志输出最多 64 KiB 的安全 JSON 摘要，最多读取 128 个登记目录、输出 4 个 `ci-preflight` 运行。只读核对 owner/台账与锁，拒绝链接、FIFO、活跃或不可信记录；单台账最多 64 KiB。仅包含运行身份、状态、有限错误与 scratch/短根是否仍存在，不输出 command/env、不读取或上传 scratch 内容。收集成功不等于预检通过或资源已回收；缺失和拒绝必须显式记录。预检失败仍令 job 失败，后续重型步骤不会启动；日志经既有 CI 原件收集路径保存。
 

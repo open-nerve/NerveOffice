@@ -13,6 +13,10 @@ import { parseWorkflow, PLAYWRIGHT_CONFIG, playwrightBrowsers, runsChecks, stepL
 const WORKFLOW = '.github/workflows/ci.yml'
 // eslint-disable-next-line no-template-curly-in-string -- GitHub Actions 的表达式原文，不是模板字符串
 const MATRIX_BROWSER = '${{ matrix.browser }}'
+/** 每个浏览器拆成的几段：浏览器项目对半分两片，崩溃与重启项目单独一段（playwright.config.ts 的 E2E_PART） */
+const PARTS: readonly string[] = ['1', '2', 'crash']
+// eslint-disable-next-line no-template-curly-in-string -- GitHub Actions 的表达式原文
+const MATRIX_PART = '${{ matrix.part == \'crash\' && \'after-browsers\' || format(\'browsers:{0}/2\', matrix.part) }}'
 // eslint-disable-next-line no-template-curly-in-string -- GitHub Actions 的表达式原文，只在 WebKit 分片启用现有补证
 const WEBKIT_LOGIN_POPUP_DIAGNOSTIC = '${{ matrix.browser == \'webkit\' && \'1\' || \'\' }}'
 
@@ -93,9 +97,9 @@ describe('US-M1-11 CI 的接线与 pnpm verify 的分片一致（规范 §9）',
   it('E2E 的浏览器矩阵是浏览器表里的全部浏览器（本机三个，另加 Edge），每片只跑自己的浏览器，装的也是它', () => {
     const e2e = workflow.jobs.e2e
     expect(e2e).toBeDefined()
-    // 矩阵里只有 browser 一项：exclude 去掉某个浏览器、include 给某片另加变量，都会让实际跑的组合与列出的不同（复核第二批 S-1）
-    expect(Object.keys(e2e?.strategy?.matrix ?? {}), '矩阵只有 browser（不用 exclude、include）').toEqual(['browser'])
-    const matrix = z.strictObject({ browser: z.array(z.string()) }).parse(e2e?.strategy?.matrix)
+    // 矩阵里只有 browser 与 part 两项：exclude 去掉某个组合、include 给某片另加变量，都会让实际跑的组合与列出的不同（复核第二批 S-1）
+    expect(Object.keys(e2e?.strategy?.matrix ?? {}), '矩阵只有 browser、part（不用 exclude、include）').toEqual(['browser', 'part'])
+    const matrix = z.strictObject({ browser: z.array(z.string()), part: z.array(z.string()) }).parse(e2e?.strategy?.matrix)
     const browsers = playwrightBrowsers(readText(PLAYWRIGHT_CONFIG))
     expect(browsers).toEqual(expect.arrayContaining(['chromium', 'chrome', 'webkit', 'msedge']))
     expect([...matrix.browser].sort()).toEqual([...browsers].sort())
@@ -103,6 +107,25 @@ describe('US-M1-11 CI 的接线与 pnpm verify 的分片一致（规范 §9）',
     expect(e2e?.env?.E2E_BROWSERS).toBe(MATRIX_BROWSER)
     expect(e2e?.strategy?.['fail-fast']).toBe(false)
     expect(e2e?.steps.some(step => (step.run ?? '').includes(`playwright install --with-deps ${MATRIX_BROWSER}`))).toBe(true)
+  })
+
+  // 用例随 M6-P4、P5 变多，Chromium、Edge 两片在 main 的 #131 上跑到整批的 90 分钟被停下（M6-P6 S1）。拆片之后用例、断言、时限都不变：
+  // 几段合起来恰好是原来那一片，由 tests/e2e/support/playwright-projects.test.ts 按 Playwright 的实际列举核对
+  it('每个浏览器都拆成两片加崩溃与重启一段，经 E2E_PART 选；各段的登记目录与报告各有名字，互不覆盖', () => {
+    const e2e = workflow.jobs.e2e
+    expect(z.object({ part: z.array(z.string()) }).loose().parse(e2e?.strategy?.matrix).part).toEqual(PARTS)
+    expect(e2e?.env?.E2E_PART).toBe(MATRIX_PART)
+    // 别的 job 不设：设了会少跑
+    expect(workflow.env?.E2E_PART).toBeUndefined()
+    for (const [id, job] of Object.entries(workflow.jobs)) {
+      if (id !== 'e2e')
+        expect(job.env?.E2E_PART, id).toBeUndefined()
+      for (const step of job.steps)
+        expect(step.env?.E2E_PART, stepLabel(id, step)).toBeUndefined()
+    }
+    const names = (e2e?.steps ?? []).flatMap(step => (step.uses?.startsWith('actions/upload-artifact@') === true ? [z.object({ name: z.string() }).loose().parse(step.with).name] : []))
+    // eslint-disable-next-line no-template-curly-in-string -- GitHub Actions 的表达式原文
+    expect(names).toEqual(['e2e-reports-${{ matrix.browser }}-${{ matrix.part }}-${{ github.run_id }}', 'e2e-supervisor-${{ matrix.browser }}-${{ matrix.part }}-${{ github.run_id }}'])
   })
 
   it('另有容器 E2E 的 job（生产镜像，规范 §9）', () => {
@@ -165,8 +188,8 @@ describe('US-M1-11 CI 的接线与 pnpm verify 的分片一致（规范 §9）',
       for (const step of job.steps) {
         // 磁盘诊断失败只告警，不影响后续步骤与 job 结论（M5R-M-18）；其余任何一步都不能失败了也算通过
         expect(step['continue-on-error'], stepLabel(id, step)).toBe(step.run?.startsWith('python3 -B tools/test-resources/ci_disk_diagnostic.py ') === true ? true : undefined)
-        // 步骤级的 env 盖过 job 的：CI 改掉了重试与"出现重试即失败"就不生效，E2E_BROWSERS 改掉了每片都跑同一个浏览器（复核第二批 S-1）
-        expect(Object.keys(step.env ?? {}).filter(name => ['CI', 'E2E_BROWSERS', 'NERVE_TEST_RESOURCE_POLICY', 'NERVE_TEST_LSOF_MODE'].includes(name)), stepLabel(id, step)).toEqual([])
+        // 步骤级的 env 盖过 job 的：CI 改掉了重试与"出现重试即失败"就不生效，E2E_BROWSERS、E2E_PART 改掉了每片都跑同一份（复核第二批 S-1）
+        expect(Object.keys(step.env ?? {}).filter(name => ['CI', 'E2E_BROWSERS', 'E2E_PART', 'NERVE_TEST_RESOURCE_POLICY', 'NERVE_TEST_LSOF_MODE'].includes(name)), stepLabel(id, step)).toEqual([])
       }
     }
   })
@@ -257,7 +280,7 @@ describe('US-M1-11 CI 的接线与 pnpm verify 的分片一致（规范 §9）',
     // prepare 的 step env 才能解析它；登记成功后经 GITHUB_ENV 交给后续检查与收尾。
     expect(workflow.jobs.e2e?.env?.NERVE_CI_E2E_STATE).toBeUndefined()
     // eslint-disable-next-line no-template-curly-in-string -- GitHub Actions 表达式原文
-    expect(steps[prepare]?.env?.NERVE_CI_E2E_STATE).toBe('${{ runner.temp }}/nerve-e2e-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.browser }}')
+    expect(steps[prepare]?.env?.NERVE_CI_E2E_STATE).toBe('${{ runner.temp }}/nerve-e2e-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.browser }}-${{ matrix.part }}')
     expect(steps[prepare]?.run?.trim().split('\n')).toEqual([
       'node tools/src/ci/e2e-cli.ts prepare',
       'printf \'NERVE_CI_E2E_STATE=%s\\n\' "$NERVE_CI_E2E_STATE" >> "$GITHUB_ENV"',

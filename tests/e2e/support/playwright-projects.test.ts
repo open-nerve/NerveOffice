@@ -146,8 +146,8 @@ function shardOf(browsers: string, part?: string): unknown {
   return configured('process.stdout.write(JSON.stringify(config.shard ?? null));', false, browsers, part)
 }
 
-describe('只跑其中一段（E2E_PART，托管 Mac 的 WebKit 拆片，需求方 2026-12-05）', () => {
-  it('不设时一次跑全部、不分片（本机与 CI 的原六项照旧）', () => {
+describe('只跑其中一段（E2E_PART：托管 Mac 的 WebKit 拆片，需求方 2026-12-05；M6-P6 起线上每个浏览器都拆）', () => {
+  it('不设时一次跑全部、不分片（本机与容器 E2E 照旧）', () => {
     expect(shardOf('webkit')).toBeNull()
     expect(projects(false, 'webkit').map(project => project.name)).toEqual(['webkit', 'crash-webkit'])
   })
@@ -178,7 +178,17 @@ describe('只跑其中一段（E2E_PART，托管 Mac 的 WebKit 拆片，需求�
 })
 
 describe('拆开的几段按 Playwright 实际列举：合起来恰好是原来那一片（用例不变）', () => {
-  // 两片是托管 Mac 的拆法，三片是本机 Docker 的 Linux 全套的（tools/test-resources/linux-browser-profiles.json）
+  // 线上的四片都照两片加一段拆（ci.yml）。Chrome、Edge 与 Chromium 收到同样的文件，重启项目只随 Chromium：核对它与 WebKit 就够
+  it('Chromium：两片与 after-browsers 互不重叠，合起来恰好是原来的一片，重启与崩溃项目都在 after-browsers', () => {
+    const whole = listed('chromium')
+    const parts = ['browsers:1/2', 'browsers:2/2', 'after-browsers'].map(part => listed('chromium', part))
+    expect(parts.map(part => part.length > 0), '每段都有').toEqual([true, true, true])
+    expect(parts.flat().sort()).toEqual([...whole].sort())
+    expect(new Set(parts.flat()).size, '互不重叠').toBe(whole.length)
+    expect([...new Set(parts[2]?.map(test => test.split(' ')[0]))].sort()).toEqual(['crash-chromium', 'restart'])
+  }, 300_000)
+
+  // 两片是托管 Mac 与线上的拆法，三片是本机 Docker 的 Linux 全套的（tools/test-resources/linux-browser-profiles.json）
   it('WebKit：两片、三片都互不重叠、合起来恰好是原来的浏览器项目，after-browsers 恰好是原来的崩溃项目', () => {
     const whole = listed('webkit')
     const browserTests = whole.filter(test => test.startsWith('webkit '))
