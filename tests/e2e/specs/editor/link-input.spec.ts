@@ -53,19 +53,26 @@ async function pointInCell(page: Page, a1: string, xFraction: number): Promise<{
 }
 
 /**
- * 双击打开富文本单元格的编辑器，等编辑器的画布真正盖住这一格之后，把鼠标移开再移回这一格。编辑器是双击之后异步打开的：
- * 打开之前悬停，鼠标事件落在底层表格画布上，之后不再移动，链接浮层就不会出现（M5-P8 托管 Mac 第 3 轮 trace：双击后 0 毫秒即悬停）。
- * 编辑器的容器（sheets-ui 的 EditorContainer，data-u-comp="editor"）不编辑时在 (-1000, -1000)、宽高为 0，打开时才移到这一格上；
- * 里面 Docs 画布的尺寸在下一个宏任务里才调整，链接浮层要靠落在这块画布上的鼠标事件，所以等该点的元素是容器里的画布。
- * 双击时鼠标已停在这一格上，原地再悬停不一定产生新的移动，所以先移开。
+ * 等单元格编辑器的画布盖住页面上的一点。编辑器的容器（sheets-ui 的 EditorContainer，data-u-comp="editor"）不编辑时在 (-1000, -1000)、
+ * 宽高为 0，打开时才移到这一格上；里面 Docs 画布的尺寸由 0 毫秒的定时器调整，在那之前是 0×0。链接浮层只在这块画布收到鼠标移动时重算：
+ * 移动落在容器上，之后画布放大到鼠标底下，浏览器只报“进入”、不报“移动”，鼠标不再动的话浮层就不会出现
+ * （DEF-102，托管 Mac #23 的录像：双击之后约 110 毫秒移的鼠标，画布还是 0×0。人的鼠标一动就是一串移动，碰不上）
  */
-async function openRichEditorAndHover(page: Page, a1: string): Promise<void> {
-  await openCellEditor(page, a1)
-  const point = await pointInCell(page, a1, 0.5)
+async function waitForEditorCanvas(page: Page, a1: string, point: { readonly x: number, readonly y: number }): Promise<void> {
   await expect.poll(async () => page.evaluate(({ x, y }) => {
     const target = document.elementFromPoint(x, y)
     return target instanceof HTMLCanvasElement && target.closest('[data-u-comp="editor"]') != null
   }, point), { message: `等单元格编辑器的画布盖住 ${a1}` }).toBe(true)
+}
+
+/**
+ * 双击打开富文本单元格的编辑器，等编辑器的画布真正盖住这一格之后，把鼠标移开再移回这一格。编辑器是双击之后异步打开的：
+ * 打开之前悬停，鼠标事件落在底层表格画布上，之后不再移动，链接浮层就不会出现（M5-P8 托管 Mac 第 3 轮 trace：双击后 0 毫秒即悬停）。
+ * 双击时鼠标已停在这一格上，原地再悬停不一定产生新的移动，所以先移开。
+ */
+async function openRichEditorAndHover(page: Page, a1: string): Promise<void> {
+  await openCellEditor(page, a1)
+  await waitForEditorCanvas(page, a1, await pointInCell(page, a1, 0.5))
   await page.mouse.move(1, 1)
   // 同一屏幕坐标此时由上层 Docs 画布接收鼠标，不能等待底层 sheet canvas 收到事件。
   await hoverCell(page, a1, { force: true })
@@ -301,6 +308,7 @@ for (const { action, text, ranges, apply } of pendingLinkActions) {
     // 新增前文使链接向右移动；在默认列宽的 3/4 处移动真实鼠标，命中中间链接。
     // 只读获取画布坐标，不改 popup 类型、焦点或命令；不等待旧菜单自行消失。
     const point = await pointInCell(page, 'B3', 0.75)
+    await waitForEditorCanvas(page, 'B3', point)
     await page.mouse.move(point.x, point.y)
     const mark = await commandMark(page)
     await apply(page)
