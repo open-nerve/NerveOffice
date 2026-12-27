@@ -193,6 +193,18 @@ class EvidenceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             subject.verify_source(self.root / 'copy', proof)
 
+    def test_wrong_permissions_name_the_file_before_copy(self):
+        # `pnpm patch-commit` 写出来的补丁是 600，git 只记可执行位、看不出差别（M6-P4 S7 遇到过，当时报的是字节对不上）
+        (self.repo / 'input.txt').chmod(0o600)
+        with self.assertRaisesRegex(ValueError, 'source-mode: input.txt'):
+            self.snapshot()
+        self.assertFalse((self.root / 'copy').exists())
+        (self.repo / 'input.txt').chmod(0o644)
+        proof = self.snapshot()
+        (self.root / 'copy/input.txt').chmod(0o600)
+        with self.assertRaisesRegex(ValueError, 'source-mode: input.txt'):
+            subject.verify_source(self.root / 'copy', proof)
+
     def test_drift_and_parent_symlink_fail_verification(self):
         proof = self.snapshot()
         (self.root / 'copy/input.txt').write_text('drift')

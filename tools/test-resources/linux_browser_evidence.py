@@ -123,6 +123,12 @@ def sha(path):
     return digest.hexdigest()
 
 
+def check_mode(path, name, mode):
+    # git 只记可执行位，git status 看不出 600 与 644 的差别：点名文件，免得当成内容变了去找
+    if stat.S_IMODE(path.stat().st_mode) != mode:
+        raise ValueError(f'source-mode: {name}')
+
+
 def link_target(entry, entries):
     link = entry['link']
     if not isinstance(link, str) or not link or link.startswith('/') or '\\' in link:
@@ -159,6 +165,7 @@ def snapshot_source(repo, destination, manifest):
             source = safe_path(repo, name)
             if not source.is_file() or source.stat().st_size > 64 * 1024 ** 2:
                 raise ValueError('source-size')
+            check_mode(source, name, int(mode, 8) & 0o777)
             raw = source.read_bytes()
         if hashlib.sha1(b'blob ' + str(len(raw)).encode() + b'\0' + raw).hexdigest() != blob:
             raise ValueError('source-bytes')
@@ -208,8 +215,8 @@ def verify_source(repo, proof):
         if entry['path'] in names or not path.is_file():
             raise ValueError('source-mode')
         names.add(entry['path'])
-        if (path.stat().st_size != entry['bytes'] or stat.S_IMODE(path.stat().st_mode) != entry['mode']
-                or sha(path) != entry['sha256']):
+        check_mode(path, entry['path'], entry['mode'])
+        if path.stat().st_size != entry['bytes'] or sha(path) != entry['sha256']:
             raise ValueError('source-bytes')
     return {'head': proof['head'], 'files': len(names), 'verified': True}
 
