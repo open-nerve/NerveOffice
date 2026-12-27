@@ -93,7 +93,7 @@ async function storedType(documentId: string): Promise<{ readonly type: string, 
 }
 
 test.describe('US-M6-15 文字文档的可靠性（M6-P5）', { tag: '@test-build' }, () => {
-  test('US-M6-15 断网时接着写：拼音打到一半断的网，选定的字照样进正文；存在本机、说明已离线，过了一分钟也不发保存；恢复联网之后自动同步一次，一个字不少', async ({ page, context }) => {
+  test('US-M6-15 A15：断网时接着写了十分钟——拼音打到一半断的网，选定的字照样进正文；每一分钟的都存在本机、说明已离线，不发保存；编辑权到期、没有人接手，恢复联网之后自动同步一次，一个字不少', async ({ page, context }) => {
     await page.clock.install()
     const author = await createUser('doc-offline', '作者')
     const documentId = await openDoc(page, 'doc-offline', undefined, author)
@@ -103,25 +103,35 @@ test.describe('US-M6-15 文字文档的可靠性（M6-P5）', { tag: '@test-buil
     const base = await stream(page)
     const at = await toParagraphEnd(page)
     await leaveComposing(page, base, at)
-    const expected = inserted(base, at, '你好，断网时写的')
+    let written = '你好，断网时写的'
+    const expectKept = async () => {
+      await expectLocalStream(page, { userId: author.id, documentId }, secret, inserted(base, at, written))
+      await expect(page.locator('[data-slot="local-save-status"] summary')).toHaveText('已离线，修改已保存在本机')
+    }
     await context.setOffline(true)
     try {
       await dispatchImeGroups(page, [commitGroup('webkit', '你好')])
       await page.keyboard.insertText('，断网时写的')
-      expect(await stream(page)).toBe(expected)
-      await expectLocalStream(page, { userId: author.id, documentId }, secret, expected)
-      await expect(page.locator('[data-slot="local-save-status"] summary')).toHaveText('已离线，修改已保存在本机')
-      // 停下 2 秒就该上传了：拨过一分钟再看
-      await page.clock.fastForward(60_000)
-      await expect(page.locator('[data-slot="local-save-status"] summary')).toHaveText('已离线，修改已保存在本机')
+      expect(await stream(page)).toBe(inserted(base, at, written))
+      for (let minute = 1; minute <= 10; minute += 1) {
+        await expectKept()
+        // 停下 2 秒就该上传了：每次拨过一分钟，再接着写
+        await page.clock.fastForward(60_000)
+        const more = `，第 ${minute} 分钟`
+        await page.keyboard.insertText(more)
+        written += more
+      }
+      await expectKept()
       expect(writes.saves, '断网时不发保存').toHaveLength(0)
+      // 页面的时钟不代表数据库的时间：让真实的编辑权也到期
+      await expireEditLease(documentId)
     }
     finally {
       await context.setOffline(false)
     }
     await expect(saveStatus(page)).toHaveText('已保存到云端')
     expect(writes.saves, '同步一次').toHaveLength(1)
-    expect(await savedStream(page, documentId)).toBe(expected)
+    expect(await savedStream(page, documentId)).toBe(inserted(base, at, written))
   })
 
   test('US-M6-15 A08：保存在途时接着写——回包之后仍是“有未保存的修改”，云端是捕获那一刻的内容；停下之后再存一次，后来写的也在', async ({ page }) => {

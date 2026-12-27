@@ -140,7 +140,7 @@ test.describe('US-M6-05 浮动图片的位置与绕排（M6-P4 S10）', { tag: '
     }
   })
 
-  test('US-M6-05 四周型的图片：在一段里拖两次、拖大、按方向键，都落在该在的地方，下面没有字；保存之后重新打开还在原处', async ({ page }) => {
+  test('US-M6-05 四周型的图片：在一段里拖两次、拖大（一步撤销重做）、按方向键，都落在该在的地方，下面没有字；保存之后重新打开还在原处', async ({ page }) => {
     const { documentId, drawingId } = await openWithImage(page, 'float-square', 0)
     await wrapAs(page, drawingId, '四周型')
     expect(await textUnder(page, drawingId), '改成四周型').toBe('')
@@ -162,6 +162,12 @@ test.describe('US-M6-05 浮动图片的位置与绕排（M6-P4 S10）', { tag: '
     await wait(page, QUIET_MS)
     await expectDrawingAt(page, drawingId, small, '左上角不动')
     expect(await textUnder(page, drawingId), '拖大之后').toBe('')
+    const large = await drawingRect(page, drawingId)
+    await undoByShortcut(page)
+    await expect.poll(async () => (await drawingRect(page, drawingId)).width, { message: '撤销一次：回到原来的大小' }).toBeCloseTo(small.width, 0)
+    await redoByShortcut(page)
+    await expect.poll(async () => (await drawingRect(page, drawingId)).width, { message: '重做一次：又拖大了' }).toBeCloseTo(large.width, 0)
+    await wait(page, QUIET_MS)
     await nudge(page, drawingId, 5)
     expect(await textUnder(page, drawingId), '方向键之后').toBe('')
 

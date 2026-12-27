@@ -171,16 +171,19 @@ test.describe('US-M6-10 组字的两种提交顺序（装着输入策略）', { 
     await expectSavedAndReopened(page, documentId)
   })
 
-  test('五笔式的组字（组字中是字母，提交汉字）：两种提交顺序各自上屏、撤销、重做正确，内容相同', async ({ page }) => {
-    await openDocAll(page, 'ime-wubi')
+  test('五笔式的组字（组字中是字母，提交汉字）：两种提交顺序各自上屏、撤销、重做正确，内容相同；保存重开一致', async ({ page }) => {
+    const documentId = await openDocAll(page, 'ime-wubi')
     const { chrome, webkit } = await composeBothOrders(page, PLAIN_SPOT, WUBI)
     expect(comparableDocContent(webkit), '两种顺序的内容相同').toEqual(comparableDocContent(chrome))
+    await expectComposed(page, PLAIN_SPOT, 'webkit', WUBI)
+    await expectSavedAndReopened(page, documentId)
   })
 
-  test('中文标点按 Safari 的序列（insertText 的 beforeinput 与 input，之后是 keyCode 229 的按下）：只进一个“，”；撤销、重做正确', async ({ page }) => {
-    await openDocAll(page, 'ime-comma')
+  test('中文标点按 Safari 的序列（insertText 的 beforeinput 与 input，之后是 keyCode 229 的按下）：只进一个“，”；撤销、重做正确；保存重开一致', async ({ page }) => {
+    const documentId = await openDocAll(page, 'ime-comma')
     const { before, after } = await expectInput(page, PLAIN_SPOT, '中文标点', '，', async () => dispatchImeGroups(page, safariPunctuationGroups('，', COMMA)))
     expect(countOf(after, '，') - countOf(before, '，'), '只进一个“，”（229 的按下没有再插一次）').toBe(1)
+    await expectSavedAndReopened(page, documentId)
   })
 
   test('Chromium 的交叉核对：经 CDP 的 Input.imeSetComposition 驱动浏览器自己的组字，上屏、撤销、重做正确，与合成的 Chrome 顺序结果相同', async ({ page, browserName }) => {

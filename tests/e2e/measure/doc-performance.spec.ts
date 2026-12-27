@@ -5,7 +5,7 @@
 // 2. 键入与组字（2 万字）：每次按键、每次组合更新，从事件的 timeStamp 到光标右边那一段画布变了为止，隔 350 毫秒一次，不排队
 //    （M0-P5 “画出来”的口径，spikes/m0/e2e/v13-perf.spec.ts，取画布的位置改为在事件到达时定下）；再每 40 毫秒键入一个字，记主线程最长的一次阻塞；
 // 3. 保存（两份样本）：改一处、停下，等到“已保存在本机”与“已保存到云端”，ROUNDS 次。记停下到存在本机、捕获的同步耗时、捕获到存上云端、
-//    一次保存请求从发出到收到回应（本机回环，是服务端处理耗时的上界）。自动保存照常运行，持久目录与真实的发件箱 Worker；
+//    一次上传从开始调度到收到回应（含排队与准备请求；本机回环，是服务端处理耗时的上界）。自动保存照常运行，持久目录与真实的发件箱 Worker；
 // 4. 同 3，1 MiB 的一份，网络加上 100 毫秒往返、20 Mbps（CDP，只有 Chromium 内核）。
 // 结果写在 measure/test-results/doc/<浏览器>-<哪一项>.json（下一次实测覆盖）。
 // 次数：MEASURE_DOC_ROUNDS（默认 20，正式的报告至少 20）。用到探针与自动保存的日志，只能对测试构建跑
@@ -258,7 +258,7 @@ interface SaveSample {
   readonly captureMs: number
   /** 开始捕获到“已保存到云端” */
   readonly captureToCloudMs: number
-  /** 保存请求从发出到收到回应 */
+  /** 一次上传从开始调度到收到回应：含排队与准备请求 */
   readonly requestMs: number
 }
 
@@ -368,9 +368,13 @@ for (const { id: name, sample, slow, network } of SAVE_CASES) {
         samples.push(await saveOnce(page, `实测${round}`))
     }
     finally {
-      const summary = Object.fromEntries(METRICS.map(metric => [metric, distribution(samples.map(entry => entry[metric]))]))
-      write(testInfo.project.name, name, sample, { network, rounds: ROUNDS, summary, samples })
-      await context.close()
+      try {
+        const summary = Object.fromEntries(METRICS.map(metric => [metric, distribution(samples.map(entry => entry[metric]))]))
+        write(testInfo.project.name, name, sample, { network, rounds: ROUNDS, summary, samples })
+      }
+      finally {
+        await context.close()
+      }
     }
     checkTargets(samples, sample, slow)
   })

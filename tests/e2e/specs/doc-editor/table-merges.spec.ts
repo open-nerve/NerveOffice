@@ -155,7 +155,7 @@ test.describe('US-M6-04 有合并的格子的表格（M6-P4 S11）@test-build', 
     await expectSavedAndReopened(page, documentId)
   })
 
-  test('US-M6-04 Tab 依次走过看得见的格子，合并掉的跳过；最后一格再按在下面插入一行，接着打字；Shift+Tab 往回走', async ({ page }) => {
+  test('US-M6-04 Tab 依次走过看得见的格子，合并掉的跳过；最后一格再按在下面插入一行，一步撤销重做，接着打字；Shift+Tab 往回走；保存重开一致', async ({ page }) => {
     const documentId = await openWithTable(page, 'merges-tab')
     await setDocSelection(page, '标题', 2)
     await wait(page, QUIET_MS)
@@ -166,10 +166,11 @@ test.describe('US-M6-04 有合并的格子的表格（M6-P4 S11）@test-build', 
       await page.keyboard.type(String(index))
       await wait(page, QUIET_MS)
     }
-    expect(await drawn(page)).toEqual([['标题', '←', '←'], ['1', '2', '3'], ['↑', '4', '5'], ['6', '7', '←']])
+    const walked = [['标题', '←', '←'], ['1', '2', '3'], ['↑', '4', '5'], ['6', '7', '←']]
+    expect(await drawn(page)).toEqual(walked)
     await page.keyboard.press('Tab')
     await expect.poll(async () => drawn(page), { message: '最后一格再按：下面插入一行' }).toHaveLength(5)
-    await wait(page, QUIET_MS)
+    await expectOneStep(page, walked, await drawn(page))
     await page.keyboard.type('8')
     await expect.poll(async () => (await drawn(page))[4]).toEqual(['8', '', ''])
     await wait(page, QUIET_MS)
