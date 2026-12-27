@@ -3,10 +3,12 @@
 // 文档经接口新建，再按真实的租约与保存协议存进样本（support/asset-protocol.ts 的 saveAssetSnapshot）：图片的引用由保存建立，不直接写库，
 // 打开时图片读得出来；不带图片的几份也这样建，各份的修订号都是 2
 import type { Page } from '@playwright/test'
+import type { TestUser } from './database.ts'
 import type { RoundtripValues } from './doc-roundtrip.ts'
 import { saveAssetSnapshot, uploadAsset } from './asset-protocol.ts'
 import { CURRENT_DOC_CLIENT } from './client-format.ts'
-import { instantiate, ROUNDTRIP_IMAGES } from './doc-roundtrip.ts'
+import { createDocDocument } from './database.ts'
+import { convergedTemplate, instantiate, ROUNDTRIP_IMAGES } from './doc-roundtrip.ts'
 import { createDocumentThroughApi, savedContent } from './sheet.ts'
 
 /** 存进样本之后文档的修订号：新建是 1，存进样本是 2 */
@@ -32,4 +34,15 @@ export async function createRoundtripDocument(page: Page, template: string, imag
   const values: RoundtripValues = { unitId: (await savedContent(page, documentId)).snapshot.id, images }
   await saveAssetSnapshot(page, documentId, instantiate(template, values), CURRENT_DOC_CLIENT)
   return { documentId, values }
+}
+
+/**
+ * 同上，带标题 title（页面以作者 owner 登录着）。文档直接写库：经接口新建的那一刻已经用掉当小时的一条历史（修订 1，空白），这样建的，
+ * 存进样本的那一次保存留下历史（修订 2）。交回文档 id
+ */
+export async function createTitledRoundtripDocument(page: Page, owner: TestUser, title: string, template = convergedTemplate('doc-all')): Promise<string> {
+  const documentId = await createDocDocument(owner, title)
+  const unitId = (await savedContent(page, documentId)).snapshot.id
+  await saveAssetSnapshot(page, documentId, instantiate(template, { unitId, images: await uploadRoundtripImages(page) }), CURRENT_DOC_CLIENT)
+  return documentId
 }

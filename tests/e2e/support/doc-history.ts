@@ -3,14 +3,14 @@ import type { DocumentHistorySummary } from '@nerve-office/contracts'
 import type { Page } from '@playwright/test'
 import type { TestUser } from './database.ts'
 import { documentHistoryListResponseSchema } from '@nerve-office/contracts'
-import { saveAssetSnapshot } from './asset-protocol.ts'
-import { CURRENT_DOC_CLIENT } from './client-format.ts'
-import { createDocDocument, createUser } from './database.ts'
-import { ROUNDTRIP_REVISION, uploadRoundtripImages } from './doc-roundtrip-documents.ts'
-import { convergedTemplate, instantiate } from './doc-roundtrip.ts'
+import { createUser } from './database.ts'
+import { createTitledRoundtripDocument, ROUNDTRIP_REVISION } from './doc-roundtrip-documents.ts'
 import { expect } from './fixtures.ts'
 import { loginThroughApi } from './session.ts'
 import { savedContent } from './sheet.ts'
+
+/** 这份文档的标题：里面没有“文字文档”，核对类型时不会认错 */
+export const DOC_HISTORY_TITLE = '季度计划'
 
 export interface DocHistoryScene {
   readonly owner: TestUser
@@ -20,16 +20,11 @@ export interface DocHistoryScene {
   readonly text: string
 }
 
-/**
- * 一份存进了样本的文字文档与它的历史（修订 2）。文档直接写库：经接口新建的那一刻已经用掉当小时的一条（修订 1，空白），
- * 同一小时里再保存不另留
- */
-export async function prepareDocHistory(page: Page, prefix: string, template = convergedTemplate('doc-all')): Promise<DocHistoryScene> {
+/** 一份存进了样本（模板默认 doc-all 的收敛形态）的文字文档与它的历史（修订 2） */
+export async function prepareDocHistory(page: Page, prefix: string, template?: string): Promise<DocHistoryScene> {
   const owner = await createUser(prefix)
   await loginThroughApi(page, owner)
-  const documentId = await createDocDocument(owner, '文字文档的历史')
-  const unitId = (await savedContent(page, documentId)).snapshot.id
-  await saveAssetSnapshot(page, documentId, instantiate(template, { unitId, images: await uploadRoundtripImages(page) }), CURRENT_DOC_CLIENT)
+  const documentId = await createTitledRoundtripDocument(page, owner, DOC_HISTORY_TITLE, template)
   const response = await page.request.get(`/api/documents/${documentId}/history`)
   expect(response.status(), await response.text()).toBe(200)
   const history = documentHistoryListResponseSchema.parse(await response.json()).items.find(item => item.revision === ROUNDTRIP_REVISION)
