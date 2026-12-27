@@ -1,6 +1,7 @@
 import type { DraftCatalogRow } from '../../shared/local-drafts/draft-catalog.ts'
 import { documentPagePath } from '@nerve-office/contracts'
 import { useId, useRef } from 'react'
+import { messages } from '../../shared/i18n/index.ts'
 import { editorMessages } from '../../shared/i18n/zh-cn/editor.ts'
 import { localDraftsMessages as text } from '../../shared/i18n/zh-cn/local-drafts.ts'
 import { useFocusRescue } from '../../shared/lib/use-focus-rescue.ts'
@@ -32,7 +33,10 @@ export function DraftRow({ row, disabled, copyPending, cleanupRetry, onCopy, onD
     <li ref={rescue} aria-labelledby={titleId} className="min-w-0 space-y-3 p-4" data-draft-id={row.documentId}>
       <div className="min-w-0 space-y-1">
         <h2 id={titleId} ref={headingRef} tabIndex={-1} data-draft-heading className="truncate font-medium outline-none focus-visible:ring-3 focus-visible:ring-ring/50" title={row.title ?? text.unknownTitle}>{row.title ?? text.unknownTitle}</h2>
-        <p className="text-xs text-muted-foreground">{draftTime(row.updatedAt)}</p>
+        <p className="text-xs text-muted-foreground">
+          {row.type !== undefined && `${messages.documents.typeName(row.type)} · `}
+          {draftTime(row.updatedAt)}
+        </p>
       </div>
       <StatusRegion className="text-sm" keepFocusInView>{operation === undefined ? status.summary : editorMessages.recovery.operation[operation]}</StatusRegion>
       <StatusRegion className="text-sm text-muted-foreground" keepFocusInView>{status.details}</StatusRegion>

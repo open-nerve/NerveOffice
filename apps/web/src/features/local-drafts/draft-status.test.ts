@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { draftStatus } from './draft-status.ts'
 
 const ready: RecoveryView = { stage: 'ready', decision: { kind: 'restore', baseRevision: 1, formulasPending: false, reason: 'fast-forward' }, updatedAt: 1, operation: undefined, cleanup: undefined, copy: { kind: 'idle' }, notice: undefined, problem: undefined }
-const row: DraftCatalogRow = { documentId: 'doc', title: '标题', updatedAt: 1, mirrorOnly: false, access: 'accessible', recovery: ready }
+const row: DraftCatalogRow = { documentId: 'doc', title: '标题', type: 'sheet', updatedAt: 1, mirrorOnly: false, access: 'accessible', recovery: ready }
 
 describe('本机草稿事实的页面说明', () => {
   it('只有镜像而主记录不在时说明待核对，不显示无草稿', () => {

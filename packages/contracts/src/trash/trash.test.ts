@@ -16,6 +16,7 @@ const entry = {
   id: ENTRY_ID,
   spaceId: SPACE_ID,
   kind: 'folder',
+  documentType: null,
   title: '资料',
   deletedBy: { id: USER_ID, username: 'amy', displayName: '艾米' },
   deletedAt: '2026-09-30T01:00:00.000Z',
@@ -39,6 +40,12 @@ describe('删除单元', () => {
     expect(trashListResponseSchema.parse({ items: [orphan], nextCursor: 'abc' }).items).toEqual([orphan])
     expect(trashListResponseSchema.safeParse({ items: [{ ...entry, kind: 'space' }], nextCursor: null }).success).toBe(false)
     expect(trashListResponseSchema.safeParse({ items: [{ ...entry, documentCount: -1 }], nextCursor: null }).success).toBe(false)
+  })
+
+  it('US-M6-14 单独删除的文档带类型；没见过的类型按 unknown，不让整个列表失败；没有这个字段的响应被拒绝', () => {
+    const typeOf = (documentType: unknown): unknown => trashListResponseSchema.parse({ items: [{ ...entry, kind: 'document', documentType }], nextCursor: null }).items[0]?.documentType
+    expect(['sheet', 'doc', 'whiteboard', null].map(typeOf)).toEqual(['sheet', 'doc', 'unknown', null])
+    expect(trashListResponseSchema.safeParse({ items: [{ ...entry, documentType: undefined }], nextCursor: null }).success).toBe(false)
   })
 })
 

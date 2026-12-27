@@ -101,7 +101,7 @@ const LINK_MISSING_MESSAGES: Record<OneTimeLinkPurpose, string> = {
 const DOCUMENT_TYPE_NAMES: Record<ResponseDocumentType, string> = {
   sheet: '表格',
   doc: '文字文档',
-  unknown: '未知类型',
+  unknown: '未知类型（请刷新页面）',
 }
 
 /** 新建某一类的按钮（M6-P2 S7）："新建表格"、"新建文字文档"；新建的说明里请人再点时也照它称呼 */

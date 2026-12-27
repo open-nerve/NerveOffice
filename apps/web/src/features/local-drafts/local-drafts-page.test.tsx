@@ -13,7 +13,7 @@ const AT = Date.UTC(2026, 9, 14, 2)
 function setup(patch: Partial<DraftCatalogView> = {}) {
   let state: DraftCatalogView = {
     checked: true,
-    rows: [{ documentId: ID, title: '预算表', updatedAt: AT, mirrorOnly: false, access: 'accessible', recovery: { stage: 'ready', decision: { kind: 'restore', baseRevision: 1, formulasPending: false, reason: 'fast-forward' }, updatedAt: AT, operation: undefined, copy: { kind: 'idle' }, cleanup: undefined, notice: undefined, problem: undefined } }],
+    rows: [{ documentId: ID, title: '预算表', type: 'sheet', updatedAt: AT, mirrorOnly: false, access: 'accessible', recovery: { stage: 'ready', decision: { kind: 'restore', baseRevision: 1, formulasPending: false, reason: 'fast-forward' }, updatedAt: AT, operation: undefined, copy: { kind: 'idle' }, cleanup: undefined, notice: undefined, problem: undefined } }],
     completedCopies: [],
     uncertainCopies: [],
     busy: undefined,
@@ -76,6 +76,20 @@ describe('本机草稿页面的动作和焦点', () => {
     expect(screen.getByText(/此设备、此浏览器/)).toBeInTheDocument()
     expect(screen.getByRole('link', { name: '打开文档恢复' })).toHaveAttribute('href', `/documents/${ID}`)
     expect(document.title).toContain('本机草稿')
+  })
+
+  it('US-M6-14 标题下面写类型与修改时间；没见过的类型请人刷新页面；读不到事实时只写时间', () => {
+    const h = setup()
+    const details = (): string | null | undefined => screen.getByRole('listitem').querySelector('h2')?.nextElementSibling?.textContent
+    const [row] = h.catalog.view().rows
+    const time = details()?.replace('表格 · ', '')
+    expect(details()).toBe(`表格 · ${time}`)
+    act(() => h.update({ rows: [{ ...row!, type: 'doc' }] }))
+    expect(details()).toBe(`文字文档 · ${time}`)
+    act(() => h.update({ rows: [{ ...row!, type: 'unknown' }] }))
+    expect(details()).toBe(`未知类型（请刷新页面） · ${time}`)
+    act(() => h.update({ rows: [{ ...row!, type: undefined, title: undefined }] }))
+    expect(details()).toBe(time)
   })
 
   it('只有完整检查后的空目录才显示空状态；不完整空列表必须给重试', async () => {

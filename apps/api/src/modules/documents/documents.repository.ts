@@ -495,6 +495,17 @@ export class DocumentsRepository {
     return rows.length
   }
 
+  /** 这些删除单元里各有哪一类文档（M6-P5）：回收站列表给单独删除的文档显示类型用，那样的单元里只有一份 */
+  async typesInTrashEntries(entryIds: readonly string[], transaction?: Transaction): Promise<ReadonlyMap<string, DocumentType>> {
+    if (entryIds.length === 0)
+      return new Map()
+    const rows = await executorOf(this.db, transaction)
+      .select({ trashEntryId: d.trashEntryId, type: d.type })
+      .from(d)
+      .where(inIdArray(d.trashEntryId, entryIds))
+    return new Map(rows.flatMap(row => row.trashEntryId === null ? [] : [[row.trashEntryId, row.type] as const]))
+  }
+
   /**
    * 每个删除单元里有多少份文档：一条按删除单元 id 的计数，不展开子树（P4-S3 spec §6）。
    * 回收站列表的份数用它；永久删除之后判断哪些单元空了也用它（没有出现在结果里的就是空的）

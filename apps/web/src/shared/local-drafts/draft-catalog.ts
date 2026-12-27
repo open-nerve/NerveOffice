@@ -1,10 +1,12 @@
-import type { DocumentDetail, DocumentDraftFact } from '@nerve-office/contracts'
+import type { DocumentDetail, DocumentDraftFact, ResponseDocumentType } from '@nerve-office/contracts'
 import type { DocumentRecovery, RecoveryAccessFacts, RecoveryDiscard, RecoveryView } from './document-recovery.ts'
 import type { DraftInventory, DraftInventoryEntry } from './draft-inventory.ts'
 import { isAuthenticationError, isCsrfTokenError } from '../api/index.ts'
 
 export interface DraftCatalogRow extends DraftInventoryEntry {
   readonly title: string | undefined
+  /** 哪一类文档（M6-P5）：与标题一样取自服务端的事实，读不到时不知道 */
+  readonly type: ResponseDocumentType | undefined
   readonly access: 'accessible' | 'unavailable' | 'unknown'
   readonly copyUncertain?: true
   readonly recovery: RecoveryView | undefined
@@ -130,7 +132,8 @@ export function createDraftCatalog(options: DraftCatalogOptions) {
   function showFact(documentId: string, fact: DocumentDraftFact | undefined): RecoveryAccessFacts {
     if (!live())
       return accessOf(undefined)
-    update(documentId, { title: fact?.status === 'accessible' ? fact.title : undefined, access: fact?.status ?? 'unknown' })
+    const known = fact?.status === 'accessible' ? fact : undefined
+    update(documentId, { title: known?.title, type: known?.type, access: fact?.status ?? 'unknown' })
     return accessOf(fact)
   }
 
@@ -200,10 +203,10 @@ export function createDraftCatalog(options: DraftCatalogOptions) {
           options.onSessionProblem?.(new Error('本机草稿的登录资格已变化'))
           return
         }
-        publish({ problem: inventory.reason, incomplete: true, rows: state.rows.map(item => ({ ...item, title: undefined, access: 'unknown', recovery: undefined })) })
+        publish({ problem: inventory.reason, incomplete: true, rows: state.rows.map(item => ({ ...item, title: undefined, type: undefined, access: 'unknown', recovery: undefined })) })
         return
       }
-      publish({ rows: inventory.entries.map(item => ({ ...item, title: undefined, access: 'unknown', recovery: undefined, ...(state.uncertainCopies.includes(item.documentId) ? { copyUncertain: true as const } : {}) })), incomplete: inventory.incomplete })
+      publish({ rows: inventory.entries.map(item => ({ ...item, title: undefined, type: undefined, access: 'unknown', recovery: undefined, ...(state.uncertainCopies.includes(item.documentId) ? { copyUncertain: true as const } : {}) })), incomplete: inventory.incomplete })
       const facts = await request(inventory.entries.map(item => item.documentId))
       if (!live())
         return

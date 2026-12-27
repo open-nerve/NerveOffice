@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { DOCUMENT_TITLE_MAX_LENGTH } from '../documents/documents.ts'
+import { DOCUMENT_TITLE_MAX_LENGTH, responseDocumentTypeSchema } from '../documents/documents.ts'
 import { uuidSchema } from '../ids/ids.ts'
 import { userSummarySchema } from '../users/users.ts'
 
@@ -52,6 +52,8 @@ export const trashEntrySchema = z.object({
   id: z.uuid(),
   spaceId: z.uuid(),
   kind: z.enum(TRASH_ENTRY_KINDS),
+  /** 单独删除的一份文档是哪一类（M6-P5）：没见过的取值按 unknown；文件夹的单元为 null */
+  documentType: responseDocumentTypeSchema.nullable(),
   /** 被删对象删除时的标题或名称 */
   title: z.string(),
   /** 删除的人；账户已经被清理掉时为 null（审计与本表都不随账户变化） */

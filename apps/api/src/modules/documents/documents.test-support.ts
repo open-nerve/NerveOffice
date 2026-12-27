@@ -361,6 +361,10 @@ export class FakeStore {
         }
         return counts
       }),
+      typesInTrashEntries: vi.fn(async (entryIds: readonly string[]) => new Map([...this.documentEntries.entries()].flatMap(([id, entry]) => {
+        const row = this.documents.get(id)
+        return row !== undefined && entryIds.includes(entry) ? [[entry, row.type] as const] : []
+      }))),
       deleteMany: vi.fn(async (ids: readonly string[]) => {
         for (const id of ids) {
           this.documents.delete(id)

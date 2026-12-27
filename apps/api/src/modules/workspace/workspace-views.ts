@@ -55,6 +55,7 @@ export function toTrashEntry(entry: TrashEntrySummary, user: User | undefined): 
     id: entry.id,
     spaceId: entry.spaceId,
     kind: entry.kind,
+    documentType: entry.documentType,
     title: entry.title,
     deletedBy: user === undefined ? null : toUserSummary(user),
     deletedAt: entry.deletedAt.toISOString(),

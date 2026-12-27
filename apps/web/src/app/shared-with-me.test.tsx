@@ -58,17 +58,18 @@ describe('US-M2-10 "与我共享"页', () => {
     expect(screen.getByText('别人单独分享给你的文档。分享只给这些文档本身，不给它们所在空间里的其他内容；你在那个空间里另有角色的，照样按那个角色访问。')).toBeInTheDocument()
     const [team, personal] = within(await screen.findByRole('list', { name: '分享给我的文档' })).getAllByRole('listitem')
     expect(within(team as HTMLElement).getByRole('link')).toHaveAttribute('href', `/documents/${IN_TEAM.id}`)
-    expect(team).toHaveTextContent('团队的周报市场部 · 可以编辑 · 更新于 2026年9月29日')
-    expect(personal).toHaveTextContent(`本的预算${shownName('本', 'ben')} 的个人空间 · 只能查看 · 更新于`)
+    expect(team).toHaveTextContent('团队的周报表格 · 市场部 · 可以编辑 · 更新于 2026年9月29日')
+    expect(personal).toHaveTextContent(`本的预算表格 · ${shownName('本', 'ben')} 的个人空间 · 只能查看 · 更新于`)
     personIn(personal as HTMLElement, '本', 'ben')
     expect(screen.queryByText(/\//)).toBeNull()
   })
 
-  it('每条的图标按类型（M6-P2 S7，与空间的文档列表同一个行）：文字文档的是 file-text，表格的是 file-spreadsheet', async () => {
+  it('每条的图标与类型的文字按类型（M6-P2 S7、M6-P5，与空间的文档列表同一个行）：文字文档的是 file-text，表格的是 file-spreadsheet', async () => {
     loggedIn({ [sharedKey()]: () => json(200, { items: [{ ...IN_TEAM, type: 'doc' }, IN_PERSONAL], nextCursor: null }) })
     renderApp('/shared')
     const [doc, sheet] = within(await screen.findByRole('list', { name: '分享给我的文档' })).getAllByRole('listitem') as [HTMLElement, HTMLElement]
     expect(within(doc).getByRole('link').querySelector('svg')).toHaveClass('lucide-file-text')
+    expect(doc).toHaveTextContent('文字文档 · 市场部')
     expect(within(sheet).getByRole('link').querySelector('svg')).toHaveClass('lucide-file-spreadsheet')
   })
 
@@ -76,7 +77,7 @@ describe('US-M2-10 "与我共享"页', () => {
     loggedIn({ [sharedKey()]: () => json(200, { items: [shared('0199a2c4-0000-7000-8000-0000000000d3', '我的表', { space: { id: SESSION.personalSpace.id, type: 'personal', owner: { id: SESSION.user.id, username: 'amy', displayName: '艾米' } } })], nextCursor: null }) })
     renderApp('/shared')
     const item = within(await screen.findByRole('list', { name: '分享给我的文档' })).getByRole('listitem')
-    expect(item).toHaveTextContent('我的表我的空间 · 只能查看')
+    expect(item).toHaveTextContent('我的表表格 · 我的空间 · 只能查看')
   })
 
   it('一份也没有：说明；加载中读屏读得到（状态写在骨架屏的容器上）', async () => {

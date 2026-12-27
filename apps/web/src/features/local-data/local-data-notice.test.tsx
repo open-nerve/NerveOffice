@@ -39,7 +39,7 @@ describe('后台维护提示不会抢编辑焦点', () => {
       stale: false,
       held: undefined,
       copyPending: undefined,
-      rows: [{ documentId: 'doc', title: undefined, updatedAt: 1, mirrorOnly: false, access: 'unavailable', recovery: {
+      rows: [{ documentId: 'doc', title: undefined, type: undefined, updatedAt: 1, mirrorOnly: false, access: 'unavailable', recovery: {
         stage: 'finished',
         decision: { kind: 'remove', reason },
         updatedAt: 1,
