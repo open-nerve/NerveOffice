@@ -8,6 +8,7 @@
 // - 替换不破坏相邻的格式与链接：匹配紧挨着粗体与斜体、链接正好是一处匹配、链接紧挨在匹配之前与之后。替换后的文字没有相邻的格式，链接各自仍只
 //   盖住原来的文字（正好是匹配的那个盖住替换后的文字），地址不变；链接资源与正文一致，服务端收下（doc@1 的 resource-mismatch 规则）；
 // - 表格里的文字也能查找与全部替换，表格的控制符不变；
+// - 查找还没搜完就回到正文（M6-P5 S1，DEF-106，UR-082）：查找框停下输入 500 毫秒才搜，搜完时光标已经在正文里，就只标出来、不带走光标；
 // - 只读时只能查找：P2 的 read-only.spec.ts 已经覆盖（ADR-015 的 M6-P2 补充），这里不重复。
 // - 撤销：SDK 把 300 毫秒之内的编辑合成一步（docs 的 DEBOUNCE_DELAY），要分开的两步之间等 QUIET_MS。
 // - 页面错误由夹具在每条用例结束时核对一条也没有。
@@ -16,8 +17,9 @@ import type { Page } from '@playwright/test'
 import type { DocBody } from '../../support/doc-format.ts'
 import { DOC_TABLE_TOKENS, HYPERLINK_RANGE_TYPE } from '@nerve-office/contracts'
 import { createUser } from '../../support/database.ts'
+import { inserted } from '../../support/doc-editing.ts'
 import { closeFind, findDialog, findInput, replaceInput } from '../../support/doc-find.ts'
-import { bodyOf, docRibbonItem, expectSavedAndReopened } from '../../support/doc-format.ts'
+import { bodyOf, caretPoint, docRibbonItem, expectSavedAndReopened, LINE_INSET } from '../../support/doc-format.ts'
 import { docChanges, docCommandMark, docContentOf, docSnapshot, docUnitIdOf, docViewState, expectDocUnchanged, focusDoc, setDocSelection, waitForDocCommand } from '../../support/doc-probe.ts'
 import { docScene } from '../../support/doc-read-only.ts'
 import { createRoundtripDocument, uploadRoundtripImages } from '../../support/doc-roundtrip-documents.ts'
@@ -233,6 +235,50 @@ test.describe('US-M6-07 文字文档的查找与替换（M6-P3 S5）@test-build'
       await expectDocUnchanged(page, baseline, mark)
       await expect(saveStatus(page)).toHaveText('已保存到云端')
       expect(watched.saves).toEqual([])
+    })
+  })
+
+  test('US-M6-07 查找还没搜完就回到正文：光标留在点的地方，拖选的还是拖过的字，接着打的字写在那里；找到的照常标出来，按回车照旧跳到下一处（DEF-106）', async ({ page }) => {
+    await openSample(page, 'dfr-late')
+    const original = await stream(page)
+    const at = original.indexOf('句中') + 1
+    // 查找框停下输入 500 毫秒才搜：点的地方先算好，打完字马上点下去，搜完的时候已经在正文里
+    const caret = await caretPoint(page, '句中', 1)
+    const from = await caretPoint(page, '第二处', 0)
+    const to = await caretPoint(page, '第二处', 2)
+    await setDocSelection(page, TITLE, 0)
+    await pressUniverShortcut(page, 'F')
+    await expect(findDialog(page)).toBeVisible()
+
+    await test.step('打完字就点进正文：搜完之后光标还在点的地方，接着打的字写在那里', async () => {
+      await findInput(page).fill(TERM)
+      await page.mouse.click(caret.x + 1, caret.y + LINE_INSET)
+      const matches = allIndexesOf(original, TERM)
+      expect(await currentIndex(page, matches.length), '个数照常显示，从光标往后的第一处算起').toBe(matches.findIndex(start => start >= at))
+      expect((await docViewState(page))?.selection, '光标还在点的地方').toEqual({ start: at, end: at })
+      await page.keyboard.insertText('新')
+      await expect.poll(async () => stream(page), { message: '打的字在点的地方，找到的词没有被换掉' }).toBe(inserted(original, at, '新'))
+      await wait(page, QUIET_MS)
+      await undoOrRedo(page, 'univer.command.undo')
+      expect(await stream(page)).toBe(original)
+    })
+
+    await test.step('按着鼠标拖选的时候搜完：选中的还是拖过的字', async () => {
+      const start = original.indexOf('第二处')
+      await findInput(page).fill('网址')
+      await page.mouse.move(from.x + 1, from.y + LINE_INSET)
+      await page.mouse.down()
+      await page.mouse.move(to.x + 1, to.y + LINE_INSET, { steps: 4 })
+      await expect(findDialog(page), '还没松开就搜完了').toContainText('1/1')
+      await page.mouse.up()
+      expect((await docViewState(page))?.selection, '选中的是拖过的两个字').toEqual({ start, end: start + 2 })
+    })
+
+    await test.step('回到查找框按回车：照旧跳过去', async () => {
+      const start = original.indexOf('网址')
+      await pressInFind(page, 'Enter', 'ui.operation.go-to-next-match')
+      await expect.poll(async () => (await docViewState(page))?.selection).toEqual({ start, end: start + 2 })
+      await closeFind(page)
     })
   })
 

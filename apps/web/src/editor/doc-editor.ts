@@ -65,7 +65,7 @@ import { parseDocumentSnapshot } from './document-snapshot.ts'
 import { createEditorUniver, EDITOR_ACCESS_ATTRIBUTE, READY_TIMEOUT_MS } from './editor-instance.ts'
 import { liveAssetPaths } from './images/live-asset-paths.ts'
 import { createPlatformImageIo } from './images/platform-image-io.ts'
-import { closeImagePreview, docLayoutFailed, docMainSelection, docMainViewport, invalidateImageRendering } from './internal-api/common-ui.ts'
+import { closeImagePreview, docLayoutFailed, docMainSelection, docMainViewport, invalidateImageRendering, isDocHiddenInput, keepCaretOnLateFind } from './internal-api/common-ui.ts'
 import { clearDocInsertPosition, createResourceLoadGuard, peekDocInsertPosition } from './internal-api/common.ts'
 import { watchLifecycle } from './lifecycle-watch.ts'
 import { watchPanelDebounces } from './panel-debounce-watch.ts'
@@ -367,6 +367,9 @@ async function mount(options: CreateDocEditorOptions, snapshot: DocumentSnapshot
     notify: message => univerAPI.showMessage({ content: message }),
   })
   cleanup.defer(content.dispose)
+  // 查找的结果回来时光标已经在正文里：只标出来，不把光标带走（M6-P5 S1，DEF-106）。点进正文、拖选时，按下的那一刻焦点就在隐藏输入框里
+  const lateFind = keepCaretOnLateFind(univer, () => isDocHiddenInput(container.ownerDocument.activeElement, snapshot.unitId))
+  cleanup.defer(() => lateFind.dispose())
   // 表格的行列命令（doc-tables/，M6-P4 S11）：合并的格子跟着行列变大变小，Tab 走过看得见的格子
   if (access === 'edit') {
     cleanup.defer(installDocTables(univer, univerAPI, {
