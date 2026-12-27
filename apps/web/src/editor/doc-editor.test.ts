@@ -24,7 +24,7 @@ import { normalizeDocSnapshot } from './doc-normalize.ts'
 import { installDocTables } from './doc-tables/table-policy.ts'
 import { readDocViewState, restoreDocViewStateWhenReady } from './doc-view-state.ts'
 import { createEditorUniver, EDITOR_ACCESS_ATTRIBUTE, READY_TIMEOUT_MS } from './editor-instance.ts'
-import { docLayoutFailed } from './internal-api/common-ui.ts'
+import { docLayoutFailed, keepCaretOnLateFind } from './internal-api/common-ui.ts'
 import { injectorOf } from './internal-api/common.ts'
 import { installDocEntryGuards } from './profile/doc-entry-guards.ts'
 import { DOC_READ_ONLY_MESSAGE, DOC_UNSUPPORTED_MESSAGE } from './profile/doc-locale.ts'
@@ -88,10 +88,12 @@ vi.mock('./doc-input/input-policy.ts', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./doc-input/input-policy.ts')>()
   return { ...actual, installDocInputPolicy: vi.fn(() => ({ dispose: inputPolicy.dispose, connect: inputPolicy.connect, settle: inputPolicy.settle })) }
 })
-// SDK 排不排得出来：jsdom 里没有界面插件，照常都不算排不出来；用例里换成排不出来
+// SDK 排不排得出来：jsdom 里没有界面插件，照常都不算排不出来；用例里换成排不出来。查找的结果回来得晚那一层（M6-P5 S1）接在查找插件的服务上，
+// jsdom 里同样没有：这里核对编排与交给它的判断，接线本身在 internal-api/doc-find.test.ts
+const lateFind = vi.hoisted(() => ({ dispose: vi.fn() }))
 vi.mock('./internal-api/common-ui.ts', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./internal-api/common-ui.ts')>()
-  return { ...actual, docLayoutFailed: vi.fn(actual.docLayoutFailed) }
+  return { ...actual, docLayoutFailed: vi.fn(actual.docLayoutFailed), keepCaretOnLateFind: vi.fn(() => lateFind) }
 })
 // 建 Univer 照常，只是记下调用（输入策略要装在它之前，S3 spec §6.2）
 vi.mock('./editor-instance.ts', async (importOriginal) => {
@@ -192,6 +194,8 @@ afterEach(() => {
   inputPolicy.settle.mockClear()
   vi.mocked(createEditorUniver).mockClear()
   vi.mocked(docLayoutFailed).mockClear()
+  vi.mocked(keepCaretOnLateFind).mockClear()
+  lateFind.dispose.mockClear()
   vi.mocked(readDocViewState).mockClear()
   vi.mocked(restoreDocViewStateWhenReady).mockClear()
 })
@@ -454,6 +458,42 @@ describe('文字文档编辑器：守卫与粘贴的处理（M6-P2 S5 spec §3�
     }
     expect(docContent.dispose).toHaveBeenCalledOnce()
     expect(orderOf(docContent.dispose)).toBeLessThan(orderOf(univerDispose))
+  })
+
+  it.each(['edit', 'read'] as const)('查找的结果回来得晚（M6-P5 S1，DEF-106）：建好文档之后装上，销毁先于 Univer；焦点在这份文档的隐藏输入框里，才算已经回到正文（%s）', async (access) => {
+    const createDocument = vi.spyOn(FUniver.prototype, 'createDocument')
+    const { editor, container, facade } = await open(access)
+    const univerDispose = vi.spyOn(Univer.prototype, 'dispose')
+    document.body.append(container)
+    try {
+      expect(orderOf(vi.mocked(keepCaretOnLateFind))).toBeGreaterThan(orderOf(createDocument))
+      const [univer, inBody] = vi.mocked(keepCaretOnLateFind).mock.calls[0] ?? []
+      expect(univer).toBe(facade.univer())
+      const hiddenInput = (unitId: string): HTMLElement => {
+        const element = document.createElement('div')
+        element.id = `__editor_${unitId}`
+        element.dataset.uComp = 'editor'
+        element.tabIndex = -1
+        return element
+      }
+      const input = hiddenInput('m0-doc-all')
+      const another = hiddenInput('another')
+      const find = document.createElement('input')
+      container.append(input, another, find)
+      expect(inBody?.(), '焦点不在任何地方').toBe(false)
+      for (const [element, expected] of [[input, true], [find, false], [another, false]] as const) {
+        element.focus()
+        expect(document.activeElement).toBe(element)
+        expect(inBody?.(), element.outerHTML).toBe(expected)
+      }
+      expect(lateFind.dispose).not.toHaveBeenCalled()
+    }
+    finally {
+      await editor.dispose()
+      container.remove()
+    }
+    expect(lateFind.dispose).toHaveBeenCalledOnce()
+    expect(orderOf(lateFind.dispose)).toBeLessThan(orderOf(univerDispose))
   })
 
   it('表格的行列命令（M6-P4 S11）：编辑时在创建文档之后接管，交给它现读的快照与设选区的办法；销毁时撤掉，先于 Univer', async () => {

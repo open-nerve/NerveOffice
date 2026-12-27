@@ -1,7 +1,9 @@
 import type { SessionChannel } from '../../shared/lib/session-channel.ts'
+import type { PreviewEditors } from './preview-editors.ts'
 import { historyPreviewPagePath } from '@nerve-office/contracts'
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { DocEditorLoadError } from '../../editor/load-errors.ts'
 import { apiError, installFakeApi, json } from '../../shared/testing/fake-api.test-support.ts'
 import { HISTORY_DOCUMENT_ID as DOC, HISTORY_SESSION, historyItem } from '../../shared/testing/history.test-support.ts'
 import { startHistoryPreview } from './start.tsx'
@@ -15,12 +17,14 @@ const sdk = vi.hoisted(() => {
       this.reason = reason
     }
   }
-  return { create: vi.fn(), dispose: vi.fn(async () => {}), SheetEditorLoadError }
+  return { create: vi.fn(), createDoc: vi.fn(), dispose: vi.fn(async () => {}), SheetEditorLoadError }
 })
 vi.mock('../../editor/index.ts', () => ({ createSheetEditor: sdk.create, SheetEditorLoadError: sdk.SheetEditorLoadError }))
+vi.mock('../../editor/doc.ts', () => ({ createDocEditor: sdk.createDoc }))
 let stop: (() => Promise<void>) | undefined
 beforeEach(() => {
   sdk.create.mockReset().mockResolvedValue({ openCheck: { ok: true }, dispose: sdk.dispose })
+  sdk.createDoc.mockReset().mockResolvedValue({ openCheck: { ok: true }, dispose: sdk.dispose })
   sdk.dispose.mockClear()
 })
 afterEach(async () => {
@@ -149,25 +153,70 @@ describe('US-M5-10 独立预览实际组装', () => {
   })
 })
 
-describe('M5-P7 历史预览的终态、后台复核与公式提示', () => {
-  async function open(item = historyItem(), content: () => Response = () => new Response('{"history":true}')) {
-    const detail = `GET /api/documents/${DOC}/history/${item.id}`
-    const api = installFakeApi({
-      'GET /api/auth/session': () => json(200, HISTORY_SESSION),
-      'GET /api/auth/session/check': () => json(200, HISTORY_SESSION),
-      [detail]: () => json(200, item),
-      [`${detail}/content`]: content,
-    })
-    const chrome = document.createElement('div')
-    const surface = document.createElement('div')
-    document.body.append(chrome, surface)
-    const channel: SessionChannel = { announce: vi.fn(), close: vi.fn(), subscribe: () => () => {} }
-    await act(async () => {
-      stop = startHistoryPreview({ chrome, surface, pathname: historyPreviewPagePath(DOC, item.id), channel })
-    })
-    return { api, surface }
-  }
+async function open(item = historyItem(), content: () => Response = () => new Response('{"history":true}'), parts: { readonly editors?: PreviewEditors, readonly page?: { readonly reload: () => void } } = {}) {
+  const detail = `GET /api/documents/${DOC}/history/${item.id}`
+  const api = installFakeApi({
+    'GET /api/auth/session': () => json(200, HISTORY_SESSION),
+    'GET /api/auth/session/check': () => json(200, HISTORY_SESSION),
+    [detail]: () => json(200, item),
+    [`${detail}/content`]: content,
+  })
+  const chrome = document.createElement('div')
+  const surface = document.createElement('div')
+  document.body.append(chrome, surface)
+  const channel: SessionChannel = { announce: vi.fn(), close: vi.fn(), subscribe: () => () => {} }
+  await act(async () => {
+    stop = startHistoryPreview({ chrome, surface, pathname: historyPreviewPagePath(DOC, item.id), channel, ...parts })
+  })
+  return { api, surface }
+}
 
+describe('US-M6-14 文字文档的历史预览', () => {
+  const docHistory = historyItem({ type: 'doc', profile: 'doc@1' })
+
+  it('以只读创建文字文档编辑器，不碰表格的；图片失败照样提示', async () => {
+    const { surface } = await open(docHistory, () => new Response('{"doc":true}'))
+    await waitFor(() => expect(surface.dataset.editorState).toBe('ready'))
+    expect(sdk.createDoc).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ access: 'read', container: surface, snapshot: '{"doc":true}' }))
+    expect(sdk.create).not.toHaveBeenCalled()
+    const [options] = sdk.createDoc.mock.calls[0] as [{ readonly onImageFailure: () => void }]
+    act(() => options.onImageFailure())
+    expect(screen.getByText('部分图片未能显示，可重新确认权限后重试。')).toBeInTheDocument()
+  })
+
+  it.each(['snapshot-invalid', 'create-failed', 'unit-mismatch', 'layout-failed'] as const)('编辑器按数据拒绝（%s）：显示无法预览，没有重试', async (reason) => {
+    sdk.createDoc.mockRejectedValue(new DocEditorLoadError(reason, '数据不对'))
+    const { surface } = await open(docHistory)
+    expect(await screen.findByText('这份历史没能完整载入，无法预览。可返回历史列表尝试其他历史。')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '重试' })).toBeNull()
+    expect(surface.hidden).toBe(true)
+  })
+
+  it.each(['read-only-failed', 'ready-timeout'] as const)('环境类的失败（%s）仍可重试', async (reason) => {
+    sdk.createDoc.mockRejectedValueOnce(new DocEditorLoadError(reason, '没起来'))
+    const { surface } = await open(docHistory)
+    fireEvent.click(await screen.findByRole('button', { name: '重试' }))
+    await waitFor(() => expect(surface.dataset.editorState).toBe('ready'))
+  })
+
+  it.each([historyItem(), docHistory])('编辑器的代码没下载下来（$type）：说明原因，点“重新打开”整页重新加载；不在原地重试，后台复核也不再取', async (history) => {
+    const reload = vi.fn()
+    const load = vi.fn(async () => Promise.reject(new TypeError('Importing a module script failed.')))
+    const { api, surface } = await open(history, undefined, { editors: { sheet: load, doc: load }, page: { reload } })
+    expect(await screen.findByText('预览用到的程序没能下载下来，可能是网络中断，也可能是平台刚更新过。请重新打开。')).toBeInTheDocument()
+    expect(surface.hidden).toBe(true)
+    expect(screen.queryByRole('button', { name: '重试' })).toBeNull()
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+    const before = api.requests.length
+    await act(async () => document.dispatchEvent(new Event('visibilitychange')))
+    expect(api.requests).toHaveLength(before)
+    expect(load).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByRole('button', { name: '重新打开' }))
+    expect(reload).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('M5-P7 历史预览的终态、后台复核与公式提示', () => {
   it.each(['snapshot-invalid', 'create-failed', 'unit-mismatch'] as const)('M5R-M-05 SDK 按数据拒绝（%s）：显示无法预览，没有重试', async (reason) => {
     sdk.create.mockRejectedValue(new sdk.SheetEditorLoadError(reason, '数据不对'))
     const { surface } = await open()

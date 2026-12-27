@@ -347,12 +347,13 @@ describe('US-M2-09 回收站的列表（spec §6）', () => {
     const parent = await newFolder(amySession, { spaceId, name: '归档' })
     const folder = await newFolder(amySession, { spaceId, parentId: parent.id, name: '资料' })
     await createDocument(database, { spaceId, createdBy: amy.id, title: '里面的', folderId: folder.id })
-    const loose = await createDocument(database, { spaceId, createdBy: ben.id, title: '本的周报' })
+    const loose = await createDocument(database, { spaceId, createdBy: ben.id, title: '本的周报', type: 'doc' })
     expect((await deleteFolder(amySession, folder.id)).status).toBe(204)
     expect((await deleteDocument(benSession, loose)).status).toBe(204)
 
     const page = await trash(amySession, spaceId)
     expect(page.nextCursor).toBeNull()
+    expect(page.items.map(item => item.documentType), 'US-M6-14 单独删除的文档带类型，文件夹没有').toEqual(['doc', null])
     expect(page.items.map(item => [item.kind, item.title, item.documentCount])).toEqual([['document', '本的周报', 1], ['folder', '资料', 1]])
     expect(page.items[0]?.deletedBy).toEqual({ id: ben.id, username: 'ben', displayName: '本' })
     expect(page.items.map(item => item.origin)).toEqual([

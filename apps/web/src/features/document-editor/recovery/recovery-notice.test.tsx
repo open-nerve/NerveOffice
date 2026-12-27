@@ -8,7 +8,7 @@ import { RecoveryNotice } from './recovery-notice.tsx'
 const VIEW: RecoveryView = { stage: 'ready', decision: { kind: 'restore', baseRevision: 3, formulasPending: false, reason: 'fast-forward' }, updatedAt: new Date(2026, 9, 4, 15, 30).getTime(), operation: undefined, cleanup: undefined, copy: { kind: 'idle' }, notice: undefined, problem: undefined }
 
 function props(view: RecoveryView | undefined = VIEW): RecoveryNoticeProps {
-  return { view, available: true, active: true, reading: true, canRestore: true, entering: false, onRestore: vi.fn(), onCopy: vi.fn(), onRetry: vi.fn(), onDiscard: vi.fn(), onRetryCleanup: vi.fn(), onAcknowledge: vi.fn(), onReload: vi.fn() }
+  return { view, available: true, active: true, reading: true, unreadable: false, canRestore: true, entering: false, onRestore: vi.fn(), onCopy: vi.fn(), onRetry: vi.fn(), onDiscard: vi.fn(), onRetryCleanup: vi.fn(), onAcknowledge: vi.fn(), onReload: vi.fn() }
 }
 
 describe('本机恢复提示', () => {
@@ -42,6 +42,50 @@ describe('本机恢复提示', () => {
     expect(screen.getByText('本机草稿的清理结果未能确认，请重新检查')).toBeVisible()
     expect(screen.getByRole('status').textContent).not.toContain('仍保留')
   })
+  // 失去编辑权且读不到、内容不存在的页面（M6-P5 S9）：清理没有得出结论时要能再查一次
+  it.each([
+    ['断网', { decision: { kind: 'preserve', reason: 'offline' } }],
+    ['本机存储读不出', { decision: { kind: 'preserve', reason: 'storage' } }],
+    ['途中确认会话，作废了', { decision: undefined, problem: 'invalidated' }],
+  ] satisfies [string, Partial<RecoveryView>][])('读不到了、清理没有得出结论（%s）：可以重新检查，不给恢复、另存与放弃', (_case, patch) => {
+    const p = { ...props({ ...VIEW, ...patch }), reading: false, unreadable: true }
+    render(<RecoveryNotice {...p} />)
+    fireEvent.click(screen.getByRole('button', { name: '重新检查本机修改' }))
+    expect(p.onRetry).toHaveBeenCalledOnce()
+    expect(screen.getAllByRole('button')).toHaveLength(1)
+  })
+
+  it.each([
+    ['可以恢复', VIEW.decision],
+    ['云端有不同的修改', { kind: 'copy', reason: 'conflict' }],
+    ['有人在编辑', { kind: 'held' }],
+    ['云端已经是这一份', { kind: 'confirmed', revision: 4 }],
+    ['要取得编辑权再核对', { kind: 'preserve', reason: 'server' }],
+  ] satisfies [string, RecoveryView['decision']][])('得知读不到了、核实时又读得到（%s）：重新加载之后再处理，这里不给恢复、另存与放弃，也不叫人白白重新检查', (_case, decision) => {
+    const p = { ...props({ ...VIEW, decision }), reading: false, unreadable: true }
+    render(<RecoveryNotice {...p} />)
+    fireEvent.click(screen.getByRole('button', { name: '重新加载' }))
+    expect(p.onReload).toHaveBeenCalledOnce()
+    expect(screen.getAllByRole('button')).toHaveLength(1)
+  })
+
+  it('核实时又读得到、之后会话再确认了一次：说明叫人重新检查，重新检查与重新加载都给', () => {
+    const p = { ...props({ ...VIEW, problem: 'invalidated' }), reading: false, unreadable: true }
+    render(<RecoveryNotice {...p} />)
+    expect(screen.getByText('本机草稿的清理结果未能确认，请重新检查')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: '重新检查本机修改' }))
+    fireEvent.click(screen.getByRole('button', { name: '重新加载' }))
+    expect(p.onRetry).toHaveBeenCalledOnce()
+    expect(p.onReload).toHaveBeenCalledOnce()
+    expect(screen.getAllByRole('button')).toHaveLength(2)
+  })
+
+  it('读不到了、已经清掉：只有说明，没有按钮', () => {
+    render(<RecoveryNotice {...{ ...props({ ...VIEW, stage: 'finished', decision: { kind: 'remove', reason: 'unreadable' }, cleanup: { kind: 'absent' } }), reading: false, unreadable: true }} />)
+    expect(screen.getByText('已无法访问这份文档，对应的本机草稿已清除')).toBeVisible()
+    expect(screen.queryByRole('button')).not.toBeInTheDocument()
+  })
+
   it('明确放弃完成后不再声称发现未同步修改', () => {
     render(<RecoveryNotice {...props({ ...VIEW, stage: 'finished', cleanup: { kind: 'absent' } })} />)
     expect(screen.queryByText('发现 15:30 未同步的修改')).toBeNull()

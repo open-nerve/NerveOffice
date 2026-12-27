@@ -25,12 +25,25 @@ const { lint, rulesFor, lintAtProbe, configFor } = prepareLint({ warmUp: [WEB_FI
 const GUARD_FILE = 'apps/web/src/editor/read-only/read-only-guard.ts'
 
 describe('US-M1-11 lint 规则的自测：谁能引用编辑器（P4 设计 §3.1）', () => {
-  it('历史预览仅组装入口可经公开 Facade 创建只读实例，列表和共享层没有这个入口', async () => {
-    const code = 'import { createSheetEditor } from \'../../editor/index.ts\'\nexport const f = createSheetEditor\n'
-    expect(await rulesFor(code, 'apps/web/src/features/history-preview/start.tsx')).not.toContain('boundaries/dependencies')
-    expect(await rulesFor(code, 'apps/web/src/features/document-history/history-page.tsx')).toContain('boundaries/dependencies')
-    expect(await rulesFor(code, 'apps/web/src/features/history-preview/preview-controller.ts')).toContain('boundaries/dependencies')
-    expect(await rulesFor(code.replace('/index.ts', '/sheet-editor.ts'), 'apps/web/src/features/history-preview/start.tsx')).toContain('boundaries/dependencies')
+  it('历史预览只有两类各自的分块根可经公开入口创建只读实例（M6-P5 S3），组装入口、控制器、列表和共享层都没有这个入口', async () => {
+    const PREVIEW = 'apps/web/src/features/history-preview'
+    const sheet = 'import { createSheetEditor } from \'../../editor/index.ts\'\nexport const f = createSheetEditor\n'
+    const doc = 'import { createDocEditor } from \'../../editor/doc.ts\'\nexport const f = createDocEditor\n'
+    const failures = 'import { DocEditorLoadError } from \'../../editor/load-errors.ts\'\nexport const f = DocEditorLoadError\n'
+    expect(await rulesFor(sheet, `${PREVIEW}/sheet-preview.ts`)).not.toContain('boundaries/dependencies')
+    expect(await rulesFor(doc, `${PREVIEW}/doc-preview.ts`)).not.toContain('boundaries/dependencies')
+    expect(await rulesFor(failures, `${PREVIEW}/doc-preview.ts`)).not.toContain('boundaries/dependencies')
+    // 各用各的入口：文字文档的分块引到表格的入口，就会带进表格与公式
+    expect(await rulesFor(sheet, `${PREVIEW}/doc-preview.ts`)).toContain('boundaries/dependencies')
+    expect(await rulesFor(doc, `${PREVIEW}/sheet-preview.ts`)).toContain('boundaries/dependencies')
+    for (const file of [`${PREVIEW}/start.tsx`, `${PREVIEW}/preview-editors.ts`, `${PREVIEW}/preview-controller.ts`, 'apps/web/src/features/document-history/history-page.tsx']) {
+      expect(await rulesFor(sheet, file), file).toContain('boundaries/dependencies')
+      expect(await rulesFor(doc, file), file).toContain('boundaries/dependencies')
+      expect(await rulesFor(failures, file), file).toContain('boundaries/dependencies')
+    }
+    // 组装入口的测试造得出真的加载失败
+    expect(await rulesFor(failures, `${PREVIEW}/start.test.tsx`)).not.toContain('boundaries/dependencies')
+    expect(await rulesFor(sheet.replace('/index.ts', '/sheet-editor.ts'), `${PREVIEW}/sheet-preview.ts`)).toContain('boundaries/dependencies')
   })
 
   it('只有编辑器页的入口与编辑器页（sheet-editor 功能）能引用编辑器，而且只经公开入口', async () => {

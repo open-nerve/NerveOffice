@@ -6,6 +6,7 @@ import { Fragment, useRef, useState } from 'react'
 import { useParams } from 'react-router'
 import { restoreDocumentHistory } from '../../shared/api/document-history.ts'
 import { describeError, isAccessDenied, isUnknownOutcome } from '../../shared/api/index.ts'
+import { messages } from '../../shared/i18n/index.ts'
 import { historyMessages as text } from '../../shared/i18n/zh-cn/history.ts'
 import { formatDateTime } from '../../shared/lib/format.ts'
 import { useRequestIdLedger } from '../../shared/lib/request-id-ledger.ts'
@@ -134,7 +135,11 @@ function DocumentHistory({ documentId }: { readonly documentId: string }) {
                                 <TableRow>
                                   <TableCell>
                                     <p className="font-medium">{item.title}</p>
-                                    <p>{text.revision(item.revision)}</p>
+                                    <p>
+                                      {messages.documents.typeName(item.type)}
+                                      {' · '}
+                                      {text.revision(item.revision)}
+                                    </p>
                                   </TableCell>
                                   <TableCell>
                                     {item.savedBy === null ? text.unknownUser : <PersonName person={item.savedBy} />}

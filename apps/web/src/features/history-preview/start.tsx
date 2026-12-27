@@ -1,58 +1,66 @@
-import type { SheetEditorFailure } from '../../editor/index.ts'
+import type { PageLocation } from '../../shared/lib/page-location.ts'
 import type { SessionChannel } from '../../shared/lib/session-channel.ts'
+import type { PreviewEditorModule, PreviewEditors } from './preview-editors.ts'
 import { historyIdsFromPagePath } from '@nerve-office/contracts'
 import { createRoot } from 'react-dom/client'
-import { createSheetEditor, SheetEditorLoadError } from '../../editor/index.ts'
 import { fetchHistoryContent, fetchHistoryDetail, HistoryContentError } from '../../shared/api/document-history.ts'
 import { requestBackgroundSession, requestSession, setApiSession, setCsrfToken } from '../../shared/api/index.ts'
+import { browserPageLocation } from '../../shared/lib/page-location.ts'
 import { openSessionChannel } from '../../shared/lib/session-channel.ts'
 import { PreviewChrome } from './preview-chrome.tsx'
 import { createHistoryPreview } from './preview-controller.ts'
+import { loadPreviewEditor, previewEditors } from './preview-editors.ts'
 
 const RECHECK_MS = 30_000
-/** SDK 按数据拒绝的加载失败：同一份历史重试也是同样的结果（M5R-M-05）；Worker、图片限制与就绪超时属于环境，仍可重试 */
-const DATA_FAILURES: ReadonlySet<SheetEditorFailure> = new Set<SheetEditorFailure>(['snapshot-invalid', 'create-failed', 'unit-mismatch'])
 export interface HistoryPreviewElements {
   readonly chrome: HTMLElement
   readonly surface: HTMLElement
   readonly pathname?: string
   readonly channel?: SessionChannel
+  readonly editors?: PreviewEditors
+  readonly page?: Pick<PageLocation, 'reload'>
 }
 /** 单独页面的唯一组装点：无 AppRuntime、编辑会话、自动保存或草稿维护。 */
-export function startHistoryPreview({ chrome, surface, pathname = window.location.pathname, channel: suppliedChannel }: HistoryPreviewElements): () => Promise<void> {
+export function startHistoryPreview({ chrome, surface, pathname = window.location.pathname, channel: suppliedChannel, editors = previewEditors, page = browserPageLocation }: HistoryPreviewElements): () => Promise<void> {
   const root = createRoot(chrome)
   const ids = historyIdsFromPagePath(pathname)
   if (ids === undefined) {
     surface.hidden = true
-    root.render(<PreviewChrome state={{ kind: 'unavailable' }} documentId={undefined} pathname={pathname} imageProblem={false} retry={() => {}} />)
+    root.render(<PreviewChrome state={{ kind: 'unavailable' }} documentId={undefined} pathname={pathname} imageProblem={false} retry={() => {}} reopen={() => {}} />)
     return async () => root.unmount()
   }
   const channel = suppliedChannel ?? openSessionChannel()
   let imageProblem = false
   let stopped = false
+  let loading: Promise<PreviewEditorModule> | undefined
+  let loaded: PreviewEditorModule | undefined
   const preview = createHistoryPreview({
     session: async (signal, activity) => activity === 'user' ? requestSession(signal) : requestBackgroundSession(signal),
     detail: async signal => fetchHistoryDetail(ids.documentId, ids.historyId, signal),
     content: async signal => fetchHistoryContent(ids.documentId, ids.historyId, signal),
-    unusable: error => error instanceof HistoryContentError || (error instanceof SheetEditorLoadError && DATA_FAILURES.has(error.reason)),
+    unusable: error => error instanceof HistoryContentError || loaded?.isDataFailure(error) === true,
     adopt: (session) => {
       if (session === undefined)
         setCsrfToken(undefined)
       else
         setApiSession(session)
     },
-    mount: async (snapshot, images) => {
-      const editor = await createSheetEditor({
+    prepare: (history) => {
+      loading = loadPreviewEditor(editors, history.type)
+      // 正文先失败时没有人再等它：失败由 mount 说明，不成为没有处理的拒绝
+      loading.catch(() => {})
+    },
+    mount: async (snapshot, images, history) => {
+      loaded = await (loading ?? loadPreviewEditor(editors, history.type))
+      return loaded.mountPreview({
         container: surface,
         snapshot,
-        access: 'read',
         imageAccess: images,
         onImageFailure: () => {
           imageProblem = true
           show()
         },
       })
-      return { usable: editor.openCheck.ok, dispose: editor.dispose }
     },
   })
   function retry(): void {
@@ -81,7 +89,7 @@ export function startHistoryPreview({ chrome, surface, pathname = window.locatio
     surface.hidden = state.kind !== 'ready' && state.kind !== 'loading'
     surface.style.visibility = state.kind === 'ready' ? 'visible' : 'hidden'
     surface.dataset.editorState = state.kind === 'ready' ? 'ready' : state.kind === 'loading' ? 'loading' : 'failed'
-    root.render(<PreviewChrome state={state} documentId={ids?.documentId} pathname={pathname} imageProblem={imageProblem} retry={retry} />)
+    root.render(<PreviewChrome state={state} documentId={ids?.documentId} pathname={pathname} imageProblem={imageProblem} retry={retry} reopen={() => page.reload()} />)
   }
   const unsubscribe = preview.subscribe(changed)
   const unlisten = channel.subscribe(recheck)

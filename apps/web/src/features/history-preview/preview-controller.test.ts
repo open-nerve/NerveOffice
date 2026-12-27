@@ -51,13 +51,35 @@ describe('US-M5-10 独立历史预览生命周期', () => {
       expect(w.deps.session).toHaveBeenNthCalledWith(call, expect.any(AbortSignal), 'background')
   })
 
-  // 文字文档的历史预览在 M6-P5；之前文字文档与响应里没见过的类型都按不支持处理（M6-P1 设计 §3.2）
-  it.each([{ compatibility: 'unsupported' as const }, { sdkVersion: '999.0.0' }, { profile: 'sheet@999' }, { formatVersion: 999 }, { type: 'doc' as const, profile: 'doc@1' }, { type: 'unknown' as const }])('本页不支持格式 %j 时不读取正文或挂载 SDK', async (patch) => {
+  // 响应里没见过的类型按不支持处理（M6-P1 设计 §3.2）；档案要是这一类自己的
+  it.each([{ compatibility: 'unsupported' as const }, { sdkVersion: '999.0.0' }, { profile: 'sheet@999' }, { formatVersion: 999 }, { type: 'doc' as const, profile: 'sheet@1' }, { type: 'sheet' as const, profile: 'doc@1' }, { type: 'unknown' as const }])('本页不支持格式 %j 时不读取正文或挂载 SDK', async (patch) => {
     const w = setup({ detail: vi.fn(async () => historyItem(patch)) })
     await w.preview.refresh()
     expect(w.preview.view()).toEqual({ kind: 'unsupported' })
     expect(w.deps.content).not.toHaveBeenCalled()
     expect(w.deps.mount).not.toHaveBeenCalled()
+  })
+
+  it('US-M6-14 文字文档的历史同样能预览；资格一确认就开始取这一类的编辑器，与读正文并行，后台复核与不支持的不取', async () => {
+    const body = deferred<string>()
+    const history = historyItem({ type: 'doc', profile: 'doc@1' })
+    const prepare = vi.fn()
+    const w = setup({ detail: vi.fn(async () => history), content: vi.fn(async () => body.promise), prepare })
+    const pending = w.preview.refresh()
+    await vi.waitFor(() => expect(w.deps.content).toHaveBeenCalledTimes(1))
+    expect(prepare, '正文还没回来就开始取').toHaveBeenCalledExactlyOnceWith(history)
+    body.resolve('{"doc":true}')
+    await pending
+    expect(w.preview.view()).toEqual({ kind: 'ready', history })
+    expect(w.deps.mount).toHaveBeenCalledExactlyOnceWith('{"doc":true}', expect.anything(), history)
+    await w.preview.refresh('background')
+    expect(prepare).toHaveBeenCalledTimes(1)
+
+    const refused = vi.fn()
+    const unknown = setup({ detail: vi.fn(async () => historyItem({ type: 'unknown' })), prepare: refused })
+    await unknown.preview.refresh()
+    expect(unknown.preview.view()).toEqual({ kind: 'unsupported' })
+    expect(refused).not.toHaveBeenCalled()
   })
 
   it.each([new ApiError(403, 'PERMISSION_DENIED', '撤权'), new ApiError(404, 'NOT_FOUND', '清除或到期')])('复核历史被拒：立即关图片，销毁旧实例且隐藏正文（%s）', async (error) => {

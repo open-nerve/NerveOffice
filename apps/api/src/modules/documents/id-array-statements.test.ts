@@ -68,6 +68,7 @@ const DOCUMENTS: Readonly<Record<string, Call>> = {
   '永久删除之前：数这个空间里正常状态的文档': async ({ documents }, transaction) => documents.countActiveInFolders(IDS, SPACE, transaction),
   '放进回收站': async ({ documents }, transaction) => documents.trash(IDS, ENTRY, transaction),
   '每个删除单元里的份数': async ({ documents }, transaction) => documents.countByTrashEntries(IDS, transaction),
+  '单独删除的文档是哪一类': async ({ documents }, transaction) => documents.typesInTrashEntries(IDS, transaction),
   '永久删除': async ({ documents }, transaction) => documents.deleteMany(IDS, transaction),
   '跨空间移动': async ({ documents }, transaction) => documents.moveToSpace(IDS, SPACE, undefined, transaction),
 }

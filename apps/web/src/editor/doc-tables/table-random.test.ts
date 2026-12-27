@@ -17,6 +17,8 @@ vi.hoisted(() => {
 })
 
 const TABLES = 60
+/** 一条用例排几张：分开排，慢的机器上一条也不久（2026-12-27 main 的 CI #130 合在一条里超过 5 秒） */
+const PER_CASE = 10
 const STEPS = 8
 
 const opened: LaidOutDoc[] = []
@@ -29,7 +31,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-it(`${TABLES} 张随机的表格，每张连着做 ${STEPS} 步`, async () => {
+it.each(Array.from({ length: TABLES / PER_CASE }, (_, index) => index * PER_CASE + 1))(`${TABLES} 张随机的表格，从第 %i 张起 ${PER_CASE} 张，每张连着做 ${STEPS} 步`, async (first) => {
   const { insertRow, insertColumn, removeRows, removeColumns } = DOC_TABLE_COMMANDS
   const steps = [
     ['上方插入行', insertRow, { position: 0 }],
@@ -39,7 +41,7 @@ it(`${TABLES} 张随机的表格，每张连着做 ${STEPS} 步`, async () => {
     ['删除行', removeRows, undefined],
     ['删除列', removeColumns, undefined],
   ] as const
-  for (let seed = 1; seed <= TABLES; seed += 1) {
+  for (let seed = first; seed < first + PER_CASE; seed += 1) {
     const roll = dice(seed)
     const table = randomTable(roll)
     const data = tableDoc(table)

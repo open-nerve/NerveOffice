@@ -129,6 +129,18 @@ interface RecoveryCopy {
 
 const INVALIDATED: ObservedRemoveResult = { kind: 'failed', error: { name: 'RecoveryObservationExpired', message: '原观察已失效，请重新检查本机修改' } }
 
+/**
+ * 上一次检查有没有得出结论：本机没有、已经清掉，或者还读得到（不论接着能做什么）。连不上服务端、会话没有确认、本机存储读不出、中途作废、
+ * 没删成的都没有结论，以后可以再查一次。还在查、查到一半作废的（stage 停在 checking），判定是上一次的，同样不算
+ */
+export function recoveryConcluded({ stage, decision, problem }: RecoveryView): boolean {
+  if (stage === 'checking' || problem !== undefined || decision === undefined)
+    return false
+  if (decision.kind === 'preserve')
+    return decision.reason !== 'offline' && decision.reason !== 'session' && decision.reason !== 'storage'
+  return decision.kind !== 'remove' || stage === 'finished'
+}
+
 export function createDocumentRecovery(options: DocumentRecoveryOptions): DocumentRecovery {
   const key = Object.freeze({ ...options.key })
   let state: RecoveryView = { stage: 'unchecked', decision: undefined, updatedAt: undefined, operation: undefined, cleanup: undefined, copy: { kind: 'idle' }, notice: undefined, problem: undefined }
@@ -381,7 +393,11 @@ export function createDocumentRecovery(options: DocumentRecoveryOptions): Docume
     if ((ownedCopy?.result?.kind === 'done' || ownedCopy?.result?.kind === 'refused') && ((observed.kind === 'observed' && observed.record.kind === 'absent') || (recordId !== undefined && recordId !== ownedCopy.cleanup.recordId)))
       retireCopy()
     const decision = resolved.decision.kind === 'replay' ? { kind: 'preserve' as const, reason: 'replay' as const } : resolved.decision
-    publish({ stage: 'ready', decision, saved: false, updatedAt: observed.kind === 'observed' && 'meta' in observed.record ? observed.record.meta.updatedAt : undefined, cleanup: undefined })
+    // 因为读不到了、已经清掉的：之后再查仍读不到、本机也没有，说明照旧留着，不换成"没有要恢复的"（M6-P5 S9）
+    if (facts.access === 'unreadable' && decision.kind === 'none' && state.decision?.kind === 'remove' && state.decision.reason === 'unreadable')
+      publish({ stage: 'finished', saved: false, cleanup: undefined })
+    else
+      publish({ stage: 'ready', decision, saved: false, updatedAt: observed.kind === 'observed' && 'meta' in observed.record ? observed.record.meta.updatedAt : undefined, cleanup: undefined })
     if ((decision.kind === 'confirmed' || decision.kind === 'remove') && candidate !== undefined)
       await remove(candidate)
     if (!current(started))

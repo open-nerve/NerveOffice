@@ -12,7 +12,7 @@ const PERMIT = { userId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', generation: '00
 const EMPTY: DraftCatalogView = { checked: true, rows: [], completedCopies: [], uncertainCopies: [], busy: undefined, problem: undefined, incomplete: false, stale: false, held: undefined, copyPending: undefined }
 
 function completed(reason: 'unreadable' | 'revoked' | 'corrupted'): DraftCatalogView {
-  return { ...EMPTY, rows: [{ documentId: 'removed-document', title: '已清理的旧标题', updatedAt: 1, mirrorOnly: false, access: 'accessible', recovery: {
+  return { ...EMPTY, rows: [{ documentId: 'removed-document', title: '已清理的旧标题', type: 'sheet', updatedAt: 1, mirrorOnly: false, access: 'accessible', recovery: {
     stage: 'finished',
     decision: { kind: 'remove', reason },
     updatedAt: 1,

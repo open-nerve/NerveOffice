@@ -7,8 +7,9 @@ import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import sharp from 'sharp'
 import { clickCanvas, drawingRect, pressPointOf } from './doc-editing.ts'
-import { docDrawingRect } from './doc-probe.ts'
+import { docDrawingRect, docSnapshot } from './doc-probe.ts'
 import { expect } from './fixtures.ts'
+import { placeholderPixels } from './image-placeholder.ts'
 
 /** 测试图片（与服务端共用的样本）。前两张红在左、蓝在右；JPEG 按方向信息摆正之后红在右；GIF 全红；html-disguised.png 不是图片 */
 export type SampleImage = 'rgba-text.png' | 'static.webp' | 'orientation.jpg' | 'single.gif' | 'html-disguised.png'
@@ -174,11 +175,11 @@ export function docImages(snapshotText: string): DocImage[] {
   })
 }
 
-/** 图片在页面上画出来的红色与蓝色像素（看真实的截图：WebKit 不让读画布的像素）；画布上还没有这张图片时都是 0 */
-async function imageColors(page: Page, drawingId: string): Promise<{ readonly red: number, readonly blue: number }> {
+/** 图片在页面上画出来的红色与蓝色像素、占位的灰线（看真实的截图：WebKit 不让读画布的像素）；画布上还没有这张图片时都是 0 */
+async function imageColors(page: Page, drawingId: string): Promise<{ readonly red: number, readonly blue: number, readonly placeholder: number }> {
   const rect = await docDrawingRect(page, drawingId)
   if (rect === undefined)
-    return { red: 0, blue: 0 }
+    return { red: 0, blue: 0, placeholder: 0 }
   const { x, y, width, height } = rect
   const { data } = await sharp(await page.screenshot({ clip: { x, y, width, height }, scale: 'css' })).ensureAlpha().raw().toBuffer({ resolveWithObject: true })
   let red = 0
@@ -190,7 +191,7 @@ async function imageColors(page: Page, drawingId: string): Promise<{ readonly re
     if (b > 100 && r < 100 && g < 150)
       blue += 1
   }
-  return { red, blue }
+  return { red, blue, placeholder: placeholderPixels(data) }
 }
 
 /** 等图片画出来：红蓝两色都看得见（png、webp 与 jpeg 的样本；present 为 false 时是等它看不见） */
@@ -199,6 +200,22 @@ export async function expectImagePainted(page: Page, drawingId: string, present 
     const { red, blue } = await imageColors(page, drawingId)
     return present ? red > 10 && blue > 10 : red === 0 && blue === 0
   }, { message: `图片 ${drawingId} ${present ? '画出来了' : '没有画出来'}` }).toBe(true)
+}
+
+/** 等图片换成占位：图片还在原处，红蓝两色都没有了，画的是占位的灰线 */
+export async function expectImagePlaceholder(page: Page, drawingId: string): Promise<void> {
+  await expect.poll(async () => {
+    const { red, blue, placeholder } = await imageColors(page, drawingId)
+    return red === 0 && blue === 0 && placeholder > 30
+  }, { message: `图片 ${drawingId} 换成了占位` }).toBe(true)
+}
+
+/** 样本 doc-all 的两张图片都在正文里、都画出来了 */
+export async function expectSampleImagesPainted(page: Page): Promise<void> {
+  const images = docImages(await docSnapshot(page))
+  expect(images).toHaveLength(2)
+  for (const { drawingId } of images)
+    await expectImagePainted(page, drawingId)
 }
 
 /** 选中图片之后出现的浮动工具栏（drawing-ui 的 DocImageFloatingToolbar）：第一个按钮是环绕方式的下拉，之后是“编辑”“裁剪”“删除” */

@@ -12,7 +12,7 @@ import { createUser, grantDocument } from '../../support/database.ts'
 import { cellAt, centerOf, clickAt, DOC_VIEWPORT, drawingRect, expectCaret, expectDrawingAt, expectTypingAt, inserted, openDoc, paragraphEnd, QUIET_MS, reenterEditing, stream, wait } from '../../support/doc-editing.ts'
 import { closeFind, findOnly } from '../../support/doc-find.ts'
 import { bodyOf, chooseFromRibbon, expectSavedAndReopened, LINE_INSET, paragraphOf } from '../../support/doc-format.ts'
-import { chooseImages, chooseWrapOption, docImages, expectImagePainted, holdUploads, imageOperation, imagePanel, imageToolbar, openWrapMenu, ribbonImageButton, selectImage, toolbarWrapStyle, watchUploads, wrapOptions } from '../../support/doc-images.ts'
+import { chooseImages, chooseWrapOption, docImages, expectImagePainted, expectImagePlaceholder, holdUploads, imageOperation, imagePanel, imageToolbar, openWrapMenu, ribbonImageButton, selectImage, toolbarWrapStyle, watchUploads, wrapOptions } from '../../support/doc-images.ts'
 import { commitGroup, composingGroups, dispatchImeGroups, redoByShortcut, undoByShortcut } from '../../support/doc-ime.ts'
 import { docContentOf, docSnapshot, docViewState, executeDocCommand, focusDoc, setDocSelection } from '../../support/doc-probe.ts'
 import { caretPointAt, chooseFromParagraphMenu, chooseFromTableMenu, focusInDocInput, ribbonTab } from '../../support/doc-tables.ts'
@@ -608,7 +608,7 @@ test.describe('US-M6-05 选中、环绕与显示（M6-P4 S4）', { tag: '@test-b
     await page.route(path, async route => route.fulfill({ status: 200, headers: { 'Content-Type': 'image/png', 'X-Asset-Status': '503' }, body: 'controlled unavailable' }))
     await openReader(page, documentId, 'steady')
     await expect(page.getByText('部分图片暂时无法显示', { exact: true })).toBeVisible()
-    await expectImagePainted(page, image.drawingId, false)
+    await expectImagePlaceholder(page, image.drawingId)
     await liftFaultAndRetryImages(page, async () => page.unroute(path))
     await expectImagePainted(page, image.drawingId)
     await expect(page.getByText('部分图片暂时无法显示', { exact: true })).toHaveCount(0)

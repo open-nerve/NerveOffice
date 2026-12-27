@@ -8,7 +8,7 @@ const USER = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 const FIRST = { userId: USER, generation: '00000000-0000-4000-8000-000000000011' }
 const SECOND = { userId: USER, generation: '00000000-0000-4000-8000-000000000012' }
 const CLEARING = { userId: USER, generation: '00000000-0000-4000-8000-000000000013', cause: 'logout' as const }
-const VIEW: DraftCatalogView = { checked: true, completedCopies: [], uncertainCopies: [], rows: [{ documentId: USER, title: '旧账户的文档', updatedAt: 1, mirrorOnly: false, access: 'accessible', recovery: undefined }], busy: undefined, problem: undefined, incomplete: false, stale: false, held: undefined, copyPending: undefined }
+const VIEW: DraftCatalogView = { checked: true, completedCopies: [], uncertainCopies: [], rows: [{ documentId: USER, title: '旧账户的文档', type: 'sheet', updatedAt: 1, mirrorOnly: false, access: 'accessible', recovery: undefined }], busy: undefined, problem: undefined, incomplete: false, stale: false, held: undefined, copyPending: undefined }
 
 function fixture() {
   const calls: string[] = []

@@ -1,5 +1,5 @@
 import type { AssetExtension, AssetMimeType, AssetUploadResponse, SessionResponse } from '@nerve-office/contracts'
-import { ASSET_EXTENSION_HEADER, ASSET_MAX_BYTES, ASSET_MIME_TYPES, ASSET_STATUS_HEADER, assetUploadResponseSchema, isPlatformAssetAddress } from '@nerve-office/contracts'
+import { ASSET_EXTENSION_HEADER, ASSET_MAX_BYTES, ASSET_MIME_TYPES, ASSET_STATUS_HEADER, assetUploadResponseSchema, assetUrl, extractAssetIds, isPlatformAssetAddress, READABLE_ASSETS_MAX_IDS, readableAssetsResponseSchema } from '@nerve-office/contracts'
 import { apiFetch, NetworkError, readJson, ResponseFormatError, retryAfterOf } from '../api/client.ts'
 
 // 此处不持有 SDK、页面实例或解码缓存。读取所得字节是否能解码由调用方验证。
@@ -123,6 +123,28 @@ function imageTypeOf(response: Response): AssetMimeType {
   if (!isAssetMime(mimeType))
     throw new ResponseFormatError('图片响应的媒体类型不符合要求')
   return mimeType
+}
+
+/**
+ * 这些图片里哪些还能读（M6-P5，DEF-088）：按规范相对地址问，也按它答，不下载图片。多于一批的逐批问，有一批没问成，整次都没有答复
+ */
+export async function readableAssets(sources: readonly string[], options: AssetRequestOptions = {}): Promise<ReadonlySet<string>> {
+  if (sources.some(source => !isPlatformAssetAddress(source, '')))
+    throw new AssetInputError('address')
+  const readable = new Set<string>()
+  for (let offset = 0; offset < sources.length; offset += READABLE_ASSETS_MAX_IDS) {
+    options.signal?.throwIfAborted()
+    const query = new URLSearchParams({ ids: sources.slice(offset, offset + READABLE_ASSETS_MAX_IDS).flatMap(extractAssetIds).join(',') })
+    const answer = await apiFetch(`/api/assets/readable?${query}`, {
+      session: options.session,
+      signal: options.signal,
+      cache: 'no-store',
+      redirect: 'error',
+    }, async response => readJson(response, readableAssetsResponseSchema, 'GET /api/assets/readable'))
+    for (const id of answer.readable)
+      readable.add(assetUrl(id))
+  }
+  return readable
 }
 
 /** 只接规范相对地址；上层必须先完成本站绝对地址的规范化。 */

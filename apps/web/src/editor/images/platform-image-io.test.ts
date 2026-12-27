@@ -6,7 +6,7 @@ import { ImageCacheMap, Univer } from '@univerjs/core'
 import { UniverDrawingPlugin } from '@univerjs/drawing'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError, NetworkError } from '../../shared/api/api-errors.ts'
-import { readAsset, uploadAsset } from '../../shared/assets/asset-api.ts'
+import { readableAssets, readAsset, uploadAsset } from '../../shared/assets/asset-api.ts'
 import { createSessionImageAccess } from '../../shared/lib/session-image-access.ts'
 import { deferred } from '../async-tools.ts'
 import { IImageIoService, ImageSourceType, IURLImageService } from '../internal-api/common-ui.ts'
@@ -21,7 +21,7 @@ vi.hoisted(() => {
 })
 vi.mock('../../shared/assets/asset-api.ts', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../shared/assets/asset-api.ts')>()
-  return { ...actual, readAsset: vi.fn(), uploadAsset: vi.fn() }
+  return { ...actual, readableAssets: vi.fn(), readAsset: vi.fn(), uploadAsset: vi.fn() }
 })
 // jsdom 没有像素解码；代次/缓存仍用真实资源表，decode 的真实行为另有单元和浏览器回归。
 vi.mock('./decode-image.ts', async (importOriginal) => {
@@ -86,6 +86,7 @@ function setup(access: EditorAccess = 'edit', initial: SessionResponse | null = 
 beforeEach(() => {
   vi.stubGlobal('Blob', NodeBlob)
   vi.stubGlobal('File', NodeFile)
+  vi.mocked(readableAssets).mockReset().mockImplementation(async sources => new Set(sources))
   vi.mocked(readAsset).mockReset().mockResolvedValue(BYTES)
   vi.mocked(uploadAsset).mockReset().mockResolvedValue(UPLOADED)
   vi.mocked(decodeImage).mockReset().mockImplementation(async () => decoded())
@@ -104,6 +105,96 @@ describe('SDK 单元格缓存属于当前图片实例', () => {
     await vi.waitFor(() => expect(image?.src).toBe('blob:https://app.test/first'))
     expect(readAsset).toHaveBeenCalledTimes(2)
     slow.resolve(BYTES)
+  })
+
+  it('US-M6-14 另一份文档撤权之后，30 秒内核对出读不到了：清掉像素、关掉放大预览、报告一次；带着页面的会话问，不重读图片（DEF-088）', async () => {
+    vi.useFakeTimers()
+    try {
+      const h = setup()
+      const cache = new ImageCacheMap(h.injector)
+      cache.getImage(ImageSourceType.URL, SOURCE)
+      await vi.advanceTimersByTimeAsync(0)
+      const image = cache.getImage(ImageSourceType.URL, SOURCE)
+      expect(image?.src).toBe('blob:https://app.test/first')
+      vi.mocked(readableAssets).mockResolvedValueOnce(new Set([SOURCE])).mockResolvedValueOnce(new Set())
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(readableAssets).toHaveBeenCalledExactlyOnceWith([SOURCE], { signal: expect.any(AbortSignal) as unknown, session: h.original })
+      expect(image?.src).toBe('blob:https://app.test/first')
+      h.invalidated.mockClear()
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(new URL(image!.src).pathname).toMatch(/\.svg$/)
+      expect(h.invalidated).toHaveBeenCalledTimes(1)
+      expect(h.failed).toHaveBeenCalledTimes(1)
+      expect(readAsset).toHaveBeenCalledTimes(1)
+      // 许可暂停之后不再问；销毁之后不留计时器
+      h.change(undefined)
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(readableAssets).toHaveBeenCalledTimes(2)
+      h.adapter.dispose()
+      expect(vi.getTimerCount()).toBe(0)
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('US-M6-14 页面隐藏、断网时不核对；回到前台、恢复联网当即核对；销毁之后都不再问（DEF-088）', async () => {
+    vi.useFakeTimers()
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
+    try {
+      const h = setup()
+      new ImageCacheMap(h.injector).getImage(ImageSourceType.URL, SOURCE)
+      await vi.advanceTimersByTimeAsync(0)
+
+      visibility.mockReturnValue('hidden')
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(readableAssets).not.toHaveBeenCalled()
+      visibility.mockReturnValue('visible')
+      document.dispatchEvent(new Event('visibilitychange'))
+      expect(readableAssets).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(0)
+
+      online.mockReturnValue(false)
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(readableAssets).toHaveBeenCalledTimes(1)
+      online.mockReturnValue(true)
+      window.dispatchEvent(new Event('online'))
+      expect(readableAssets).toHaveBeenCalledTimes(2)
+      await vi.advanceTimersByTimeAsync(0)
+
+      h.adapter.dispose()
+      document.dispatchEvent(new Event('visibilitychange'))
+      window.dispatchEvent(new Event('online'))
+      expect(readableAssets).toHaveBeenCalledTimes(2)
+    }
+    finally {
+      visibility.mockRestore()
+      online.mockRestore()
+      vi.useRealTimers()
+    }
+  })
+
+  it('US-M6-14 读不到了的只有正文里已经删掉的：像素照样清掉，不关正在看的放大预览，也不提示（DEF-088）', async () => {
+    vi.useFakeTimers()
+    try {
+      const live = new Set([SOURCE])
+      const h = setup('edit', session(), undefined, undefined, () => live)
+      const cache = new ImageCacheMap(h.injector)
+      cache.getImage(ImageSourceType.URL, SOURCE)
+      await vi.advanceTimersByTimeAsync(0)
+      const image = cache.getImage(ImageSourceType.URL, SOURCE)
+      live.clear()
+      vi.mocked(readableAssets).mockResolvedValueOnce(new Set())
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(new URL(image!.src).pathname).toMatch(/\.svg$/)
+      expect(h.invalidated).not.toHaveBeenCalled()
+      expect(h.failed).not.toHaveBeenCalled()
+      h.adapter.dispose()
+    }
+    finally {
+      vi.useRealTimers()
+    }
   })
 
   it('创建时许可已暂停，仍绑定页面所有者：不能被另一用户激活，本人返回后可恢复', async () => {

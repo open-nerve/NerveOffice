@@ -83,7 +83,8 @@ for (const scenario of scenes) {
     expect(afterIdle).toEqual(beforeIdle)
     expect(requests).toContain(`GET ${detail}`)
     // 只核验：不重下正文与图片，画布始终是就绪、可见
-    expect(requests.some(path => path.startsWith('GET /api/assets/'))).toBe(false)
+    // 核对图片还能不能读（M6-P5，同样每 30 秒）不下载字节，不算重下
+    expect(requests.filter(path => path.startsWith('GET /api/assets/') && path !== 'GET /api/assets/readable')).toEqual([])
     expect(requests).not.toContain(`GET ${detail}/content`)
     expect(await page.evaluate(() => (Reflect.get(window, '__previewSurfaceStates') as string[]).filter(state => state !== 'ready:false:visible'))).toEqual([])
     expect(requests).not.toContain('GET /api/auth/session')

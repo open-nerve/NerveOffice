@@ -44,7 +44,7 @@ describe('US-M5-10 历史列表、只读预览入口和恢复为副本', () => {
     const runtime = renderApp(historyPagePath(DOC))
     expect(await screen.findByRole('heading', { name: '文档历史', level: 1 })).toBeInTheDocument()
     const row = await screen.findByRole('row', { name: /历史周报/ })
-    expect(row).toHaveTextContent('修订 2')
+    expect(row).toHaveTextContent('表格 · 修订 2')
     expect(row).toHaveTextContent('艾米')
     const preview = within(row).getByRole('link', { name: '只读预览' })
     expect(preview).toHaveAttribute('href', historyPreviewPagePath(DOC, item.id))

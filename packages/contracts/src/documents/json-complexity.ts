@@ -1,5 +1,5 @@
 // 原服务端快照计量的纯实现；CSV 候选和服务端共享同一预算，不能分别放宽。
-import { SNAPSHOT_MAX_DEPTH } from './content.ts'
+import { SNAPSHOT_MAX_DEPTH } from './snapshot-limits.ts'
 
 /**
  * 元素数量的上限（对象的键加数组的项，外层与资源 data 里的 JSON 合计）：只挡最极端的形状。真实形状的 5 MiB 快照约 61 万个

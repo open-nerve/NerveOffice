@@ -476,6 +476,7 @@ describe('回收站：恢复之后的刷新（第四批）', () => {
     id: entryId,
     spaceId: SPACE_ID,
     kind: 'folder',
+    documentType: null,
     title: '方案',
     deletedBy: { id: MEMBER_SESSION.user.id, username: 'amy', displayName: '艾米' },
     deletedAt: '2026-09-29T02:00:00.000Z',

@@ -62,7 +62,7 @@ import { createRecoveryReader } from '../../shared/local-drafts/recovery-reader.
 import { draftSessionPermitOf } from '../../shared/local-drafts/session-activation.ts'
 import { subscribeLocalSession } from '../../shared/local-drafts/session-events.ts'
 import { DEFAULT_AUTOSAVE_LIMITS, retryDelay } from './autosave.ts'
-import { switchingMode } from './edit-mode.ts'
+import { foundUnreadable, switchingMode } from './edit-mode.ts'
 import { EditorAssemblyLoadError } from './editor-assembly-error.ts'
 import { createEditorImageAccess } from './image-access.ts'
 import { installInteractionBarrier } from './interaction-barrier.ts'
@@ -211,7 +211,7 @@ export interface EditorPageBindings<ImageState extends ImageOperationState> {
 }
 
 /** 给这一类文档的编辑器工厂包上页面的绑定（每次创建时绑定一次）：装配把自己的工厂交给它，得到编辑模式要的工厂 */
-export type EditorBinder<ImageState extends ImageOperationState> = <Input extends object, Editor>(create: (input: Input & EditorPageBindings<ImageState>) => Promise<Editor>) => (input: Input) => Promise<Editor>
+export type EditorBinder<ImageState extends ImageOperationState> = <Input extends { readonly snapshot: string }, Editor>(create: (input: Input & EditorPageBindings<ImageState>) => Promise<Editor>) => (input: Input) => Promise<Editor>
 
 /**
  * 页面交给扩展的一面（S8 spec §2.4）：动作目标里页面的那一半（表格的 CSV 目标）、写的门槛、导入之前的会话确认与导入要的事实。
@@ -1028,24 +1028,38 @@ export function createEditorPage<Extension extends object, Extra extends object,
     cleanups.push(recovery.subscribe(update))
   }
 
-  async function recoveryAction(work: (current: DocumentRecovery) => Promise<void>, reading = true): Promise<void> {
+  /** allowed：编辑模式在哪些状态时可以做（没有编辑模式是打开时就读不到） */
+  async function recoveryAction(work: (current: DocumentRecovery) => Promise<void>, allowed: (state: EditModeState) => boolean = state => state.kind === 'reading'): Promise<void> {
     const owned = recovery
     if (owned === undefined || !serverAvailable() || (!confirmedForWrite() && !(await readyToWrite())) || !confirmedForWrite())
       return
-    const state = mode?.view().mode.kind
-    if (recovery !== owned || (reading && state !== undefined && state !== 'reading'))
+    const state = mode?.view().mode
+    if (recovery !== owned || (state !== undefined && !allowed(state)))
       return
     await work(owned)
+  }
+
+  /**
+   * 要显示的内容里已经没有读不到的图片了：提示随之消失，另起一轮，它们以后再出现时照常读取（M6-P5 S4）。
+   * 例如别人删掉了一张图，还停在旧版本上的阅读页核对出它读不到了，之后点了“有更新”；或者自己删掉它之后退出编辑
+   */
+  function forgetGoneImages(snapshot: string): void {
+    const unreadable = imageAccess?.readFailures().sources() ?? []
+    if (!imageProblem || unreadable.length === 0 || unreadable.some(source => snapshot.includes(source)))
+      return
+    imageAccess?.resetReadFailures()
+    imageProblem = false
   }
 
   /**
    * 给装配的编辑器工厂包上页面的绑定（S8 spec §2.5、§2.9 的 P12；原来是这里交给编辑模式的 createEditor）：每次创建换一个图片实例、清掉上一次的
    * 图片操作提示；容器、页面的界面、图片的读取许可与三个回调由这里给出，回调只认这一个实例
    */
-  function bindEditor<Input extends object, Editor>(create: (input: Input & EditorPageBindings<ImageState>) => Promise<Editor>): (input: Input) => Promise<Editor> {
+  function bindEditor<Input extends { readonly snapshot: string }, Editor>(create: (input: Input & EditorPageBindings<ImageState>) => Promise<Editor>): (input: Input) => Promise<Editor> {
     return async (editorOptions) => {
       const instance = ++imageInstance
       imageOperation = undefined
+      forgetGoneImages(editorOptions.snapshot)
       const currentImageInstance = (): boolean => !disposed && !pageHidden && instance === imageInstance
       const confirmImageOperationSession = async (): Promise<void> => {
         await recheckSession()
@@ -1152,12 +1166,13 @@ export function createEditorPage<Extension extends object, Extra extends object,
 
   return {
     extension: () => extension,
-    retryRecovery: async () => recoveryAction(async current => current.discover()),
+    // 不在阅读、已经得知读不到了的页面上也可以：清理本机的那一份没有得出结论（M6-P5 S9）
+    retryRecovery: async () => recoveryAction(async current => current.discover(), state => state.kind === 'reading' || foundUnreadable(state)),
     copyRecovery: async () => recoveryAction(async current => current.copy()),
     beginDiscardRecovery: () => confirmedForWrite() && (mode === undefined || mode.view().mode.kind === 'reading') ? recovery?.beginDiscard() : undefined,
     discardRecovery: async intent => recoveryAction(async current => current.discard(intent)),
-    retryRecoveryCleanup: async () => recoveryAction(async current => current.retryCleanup(), false),
-    acknowledgeRecovery: async at => recoveryAction(async current => current.acknowledge(at), false),
+    retryRecoveryCleanup: async () => recoveryAction(async current => current.retryCleanup(), () => true),
+    acknowledgeRecovery: async at => recoveryAction(async current => current.acknowledge(at), () => true),
     view: () => current,
     subscribe: (listener) => {
       listeners.add(listener)

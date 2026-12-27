@@ -83,10 +83,10 @@ describe('US-M1-11 首屏 JS 的体积预算', () => {
     expect(checkBudgets(MANIFEST, [budget('index.html', 35_000), editorBudget], [formulaBudget], OUTPUT).violations).toEqual([])
   })
 
-  it('平台首屏 182 KiB（M6-P2 react-router 8.5.3 的安全升级，需求方 2026-12-03 决定），三入口共享关系限为 3 个文件；编辑器页的入口只算类型未知时的首屏（M6-P2 S4）；历史首屏与完整闭包分别计量', () => {
+  it('平台首屏 182 KiB（M6-P2 react-router 8.5.3 的安全升级，需求方 2026-12-03 决定），三入口共享关系限为 3 个文件；编辑器页、历史预览的入口都只算类型未知时的首屏（M6-P2 S4、M6-P5 S3）；历史预览的完整闭包另外计量', () => {
     expect(ENTRY_BUDGETS.find(entry => entry.entry === 'index.html')).toMatchObject({ maxInitialFiles: 3, maxGzipBytes: 182 * 1024 })
     expect(ENTRY_BUDGETS.find(entry => entry.entry === 'editor.html')).toMatchObject({ label: '编辑器页（类型未知时）', maxGzipBytes: 300 * 1024 })
-    expect(ENTRY_BUDGETS.find(entry => entry.entry === 'history-preview.html')).toMatchObject({ maxGzipBytes: 2350 * 1024, maxReachableGzipBytes: 3300 * 1024 })
+    expect(ENTRY_BUDGETS.find(entry => entry.entry === 'history-preview.html')).toMatchObject({ label: '历史只读预览（类型未知时）', maxGzipBytes: 300 * 1024, maxReachableGzipBytes: 3300 * 1024 })
   })
 
   it('预算指向的入口不存在：违规（预算表要跟着入口一起改）', () => {
@@ -237,19 +237,23 @@ describe('入口之后按需引入的页面的预算（M6-P2 S4 spec §10）', (
     expect(leaked.violations[0]?.detail).toContain('"SHEET_PLUGIN"')
   })
 
-  it('预算表：表格编辑器页与从 CSV 新建表格页的首屏各 2350 KiB，文字文档编辑器页 1350 KiB，根是各自的分块', () => {
+  it('预算表：表格编辑器页、从 CSV 新建表格页与表格的历史预览首屏各 2350 KiB，文字文档的两页各 1350 KiB，根是各自的分块', () => {
     expect(LAZY_PAGE_BUDGETS).toEqual(expect.arrayContaining([
       expect.objectContaining({ entry: 'editor.html', root: 'src/features/sheet-editor/assembly.ts', maxGzipBytes: 2350 * 1024 }),
       expect.objectContaining({ entry: 'editor.html', root: 'src/features/sheet-editor/csv-create-start.tsx', maxGzipBytes: 2350 * 1024 }),
       expect.objectContaining({ entry: 'editor.html', root: 'src/features/doc-editor/assembly.ts', maxGzipBytes: 1350 * 1024 }),
+      expect.objectContaining({ entry: 'history-preview.html', root: 'src/features/history-preview/sheet-preview.ts', maxGzipBytes: 2350 * 1024 }),
+      expect.objectContaining({ entry: 'history-preview.html', root: 'src/features/history-preview/doc-preview.ts', maxGzipBytes: 1350 * 1024 }),
     ]))
   })
 
-  it('文字文档编辑器页的首屏不能有表格与公式的插件（表格、表格界面、公式引擎、表格公式的插件名，构建产物里以字符串字面量出现）', () => {
-    const doc = LAZY_PAGE_BUDGETS.find(page => page.root === 'src/features/doc-editor/assembly.ts')
-    expect(doc?.forbiddenMarkers).toEqual(['SHEET_PLUGIN', 'SHEET_UI_PLUGIN', 'UNIVER_ENGINE_FORMULA_PLUGIN', 'SHEETS_FORMULA_PLUGIN'])
-    // 表格的两页不设标识：它们本来就带着表格与公式
-    for (const page of LAZY_PAGE_BUDGETS.filter(page => page.root.startsWith('src/features/sheet-editor/')))
-      expect(page.forbiddenMarkers ?? []).toEqual([])
+  it('文字文档的编辑器页与历史预览，首屏不能有表格与公式的插件（表格、表格界面、公式引擎、表格公式的插件名，构建产物里以字符串字面量出现）', () => {
+    const docs = LAZY_PAGE_BUDGETS.filter(page => page.root.includes('/doc-'))
+    expect(docs).toHaveLength(2)
+    for (const page of docs)
+      expect(page.forbiddenMarkers, page.label).toEqual(['SHEET_PLUGIN', 'SHEET_UI_PLUGIN', 'UNIVER_ENGINE_FORMULA_PLUGIN', 'SHEETS_FORMULA_PLUGIN'])
+    // 表格的几页不设标识：它们本来就带着表格与公式
+    for (const page of LAZY_PAGE_BUDGETS.filter(page => !docs.includes(page)))
+      expect(page.forbiddenMarkers ?? [], page.label).toEqual([])
   })
 })

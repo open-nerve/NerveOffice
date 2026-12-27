@@ -1,4 +1,4 @@
-import type { AuditActionDetailsInput, RestoredTrashEntry, TrashEntryKind, TrashListQuery, TrashOrigin, TrashPermissions } from '@nerve-office/contracts'
+import type { AuditActionDetailsInput, DocumentType, RestoredTrashEntry, TrashEntryKind, TrashListQuery, TrashOrigin, TrashPermissions } from '@nerve-office/contracts'
 import type { AuditOrigin } from '../audit/index.ts'
 import type { Transaction } from '../database/index.ts'
 import type { Actor, SpaceContentAccess, TrashOperation } from './document-access-policy.ts'
@@ -31,6 +31,8 @@ export interface TrashEntrySummary {
   readonly id: string
   readonly spaceId: string
   readonly kind: TrashEntryKind
+  /** 单独删除的一份文档是哪一类；文件夹的单元为 null */
+  readonly documentType: DocumentType | null
   readonly title: string
   readonly deletedBy: string
   readonly deletedAt: Date
@@ -90,10 +92,11 @@ export class TrashService {
     const rows = await this.entries.listBySpace(query.spaceId, { limit: TRASH_LIST_PAGE_SIZE + 1, after }, transaction)
     const page = rows.slice(0, TRASH_LIST_PAGE_SIZE)
     const counts = await this.documents.countByTrashEntries(page.map(row => row.id), transaction)
+    const types = await this.documents.typesInTrashEntries(page.filter(row => row.kind === 'document').map(row => row.id), transaction)
     const parents = await this.folders.activeNamesOf(page.flatMap(row => row.originParentId ?? []), query.spaceId, transaction)
     const last = page.at(-1)
     return {
-      items: page.map(row => this.toSummary(row, access, actor.userId, counts.get(row.id) ?? 0, parents)),
+      items: page.map(row => this.toSummary(row, access, actor.userId, { count: counts.get(row.id) ?? 0, type: types.get(row.id) ?? null }, parents)),
       nextCursor: rows.length > page.length && last !== undefined ? encodeTimeCursor({ position: last.position, id: last.id }) : null,
     }
   }
@@ -294,12 +297,12 @@ export class TrashService {
     return parent
   }
 
-  /** 列表里的一条：原位置的名称由一次批量查询给出，份数由一条按删除单元 id 的计数给出。 */
+  /** 列表里的一条：原位置的名称、单独删除的文档的类型各由一次批量查询给出，份数由一条按删除单元 id 的计数给出。 */
   private toSummary(
     row: TrashEntryRow,
     access: SpaceContentAccess,
     userId: string,
-    documentCount: number,
+    contents: { readonly count: number, readonly type: DocumentType | null },
     parents: ReadonlyMap<string, string>,
   ): TrashEntrySummary {
     const parentName = row.originParentId === null ? null : parents.get(row.originParentId) ?? null
@@ -307,13 +310,14 @@ export class TrashService {
       id: row.id,
       spaceId: row.spaceId,
       kind: row.kind,
+      documentType: contents.type,
       title: row.title,
       deletedBy: row.deletedBy,
       deletedAt: row.deletedAt,
       expiresAt: row.expiresAt,
       // 原位置：父文件夹为空说明原来就在空间的根目录下（available），父文件夹不在了说明原位置已不存在
       origin: { parentId: row.originParentId, parentName, available: row.originParentId === null || parentName !== null },
-      documentCount,
+      documentCount: contents.count,
       permissions: trashPermissionsOf(access.role, row.deletedBy, userId),
     }
   }

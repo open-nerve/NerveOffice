@@ -692,3 +692,20 @@ Codex 合并前评审 CX2：文字文档改了“段落设置”的行距之后�
   - 真实 SDK 的单元测试，补丁之前有效失败：`internal-api/doc-paste-selection.test.ts`（UR-061）、`doc-table-selection.test.ts`（UR-075、080）、`doc-tables/table-selection.test.ts`（UR-080，走 SDK 真实的选区服务，另有随机造的一批）、`ui-canvas-popup-last-position.test.tsx`（UR-065）、`engine-render-inline-images-wrap.test.ts`（UR-067）、`engine-render-long-word.test.ts`（UR-074）、`engine-render-behind-table.test.ts`（UR-076，另与重新打开的排版逐字比较）；
   - 浏览器用例，补丁之前在 Chromium 上失败：`specs/doc-editor/paste.spec.ts`（UR-061、063、065、074）、`images.spec.ts`（UR-064）、`image-transfer.spec.ts`（UR-067）、`extras.spec.ts`（UR-062）、`table-edges.spec.ts`（UR-075、076）、`table-merges.spec.ts`（UR-080）、`specs/editor/capabilities-formatting.spec.ts`（UR-074 的表格一条）。
 - **移除条件**：上游修复同一处之后，须通过上述用例，再逐项移除。UR-062、UR-067 在上游 1.7.0 已经修好，升级到那一版时先试着去掉；UR-064、UR-074 只修了一半。上游记录见 `docs/upstream/` 的同号文件。UR-074 移除之后，粘贴退回去的兜底（`undoBrokenDocPaste`、`docLayoutFailed`）仍留着：别的原因排不出来时照样要用。UR-075 移除之后，“写坏正文末尾的变更不执行”（`doc-table-paragraph-guard.ts`）同样留着。
+
+## M6-P5 S1 的补充：查找的结果回来得晚（2026-12-27）
+
+- **新登记** `keepCaretOnLateFind`（`internal-api/doc-find.ts`，经 `common-ui.ts`）：文字文档的查找框停下输入 500 毫秒才搜，搜完就把正文的选区改成第一处、画面滚过去，不看用户有没有回到正文，接着打的字换掉了找到的词（UR-082，DEF-106）。
+- **做法**：查找服务有登记提供者的公开接口（`IFindReplaceService.registerFindReplaceProvider`）。docs-find-replace 在 SDK 的“稳定”阶段才登记，所以在登记的那一刻包一层 `find`；搜完、正文改动之后重新匹配时，SDK 自己挪的那几次（`moveToNextMatch` 不带 `loop`），键盘焦点已经在这份文档的隐藏输入框里，就加上 SDK 自己的 `noFocus`，只更新个数与高亮。用户按“下一处”“上一处”带着 `loop`，照旧跳过去。阅读与编辑都装。
+  - S1 只认 `stayIfOnMatch` 的那一次，漏了退路：光标后面没有要找的词时，SDK 另以 `{ ignoreSelection: true }` 从头找，不带 `noFocus`。S7 的审查查出，补上。
+- **不打补丁的理由**：`FindModel`、`IFindMoveParams` 与提供者都是公开的类型，`noFocus` 正是为“不该抢焦点”留的，SDK 在正文改动之后重新匹配时已经这样用。
+- **测试**：`doc-find.test.ts`（真的查找服务）、`doc-editor.test.ts`；E2E `specs/doc-editor/find-replace.spec.ts` 的“查找还没搜完就回到正文”与“把最后一处改成别的字”。
+- **移除条件**：上游搜完时自己看焦点在不在正文里之后，去掉这一层，上面的浏览器用例仍须通过。
+
+## M6-P5 S3 的补充：历史预览按类型引用公开入口（2026-12-27）
+
+历史预览原来在组装入口 `start.tsx` 里静态引用 `index.ts`，只有表格。文字文档也能预览之后，改为与编辑器页相同的做法：知道这份历史是哪一类，才引入那一类的分块。
+
+- 分块的根各一个：`sheet-preview.ts` 引用 `index.ts`，`doc-preview.ts` 引用 `doc.ts` 与 `load-errors.ts`，各用各的，不能互引。组装入口、控制器与装配表（`preview-editors.ts`）都不引用编辑器，由 lint 与 `tools/src/lint/doc-editor-closure.test.ts` 核对。
+- “这种失败还能不能预览”由分块的根判定（`isDataFailure`）：组装入口不认识任何一类编辑器的错误。
+- 只读打开用的是同一个 `createDocEditor`、`createSheetEditor`，适配层没有为预览另开接口。

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { revisionConflictDetailsSchema, revisionEtag, revisionFromEtag, revisionSourceSchema, saveContentQuerySchema, saveContentResponseSchema, SNAPSHOT_MAX_RAW_BYTES, SNAPSHOT_WARN_RAW_BYTES } from './content.ts'
+import { revisionConflictDetailsSchema, revisionEtag, revisionFromEtag, revisionSourceSchema, saveContentQuerySchema, saveContentResponseSchema } from './content.ts'
+import { SNAPSHOT_MAX_RAW_BYTES, SNAPSHOT_WARN_RAW_BYTES } from './snapshot-limits.ts'
 
 const valid = {
   baseRevision: '3',

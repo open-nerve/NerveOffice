@@ -368,13 +368,14 @@ describe('TrashService.list', () => {
     const folder = store.addFolder({ spaceId: TEAM_SPACE, name: '资料' })
     const inside = store.addFolder({ spaceId: TEAM_SPACE, parentId: folder.id, name: '里面' })
     store.addDocument({ spaceId: TEAM_SPACE, folderId: inside.id, createdBy: ALICE })
-    const loose = store.addDocument({ spaceId: TEAM_SPACE, folderId: folder.id, createdBy: ALICE, title: '周报' })
+    const loose = store.addDocument({ spaceId: TEAM_SPACE, folderId: folder.id, createdBy: ALICE, title: '周报', type: 'doc' })
     await service.deleteDocument(member(ALICE), loose.id, HTTP_ORIGIN)
     await service.deleteFolder(member(ALICE), folder.id, HTTP_ORIGIN)
 
     const page = await service.list(member(ALICE), { spaceId: TEAM_SPACE }, TRANSACTION)
     expect(page.nextCursor).toBeNull()
     expect(page.items.map(item => [item.kind, item.title, item.documentCount])).toEqual([['folder', '资料', 1], ['document', '周报', 1]])
+    expect(page.items.map(item => item.documentType), '单独删除的文档带类型，文件夹没有').toEqual([null, 'doc'])
     // 被删的文件夹的原位置是空间的根目录；那份文档的原位置随文件夹一起进了回收站，所以已经不在
     expect(page.items.map(item => item.origin)).toEqual([
       { parentId: null, parentName: null, available: true },

@@ -6,13 +6,38 @@ import { createHash } from 'node:crypto'
 import { recordWrites } from '../../support/autosave.ts'
 import { expect, expectCrashed, test } from '../../support/browser-crash.ts'
 import { createUser, revisionOf } from '../../support/database.ts'
+import { bodyOf } from '../../support/doc-format.ts'
+import { focusDoc } from '../../support/doc-probe.ts'
 import { currentLocalKey, diskGzip, diskSnapshot, readLocalDisk } from '../../support/local-draft.ts'
 import { openLogoutPreview } from '../../support/logout.ts'
 import { loginThroughApi } from '../../support/session.ts'
-import { cellOf, createSheetThroughApi, openAndEnterEditing, openReader, savedContent, saveStatus, takeOverHere, typeInCell, waitForEditorAccess } from '../../support/sheet.ts'
+import { cellOf, createDocumentThroughApi, createSheetThroughApi, openAndEnterEditing, openReader, savedContent, saveStatus, takeOverHere, typeInCell, waitForEditorAccess } from '../../support/sheet.ts'
 
 const CONTENT = '生产页面中断前真正保存在本机的正文'
 let live: Page | undefined
+
+/** 一类文档：建一份空白的、写进 CONTENT、从快照里读出写进去的 */
+interface Kind {
+  readonly create: (page: Page) => Promise<string>
+  readonly write: (page: Page) => Promise<void>
+  readonly read: (snapshot: string) => unknown
+}
+
+const SHEET: Kind = {
+  create: async page => createSheetThroughApi(page),
+  write: async page => typeInCell(page, 'A1', CONTENT),
+  read: snapshot => cellOf(JSON.parse(snapshot) as Workbook, 'A1')?.v,
+}
+
+/** 文字文档（M6-P5 S6，US-M6-15）：正文的第一段 */
+const DOC: Kind = {
+  create: async page => createDocumentThroughApi(page, 'doc'),
+  write: async (page) => {
+    await focusDoc(page)
+    await page.keyboard.insertText(CONTENT)
+  },
+  read: snapshot => bodyOf(snapshot).dataStream.split('\r')[0],
+}
 
 test.use({ autosave: 'running' })
 
@@ -42,22 +67,22 @@ function recordAcquires(page: Page, documentId: string): Request[] {
   return requests
 }
 
-async function persistedOffline(crashTool: CrashTool, prefix: string, testInfo: TestInfo) {
+async function persistedOffline(crashTool: CrashTool, prefix: string, testInfo: TestInfo, kind: Kind = SHEET) {
   const owner = await createUser(prefix)
   const launch = await crashTool.launch()
   const { page, context } = launch
   live = page
   await loginThroughApi(page, owner)
-  const documentId = await createSheetThroughApi(page)
+  const documentId = await kind.create(page)
   const key = { userId: owner.id, documentId }
   await openAndEnterEditing(page, documentId)
   const secret = await currentLocalKey(page)
   const writes = recordWrites(page, documentId)
   await context.setOffline(true)
-  await typeInCell(page, 'A1', CONTENT)
+  await kind.write(page)
   await expect.poll(async () => {
     const disk = (await readLocalDisk(page, key)).draft
-    return disk === null ? undefined : cellOf(JSON.parse(diskSnapshot(disk, secret)) as Workbook, 'A1')?.v
+    return disk === null ? undefined : kind.read(diskSnapshot(disk, secret))
   }).toBe(CONTENT)
   const disk = (await readLocalDisk(page, key)).draft!
   expect(disk.inFlight).toBeNull()
@@ -85,34 +110,39 @@ async function crashAndReopen(crashTool: CrashTool, h: Editor, cookies: Relaunch
   return next.page
 }
 
+/** 离线落盘、进程中断、重新打开：先阅读，明确接手之后恢复并同步一次。交回云端存下的 */
+async function recoverAndSync(crashTool: CrashTool, h: Editor, cookies: RelaunchCookies, kind: Kind, testInfo: TestInfo): Promise<unknown> {
+  const page = await crashAndReopen(crashTool, h, cookies)
+  const acquires = recordAcquires(page, h.documentId)
+  const writes = recordWrites(page, h.documentId)
+  await openReader(page, h.documentId)
+  await waitForEditorAccess(page, 'read', 'steady')
+  expect(acquires).toHaveLength(0)
+  const notice = page.locator('[data-slot="recovery-notice"]')
+  await expect(notice.getByRole('button', { name: '另存为副本', exact: true })).toBeEnabled()
+  // 进程结束没有正常释放旧租约；不伪造到期，仍须本人明确接手。
+  await expect(notice.getByRole('button', { name: '恢复并编辑', exact: true })).toHaveCount(0)
+  expect(await revisionOf(h.documentId)).toBe(1)
+  const retained = (await readLocalDisk(page, h.key)).draft!
+  expect(diskSnapshot(retained, h.secret)).toBe(diskSnapshot(h.disk, h.secret))
+  await takeOverHere(page)
+  await expect(saveStatus(page)).toHaveText('已保存到云端')
+  expect(acquires).toHaveLength(1)
+  const request = acquires[0]!.postDataJSON() as { clientInstanceId: string, takeover: string }
+  expect(request.takeover).toBe('self')
+  expect(request.clientInstanceId).not.toBe(h.disk.writtenBy)
+  const cloud = await savedContent(page, h.documentId)
+  expect(cloud.revision).toBe(2)
+  expect(writes.saves).toHaveLength(1)
+  await expect.poll(async () => (await readLocalDisk(page, h.key)).draft).toBeNull()
+  await testInfo.attach('production-restored-after-crash', { body: JSON.stringify({ cookies, documentId: h.documentId, acquires: acquires.length, saves: writes.saves.length, cloudRevision: cloud.revision, cloudValue: kind.read(cloud.text) }), contentType: 'application/json' })
+  return kind.read(cloud.text)
+}
+
 for (const cookies of ['restore', 'clear'] as const) {
   test(`US-M4-04 生产 Cookie ${cookies}：离线落盘后进程中断，新页明确接手才恢复并同步`, async ({ crashTool }, testInfo) => {
     const h = await persistedOffline(crashTool, `production-body-${cookies}`, testInfo)
-    const page = await crashAndReopen(crashTool, h, cookies)
-    const acquires = recordAcquires(page, h.documentId)
-    const writes = recordWrites(page, h.documentId)
-    await openReader(page, h.documentId)
-    await waitForEditorAccess(page, 'read', 'steady')
-    expect(acquires).toHaveLength(0)
-    const notice = page.locator('[data-slot="recovery-notice"]')
-    await expect(notice.getByRole('button', { name: '另存为副本', exact: true })).toBeEnabled()
-    // 进程结束没有正常释放旧租约；不伪造到期，仍须本人明确接手。
-    await expect(notice.getByRole('button', { name: '恢复并编辑', exact: true })).toHaveCount(0)
-    expect(await revisionOf(h.documentId)).toBe(1)
-    const retained = (await readLocalDisk(page, h.key)).draft!
-    expect(diskSnapshot(retained, h.secret)).toBe(diskSnapshot(h.disk, h.secret))
-    await takeOverHere(page)
-    await expect(saveStatus(page)).toHaveText('已保存到云端')
-    expect(acquires).toHaveLength(1)
-    const request = acquires[0]!.postDataJSON() as { clientInstanceId: string, takeover: string }
-    expect(request.takeover).toBe('self')
-    expect(request.clientInstanceId).not.toBe(h.disk.writtenBy)
-    const cloud = await savedContent(page, h.documentId)
-    expect(cloud.revision).toBe(2)
-    expect(cellOf(cloud.snapshot, 'A1')?.v).toBe(CONTENT)
-    expect(writes.saves).toHaveLength(1)
-    await expect.poll(async () => (await readLocalDisk(page, h.key)).draft).toBeNull()
-    await testInfo.attach('production-restored-after-crash', { body: JSON.stringify({ cookies, documentId: h.documentId, acquires: acquires.length, saves: writes.saves.length, cloudRevision: cloud.revision, cloudValue: cellOf(cloud.snapshot, 'A1')?.v }), contentType: 'application/json' })
+    expect(await recoverAndSync(crashTool, h, cookies, SHEET, testInfo)).toBe(CONTENT)
   })
 
   test(`US-M4-05 生产 Cookie ${cookies}：云端已提交但回包丢失，进程中断后只原样确认一次`, async ({ crashTool }, testInfo) => {
@@ -169,3 +199,8 @@ for (const cookies of ['restore', 'clear'] as const) {
     }
   })
 }
+
+test('US-M6-15 文字文档：离线落盘后进程中断，新页明确接手才恢复并同步', async ({ crashTool }, testInfo) => {
+  const h = await persistedOffline(crashTool, 'production-doc', testInfo, DOC)
+  expect(await recoverAndSync(crashTool, h, 'restore', DOC, testInfo)).toBe(CONTENT)
+})

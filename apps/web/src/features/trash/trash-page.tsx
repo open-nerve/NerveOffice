@@ -46,6 +46,11 @@ interface EntryRowProps {
   readonly restoring: boolean
 }
 
+/** 单独删除的一份文档写它是哪一类（M6-P5），文件夹写“文件夹” */
+function kindOf(entry: TrashEntry): string {
+  return entry.documentType === null ? text.kindName(entry.kind) : messages.documents.typeName(entry.documentType)
+}
+
 /** 回收站里的一个删除单元：种类与名称、谁在什么时候删的、原位置、到期时间、里面有多少份文档，以及我能做的操作 */
 function EntryRow({ entry, onRestore, onPurge, restoring }: EntryRowProps) {
   return (
@@ -54,7 +59,7 @@ function EntryRow({ entry, onRestore, onPurge, restoring }: EntryRowProps) {
       <TableCell>
         <div className="flex flex-col gap-1">
           <span className="flex flex-wrap items-center gap-2">
-            <Badge variant="outline">{text.kindName(entry.kind)}</Badge>
+            <Badge variant="outline">{kindOf(entry)}</Badge>
             <span className="font-medium">{entry.title}</span>
           </span>
           {/* 一份文档的单元就是 1 份，文件夹的单元是整棵子树里的份数（P4-S3 spec §6） */}

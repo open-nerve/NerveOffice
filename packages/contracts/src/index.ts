@@ -51,8 +51,8 @@ export type {
   TransferDocumentsResponse,
   TransferTarget,
 } from './admin/admin.ts'
-export { ASSET_EXTENSION_HEADER, ASSET_EXTENSIONS, ASSET_INVALID_RULES, ASSET_MAX_BYTES, ASSET_MAX_PIXELS, ASSET_MAX_SIDE, ASSET_MIME_TYPES, ASSET_STATUS_HEADER, assetExtensionSchema, assetIdSchema, assetInvalidDetailsSchema, assetQuotaDetailsSchema, assetReadTargetSchema, assetUploadResponseSchema, assetUrl } from './assets/assets.ts'
-export type { AssetExtension, AssetInvalidDetails, AssetInvalidRule, AssetMimeType, AssetQuotaDetails, AssetUploadResponse } from './assets/assets.ts'
+export { ASSET_EXTENSION_HEADER, ASSET_EXTENSIONS, ASSET_INVALID_RULES, ASSET_MAX_BYTES, ASSET_MAX_PIXELS, ASSET_MAX_SIDE, ASSET_MIME_TYPES, ASSET_STATUS_HEADER, assetExtensionSchema, assetIdSchema, assetInvalidDetailsSchema, assetQuotaDetailsSchema, assetReadTargetSchema, assetUploadResponseSchema, assetUrl, READABLE_ASSETS_MAX_IDS, readableAssetsQuerySchema, readableAssetsResponseSchema } from './assets/assets.ts'
+export type { AssetExtension, AssetInvalidDetails, AssetInvalidRule, AssetMimeType, AssetQuotaDetails, AssetUploadResponse, ReadableAssetsQuery, ReadableAssetsResponse } from './assets/assets.ts'
 export { auditDetailsSchema, LINK_ISSUER_REVOCATION_REASONS } from './audit/audit-details.ts'
 export type { AuditActionDetails, AuditActionDetailsInput, AuditDetailsOf, EveryAuditActionHasDetails, LinkIssuerRevocationReason } from './audit/audit-details.ts'
 export { auditEventItemSchema, auditEventListResponseSchema, auditEventQuerySchema, auditUserNameSchema } from './audit/audit-query.ts'
@@ -118,10 +118,7 @@ export {
   revisionSourceSchema,
   saveContentQuerySchema,
   saveContentResponseSchema,
-  SNAPSHOT_MAX_DEPTH,
-  SNAPSHOT_MAX_RAW_BYTES,
   SNAPSHOT_UPLOAD_CONTENT_TYPE,
-  SNAPSHOT_WARN_RAW_BYTES,
   UNIVER_SDK_VERSION,
 } from './documents/content.ts'
 export type { RevisionConflictDetails, RevisionSource, SaveContentQuery, SaveContentResponse } from './documents/content.ts'
@@ -273,6 +270,7 @@ export type { EditorDiagnosticReport, FormulaWorkerReport, OpenCheckReport } fro
 export { checkResources, hasResourceContent, isDeepEmpty, lostResources, nonEmptyResourceNames, PROFILE_RESOURCES, profileResourceNames, shrunkResources } from './documents/profile-resources.ts'
 export type { LostResources, ProfileResourceName, ResourceCheck, ResourceEntryKind, ResourceOutput, ResourceRule, ResourceRuleId } from './documents/profile-resources.ts'
 export { SHEET_TEMPLATE, SHEET_TEMPLATE_UNIT_ID, sheetSnapshotFor } from './documents/sheet-template.ts'
+export { SNAPSHOT_MAX_DEPTH, SNAPSHOT_MAX_RAW_BYTES, SNAPSHOT_WARN_RAW_BYTES } from './documents/snapshot-limits.ts'
 export { isSnapshotImageIdentifier, isSnapshotLocationIdentifier, SNAPSHOT_IMAGE_LOCATION_LIMIT, SNAPSHOT_IMAGE_POSITION_MAX, SNAPSHOT_LINK_LOCATION_LIMIT, SNAPSHOT_POSITION_MAX, SNAPSHOT_RULES, snapshotImageLocationSchema, snapshotInvalidDetailsSchema, snapshotLinkLocationSchema } from './documents/snapshot-rules.ts'
 export type { SnapshotImageLocation, SnapshotIssueLocations, SnapshotLinkLocation } from './documents/snapshot-rules.ts'
 export type { RuleCheck, SnapshotInvalidDetails, SnapshotRule } from './documents/snapshot-rules.ts'

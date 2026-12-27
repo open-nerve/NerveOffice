@@ -33,14 +33,20 @@ function linesOf(text: string): string[] {
 }
 const word = (count: number): string => Array.from({ length: count }, (_, index) => 'abcdefghij'[index % 10]).join('')
 /** 一行排满再换行 */
-function filled(text: string): string[] {
-  return Array.from({ length: Math.ceil(text.length / PER_LINE) }, (_, index) => text.slice(index * PER_LINE, (index + 1) * PER_LINE))
+function filled(text: string, perLine = PER_LINE): string[] {
+  return Array.from({ length: Math.ceil(text.length / perLine) }, (_, index) => text.slice(index * perLine, (index + 1) * perLine))
 }
 
 describe('很长、不能断开的词（UR-074）', () => {
-  it('正文里十万个字母：排得出来，一行排满再换行', () => {
-    const text = word(100_000)
-    expect(linesOf(text)).toEqual(filled(text))
+  it('正文里一个词排九百多行：排得出来，一行排满再换行', () => {
+    // 栈溢出看的是行数：补丁之前六百行就到了，默认的页宽要五万个字母。页面排窄（一行 21 个），两万个字母就有 953 行，慢的机器上也不久
+    const text = word(20_000)
+    const { documentStyle, ...rest } = docOf(`${text}\r\n`)
+    const doc = openLaidOutDoc({ ...rest, documentStyle: { ...documentStyle, pageSize: { ...documentStyle.pageSize, width: 300 } } })
+    cleanups.push(doc.dispose)
+    const lines = doc.lines().map(line => line.text)
+    expect(lines).toHaveLength(953)
+    expect(lines).toEqual(filled(text, 21))
   })
 
   it('窄的单元格里两千个字母：排得出来，一行两个', () => {

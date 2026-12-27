@@ -101,6 +101,20 @@ describe('文字文档的输入策略（M6-P3 S2 spec §2）', () => {
       policy.dispose()
     }
   })
+
+  it('收尾时还没选定的组字撤回（M6-P5 S6）：SDK 收到文字为空的 end，拼音不留在正文里', () => {
+    const policy = installDocInputPolicy({ unitId: 'doc-1', view: window })
+    try {
+      const input = hiddenInput('doc-1')
+      input.element.dispatchEvent(new CompositionEvent('compositionstart', { data: '', bubbles: true, composed: true }))
+      input.element.dispatchEvent(new CompositionEvent('compositionupdate', { data: 'ni', bubbles: true, composed: true }))
+      policy.settle()
+      expect(input.received).toEqual([['compositionstart', ''], ['compositionupdate', 'ni'], ['compositionend', '']])
+    }
+    finally {
+      policy.dispose()
+    }
+  })
 })
 
 describe('`/` 的接管与平台菜单的装配（S3 spec §6.1）', () => {

@@ -29,6 +29,7 @@ function entry(changes: Partial<TrashEntry> = {}): TrashEntry {
     id: ENTRY_ID,
     spaceId: SPACE_ID,
     kind: 'folder',
+    documentType: null,
     title: '方案',
     deletedBy: { id: SESSION.user.id, username: 'amy', displayName: '艾米' },
     deletedAt: '2026-09-29T02:00:00.000Z',
@@ -66,6 +67,16 @@ describe('US-M2-09 回收站', () => {
     expect(personIn(row, '艾米', 'amy')).toBeInTheDocument()
     expect(within(row).getByText(formatDateTime('2026-09-29T02:00:00.000Z'))).toBeInTheDocument()
     expect(within(row).getByText('空间的根目录')).toBeInTheDocument()
+  })
+
+  it('US-M6-14 单独删除的文档写它是哪一类：表格、文字文档，没见过的类型请人刷新页面，整页照常', async () => {
+    const items = (['sheet', 'doc', 'unknown'] as const).map((documentType, index) =>
+      entry({ id: `0199a2c4-0000-7000-8000-0000000000e${index + 1}`, title: `文档${index + 1}`, kind: 'document', documentType, documentCount: 1 }))
+    loggedIn({ [TRASH_KEY]: () => json(200, { items, nextCursor: null }) })
+    renderApp(TRASH_PATH)
+    expect(within(await rowOf('文档1')).getByText('表格')).toBeInTheDocument()
+    expect(within(await rowOf('文档2')).getByText('文字文档')).toBeInTheDocument()
+    expect(within(await rowOf('文档3')).getByText('未知类型（请刷新页面）')).toBeInTheDocument()
   })
 
   it('删除者的显示名是从右到左的文字：在 <bdi> 里，不打乱同一格里的时间（M2-P6 复核 M2）', async () => {

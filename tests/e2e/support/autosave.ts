@@ -208,19 +208,22 @@ export async function settleAfterEdit(page: Page): Promise<void> {
   await expect.poll(async () => page.evaluate(() => window.__nerveEditorProbe?.formulasSettled() ?? false), { message: '这一处修改引起的一轮公式算完了', intervals: [10] }).toBe(true)
 }
 
-/** 拦住这个页面的保存（PUT …/content），直到 release；拦住的请求照常发出（route.continue），之后的不拦 */
-export async function holdSaves(page: Page): Promise<{ readonly release: () => void, readonly held: () => number }> {
-  let release: () => void = () => {}
-  const released = new Promise<void>((resolve) => {
-    release = resolve
+/** 拦住这个页面的保存（PUT …/content）：release 之后拦住的与之后的照常发出；fail 之后都按断网失败 */
+export async function holdSaves(page: Page): Promise<{ readonly release: () => void, readonly fail: () => void, readonly held: () => number }> {
+  let decide: (outcome: 'send' | 'fail') => void = () => {}
+  const decided = new Promise<'send' | 'fail'>((resolve) => {
+    decide = resolve
   })
   let held = 0
   await page.route('**/api/documents/*/content?*', async (route) => {
     if (route.request().method() === 'PUT') {
       held += 1
-      await released
+      if (await decided === 'fail') {
+        await route.abort('internetdisconnected')
+        return
+      }
     }
     await route.continue()
   })
-  return { release, held: () => held }
+  return { release: () => decide('send'), fail: () => decide('fail'), held: () => held }
 }

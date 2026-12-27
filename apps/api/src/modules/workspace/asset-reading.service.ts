@@ -3,7 +3,7 @@ import type { Actor } from '../documents/index.ts'
 import { assetIdSchema } from '@nerve-office/contracts'
 import { Injectable } from '@nestjs/common'
 import { AppError } from '../../shared/errors/app-error.ts'
-import { AssetReadService, AssetStorageError } from '../assets/index.ts'
+import { AssetReadService, AssetReferenceService, AssetStorageError } from '../assets/index.ts'
 import { databaseBusyReasonOf, TransactionRunner } from '../database/index.ts'
 import { DocumentAssetAccessService } from '../documents/index.ts'
 import { AppLogger } from '../logging/index.ts'
@@ -25,8 +25,21 @@ export class AssetReadingService {
     private readonly transactions: TransactionRunner,
     private readonly assets: AssetReadService,
     private readonly references: DocumentAssetAccessService,
+    private readonly metadata: AssetReferenceService,
     private readonly logger: AppLogger,
   ) {}
+
+  /**
+   * 这些图片里哪些这个人此刻还能读（M6-P5，DEF-088）：已经打开的页面定期核对正在显示的图片，不下载字节。判定与 read 相同
+   * （本人在上传窗口内，或者经文档读得到），在同一个只读快照里；读不到与不存在的都不列出
+   */
+  async readable(actor: Actor, assetIds: readonly string[]): Promise<string[]> {
+    return this.transactions.readSnapshot(async (transaction) => {
+      const images = await this.metadata.inspect(assetIds, transaction)
+      const referenced = await this.references.readableOf(actor, assetIds, transaction)
+      return images.filter(image => (image.uploaderId === actor.userId && image.withinUploadWindow) || referenced.has(image.assetId)).map(image => image.assetId)
+    })
+  }
 
   async read(actor: Actor, assetId: string): Promise<AssetReadResult> {
     const parsed = assetIdSchema.safeParse(assetId)

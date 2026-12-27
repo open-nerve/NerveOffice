@@ -128,12 +128,22 @@ describe('草稿目录复用共享恢复，逐份借用正文', () => {
     expect(h.catalog.view().rows[0]?.recovery?.decision?.kind).toBe('restore')
   })
 
-  it('网络未知不删除，并清除先前的标题和可恢复状态', async () => {
+  it('US-M6-14 每条带服务端说的类型；网络未知、无权时与标题一样不知道', async () => {
+    const h = await setup()
+    h.facts.set(OTHER_ID, { ...h.facts.get(OTHER_ID)!, type: 'doc' } as DocumentDraftFact)
+    await h.catalog.refresh()
+    expect(h.catalog.view().rows.map(row => row.type)).toEqual(['sheet', 'doc'])
+    h.facts.set(OTHER_ID, { status: 'unavailable', id: OTHER_ID })
+    await h.catalog.refresh()
+    expect(h.catalog.view().rows.map(row => row.type)).toEqual(['sheet', undefined])
+  })
+
+  it('网络未知不删除，并清除先前的标题、类型和可恢复状态', async () => {
     const h = await setup()
     await h.catalog.refresh()
     h.readFacts.mockRejectedValue(new NetworkError())
     await h.catalog.refresh()
-    expect(h.catalog.view()).toMatchObject({ problem: 'facts', rows: [{ title: undefined, recovery: { decision: { kind: 'preserve', reason: 'session' } } }, { title: undefined }] })
+    expect(h.catalog.view()).toMatchObject({ problem: 'facts', rows: [{ title: undefined, type: undefined, recovery: { decision: { kind: 'preserve', reason: 'session' } } }, { title: undefined, type: undefined }] })
     expect(h.store.rawDraft(KEY)).toBeDefined()
   })
 

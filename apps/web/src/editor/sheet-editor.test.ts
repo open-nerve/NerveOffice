@@ -300,7 +300,7 @@ interface FakeCommandEvent {
  */
 function steppingFacade(log: string[], unitId: string) {
   const listeners = new Map<string, Set<(event: never) => void>>()
-  const workbook = { getId: () => unitId, isCellEditing: vi.fn(() => false) }
+  const workbook = { getId: () => unitId, isCellEditing: vi.fn(() => false), abortEditingAsync: vi.fn(async () => true) }
   const subscribers = <T>(name: string): ((event: T) => void)[] => [...(listeners.get(name) ?? [])] as ((event: T) => void)[]
   const fire = (event: FakeCommandEvent): void => {
     for (const listener of subscribers<FakeCommandEvent>('CommandExecuted'))
@@ -558,6 +558,41 @@ describe('表格编辑器页的输入策略（M6-P3 S2 spec §9，DEF-097：单�
     }
     editor.settleInput()
     expect(inputPolicy.settle).toHaveBeenCalledOnce()
+  })
+
+  it('收尾输入时，这次编辑由拼音打开、撤回之后里面什么也没有：放弃这次编辑，同按 Esc（M6-P5 S8，DEF-107）；里面有字的不放弃；放弃失败时上报，不抛出', async () => {
+    const facade = steppingFacade([], 'unit-p3')
+    vi.mocked(sheetPluginEntries).mockReturnValue([])
+    const reported = vi.fn<(error: unknown) => void>()
+    vi.stubGlobal('reportError', reported)
+    const creating = createSheetEditor({ container: document.createElement('div'), snapshot: sheetSnapshotFor('unit-p3'), access: 'edit' })
+    await reachReady(facade)
+    const editor = await creating
+    const abort = facade.workbook.abortEditingAsync
+    const changing = (text: string): void => facade.emit('SheetEditChanging', { workbook: facade.workbook, value: { getData: () => ({ body: { dataStream: `${text}\r\n` } }) } })
+    try {
+      // 选中单元格、直接打拼音
+      document.body.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+      facade.emit('SheetEditStarted', { workbook: facade.workbook, eventType: DeviceInputEventType.Keyboard, keycode: 0 })
+      changing('ni')
+      editor.settleInput()
+      expect(abort, '里面有字').not.toHaveBeenCalled()
+      // 撤回的是输入策略，SDK 据此去掉拼音；之后才判断
+      inputPolicy.settle.mockImplementationOnce(() => changing(''))
+      editor.settleInput()
+      expect(abort).toHaveBeenCalledOnce()
+      const failure = new Error('放弃时出错')
+      abort.mockRejectedValueOnce(failure)
+      editor.settleInput()
+      await vi.waitFor(() => expect(reported).toHaveBeenCalledExactlyOnceWith(failure))
+      facade.emit('SheetEditEnded', { workbook: facade.workbook, isConfirm: false })
+      abort.mockClear()
+      editor.settleInput()
+      expect(abort, '已经关上').not.toHaveBeenCalled()
+    }
+    finally {
+      await editor.dispose()
+    }
   })
 
   it('收尾输入时取消还没做完的图片操作（M6-P4 S4）：切换里最后一次捕获之后才插进来的图片会悄悄丢掉；销毁之后不再取消', async () => {

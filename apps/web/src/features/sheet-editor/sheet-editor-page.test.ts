@@ -339,6 +339,8 @@ interface CreateOptions {
 }
 
 describe('图片许可与页面真实会话、权限事实接线', () => {
+  const UNREADABLE = '/api/assets/11111111-1111-4111-8111-111111111111'
+
   async function loaded(options: Setup = {}) {
     const h = setup(options)
     await h.editorPage.load()
@@ -507,9 +509,10 @@ describe('图片许可与页面真实会话、权限事实接线', () => {
       return { kind: 'in-process' as const, writer, broken: () => false, dispose: () => writer.dispose() }
     })
     // 既有页面夹具默认用“没有草稿”的读器；这里走真实 reader 的缺许可判定，避免掩盖 memory/session-invalid。
-    const h = await loaded({ editIntent: false, recoveryReader: 'production', api: { session: async () => initial }, localDrafts: { keeper, host, supported: () => true, persist: async () => ({ kind: 'denied' }) } })
+    const content = async (): Promise<LoadedContent> => ({ snapshot: `{"id":"unit-1","image":"${UNREADABLE}"}`, revision: 3 })
+    const h = await loaded({ editIntent: false, recoveryReader: 'production', api: { session: async () => initial, content }, localDrafts: { keeper, host, supported: () => true, persist: async () => ({ kind: 'denied' }) } })
     const failures = h.images.readFailures!()
-    failures.add('/api/assets/11111111-1111-4111-8111-111111111111')
+    failures.add(UNREADABLE)
     const answer = deferred<SessionResponse>()
     h.api.session.mockReturnValueOnce(answer.promise).mockResolvedValue(confirmed)
     h.failed(new ApiError(401, 'UNAUTHENTICATED', '图片不可读'))
@@ -861,6 +864,25 @@ describe('图片许可与页面真实会话、权限事实接线', () => {
     expect(changed).toHaveBeenCalledOnce()
     connection.failed(connection.beginRequest())
     expect(changed).toHaveBeenCalledOnce()
+  })
+
+  // M6-P5 S4：别人删掉的图片，还停在旧版本上的阅读页会核对出读不到了；换上新版本之后，提示不能留在没有这张图的页面上
+  it.each([
+    { next: '{"id":"unit-1","v":5}', problem: false },
+    { next: `{"id":"unit-1","v":5,"image":"${UNREADABLE}"}`, problem: true },
+  ])('换上的内容里还有读不到的图片才保留提示（$problem）；没有了就另起一轮，之后再出现照常读取', async ({ next, problem }) => {
+    const h = await loaded({ editIntent: false, api: {
+      content: async () => ({ snapshot: `{"id":"unit-1","image":"${UNREADABLE}"}`, revision: 3 }),
+      editStatus: async () => ({ status: { revision: 5, editor: null, canEdit: true, canTakeOver: false, formulasPending: false, request: null, reservation: null, interruption: null }, serverTime: undefined }),
+      contentIfChanged: async () => ({ snapshot: next, revision: 5 }),
+    } })
+    h.images.readFailures!().add(UNREADABLE)
+    h.failed(new Error('读不到'))
+    expect(h.editorPage.view().imageProblem).toBe(true)
+    await h.editorPage.refreshUpdate()
+    expect(h.createEditor).toHaveBeenCalledTimes(2)
+    expect(h.editorPage.view().imageProblem).toBe(problem)
+    expect(h.images.readFailures!().has(UNREADABLE)).toBe(problem)
   })
 
   it('编辑器重建后的旧失败通知及页面销毁后的迟到详情不污染新实例', async () => {
@@ -1454,6 +1476,40 @@ describe('文档页本机恢复的身份与早期错误', () => {
       throw new Error('新观察应可明确放弃')
     await h.editorPage.discardRecovery(intent)
     expect(r.remove).toHaveBeenCalledTimes(2)
+  })
+
+  it('编辑中得知读不到了、核实没有得出结论：原件不动；失去编辑权的页面上可以重新检查，核实读不到才清掉（M6-P5 S9）', async () => {
+    const r = await recoveryReader()
+    r.observe.mockResolvedValue({ ...r.original, record: { kind: 'absent' } })
+    const h = setup({ recoveryReader: () => r.reader, editLease: { renew: vi.fn(async () => Promise.reject(new ApiError(404, 'NOT_FOUND', '不存在'))) } })
+    await h.editorPage.load()
+    expect(modeOf(h.editorPage)?.kind).toBe('editing')
+    r.observe.mockResolvedValue(r.original)
+    const down = new ApiError(502, 'BAD_GATEWAY', '暂时出错')
+    vi.mocked(h.api.editStatus).mockRejectedValueOnce(down).mockRejectedValueOnce(down)
+    await h.time.advance(10_000)
+    await settle()
+    expect(modeOf(h.editorPage)).toMatchObject({ kind: 'lost', readable: false })
+    await vi.waitFor(() => expect(h.editorPage.view().recovery).toMatchObject({ decision: { kind: 'preserve', reason: 'offline' }, operation: undefined }))
+    expect(r.remove).not.toHaveBeenCalled()
+
+    vi.mocked(h.api.editStatus).mockRejectedValueOnce(new ApiError(404, 'NOT_FOUND', '不存在'))
+    await h.editorPage.retryRecovery()
+    expect(r.remove).toHaveBeenCalledExactlyOnceWith(r.original.observation)
+    expect(h.editorPage.view().recovery).toMatchObject({ stage: 'finished', decision: { kind: 'remove', reason: 'unreadable' } })
+  })
+
+  it('失去编辑权、还读得到：本机的那一份由页面上的另存与放弃处理，重新检查不做', async () => {
+    const r = await recoveryReader()
+    r.observe.mockResolvedValue({ ...r.original, record: { kind: 'absent' } })
+    const h = setup({ recoveryReader: () => r.reader, editLease: { renew: vi.fn(async () => Promise.reject(new ApiError(403, 'PERMISSION_DENIED', '空间已归档，只能查看'))) } })
+    await h.editorPage.load()
+    await h.time.advance(10_000)
+    await settle()
+    expect(modeOf(h.editorPage)).toMatchObject({ kind: 'lost', readable: true })
+    const asked = r.observe.mock.calls.length
+    await h.editorPage.retryRecovery()
+    expect(r.observe).toHaveBeenCalledTimes(asked)
   })
 
   it('初次文档请求在途时换人又换回，旧 404 不能借新的会话清理', async () => {

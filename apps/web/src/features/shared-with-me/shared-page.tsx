@@ -28,12 +28,14 @@ const text = sharedWithMeMessages
 const SHARED_GONE_TEXTS: GoneTexts = { gone: text.gone, targetOrItemGone: text.targetOrItemGone }
 
 /**
- * 一条的标题下面：所属的空间（团队空间的名称；个人空间按所有者的人名呈现）、我能不能编辑与更新时间。
+ * 一条的标题下面：类型（M6-P5，同空间的文档列表）、所属的空间（团队空间的名称；个人空间按所有者的人名呈现）、我能不能编辑与更新时间。
  * 不显示所在位置：只凭授权的人看不到空间的目录结构（00 号计划书 §5.5），契约里也不给文件夹
  */
 function SharedDetails({ document, viewerId }: { readonly document: SharedDocument, readonly viewerId: string | undefined }) {
   return (
     <>
+      {messages.documents.typeName(document.type)}
+      {' · '}
       <SpaceLabel space={document.space} viewerId={viewerId} />
       {' · '}
       {document.contentRole === 'viewer' ? text.readOnly : text.canEdit}

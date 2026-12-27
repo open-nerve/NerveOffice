@@ -12,6 +12,7 @@ type EventName = 'SheetEditStarted' | 'SheetEditChanging' | 'SheetEditEnded'
 function fakeUniverAPI() {
   const handlers = new Map<EventName, Set<(params: unknown) => void>>()
   const changeListeners = new Set<() => void>()
+  let composing = false
   const api = {
     Event: { SheetEditStarted: 'SheetEditStarted', SheetEditChanging: 'SheetEditChanging', SheetEditEnded: 'SheetEditEnded' },
     addEvent(name: EventName, handler: (params: unknown) => void) {
@@ -33,7 +34,13 @@ function fakeUniverAPI() {
       return () => changeListeners.delete(listener)
     },
     started: (eventType: DeviceInputEventType, keycode?: KeyCode, unitId?: string) => fire('SheetEditStarted', { eventType, keycode }, unitId),
-    changing: (unitId?: string) => fire('SheetEditChanging', {}, unitId),
+    /** 编辑中的内容变了，变成 text（编辑器的正文以段落符与节符结尾） */
+    changing: (text = '改过的', unitId?: string) => fire('SheetEditChanging', { value: { getData: () => ({ body: { dataStream: `${text}\r\n` } }) } }, unitId),
+    /** 组合输入的观察（composition-watch.ts）：正在组字没有 */
+    composing: () => composing,
+    setComposing: (next: boolean) => {
+      composing = next
+    },
     ended: (isConfirm: boolean) => fire('SheetEditEnded', { isConfirm }),
     /** 本文档的一次修改（例如提交写入单元格） */
     documentChanged: () => changeListeners.forEach(listener => listener()),
@@ -42,7 +49,7 @@ function fakeUniverAPI() {
 }
 
 function watch(fake: ReturnType<typeof fakeUniverAPI>) {
-  return watchCellEditing(fake.univerAPI, UNIT, fake.onDocumentChange)
+  return watchCellEditing(fake.univerAPI, UNIT, fake.onDocumentChange, fake.composing)
 }
 
 describe('单元格编辑器里还没提交的输入（Codex 评审 CX6）', () => {
@@ -148,7 +155,7 @@ describe('单元格编辑器里还没提交的输入（Codex 评审 CX6）', () 
     const fake = fakeUniverAPI()
     const cellEditing = watch(fake)
     fake.started(DeviceInputEventType.Keyboard, KeyCode.A, 'another-unit')
-    fake.changing('another-unit')
+    fake.changing('改过的', 'another-unit')
     expect(cellEditing.hasPendingInput()).toBe(false)
   })
 
@@ -221,6 +228,101 @@ describe('单元格编辑器里还没提交的输入（Codex 评审 CX6）', () 
       const waiting = cellEditing.settled()
       cellEditing.dispose()
       await expect(waiting).resolves.toBeUndefined()
+    })
+  })
+
+  // 选中单元格、直接打拼音：第一个字母就让 SDK 打开编辑器、清空原有的内容。拼音取消、撤回之后里面什么也没有，离开编辑时提交它会把原有的内容换成空的
+  describe('由组字打开、里面什么也没有（M6-P5 S8，DEF-107）', () => {
+    /** 选中单元格、直接打拼音：组字的第一个字母打开编辑器（组字事件没有键码），随后写进去 */
+    function composeDirectly(fake: ReturnType<typeof fakeUniverAPI>, letters: string): void {
+      fake.setComposing(true)
+      fake.started(DeviceInputEventType.Keyboard, 0)
+      fake.changing(letters)
+    }
+
+    it('拼音还在里面时不算，取消或撤回之后才算；接着再打一段、又撤回，还是由组字打开的那一次；关上之后不算', () => {
+      const fake = fakeUniverAPI()
+      const cellEditing = watch(fake)
+      expect(cellEditing.emptyAfterComposing()).toBe(false)
+      composeDirectly(fake, 'ceshi')
+      expect(cellEditing.emptyAfterComposing()).toBe(false)
+      fake.changing('')
+      fake.setComposing(false)
+      expect(cellEditing.emptyAfterComposing(), '取消了').toBe(true)
+      fake.setComposing(true)
+      fake.changing('nihao')
+      expect(cellEditing.emptyAfterComposing(), '第二段在里面').toBe(false)
+      fake.changing('')
+      expect(cellEditing.emptyAfterComposing(), '第二段撤回了').toBe(true)
+      fake.ended(false)
+      expect(cellEditing.emptyAfterComposing(), '关上了').toBe(false)
+    })
+
+    it('刚打开、拼音还没写进去就撤回：也算', () => {
+      const fake = fakeUniverAPI()
+      const cellEditing = watch(fake)
+      fake.setComposing(true)
+      fake.started(DeviceInputEventType.Keyboard, 0)
+      expect(cellEditing.emptyAfterComposing()).toBe(true)
+    })
+
+    it.each([
+      ['选定的词', '你'],
+      ['空格', ' '],
+      ['换行', '\r'],
+      ['图片这样的占位', '\b'],
+    ])('里面有东西（%s）就不算；选定过又自己删光的分不清，算，保住原来的内容', (_case, text) => {
+      const fake = fakeUniverAPI()
+      const cellEditing = watch(fake)
+      composeDirectly(fake, 'ni')
+      fake.changing(text)
+      fake.setComposing(false)
+      expect(cellEditing.emptyAfterComposing()).toBe(false)
+      fake.changing('')
+      expect(cellEditing.emptyAfterComposing()).toBe(true)
+    })
+
+    it.each([
+      ['键入字符', DeviceInputEventType.Keyboard, KeyCode.A],
+      ['退格', DeviceInputEventType.Keyboard, KeyCode.BACKSPACE],
+      ['F2', DeviceInputEventType.Keyboard, KeyCode.F2],
+      ['双击', DeviceInputEventType.Dblclick, undefined],
+      ['点编辑栏', DeviceInputEventType.PointerDown, undefined],
+    ])('%s打开的，自己删光之后再打拼音、撤回：不算，照使用者的意思存成空的', (_case, eventType, keycode) => {
+      const fake = fakeUniverAPI()
+      const cellEditing = watch(fake)
+      fake.started(eventType, keycode)
+      fake.changing('')
+      fake.setComposing(true)
+      fake.changing('ni')
+      fake.changing('')
+      expect(cellEditing.emptyAfterComposing()).toBe(false)
+    })
+
+    it.each([
+      ['双击', DeviceInputEventType.Dblclick],
+      ['点编辑栏', DeviceInputEventType.PointerDown],
+    ])('%s打开的那一刻正好在组字（上一格的还没结束）：原有的内容没有被清空，自己删光的不算', (_case, eventType) => {
+      const fake = fakeUniverAPI()
+      const cellEditing = watch(fake)
+      fake.setComposing(true)
+      fake.started(eventType)
+      fake.changing('')
+      expect(cellEditing.emptyAfterComposing()).toBe(false)
+    })
+
+    it('编辑中又来一次开始（例如插入函数）：还是由组字打开的那一次；关上之后另开一次，重新判断', () => {
+      const fake = fakeUniverAPI()
+      const cellEditing = watch(fake)
+      composeDirectly(fake, 'ni')
+      fake.setComposing(false)
+      fake.started(DeviceInputEventType.PointerDown)
+      fake.changing('')
+      expect(cellEditing.emptyAfterComposing()).toBe(true)
+      fake.ended(true)
+      fake.started(DeviceInputEventType.Dblclick)
+      fake.changing('')
+      expect(cellEditing.emptyAfterComposing()).toBe(false)
     })
   })
 
