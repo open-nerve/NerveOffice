@@ -23,8 +23,9 @@
     { "name": "chromium", "browser": "chromium", "workers": 3 }
   ],
   "webkit": [
-    { "name": "webkit-1", "browser": "webkit", "workers": 3, "part": "browsers:1/2" },
-    { "name": "webkit-2", "browser": "webkit", "workers": 3, "part": "browsers:2/2" },
+    { "name": "webkit-1", "browser": "webkit", "workers": 3, "part": "browsers:1/3" },
+    { "name": "webkit-2", "browser": "webkit", "workers": 3, "part": "browsers:2/3" },
+    { "name": "webkit-3", "browser": "webkit", "workers": 3, "part": "browsers:3/3" },
     { "name": "webkit-after", "browser": "webkit", "workers": 3, "part": "after-browsers" }
   ]
 }

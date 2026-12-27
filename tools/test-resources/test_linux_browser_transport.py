@@ -61,7 +61,7 @@ class TransportTests(unittest.TestCase):
 
     def test_full_suite_exports_only_its_own_browser_groups(self):
         trace = lambda group: ('groups/' + group + '/tests/e2e/test-results/case/trace.zip', group.encode(), tarfile.REGTYPE)
-        for suite, groups in (('chromium', ['chromium']), ('webkit', ['webkit-1', 'webkit-2', 'webkit-after'])):
+        for suite, groups in (('chromium', ['chromium']), ('webkit', ['webkit-1', 'webkit-2', 'webkit-3', 'webkit-after'])):
             with self.subTest(suite=suite), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory).resolve()
                 self.receive(root, [trace(group) for group in groups], suite=suite)

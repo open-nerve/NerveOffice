@@ -68,14 +68,14 @@ class GuestTests(unittest.TestCase):
                     run()
                 self.assertEqual(calls, commands[:1])
 
-    def test_failed_browser_part_lets_the_other_part_run_but_not_the_crash_project(self):
-        # 同一次运行里浏览器项目有失败时，崩溃与重启项目不跑（playwright.config.ts 的 dependencies）；另一片照跑，一次把失败看全
-        first, second, after = [part_command('webkit', part) for unused, part, unused_projects in PARTS['webkit']]
+    def test_failed_browser_part_lets_the_other_parts_run_but_not_the_crash_project(self):
+        # 同一次运行里浏览器项目有失败时，崩溃与重启项目不跑（playwright.config.ts 的 dependencies）；另外两片照跑，一次把失败看全
+        first, second, third, after = [part_command('webkit', part) for unused, part, unused_projects in PARTS['webkit']]
         for outcomes, expected, ran in (
-            ([(1, 'complete', 0)], 1, [first, second]),
-            ([(0, 'complete', 0), (1, 'complete', 0)], 1, [first, second]),
-            ([(3, 'complete', 0), (1, 'complete', 0)], 3, [first, second]),
-            ([(0, 'complete', 0), (0, 'complete', 0), (1, 'complete', 0)], 1, [first, second, after]),
+            ([(1, 'complete', 0)], 1, [first, second, third]),
+            ([(0, 'complete', 0), (1, 'complete', 0)], 1, [first, second, third]),
+            ([(3, 'complete', 0), (0, 'complete', 0), (1, 'complete', 0)], 3, [first, second, third]),
+            ([(0, 'complete', 0), (0, 'complete', 0), (0, 'complete', 0), (1, 'complete', 0)], 1, [first, second, third, after]),
         ):
             with self.subTest(outcomes=outcomes):
                 run, calls, published = self.full_run('webkit', outcomes)
@@ -85,7 +85,7 @@ class GuestTests(unittest.TestCase):
 
     def test_stopped_or_unfinished_part_ends_the_whole_run(self):
         # 被停下的（128 + 信号）、内层没有收尾的，后面的都不再跑
-        first = part_command('webkit', 'browsers:1/2')
+        first = part_command('webkit', 'browsers:1/3')
         for outcome in ((143, 'complete', 0), (130, 'complete', 0), (1, 'cleanup-pending', 0), (1, None, 0)):
             with self.subTest(outcome=outcome):
                 run, calls, unused_published = self.full_run('webkit', [outcome])

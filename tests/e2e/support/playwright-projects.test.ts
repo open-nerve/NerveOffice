@@ -178,21 +178,21 @@ describe('只跑其中一段（E2E_PART，托管 Mac 的 WebKit 拆片，需求�
 })
 
 describe('拆开的几段按 Playwright 实际列举：合起来恰好是原来那一片（用例不变）', () => {
-  it('WebKit：browsers:1/2 与 2/2 互不重叠、合起来恰好是原来的浏览器项目，after-browsers 恰好是原来的崩溃项目', () => {
+  // 两片是托管 Mac 的拆法，三片是本机 Docker 的 Linux 全套的（tools/test-resources/linux-browser-profiles.json）
+  it('WebKit：两片、三片都互不重叠、合起来恰好是原来的浏览器项目，after-browsers 恰好是原来的崩溃项目', () => {
     const whole = listed('webkit')
     const browserTests = whole.filter(test => test.startsWith('webkit '))
     const crashTests = whole.filter(test => test.startsWith('crash-webkit '))
     expect(browserTests.length + crashTests.length).toBe(whole.length)
     expect(browserTests.length).toBeGreaterThan(0)
     expect(crashTests.length).toBeGreaterThan(0)
-    const first = listed('webkit', 'browsers:1/2')
-    const second = listed('webkit', 'browsers:2/2')
-    expect(first.length).toBeGreaterThan(0)
-    expect(second.length).toBeGreaterThan(0)
-    expect(new Set(first).size).toBe(first.length)
-    expect(new Set(second).size).toBe(second.length)
-    expect(first.filter(test => second.includes(test))).toEqual([])
-    expect([...first, ...second].sort()).toEqual([...browserTests].sort())
+    for (const total of [2, 3]) {
+      const shards = Array.from({ length: total }, (_, index) => listed('webkit', `browsers:${index + 1}/${total}`))
+      expect(shards.map(shard => shard.length > 0), `分 ${total} 片，每片都有`).toEqual(shards.map(() => true))
+      const together = shards.flat()
+      expect(new Set(together).size, `分 ${total} 片，互不重叠`).toBe(together.length)
+      expect(together.sort(), `分 ${total} 片，合起来恰好是全部`).toEqual([...browserTests].sort())
+    }
     expect(listed('webkit', 'after-browsers').sort()).toEqual([...crashTests].sort())
   }, 300_000)
 })

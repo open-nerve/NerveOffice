@@ -13,7 +13,7 @@ const profiles = z.object({
   calibration: z.tuple([group.extend({ name: z.literal('calibration') }), group.extend({ name: z.literal('stories') })]),
   selftest: z.tuple([group.extend({ name: z.literal('selftest') })]),
   chromium: z.tuple([full.extend({ browser: z.literal('chromium'), name: z.literal('chromium') })]),
-  webkit: z.tuple([part('webkit-1', 'browsers:1/2'), part('webkit-2', 'browsers:2/2'), part('webkit-after', 'after-browsers')]),
+  webkit: z.tuple([part('webkit-1', 'browsers:1/3'), part('webkit-2', 'browsers:2/3'), part('webkit-3', 'browsers:3/3'), part('webkit-after', 'after-browsers')]),
 }).strict().parse(parseContainerJson(readFileSync(new URL('../../test-resources/linux-browser-profiles.json', import.meta.url), 'utf8')))
 
 export function linuxSuite(args: readonly string[]): LinuxSuite {
