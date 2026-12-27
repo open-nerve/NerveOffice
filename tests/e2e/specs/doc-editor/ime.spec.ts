@@ -17,7 +17,7 @@ import { autosaveLog, capturesOf, holdSaves, logNow, pausedNow, pauseTime, recor
 import { startComposition } from '../../support/composition.ts'
 import { clickNeedingConnection } from '../../support/connection-click.ts'
 import { createUser } from '../../support/database.ts'
-import { bodyOf, offsetOf } from '../../support/doc-format.ts'
+import { bodyOf, expectSavedAndReopened, offsetOf } from '../../support/doc-format.ts'
 import { commitGroup, comparableDocContent, composeInDoc, composingGroups, def013Replays, dispatchImeGroups, redoByShortcut, replayGroups, safariPunctuationGroups, undoByShortcut } from '../../support/doc-ime.ts'
 import { docSnapshot, focusDoc, setDocSelection } from '../../support/doc-probe.ts'
 import { createRoundtripDocument, uploadRoundtripImages } from '../../support/doc-roundtrip-documents.ts'
@@ -157,14 +157,18 @@ function countOf(snapshotText: string, text: string): number {
 }
 
 test.describe('US-M6-10 组字的两种提交顺序（装着输入策略）', { tag: '@test-build' }, () => {
-  test('两种提交顺序 × 六处（段落、标题、列表项、单元格、粗体文字、链接文字）组字“ni hao”选定“你好”：上屏在原处、没有拼音残留、段落数不变；撤销一次回到之前、重做一次回到“你好”；两种顺序的内容相同', async ({ page }) => {
-    await openDocAll(page, 'ime-spots')
+  test('两种提交顺序 × 六处（段落、标题、列表项、单元格、粗体文字、链接文字）组字“ni hao”选定“你好”：上屏在原处、没有拼音残留、段落数不变；撤销一次回到之前、重做一次回到“你好”；两种顺序的内容相同；六处都留着“你好”，保存重开一致', async ({ page }) => {
+    const documentId = await openDocAll(page, 'ime-spots')
     for (const spot of SPOTS) {
       await test.step(spot.name, async () => {
         const { chrome, webkit } = await composeBothOrders(page, spot, PINYIN)
         expect(comparableDocContent(webkit), `${spot.name}：两种顺序的内容相同（含粗体与链接的范围）`).toEqual(comparableDocContent(chrome))
       })
     }
+    for (const spot of SPOTS)
+      await expectComposed(page, spot, 'webkit', PINYIN)
+    expect(countOf(await docSnapshot(page), PINYIN.commit), '六处各留着一次').toBe(SPOTS.length)
+    await expectSavedAndReopened(page, documentId)
   })
 
   test('五笔式的组字（组字中是字母，提交汉字）：两种提交顺序各自上屏、撤销、重做正确，内容相同', async ({ page }) => {
@@ -221,8 +225,8 @@ test.describe('US-M6-10 DEF-013 的真实记录回放（装着输入策略）', 
     const committed = replay.compositions.filter(segment => !segment.cancelled).length
     const source = `${replay.browser === 'chrome' ? 'Chrome' : 'Safari'} 的记录，M0 ${replay.policy === 'default' ? '默认' : '平台'}的策略`
 
-    test(`${replay.name}（${source}；${replay.compositions.length} 次组字，其中 ${replay.compositions.length - committed} 次取消）：按组字分段派发，每次提交之后正文在光标处多了最终文字、取消的不变，段落数不变；全部撤销回到回放之前，全部重做回到回放之后`, async ({ page }) => {
-      await openDocAll(page, `ime-replay-${replay.name}`)
+    test(`${replay.name}（${source}；${replay.compositions.length} 次组字，其中 ${replay.compositions.length - committed} 次取消）：按组字分段派发，每次提交之后正文在光标处多了最终文字、取消的不变，段落数不变；全部撤销回到回放之前，全部重做回到回放之后；保存重开一致`, async ({ page }) => {
+      const documentId = await openDocAll(page, `ime-replay-${replay.name}`)
       await setDocSelection(page, PLAIN_SPOT.text, PLAIN_SPOT.offset)
       const start = await docSnapshot(page)
       for (const step of replaySteps(replay, bodyOf(start).dataStream, spotOffset(start, PLAIN_SPOT))) {
@@ -237,6 +241,7 @@ test.describe('US-M6-10 DEF-013 的真实记录回放（装着输入策略）', 
       for (let count = 0; count < committed; count += 1)
         await redoByShortcut(page)
       expect(comparableDocContent(await docSnapshot(page)), `重做 ${committed} 次回到回放之后`).toEqual(comparableDocContent(end))
+      await expectSavedAndReopened(page, documentId)
     })
   }
 })

@@ -1,7 +1,7 @@
 import type { AutosaveLogEntry } from './autosave-control.ts'
-import type { CaptureEntry } from './selftest-autosave.ts'
-import { describe, expect, it } from 'vitest'
-import { composingCaptures, hiddenSavePreludeProblem } from './selftest-autosave.ts'
+import type { CaptureEntry, CompositionCaptures, DetectedChange } from './selftest-autosave.ts'
+import { describe, expect, it, vi } from 'vitest'
+import { compositionCaptures, hiddenSavePreludeProblem, measuredWait } from './selftest-autosave.ts'
 
 const first: AutosaveLogEntry = { kind: 'capture', trigger: 'control', at: 10, seq: 1, formulasPending: false, bytes: 20, durationMs: 1 }
 const second: AutosaveLogEntry = { ...first, trigger: 'hidden', at: 30, seq: 2 }
@@ -73,35 +73,88 @@ describe('自检的首笔确认与隐藏交错', () => {
   })
 })
 
-// 组字中不捕获，只有从第一处修改起满了上限才照存一次（M3-P4 设计 §3.2）。托管 Mac #24 上整页停了约 15 秒，自检的组字被拖过上限
-describe('组字中的捕获', () => {
-  const limits = { captureMaxMs: 3_000 }
-  const capture = (trigger: string, at: number): CaptureEntry => ({ kind: 'capture', trigger, at, seq: 5, formulasPending: false, bytes: 20, durationMs: 1 })
+// 组字中静默不算数，只有从第一处没捕获的修改起满了上限才照存一次；静默从最后一处修改与组合结束两者较晚的算起（M3-P4 设计 §3.2）。
+// 时刻照自检的节奏（相对组字开始）：文字文档五次更新在 0～320 ms、选定在 1700 ms；表格的批注按 300 ms 防抖写进模型，第一处修改在 620 ms、
+// 选定在 2100 ms、写进模型在 2400 ms。托管 Mac 的虚拟机里整页偶尔停十几秒，组字被拖过上限：停在哪一段，合规则的样子不同
+describe('组字前后的捕获', () => {
+  const START = 1_000
+  const BASE_SEQ = 4
+  const limits = { captureQuietMs: 1_000, captureMaxMs: 3_000 }
+  /** 相对组字开始的时刻与修改的先后（第几处） */
+  const changesAt = (...times: readonly number[]): DetectedChange[] => times.map((at, index) => ({ at: START + at, seq: BASE_SEQ + index + 1 }))
+  const capture = (trigger: string, at: number, change: number): CaptureEntry => ({ kind: 'capture', trigger, at: START + at, seq: BASE_SEQ + change, formulasPending: false, bytes: 20, durationMs: 1 })
+  const docChanges = (commitAt: number): DetectedChange[] => changesAt(0, 80, 160, 240, 320, commitAt)
+  const judge = (captures: readonly CaptureEntry[], endAt: number, changes = docChanges(endAt), overrunMs = 0): CompositionCaptures =>
+    compositionCaptures(captures, { startAt: START, endAt: START + endAt, overrunMs }, changes, limits, BASE_SEQ)
 
-  it('组字比上限短，一次也没有；组字之前与结束之后的不算', () => {
-    const captures = [capture('quiet', 900), capture('quiet', 3_800)]
-    expect(composingCaptures(captures, { startAt: 1_000, endAt: 2_700 }, limits)).toEqual({ problem: undefined, text: '组字中没有捕获' })
+  it('组字比上限短：组字中一次也没有，结束之后静默满了才捕获', () => {
+    const quiet = capture('quiet', 2_702, 6)
+    expect(judge([quiet], 1_700)).toEqual({ problem: undefined, first: quiet, text: '组字 1700 ms（其中的等待比定的多 0 ms），组字中没有捕获' })
   })
 
   it('组字中静默满了就捕获：不合规则', () => {
-    const { problem } = composingCaptures([capture('quiet', 2_400), capture('quiet', 3_800)], { startAt: 1_000, endAt: 2_700 }, limits)
-    expect(problem).toBe('组字中捕获了 1 次（第一次 +1400 ms，静默）：组字中不到上限（3000 ms）不应捕获')
+    expect(judge([capture('quiet', 1_325, 5), capture('quiet', 2_702, 6)], 1_700).problem).toBe('组字中（+1325 ms）按“静默”捕获了一次：组字中只有满了上限才照存')
   })
 
-  it('不到上限就按上限捕获：不合规则', () => {
-    expect(composingCaptures([capture('cap', 3_999)], { startAt: 1_000, endAt: 5_000 }, limits).problem).toContain('组字中捕获了 1 次（第一次 +2999 ms，上限）')
+  it('组合一结束就按静默捕获：不合规则，最后一处修改早就停下时也一样', () => {
+    expect(judge([capture('quiet', 1_705, 6)], 1_700).problem).toContain('组合结束之后 5 ms 就按静默捕获了（应当不早于 1000 ms）')
+    // 批注：选定的文字还没写进模型，这时最后一处修改在 620 ms——只按它算，2105 ms 已经满了静默
+    expect(judge([capture('quiet', 2_105, 1), capture('quiet', 3_402, 2)], 2_100, changesAt(620, 2_400)).problem).toBe('组合结束之后 5 ms 就按静默捕获了（应当不早于 1000 ms）')
   })
 
-  it('整页停顿把组字拖过了上限，醒来照上限捕获一次：合规则，说明里如实写明', () => {
-    expect(composingCaptures([capture('cap', 16_702), capture('quiet', 18_900)], { startAt: 1_000, endAt: 17_800 }, limits)).toEqual({
+  it('整页停在打拼音的一段：醒来在组字中照上限捕获一次，结束之后静默满了再捕获，合规则', () => {
+    const quiet = capture('quiet', 17_803, 6)
+    expect(judge([capture('cap', 15_202, 5), quiet], 16_800, docChanges(16_800), 15_100)).toEqual({
       problem: undefined,
-      text: '组字被整页的停顿拖到 16800 ms、过了上限（3000 ms），照上限捕获了 1 次（第一次 +15702 ms），不到上限时没有捕获',
+      first: quiet,
+      text: '组字 16800 ms（其中的等待比定的多 15100 ms），组字中按上限捕获了 1 次（+15202 ms）',
     })
   })
 
-  it('过了上限之后，下一次照样要再满一个上限', () => {
-    const span = { startAt: 1_000, endAt: 20_000 }
-    expect(composingCaptures([capture('cap', 16_702), capture('cap', 17_000)], span, limits).problem).toContain('组字中捕获了 2 次')
-    expect(composingCaptures([capture('cap', 16_702), capture('cap', 19_800)], span, limits).problem).toBeUndefined()
+  it('整页停在选定之前的等待：醒来先选定，组合一结束就照上限捕获，合规则', () => {
+    const cap = capture('cap', 15_906, 6)
+    expect(judge([cap], 15_900, docChanges(15_900), 14_200)).toEqual({ problem: undefined, first: cap, text: '组字 15900 ms（其中的等待比定的多 14200 ms），组字中没有捕获' })
+    // 批注：照上限捕获的是拼音（选定的文字 300 ms 之后才写进模型），之后静默满了再捕获一次
+    const pinyin = capture('cap', 16_306, 1)
+    expect(judge([pinyin, capture('quiet', 17_605, 2)], 16_300, changesAt(620, 16_600), 14_200)).toMatchObject({ problem: undefined, first: pinyin })
+  })
+
+  it('不到上限就按上限捕获：不合规则，在组字中与刚结束时都一样；上限从第一处修改算起，不从组字开始', () => {
+    expect(judge([capture('cap', 2_900, 5)], 5_000).problem).toContain('上限的捕获（序号 9）在第一处没捕获的修改之后 2900 ms（应当不早于 3000 ms）')
+    expect(judge([capture('cap', 1_705, 6)], 1_700).problem).toContain('在第一处没捕获的修改之后 1705 ms')
+    expect(judge([capture('cap', 3_200, 1), capture('quiet', 19_005, 2)], 17_700, changesAt(620, 18_000)).problem).toContain('在第一处没捕获的修改之后 2580 ms')
+  })
+
+  it('合规则的一次上限之后，下一次照样要从之后的第一处修改起再满一个上限', () => {
+    expect(judge([capture('cap', 15_202, 5), capture('cap', 16_905, 6)], 16_800).problem).toContain('上限的捕获（序号 10）在第一处没捕获的修改之后 105 ms')
+  })
+
+  it('组合结束之后没有捕获：不合规则', () => {
+    expect(judge([capture('cap', 3_005, 5)], 3_500).problem).toBe('组合结束之后没有捕获')
+  })
+
+  it('不合规则的有几处就说几处', () => {
+    expect(judge([capture('quiet', 1_325, 5), capture('quiet', 1_705, 6)], 1_700).problem).toBe([
+      '组字中（+1325 ms）按“静默”捕获了一次：组字中只有满了上限才照存',
+      '组合结束之后 5 ms 就按静默捕获了（应当不早于 1000 ms）',
+      '静默的捕获（序号 10）在最后一处修改之后 5 ms（应当不早于 1000 ms）',
+    ].join('；'))
+  })
+})
+
+describe('记下多等了多久的等待', () => {
+  it('各次比定的多等的加起来', async () => {
+    let now = 0
+    vi.spyOn(performance, 'now').mockImplementation(() => now)
+    const waits = [80, 95, 15_300]
+    const held = measuredWait(async () => {
+      now += waits.shift() ?? 0
+    })
+    await held.wait(80)
+    expect(held.overrunMs()).toBe(0)
+    await held.wait(80)
+    await held.wait(1_300)
+    expect(held.overrunMs()).toBe(14_015)
+    vi.restoreAllMocks()
   })
 })

@@ -24,6 +24,7 @@ import type { DocEditorProbe } from './doc-probe.ts'
 import type { DocEntryOutcome } from './doc-read-only-entries.ts'
 import type { DocSession } from './doc-selftest-common.ts'
 import type { DocFormatEdit } from './doc-selftest-edits.ts'
+import type { CompositionSpan } from './selftest-autosave.ts'
 import type { DocSelftestScenario, SelftestCheck, SelftestReport, SelftestTiming } from './selftest-report.ts'
 import type { SelftestPageHost } from './selftest-session.ts'
 import type { SwitchTimingRecorder } from './switch-timing.ts'
@@ -35,7 +36,7 @@ import { compositionCommitEvents, compositionStartEvents, compositionStepEvents,
 import { pasteScenario } from './doc-selftest-paste.ts'
 import { slashScenario } from './doc-selftest-slash.ts'
 import { compositionOrderOf } from './ime-records.ts'
-import { autosaveControl, capturesIn, composingCaptures, holdTimedAutosave, triggerText, untilUploaded } from './selftest-autosave.ts'
+import { autosaveControl, capturesIn, compositionCaptures, detectedChanges, holdTimedAutosave, measuredWait, triggerText, untilUploaded } from './selftest-autosave.ts'
 import { byExactText, byRole, centerOf, isShown, isVisible, nextFrames, pointerDownAt, pressKeys, rightClickAt, waitFor } from './selftest-dom.ts'
 import { isDocSelftestScenario } from './selftest-report.ts'
 import { deliverReport, hiddenFailure, notReadyProblem, selftestReportOf, selftestRunOf, selftestTarget, watchHidden } from './selftest-run.ts'
@@ -58,9 +59,6 @@ const COMPOSITION_STEP_MS = 80
 
 /** 拼音写进正文之后再组字多久才选定：比捕获的静默（1 秒）长，不认组字的规则这时就会在组字中捕获（变异验证）；整段组字仍在捕获的上限（3 秒）之内 */
 const COMPOSITION_HOLD_EXTRA_MS = 300
-
-/** 调度记下组合结束的时刻与这里记下的差一点（同一个同步段的前后）：比较时留出的余量（同表格） */
-const COMPOSITION_TOLERANCE_MS = 20
 
 /** 选定之后等自动保存上传存上最多多久（静默 1 秒之后捕获，上传的静默 2 秒） */
 const COMPOSITION_UPLOAD_MS = 20_000
@@ -595,11 +593,10 @@ async function enterExitScenario(session: DocSession): Promise<void> {
 
 // ---- doc-composition ----
 
-interface CompositionOutcome {
+interface CompositionOutcome extends CompositionSpan {
+  /** 组字之前命令日志的序号与本地修改序号 */
   readonly mark: number
-  readonly startAt: number
-  readonly endAt: number
-  readonly quietMs: number
+  readonly baseSeq: number
   /** 组字之前的正文 */
   readonly base: string
   /** 选定之后正文该有的样子 */
@@ -626,19 +623,20 @@ async function compositionScenario(session: DocSession): Promise<void> {
     const baseSeq = probe.changeSeq()
     const quietMs = control.limits().captureQuietMs
     const order = compositionOrderOf(navigator.userAgent)
+    const held = measuredWait(sleep)
     const startAt = performance.now()
     await dispatchInputSteps(input, compositionStartEvents())
     for (const step of steps) {
       await dispatchInputSteps(input, compositionStepEvents(step))
-      await sleep(COMPOSITION_STEP_MS)
+      await held.wait(COMPOSITION_STEP_MS)
     }
     const composing = steps.at(-1) ?? ''
     const written = bodyOf(probe.snapshot()).dataStream === insertedBefore(base, before, composing)
     const writes = probe.commands(mark).filter(command => command.phase === 'executed' && command.id === 'doc.command.ime-input')
     const seqWhileComposing = probe.changeSeq() - baseSeq
-    await sleep(quietMs + COMPOSITION_HOLD_EXTRA_MS)
+    await held.wait(quietMs + COMPOSITION_HOLD_EXTRA_MS)
     const endAt = await dispatchInputSteps(input, compositionCommitEvents(order, commit))
-    outcome = { mark, startAt, endAt, quietMs, base, expected: insertedBefore(base, before, commit), at, order }
+    outcome = { mark, baseSeq, startAt, endAt, overrunMs: held.overrunMs(), base, expected: insertedBefore(base, before, commit), at, order }
     if (writes.length === 0)
       fail(`组字中 SDK 没有把拼音写进正文（没有执行完的 ime-input）；${seenSince(probe, mark)}`)
     if (!written)
@@ -650,24 +648,20 @@ async function compositionScenario(session: DocSession): Promise<void> {
   await check(session, 'composition.capture-after-end', async () => {
     if (outcome === undefined)
       fail('上一项没有做完')
-    const { mark, startAt, endAt, quietMs, expected, at } = outcome
+    const { mark, baseSeq, startAt, endAt, overrunMs, expected, at } = outcome
     if (!await waitFor(() => bodyOf(probe.snapshot()).dataStream === expected, SIGNAL_TIMEOUT_MS))
       fail(`组合结束之后正文不是在“${before}”前面插入选定的“${commit}”的样子；${seenSince(probe, mark)}`)
     const { upload } = await untilUploaded(session, probe.changeSeq(), { timeoutMs: COMPOSITION_UPLOAD_MS })
     const captures = capturesIn(control.log())
-    const composing = composingCaptures(captures, { startAt, endAt }, control.limits())
-    if (composing.problem !== undefined)
-      fail(composing.problem)
-    const first = captures.find(capture => capture.at >= endAt)
-    if (first === undefined)
-      fail('组合结束之后没有捕获')
-    if (first.at < endAt + quietMs - COMPOSITION_TOLERANCE_MS)
-      fail(`组合结束之后 ${Math.round(first.at - endAt)} ms 就捕获了（应当至少 ${quietMs} ms）`)
+    const judged = compositionCaptures(captures, outcome, detectedChanges(session, mark, baseSeq), control.limits(), baseSeq)
+    if (judged.problem !== undefined)
+      fail(judged.problem)
+    const { first, text } = judged
     const stored = bodyOf(await fetchServerContent(session.host.documentId)).dataStream
     if (stored !== expected)
       fail(`服务器上的正文不是在“${before}”前面插入选定的“${commit}”的样子：落笔处是“${stored.slice(at, at + commit.length + before.length)}”`)
-    session.timings.push({ id: 'composition', ms: { compositionEnd: Math.round(endAt - startAt), firstCapture: Math.round(first.at - startAt), uploaded: Math.round(upload.at - startAt) } })
-    return `${composing.text}；组合结束之后 +${Math.round(first.at - endAt)} ms 捕获（${triggerText(first.trigger)}）、+${Math.round(upload.at - endAt)} ms 上传存上（${triggerText(upload.trigger)}），服务器上的正文在落笔处是选定的“${commit}”（共 ${captures.length} 次捕获）`
+    session.timings.push({ id: 'composition', ms: { compositionEnd: Math.round(endAt - startAt), overrun: Math.round(overrunMs), firstCapture: Math.round(first.at - startAt), uploaded: Math.round(upload.at - startAt) } })
+    return `${text}；组合结束之后 +${Math.round(first.at - endAt)} ms 捕获（${triggerText(first.trigger)}）、+${Math.round(upload.at - endAt)} ms 上传存上（${triggerText(upload.trigger)}），服务器上的正文在落笔处是选定的“${commit}”（共 ${captures.length} 次捕获）`
   }, COMPOSITION_UPLOAD_MS + CHECK_TIMEOUT_MS)
   // 组字之后的撤销、重做（M6-P3 S7，P3 设计 §3.9）：上一项等过了上传，组字早已单独进了历史（SDK 合并历史的间隔是 300 毫秒）
   await check(session, 'composition.undo-redo', async () => {

@@ -10,6 +10,7 @@
 //   内容就是上传的那一份，场景读回来核对（selftest-session.ts 的 fetchServerContent）；
 // - 时刻都在 performance.now() 上：调度的时钟（edit-lease.ts 的 browserLeaseClock）、探针的命令日志与这里的请求记录相同。
 import type { AutosaveControl, AutosaveControlLimits, AutosaveLogEntry } from './autosave-control.ts'
+import type { ProbeCommand } from './command-log.ts'
 import type { SelftestPageHost, Session } from './selftest-session.ts'
 import { AUTOSAVE_CONTROL_GLOBAL } from './autosave-control.ts'
 import { waitFor } from './selftest-dom.ts'
@@ -421,7 +422,7 @@ export interface DetectedChange {
  * 编辑器认作修改的命令：mark 之后执行完、记下时本地修改序号比前一条大的那些（探针的 changeSeq：变更检测先于探针订阅，
  * 执行完的那一条记下时序号已经加过）——与调度订阅的是同一个信号
  */
-export function detectedChanges(session: Session, mark: number, seqAtMark: number): DetectedChange[] {
+export function detectedChanges(session: { readonly probe: { readonly commands: (after?: number) => readonly Pick<ProbeCommand, 'at' | 'changeSeq' | 'phase'>[] } }, mark: number, seqAtMark: number): DetectedChange[] {
   let previous = seqAtMark
   const changes: DetectedChange[] = []
   for (const command of session.probe.commands(mark)) {
@@ -458,28 +459,67 @@ export function captureTimingProblems(captures: readonly CaptureEntry[], changes
   return problems
 }
 
-/** 组字中的捕获合不合规则：problem 是不合规则的说明，没有时 undefined；text 给通过的说明 */
-export interface ComposingCaptures {
-  readonly problem: string | undefined
-  readonly text: string
+/** 记下多等了多久的等待 */
+export interface MeasuredWait {
+  readonly wait: (ms: number) => Promise<void>
+  /** 到现在为止，各次比定的多等的加起来（毫秒） */
+  readonly overrunMs: () => number
 }
 
+/** 照 sleep 等，记下比定的多等了多久：页面停过多久，凭它看得出 */
+export function measuredWait(sleep: (ms: number) => Promise<void>): MeasuredWait {
+  let overrun = 0
+  return {
+    wait: async (ms) => {
+      const from = performance.now()
+      await sleep(ms)
+      overrun += performance.now() - from - ms
+    },
+    overrunMs: () => overrun,
+  }
+}
+
+/** 自检的一次组字 */
+export interface CompositionSpan {
+  /** 组字开始、结束的时刻（performance.now()） */
+  readonly startAt: number
+  readonly endAt: number
+  /** 组字中的几段等待比定的多等了多久（measuredWait） */
+  readonly overrunMs: number
+}
+
+/** 组字前后的捕获合不合规则：不合时 problem 是说明；合时 first 是组合结束之后的第一次捕获，text 是组字这一段的经过 */
+export type CompositionCaptures
+  = | { readonly problem: string }
+    | { readonly problem: undefined, readonly first: CaptureEntry, readonly text: string }
+
 /**
- * 组字中（startAt 到 endAt）的捕获合不合规则（设计 §3.2）：静默不算数，只有从第一处没捕获的修改起满了上限才照存一次。
- * 自检的组字不到 2 秒，比上限短，正常一次也没有；托管 Mac 的虚拟机里整页偶尔停十几秒（WebKit 等图形进程，M6-P3 实施记录），组字被拖过上限，
- * 醒来就照上限捕获一次，那一次合规则，写进说明。组字开始时没有未捕获的修改（各场景开始之前核对过），第一处修改不早于组字开始，
- * 从组字开始（之后各次从上一次捕获）算起
+ * 组字前后的捕获照规则核对（设计 §3.2），不按“正常该有几次”判：
+ * - 组字中静默不算数，只有满了上限才照存；
+ * - 静默从最后一处修改与组合结束两者较晚的算起，上限从上一次捕获之后的第一处修改算起（captureTimingProblems）。
+ * 自检的组字约 2 秒，比上限短，正常只在结束之后静默满了捕获。托管 Mac 的虚拟机里整页偶尔停十几秒（WebKit 等图形进程，M6-P3 实施记录），组字被
+ * 拖过上限：停在打拼音的一段时，醒来在组字中照上限捕获；停在选定之前的等待时，醒来先选定，组合一结束就照上限捕获。两种都合规则，
+ * 经过写进说明（组字多长、等待多等了多久、捕获在哪一刻），不替它说原因
  */
-export function composingCaptures(captures: readonly CaptureEntry[], { startAt, endAt }: { readonly startAt: number, readonly endAt: number }, { captureMaxMs }: Pick<AutosaveControlLimits, 'captureMaxMs'>): ComposingCaptures {
+export function compositionCaptures(captures: readonly CaptureEntry[], { startAt, endAt, overrunMs }: CompositionSpan, changes: readonly DetectedChange[], limits: Pick<AutosaveControlLimits, 'captureQuietMs' | 'captureMaxMs'>, baseSeq: number): CompositionCaptures {
   const during = captures.filter(capture => capture.at >= startAt && capture.at < endAt)
-  const [first] = during
+  const after = captures.filter(capture => capture.at >= endAt)
+  const [first] = after
+  const problems = [
+    ...during.filter(capture => capture.trigger !== 'cap')
+      .map(capture => `组字中（+${Math.round(capture.at - startAt)} ms）按“${triggerText(capture.trigger)}”捕获了一次：组字中只有满了上限才照存`),
+    ...after.filter(capture => capture.trigger === 'quiet' && capture.at < endAt + limits.captureQuietMs - TIMING_TOLERANCE_MS)
+      .map(capture => `组合结束之后 ${Math.round(capture.at - endAt)} ms 就按静默捕获了（应当不早于 ${limits.captureQuietMs} ms）`),
+    ...captureTimingProblems(captures, changes, limits, baseSeq),
+  ]
+  if (problems.length > 0)
+    return { problem: problems.join('；') }
   if (first === undefined)
-    return { problem: undefined, text: '组字中没有捕获' }
-  const firstAt = Math.round(first.at - startAt)
-  const capped = during.every((capture, index) => capture.trigger === 'cap' && capture.at - (during[index - 1]?.at ?? startAt) >= captureMaxMs)
-  return capped
-    ? { problem: undefined, text: `组字被整页的停顿拖到 ${Math.round(endAt - startAt)} ms、过了上限（${captureMaxMs} ms），照上限捕获了 ${during.length} 次（第一次 +${firstAt} ms），不到上限时没有捕获` }
-    : { problem: `组字中捕获了 ${during.length} 次（第一次 +${firstAt} ms，${triggerText(first.trigger)}）：组字中不到上限（${captureMaxMs} ms）不应捕获`, text: '' }
+    return { problem: '组合结束之后没有捕获' }
+  const composing = during.length === 0
+    ? '组字中没有捕获'
+    : `组字中按上限捕获了 ${during.length} 次（${during.map(capture => `+${Math.round(capture.at - startAt)} ms`).join('、')}）`
+  return { problem: undefined, first, text: `组字 ${Math.round(endAt - startAt)} ms（其中的等待比定的多 ${Math.round(overrunMs)} ms），${composing}` }
 }
 
 /** 捕获与上传的经过的一条（给说明）：原因与相对 origin 的毫秒数 */

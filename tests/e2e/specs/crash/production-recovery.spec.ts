@@ -139,6 +139,60 @@ async function recoverAndSync(crashTool: CrashTool, h: Editor, cookies: Relaunch
   return kind.read(cloud.text)
 }
 
+/** 恢复联网，云端存下了、回包扣着时进程中断；重新打开：不进入编辑，把同一次保存原样再发一次，得到原来的结果。交回云端存下的 */
+async function crashBeforeReply(crashTool: CrashTool, h: Editor, cookies: RelaunchCookies, kind: Kind, testInfo: TestInfo): Promise<unknown> {
+  const oldPage = h.launch.page
+  let release = (): void => {}
+  const held = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const sent: { query: string, gzipSha256: string, status: number }[] = []
+  await oldPage.route(`**/api/documents/${h.documentId}/content?**`, async (route) => {
+    if (route.request().method() !== 'PUT') {
+      await route.continue()
+      return
+    }
+    const response = await route.fetch()
+    sent.push({ query: new URL(route.request().url()).search, gzipSha256: digest(route.request().postDataBuffer()!), status: response.status() })
+    await held
+    if (!oldPage.isClosed())
+      await route.fulfill({ response })
+  })
+  try {
+    await h.launch.context.setOffline(false)
+    await expect.poll(() => sent.map(request => request.status)).toEqual([200])
+    const original = sent[0]!
+    expect(await revisionOf(h.documentId)).toBe(2)
+    const pending = (await readLocalDisk(oldPage, h.key)).draft!
+    expect(pending.inFlight).not.toBeNull()
+    expect(digest(diskGzip(pending, h.secret))).toBe(original.gzipSha256)
+    expect(new URLSearchParams(original.query).get('requestId')).toBe(pending.inFlight?.requestId)
+    expect(h.writes.saves).toHaveLength(1)
+    await testInfo.attach('production-ack-before-crash', { body: JSON.stringify({ ...original, draftSeq: pending.draftSeq, inFlight: pending.inFlight, cloudRevision: 2 }), contentType: 'application/json' })
+    const page = await crashAndReopen(crashTool, h, cookies)
+    release()
+    const acquires = recordAcquires(page, h.documentId)
+    const writes = recordWrites(page, h.documentId)
+    await openReader(page, h.documentId)
+    await expect.poll(async () => (await readLocalDisk(page, h.key)).draft).toBeNull()
+    await waitForEditorAccess(page, 'read', 'steady')
+    expect(acquires).toHaveLength(0)
+    expect(writes.saves).toHaveLength(1)
+    const replay = writes.saves[0]!
+    expect(new URL(replay.url()).search).toBe(original.query)
+    expect(digest(replay.postDataBuffer()!)).toBe(original.gzipSha256)
+    expect(await replay.headerValue('x-edit-lease')).toBeNull()
+    expect((await replay.response())?.status()).toBe(200)
+    const cloud = await savedContent(page, h.documentId)
+    expect(cloud.revision).toBe(2)
+    await testInfo.attach('production-ack-after-crash', { body: JSON.stringify({ cookies, documentId: h.documentId, acquires: acquires.length, saves: writes.saves.length, query: new URL(replay.url()).search, gzipSha256: digest(replay.postDataBuffer()!), cloudRevision: cloud.revision }), contentType: 'application/json' })
+    return kind.read(cloud.text)
+  }
+  finally {
+    release()
+  }
+}
+
 for (const cookies of ['restore', 'clear'] as const) {
   test(`US-M4-04 生产 Cookie ${cookies}：离线落盘后进程中断，新页明确接手才恢复并同步`, async ({ crashTool }, testInfo) => {
     const h = await persistedOffline(crashTool, `production-body-${cookies}`, testInfo)
@@ -147,60 +201,16 @@ for (const cookies of ['restore', 'clear'] as const) {
 
   test(`US-M4-05 生产 Cookie ${cookies}：云端已提交但回包丢失，进程中断后只原样确认一次`, async ({ crashTool }, testInfo) => {
     const h = await persistedOffline(crashTool, `production-ack-${cookies}`, testInfo)
-    const oldPage = h.launch.page
-    let release = (): void => {}
-    const held = new Promise<void>((resolve) => {
-      release = resolve
-    })
-    const sent: { query: string, gzipSha256: string, status: number }[] = []
-    await oldPage.route(`**/api/documents/${h.documentId}/content?**`, async (route) => {
-      if (route.request().method() !== 'PUT') {
-        await route.continue()
-        return
-      }
-      const response = await route.fetch()
-      sent.push({ query: new URL(route.request().url()).search, gzipSha256: digest(route.request().postDataBuffer()!), status: response.status() })
-      await held
-      if (!oldPage.isClosed())
-        await route.fulfill({ response })
-    })
-    try {
-      await h.launch.context.setOffline(false)
-      await expect.poll(() => sent.map(request => request.status)).toEqual([200])
-      const original = sent[0]!
-      expect(await revisionOf(h.documentId)).toBe(2)
-      const pending = (await readLocalDisk(oldPage, h.key)).draft!
-      expect(pending.inFlight).not.toBeNull()
-      expect(digest(diskGzip(pending, h.secret))).toBe(original.gzipSha256)
-      expect(new URLSearchParams(original.query).get('requestId')).toBe(pending.inFlight?.requestId)
-      expect(h.writes.saves).toHaveLength(1)
-      await testInfo.attach('production-ack-before-crash', { body: JSON.stringify({ ...original, draftSeq: pending.draftSeq, inFlight: pending.inFlight, cloudRevision: 2 }), contentType: 'application/json' })
-      const page = await crashAndReopen(crashTool, h, cookies)
-      release()
-      const acquires = recordAcquires(page, h.documentId)
-      const writes = recordWrites(page, h.documentId)
-      await openReader(page, h.documentId)
-      await expect.poll(async () => (await readLocalDisk(page, h.key)).draft).toBeNull()
-      await waitForEditorAccess(page, 'read', 'steady')
-      expect(acquires).toHaveLength(0)
-      expect(writes.saves).toHaveLength(1)
-      const replay = writes.saves[0]!
-      expect(new URL(replay.url()).search).toBe(original.query)
-      expect(digest(replay.postDataBuffer()!)).toBe(original.gzipSha256)
-      expect(await replay.headerValue('x-edit-lease')).toBeNull()
-      expect((await replay.response())?.status()).toBe(200)
-      const cloud = await savedContent(page, h.documentId)
-      expect(cloud.revision).toBe(2)
-      expect(cellOf(cloud.snapshot, 'A1')?.v).toBe(CONTENT)
-      await testInfo.attach('production-ack-after-crash', { body: JSON.stringify({ cookies, documentId: h.documentId, acquires: acquires.length, saves: writes.saves.length, query: new URL(replay.url()).search, gzipSha256: digest(replay.postDataBuffer()!), cloudRevision: cloud.revision }), contentType: 'application/json' })
-    }
-    finally {
-      release()
-    }
+    expect(await crashBeforeReply(crashTool, h, cookies, SHEET, testInfo)).toBe(CONTENT)
   })
 }
 
 test('US-M6-15 文字文档：离线落盘后进程中断，新页明确接手才恢复并同步', async ({ crashTool }, testInfo) => {
   const h = await persistedOffline(crashTool, 'production-doc', testInfo, DOC)
   expect(await recoverAndSync(crashTool, h, 'restore', DOC, testInfo)).toBe(CONTENT)
+})
+
+test('US-M6-15 A07 文字文档：云端已提交但回包丢失，进程中断后只原样确认一次', async ({ crashTool }, testInfo) => {
+  const h = await persistedOffline(crashTool, 'production-doc-ack', testInfo, DOC)
+  expect(await crashBeforeReply(crashTool, h, 'restore', DOC, testInfo)).toBe(CONTENT)
 })

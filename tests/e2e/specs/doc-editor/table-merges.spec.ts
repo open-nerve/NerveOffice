@@ -47,6 +47,17 @@ async function drawn(page: Page): Promise<string[][]> {
   return drawnTable(await docSnapshot(page))
 }
 
+/** 撤销一次回到 before，重做一次回到 after（画出来的样子） */
+async function expectOneStep(page: Page, before: string[][], after: string[][]): Promise<void> {
+  await wait(page, QUIET_MS)
+  await undoByShortcut(page)
+  await expect.poll(async () => drawn(page), { message: '一步撤销' }).toEqual(before)
+  await wait(page, QUIET_MS)
+  await redoByShortcut(page)
+  await expect.poll(async () => drawn(page), { message: '重做回来' }).toEqual(after)
+  await wait(page, QUIET_MS)
+}
+
 /** text 所在的格子里的偏移，在它的字后面 */
 async function after(page: Page, text: string): Promise<number> {
   return (await stream(page)).indexOf(text) + text.length
@@ -126,13 +137,13 @@ test.describe('US-M6-04 有合并的格子的表格（M6-P4 S11）@test-build', 
     await expectSavedAndReopened(page, documentId)
   })
 
-  test('US-M6-04 拖着选中碰到合并的几格，删除行、删除列：画出来的几行、几列都删；保存重开一致', async ({ page }) => {
+  test('US-M6-04 拖着选中碰到合并的几格，删除行、删除列：画出来的几行、几列都删，各一步撤销重做；保存重开一致', async ({ page }) => {
     const documentId = await openWithTable(page, 'merges-drag')
     // 从丙拖到甲：画出来是两整行
     const rows = await dragAcrossCells(page, await after(page, '丙'), await after(page, '甲'))
     await openCellMenu(page, rows, ['表格删除', '删除行'])
     await expect.poll(async () => drawn(page)).toEqual([['标题', '←', '←'], ['己', '庚', '←']])
-    await wait(page, QUIET_MS)
+    await expectOneStep(page, DRAWN, [['标题', '←', '←'], ['己', '庚', '←']])
     await undoByShortcut(page)
     await expect.poll(async () => drawn(page)).toEqual(DRAWN)
     await wait(page, QUIET_MS)
@@ -140,6 +151,7 @@ test.describe('US-M6-04 有合并的格子的表格（M6-P4 S11）@test-build', 
     const columns = await dragAcrossCells(page, await after(page, '丁'), await after(page, '甲'))
     await openCellMenu(page, columns, ['表格删除', '删除列'])
     await expect.poll(async () => drawn(page)).toEqual([['标题'], ['丙'], ['戊'], ['庚']])
+    await expectOneStep(page, DRAWN, [['标题'], ['丙'], ['戊'], ['庚']])
     await expectSavedAndReopened(page, documentId)
   })
 
@@ -227,7 +239,7 @@ test.describe('US-M6-04 选中的几格碰到合并的格子（M6-P4 S7，UR-080
     await expect.poll(async () => drawn(page), { message: '选中的是标题到甲占的三行，不是标题自己的字' }).toEqual([['己', '庚', '←']])
   })
 
-  test('US-M6-04 退格、剪切、复制、加粗、粘贴：都按画出来的几格，一步撤销；保存重开一致', async ({ page }) => {
+  test('US-M6-04 退格、剪切、复制、加粗、粘贴：都按画出来的几格，一步撤销、一步重做；保存重开一致', async ({ page }) => {
     const documentId = await openWithTable(page, 'merges-select')
     await recordClipboard(page)
 
@@ -235,9 +247,9 @@ test.describe('US-M6-04 选中的几格碰到合并的格子（M6-P4 S7，UR-080
       await selectMerged(page)
       await page.keyboard.press('Backspace')
       await expect.poll(async () => drawn(page)).toEqual(EMPTIED)
-      await wait(page, QUIET_MS)
+      await expectOneStep(page, DRAWN, EMPTIED)
       await undoByShortcut(page)
-      await expect.poll(async () => drawn(page), { message: '一步撤销' }).toEqual(DRAWN)
+      await expect.poll(async () => drawn(page)).toEqual(DRAWN)
     })
 
     await test.step('复制、剪切：带走的也是这几格', async () => {
@@ -247,18 +259,18 @@ test.describe('US-M6-04 选中的几格碰到合并的格子（M6-P4 S7，UR-080
       expect(await drawn(page), '复制不改正文').toEqual(DRAWN)
       await pressUniverShortcut(page, 'X')
       await expect.poll(async () => drawn(page), { message: '剪切' }).toEqual(EMPTIED)
-      await wait(page, QUIET_MS)
+      await expectOneStep(page, DRAWN, EMPTIED)
       await undoByShortcut(page)
-      await expect.poll(async () => drawn(page), { message: '一步撤销' }).toEqual(DRAWN)
+      await expect.poll(async () => drawn(page)).toEqual(DRAWN)
     })
 
     await test.step('粘贴文字：换掉这几格，写进第一格', async () => {
       await selectMerged(page)
       await pasteIntoDoc(page, { text: '新' })
       await expect.poll(async () => (await drawn(page)).map(row => row.map(text => text.trim()))).toEqual([['标题', '←', '←'], ['新', '', '丙'], ['↑', '', '戊'], ['己', '庚', '←']])
-      await wait(page, QUIET_MS)
+      await expectOneStep(page, DRAWN, await drawn(page))
       await undoByShortcut(page)
-      await expect.poll(async () => drawn(page), { message: '一步撤销' }).toEqual(DRAWN)
+      await expect.poll(async () => drawn(page)).toEqual(DRAWN)
     })
 
     await test.step('加粗：只有这几格；接着再按一次，还是这几格', async () => {

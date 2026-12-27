@@ -4,6 +4,7 @@
 // - M0 的 8 个入口（与页面自检共用的清单与预期，editor/testing/doc-read-only-entries.ts；逐项的步骤在 support/doc-read-only.ts）：
 //   查看者与编辑者在阅读时都改不了；进入编辑作对照，每一项都确实改了（表格在 M6-P3 S4、图片在 M6-P4 S4 开放，能编辑时插入）；退出编辑时保存成功（样本与改动过得了 doc@1 的规则）；
 // - SDK 拒绝时的提示是只读的说法（平台的语言包，spec §3 第 7 条），不说“保护”；
+// - 归档空间里的文档：归档之前能编辑的作者打开也同样只读（M6-P6）；
 // - 查找照常，查找面板里没有“替换 / 高级查找”，打开替换、功能搜索、撤销与重做被只读守卫取消（spec §3 第 3、4 条）；
 // - 粘贴与拖放：网页内容（带格式、链接、图片、表格、标题与列表）、纯文字与图片文件粘贴不进来（SDK 在发出命令之前按权限拒绝），
 //   拖进来的什么都不改，不向第三方发请求、不上传；
@@ -22,6 +23,7 @@ import type { DocProbeViewState } from '../../support/doc-probe.ts'
 import type { DocScene } from '../../support/doc-read-only.ts'
 import type { Combo, PressObservation, Surfaces } from '../../support/shortcut-sweep.ts'
 import { DOC_PROTECTION_WORDING, DOC_READ_ONLY_TEXT } from '../../../../apps/web/src/editor/testing/doc-read-only-entries.ts'
+import { archiveSpace } from '../../support/database.ts'
 import { docCanvas, docChangeAttempts, docChanges, docCommandMark, docCommands, docContentOf, docPolicy, docShortcuts, docSnapshot, docUnitIdOf, docViewportReady, docViewState, executeDocCommand, expectDocUnchanged, focusDoc, setDocSelection, waitForDocCommand } from '../../support/doc-probe.ts'
 import { DOC_ENTRIES, docScene, dropOntoDoc, expectDocEntriesChange, expectDocEntriesUnchanged, pasteIntoDoc, richTransfer } from '../../support/doc-read-only.ts'
 import { DOC_SAMPLE_TEXT, docLongSampleFor, LONG_DOC_TARGET_PARAGRAPH, longDocText } from '../../support/doc-samples.ts'
@@ -31,7 +33,7 @@ import { grantClipboard } from '../../support/read-only-checks.ts'
 import { LOOK_ONCE, nextFrames, watch } from '../../support/read-only.ts'
 import { startTargetServer } from '../../support/servers.ts'
 import { loginThroughApi } from '../../support/session.ts'
-import { EDITOR_SURFACE, EDITOR_TEST_TIMEOUT, editorSurface, enterEditButton, enterEditing, exitEditing, holdLeaseRelease, openAndEnterEditing, openReader, savedContent, saveStatus, SHORTCUT_SWEEP_TIMEOUT, startExitInPlace, waitForEditor, waitForEditorAccess } from '../../support/sheet.ts'
+import { EDITOR_SURFACE, EDITOR_TEST_TIMEOUT, editorSurface, enterEditButton, enterEditing, exitEditing, holdLeaseRelease, openAndEnterEditing, openReader, saveButton, savedContent, saveStatus, SHORTCUT_SWEEP_TIMEOUT, startExitInPlace, waitForEditor, waitForEditorAccess } from '../../support/sheet.ts'
 import { attemptOf, combosOf, dismissNotifications, expectDispatched, expectSkippedOnlyUnreachable, recordKeydowns, sentinelOf, surfaces, TOAST } from '../../support/shortcut-sweep.ts'
 
 // 打开编辑器的用例：整份 spec 放宽时限（support/sheet.ts 里有实测数字与理由）；按遍快捷键的一条另用 SHORTCUT_SWEEP_TIMEOUT
@@ -134,6 +136,25 @@ test.describe('US-M6-12 查看者与阅读中的编辑者只能看文字文档�
     const s = await docScene('dro-reader')
     const watched = watch(page, s.documentId)
     await openAsReadingEditor(page, s)
+    await expectDocEntriesUnchanged(page, DOC_ENTRIES, await docSnapshot(page))
+    expect(watched.saves).toEqual([])
+    expect(watched.pageErrors).toEqual([])
+  })
+
+  test('归档空间里的文档：归档之前能编辑的作者（空间管理员）打开也只能查看，没有“编辑”、“保存”与工具栏，8 个入口都改不了，没有保存请求', async ({ page, context, browserName }) => {
+    await grantClipboard(context, browserName)
+    const s = await docScene('dro-archive')
+    await loginThroughApi(page, s.author)
+    await openAndEnterEditing(page, s.documentId, 'steady')
+    await expect(saveButton(page), '归档之前能编辑').toBeVisible()
+    await archiveSpace(s.spaceId)
+
+    const watched = watch(page, s.documentId)
+    await openReader(page, s.documentId, 'steady')
+    await expect(saveStatus(page)).toHaveText('只能查看')
+    await expect(enterEditButton(page)).toHaveCount(0)
+    await expect(saveButton(page)).toHaveCount(0)
+    await expect(page.getByRole('toolbar')).toHaveCount(0)
     await expectDocEntriesUnchanged(page, DOC_ENTRIES, await docSnapshot(page))
     expect(watched.saves).toEqual([])
     expect(watched.pageErrors).toEqual([])

@@ -361,6 +361,9 @@ const TABLE_END = '\u000F'
 /** 菜单的一项 */
 type MenuLabel = typeof MENU_LABELS[number]
 
+/** 选了就生效的九项。“插入表格”“插入图片”另经对话框与上传，它们的撤销、重做与重开在 tables.spec.ts、images.spec.ts */
+const DIRECT_LABELS: readonly MenuLabel[] = MENU_LABELS.filter(label => label !== '插入表格' && label !== '插入图片')
+
 /** SDK 的菜单（sdkMenu 交回的） */
 interface SdkMenuState {
   /** 装上探针（进入编辑）以来 SDK 发出的 `/` 菜单请求的次数 */
@@ -738,6 +741,31 @@ test.describe('US-M6-09 `/` 不吞字与平台菜单（装着输入策略）', {
       })
     }
     expect(await sdkMenu(page)).toEqual(NO_SDK_MENU)
+  })
+
+  test('US-M6-09 选了就生效的九项（标题1～5、三种列表、水平分割线）：各撤销一次 `/` 回来、这一段回到原来的样子，重做一次这一项回来；保存重开一致', async ({ page }) => {
+    const documentId = await openDocAll(page, 'slash-redo')
+    for (const label of DIRECT_LABELS) {
+      await test.step(label, async () => {
+        const at = await emptyParagraphAfter(page, '正文段落')
+        const base = await stream(page)
+        const blank = await paragraphFrom(page, at)
+        await page.keyboard.type('/')
+        await expect(slashMenu(page)).toBeVisible()
+        // 键入 `/` 与选这一项之间等过合并历史的间隔：两步分得开
+        await wait(page, QUIET_MS)
+        await chooseByKeys(page, label)
+        await expectItemApplied(page, label, at, base)
+        await wait(page, QUIET_MS)
+        await undoByShortcut(page)
+        await expect.poll(async () => stream(page), { message: '撤销一次：`/` 回来' }).toBe(inserted(base, at, '/'))
+        expect({ ...await paragraphFrom(page, at), startIndex: at }, '这一段回到原来的样子').toEqual(blank)
+        await redoByShortcut(page)
+        await expectItemApplied(page, label, at, base)
+        await wait(page, QUIET_MS)
+      })
+    }
+    await expectSavedAndReopened(page, documentId)
   })
 
   test('US-M6-09 选一项之后撤销：键入与选之间隔 400 毫秒时，撤销一次 `/` 回来、这一项撤回，再撤销一次 `/` 去掉；立即选时撤销一次全部撤回', async ({ page }) => {

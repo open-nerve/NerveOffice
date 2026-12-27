@@ -138,8 +138,8 @@ test.describe('US-M6-11 从网页、Word、WPS 粘贴（M6-P4 S6）', { tag: '@t
     }
   })
 
-  test('US-M6-11 从 Word 复制：标题、多级编号、对齐、上下标、高亮、表格与邮箱链接，编号的标记文字不留在正文里；保存重开一致', async ({ page }) => {
-    const { documentId, at } = await openBlank(page, 'paste-word')
+  test('US-M6-11 从 Word 复制：标题、多级编号、对齐、上下标、高亮、表格与邮箱链接，编号的标记文字不留在正文里；一步撤销；保存重开一致', async ({ page }) => {
+    const { documentId, base, at } = await openBlank(page, 'paste-word')
     const snapshot = await pasteHtml(page, await pasteSample('word-win'))
     const body = bodyOf(snapshot)
     expect(outline(body, at)).toEqual([
@@ -166,14 +166,16 @@ test.describe('US-M6-11 从网页、Word、WPS 粘贴（M6-P4 S6）', { tag: '@t
     expect(stylesOf(body, '黄色高亮').map(style => style.bg)).toEqual(Array.from({ length: 4 }, () => ({ rgb: '#ffff00' })))
     expect(linksOf(snapshot)).toEqual(['完整报告 → https://example.com/weekly/39', 'pm@example.com → mailto:pm@example.com'])
     expect(await docMessages(page), '都带进来了，不用说明').toEqual([])
+    await expectOneStep(page, base, body.dataStream)
     await expectSavedAndReopened(page, documentId)
   })
 
-  test('US-M6-11 从 WPS 复制：编号里的标记文字去掉，表格与格式保留；保存重开一致', async ({ page }) => {
-    const { documentId, at } = await openBlank(page, 'paste-wps')
+  test('US-M6-11 从 WPS 复制：编号里的标记文字去掉，表格与格式保留；一步撤销；保存重开一致', async ({ page }) => {
+    const { documentId, base, at } = await openBlank(page, 'paste-wps')
     const body = bodyOf(await pasteHtml(page, await pasteSample('wps')))
     expect(outline(body, at)).toEqual(['H1 季度总结', '本季度的重点是交付在线文档平台。', 'ORDER_LIST@0 表格与文字文档', 'ORDER_LIST@0 本地优先保存', '┆|指标', '|数值', '┆|用户数', '|100', '', ''])
     expect(stylesOf(body, '重点').every(style => style.bl === 1 && style.fs === 10.5), '粗体、五号').toBe(true)
+    await expectOneStep(page, base, body.dataStream)
     await expectSavedAndReopened(page, documentId)
   })
 
@@ -258,7 +260,7 @@ test.describe('US-M6-04 粘贴进单元格（M6-P4 S6）', { tag: '@test-build' 
   })
 })
 
-test('US-M6-04 单元格里粘贴列表：每一项都有编号，后面多出的空段落按一次退格去掉；保存重开一致', { tag: '@test-build' }, async ({ page }) => {
+test('US-M6-04 单元格里粘贴列表：每一项都有编号，一步撤销；后面多出的空段落按一次退格去掉；保存重开一致', { tag: '@test-build' }, async ({ page }) => {
   const { documentId, at } = await openBlank(page, 'paste-cell-list')
   await pasteHtml(page, '<table><tr><td>头</td><td></td></tr></table>')
   const base = await stream(page)
@@ -267,6 +269,7 @@ test('US-M6-04 单元格里粘贴列表：每一项都有编号，后面多出�
   await wait(page, QUIET_MS)
   const after = bodyOf(await pasteHtml(page, '<ul><li>甲</li><li>乙</li></ul>'))
   expect(outline(after, at)).toEqual(['┆|头', '|BULLET_LIST@0 甲', 'BULLET_LIST@0 乙', '', ''])
+  await expectOneStep(page, base, after.dataStream)
   await wait(page, QUIET_MS)
   await page.keyboard.press('Backspace')
   await expect.poll(async () => stream(page), { message: '空段落去掉了' }).toBe(inserted(base, cell, '甲\r乙'))
@@ -275,7 +278,7 @@ test('US-M6-04 单元格里粘贴列表：每一项都有编号，后面多出�
 })
 
 test.describe('US-M6-11 粘贴本平台复制的内容（M6-P4 S6）', { tag: '@test-build' }, () => {
-  test('US-M6-11 带链接与图片的几段：复制到文末，链接、图片与格式都在；保存重开一致', async ({ page }) => {
+  test('US-M6-11 带链接与图片的几段：复制到文末，链接、图片与格式都在；一步撤销；保存重开一致', async ({ page }) => {
     const documentId = await openDoc(page, 'copy-rich')
     await recordDocMessages(page)
     await recordClipboard(page)
@@ -297,6 +300,8 @@ test.describe('US-M6-11 粘贴本平台复制的内容（M6-P4 S6）', { tag: '@
     expect(outline(body, last, last + end)).toEqual(outline(bodyOf(before), 0, end))
     expect(linksOf(after)).toEqual([...links, ...links])
     expect(await docMessages(page)).toEqual([])
+    await expectOneStep(page, dataStream, body.dataStream)
+    expect(linksOf(await docSnapshot(page)), '重做之后链接都在').toEqual([...links, ...links])
     await expectSavedAndReopened(page, documentId)
   })
 
@@ -330,7 +335,7 @@ test.describe('US-M6-11 粘贴本平台复制的内容（M6-P4 S6）', { tag: '@
     await expectSavedAndReopened(page, documentId)
   })
 
-  test('US-M6-11 表格里的几格：贴成一张小表格，内容与链接都在原来的格子里；保存重开一致', async ({ page }) => {
+  test('US-M6-11 表格里的几格：贴成一张小表格，内容与链接都在原来的格子里；一步撤销；保存重开一致', async ({ page }) => {
     const { documentId, at } = await openBlank(page, 'copy-cells')
     await recordClipboard(page)
     await pasteHtml(page, '<table><tr><td>甲1</td><td>甲2</td><td>甲3</td></tr><tr><td>乙1</td><td><a href="https://example.com/b2">乙2</a></td><td>乙3</td></tr><tr><td>丙1</td><td>丙2</td><td>丙3</td></tr></table>')
@@ -360,6 +365,7 @@ test.describe('US-M6-11 粘贴本平台复制的内容（M6-P4 S6）', { tag: '@
     expect(linksOf(after)).toEqual(['乙2 → https://example.com/b2', '乙2 → https://example.com/b2'])
     expect(bodyOf(after).dataStream.slice(0, start), '原来的不变').toBe(table.slice(0, start))
     expect(at).toBeLessThan(start)
+    await expectOneStep(page, table, bodyOf(after).dataStream)
     await expectSavedAndReopened(page, documentId)
   })
 
@@ -399,14 +405,16 @@ test.describe('US-M6-11 粘贴本平台复制的内容（M6-P4 S6）', { tag: '@
     await expectSavedAndReopened(page, documentId)
   })
 
-  test('US-M6-11 贴在链接的中间：文字进去，存得下；保存重开一致', async ({ page }) => {
+  test('US-M6-11 贴在链接的中间：文字进去，存得下；一步撤销；保存重开一致', async ({ page }) => {
     const { documentId, at } = await openBlank(page, 'paste-in-link')
     await pasteHtml(page, '<p><a href="https://example.com/outer">外层链接</a></p>')
     await setDocSelection(page, '外层链接', 2)
     await wait(page, QUIET_MS)
+    const before = await stream(page)
     const after = await pasteHtml(page, '<p>甲<a href="https://example.com/inner">乙</a></p>')
     expect(outline(bodyOf(after), at)[0]).toBe('外层甲乙链接')
     expect(linksOf(after).length).toBeGreaterThan(0)
+    await expectOneStep(page, before, bodyOf(after).dataStream)
     await expectSavedAndReopened(page, documentId)
   })
 })
@@ -489,8 +497,8 @@ test.describe('US-M6-11 纯文本与粘贴选项（M6-P4 S6）', { tag: '@test-b
     await expectSavedAndReopened(page, documentId)
   })
 
-  test('US-M6-11 粘贴选项：默认保留源格式；匹配目标格式用目标段落的样式，加粗与编号还在；仅保留文本只剩文字与分段；切回来与第一次相同', async ({ page }) => {
-    const { at } = await openBlank(page, 'paste-modes')
+  test('US-M6-11 粘贴选项：默认保留源格式；匹配目标格式用目标段落的样式，加粗与编号还在；仅保留文本只剩文字与分段；切回来与第一次相同；换过几次仍是一步撤销；保存重开一致', async ({ page }) => {
+    const { documentId, base, at } = await openBlank(page, 'paste-modes')
     const html = '<h2>小标题</h2><p>正文<b style="color:red">加粗</b></p><ul><li>一项</li></ul>'
     const lines = ['H2 小标题', '正文加粗', 'BULLET_LIST@0 一项', '']
     /** “加粗”两个字：粗不粗、颜色；目标的样式由 SDK 照光标处写全（字体、字号、颜色） */
@@ -516,6 +524,14 @@ test.describe('US-M6-11 纯文本与粘贴选项（M6-P4 S6）', { tag: '@test-b
     expect(outline(bodyOf(again), at)).toEqual(lines)
     expect(looks(again)).toEqual(looks(first))
     expect(offsetOf(bodyOf(again), '小标题')).toBe(at)
+
+    // 最后停在与第一次不同的一种，重做回来的是哪一种才看得出
+    await switchPasteMode(page, '匹配目标格式')
+    await expectOneStep(page, base, bodyOf(matched).dataStream)
+    const redone = await docSnapshot(page)
+    expect(outline(bodyOf(redone), at), '重做回来的是最后选的那一种').toEqual(outline(bodyOf(matched), at))
+    expect(looks(redone)).toEqual(looks(matched))
+    await expectSavedAndReopened(page, documentId)
   })
 
   test('US-M6-11 仅保留文本：格与格之间是制表符，表格下面的文字另起一行（UR-063）', async ({ page }) => {

@@ -6,7 +6,7 @@ import type { LocalKey } from '@nerve-office/contracts'
 import type { Page } from '@playwright/test'
 import type { TestUser } from '../../support/database.ts'
 import type { DraftKey } from '../../support/outbox-probe.ts'
-import { recordWrites, releaseAutosave } from '../../support/autosave.ts'
+import { autosaveLog, holdSaves, pauseTime, recordWrites, releaseAutosave, skipAhead, uploadsOf } from '../../support/autosave.ts'
 import { clickNeedingConnection } from '../../support/connection-click.ts'
 import { createUser, editLeaseEndReason, expireEditLease, grantDocument, revisionOf, revokeGrant, withDatabase } from '../../support/database.ts'
 import { clickAt, DOC_VIEWPORT, expectTypingAt, inserted, openDoc, paragraphEnd, stream } from '../../support/doc-editing.ts'
@@ -122,6 +122,38 @@ test.describe('US-M6-15 文字文档的可靠性（M6-P5）', { tag: '@test-buil
     await expect(saveStatus(page)).toHaveText('已保存到云端')
     expect(writes.saves, '同步一次').toHaveLength(1)
     expect(await savedStream(page, documentId)).toBe(expected)
+  })
+
+  test('US-M6-15 A08：保存在途时接着写——回包之后仍是“有未保存的修改”，云端是捕获那一刻的内容；停下之后再存一次，后来写的也在', async ({ page }) => {
+    await page.clock.install()
+    const documentId = await openDoc(page, 'doc-in-flight')
+    const writes = recordWrites(page, documentId)
+    const saves = await holdSaves(page)
+    await releaseAutosave(page)
+    const base = await stream(page)
+    const at = await toParagraphEnd(page)
+    const start = await pauseTime(page)
+    await page.keyboard.insertText('先写的')
+    await expect.poll(async () => stream(page)).toBe(inserted(base, at, '先写的'))
+    await skipAhead(page, 2_000)
+    await expect.poll(saves.held).toBe(1)
+    await expect(saveStatus(page)).toHaveText('保存中…')
+
+    await page.keyboard.insertText('，后写的')
+    const expected = inserted(base, at, '先写的，后写的')
+    await expect.poll(async () => stream(page), { message: '保存在途时照常写' }).toBe(expected)
+    saves.release()
+    const uploads = async () => uploadsOf(await autosaveLog(page)).map(({ trigger, startedAt, outcome }) => [trigger, startedAt - start, outcome.kind])
+    await expect.poll(uploads).toEqual([['quiet', 2_000, 'saved']])
+    await expect(saveStatus(page), '已保存的只到捕获时的那一处').toHaveText('有未保存的修改')
+    expect(await savedStream(page, documentId), '云端是捕获那一刻的').toBe(inserted(base, at, '先写的'))
+    expect(await stream(page), '回包不动正在写的').toBe(expected)
+
+    await skipAhead(page, 2_000)
+    await expect(saveStatus(page)).toHaveText('已保存到云端')
+    await expect.poll(uploads).toEqual([['quiet', 2_000, 'saved'], ['quiet', 4_000, 'saved']])
+    expect(await savedStream(page, documentId)).toBe(expected)
+    expect(writes.saves).toHaveLength(2)
   })
 
   test('US-M6-15 断着网刷新了页面：联网之后从本机草稿页打开，先阅读云端的内容，说明本机有没同步的修改；明确接手才恢复，内容逐字一致，自动同步', async ({ page, context }) => {
