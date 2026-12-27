@@ -77,7 +77,7 @@ def run_groups(repo, root, execute, suite='calibration'):
                     raise ValueError('guest-report-link')
                 source.rename(destination / leaf)
         if status != 0:
-            # 浏览器项目的一片没通过，另一片照跑，一次把失败看全；被停下的（128 + 信号）、内层没有收尾的到此为止
+            # 浏览器项目的一片没通过，另外几片照跑，一次把失败看全；被停下的（128 + 信号）、内层没有收尾的到此为止
             if part is None or status >= 128 or not inner_cleanup_complete(destination):
                 return status
             failed = failed or status

@@ -7,9 +7,10 @@
 // 文档是回归样本 doc-all 的收敛形态，“链接：外部网页、发邮件”一段里有两条链接。用到探针与测试构建：标签 @test-build
 import type { Locator, Page } from '@playwright/test'
 import type { DocLinkText } from '../../support/doc-links.ts'
-import { cellAt, clickAt, drawingRect, expectCaret, expectTypingAt, inserted, openDoc, pressPointOf, QUIET_MS, stream, wait } from '../../support/doc-editing.ts'
+import { cellAt, clickAt, expectCaret, expectTypingAt, inserted, openDoc, QUIET_MS, stream, wait } from '../../support/doc-editing.ts'
 import { closeFind, findDialog, findInput, findOnly } from '../../support/doc-find.ts'
 import { bodyOf, docRibbonItem, expectSavedAndReopened, LINE_INSET, offsetOf, stylesOf } from '../../support/doc-format.ts'
+import { selectImage } from '../../support/doc-images.ts'
 import { composeInDoc, redoByShortcut, undoByShortcut } from '../../support/doc-ime.ts'
 import { confirmLink, linkDialog, linkFields, linkPopup, linkTexts, popupEdit, popupUnlink } from '../../support/doc-links.ts'
 import { docMessages, messagesGone, recordDocMessages } from '../../support/doc-messages.ts'
@@ -266,8 +267,7 @@ test.describe('US-M6-06 插入链接（M6-P4 S3）@test-build', () => {
     await pressUniverShortcut(page, 'K')
     await expect.poll(async () => docMessages(page), { message: '选中几个单元格：说明' }).toEqual([NOTHING_SELECTED])
 
-    const image = pressPointOf(await drawingRect(page, 'psivdm'))
-    await page.mouse.click(image.x, image.y)
+    await selectImage(page, 'psivdm')
     await messagesGone(page)
     await ribbonTab(page, '插入').click()
     await docRibbonItem(page, LINK_COMMAND).click()
