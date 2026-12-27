@@ -86,8 +86,8 @@ function paragraphContentStart(body: TypingBody, paragraph: Paragraph): number {
   return offset
 }
 
-/** position（至少为 1）处键入的文字的样式（getTextRunAtPosition，docs-ui :172-211） */
-function typingStyleAt(body: TypingBody, position: number, defaultColor: object | undefined): object {
+/** position 处键入的文字的样式（getTextRunAtPosition，docs-ui :172-211）：选区不折叠时取开头之后的一处，光标处插入时就是光标（doc-links/） */
+export function typingStyleAt(body: TypingBody, position: number, defaultColor: object | undefined): object {
   const base = defaultColor === undefined ? {} : { cl: { ...defaultColor } }
   const textRuns = body.textRuns ?? []
   const paragraph = body.paragraphs?.find(item => item.startIndex >= position)

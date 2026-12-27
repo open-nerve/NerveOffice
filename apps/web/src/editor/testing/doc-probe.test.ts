@@ -8,7 +8,7 @@ import { ContextMenuHostService, IContextMenuHostService } from '@univerjs/ui'
 import { BehaviorSubject } from 'rxjs'
 import { afterEach, describe, expect, it } from 'vitest'
 import { IMenuManagerService, IShortcutService } from '../internal-api/common-ui.ts'
-import { DOC_TRANSITIONAL_COMMANDS, DOC_UNSUPPORTED_COMMANDS } from '../profile/doc-entry-guards.ts'
+import { DOC_EDIT_ONLY_COMMANDS, DOC_UNSUPPORTED_COMMANDS } from '../profile/doc-entry-guards.ts'
 import { DOC_HIDDEN_MENU_ITEMS } from '../profile/doc-ui-config.ts'
 import { DOC_READ_ONLY_GUARDED_COMMANDS } from '../read-only/doc-read-only.ts'
 import { installDocProbe } from './doc-probe.ts'
@@ -96,10 +96,10 @@ describe('文字文档的 E2E 探针（M6-P2 S3 spec §4）', () => {
     expect(window.__nerveDocProbe?.policy).toEqual({
       hiddenMenus: DOC_HIDDEN_MENU_ITEMS.map(item => item.id),
       unsupportedCommands: DOC_UNSUPPORTED_COMMANDS.map(command => command.id),
-      transitionalCommands: DOC_TRANSITIONAL_COMMANDS.map(command => command.id),
+      editOnlyCommands: DOC_EDIT_ONLY_COMMANDS.map(command => command.id),
       readOnlyCommands: DOC_READ_ONLY_GUARDED_COMMANDS.map(command => command.id),
     })
-    expect(window.__nerveDocProbe?.policy.hiddenMenus).toContain('doc.menu.image')
+    expect(window.__nerveDocProbe?.policy.hiddenMenus).toContain('doc.menu.breaks')
     expect(window.__nerveDocProbe?.policy.readOnlyCommands).toContain('ui.operation.open-feature-search')
   })
 
@@ -185,5 +185,23 @@ describe('文字文档的 E2E 探针（M6-P2 S3 spec §4）', () => {
     left = 260
     expect(window.__nerveDocProbe?.drawingRect('img-1')?.x, '每次调用时现读').toBe(260)
     expect(asked.every(key => key.startsWith('doc-1') && key.endsWith('img-1'))).toBe(true)
+  })
+
+  it('页面上一个矩形里画着的字：这份文档现在的排版（M6-P4 S10；换算由 internal-api/doc-drawing-rect.test.ts 核对），还没有排好时为 undefined', () => {
+    const glyph = (content: string, left: number) => ({ content, left, width: 10 })
+    const line = { top: 0, marginTop: 0, paddingTop: 0, contentHeight: 20, divides: [{ left: 0, paddingLeft: 0, glyphGroup: [glyph('甲', 0), glyph('乙', 10)] }] }
+    let pages: object[] = []
+    const unit = {
+      scene: { getViewport: () => ({ getAbsoluteVector: (coord: { x: number, y: number }) => coord }) },
+      engine: { getCanvasElement: () => ({ getBoundingClientRect: () => ({ left: 0, top: 0 }) }) },
+      mainComponent: { getOffsetConfig: () => ({ docsLeft: 100, docsTop: 0 }) },
+      with: () => ({ getSkeleton: () => ({ getSkeletonData: () => ({ pages }) }) }),
+    }
+    const real = { __getInjector: () => ({ has: () => true, get: () => ({ getRenderUnitById: (unitId: string) => unitId === 'doc-1' ? unit : undefined }) }) } as unknown as Univer
+    installDocProbe({ univer: real, univerAPI: fakeFacade().api, document: { getId: () => 'doc-1' } as unknown as FDocument, changeSeq: () => 0, openCheck: { ok: true }, viewState: () => undefined, viewportReady: () => false })
+    const second = { x: 110, y: 0, width: 50, height: 20 }
+    expect(window.__nerveDocProbe?.textIn(second)).toBeUndefined()
+    pages = [{ marginLeft: 0, marginTop: 0, sections: [{ top: 0, columns: [{ left: 0, lines: [line] }] }] }]
+    expect(window.__nerveDocProbe?.textIn(second)).toBe('乙')
   })
 })

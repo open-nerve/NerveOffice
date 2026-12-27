@@ -10,12 +10,11 @@
 // - 视图状态（spec §10）：屏幕上现在的选区与滚动位置（doc-view-state.ts 的取出），E2E 核对重建之后确实恢复了。不用编辑器交给会话层的
 //   viewState：恢复完成之前那里交回待恢复的一份（连着切换时不丢），恢复没成也看不出来；
 // - 主视口排好了没有（SDK 自己的判断 isViewportReady：画布有了大小、正文的位置算好了）：E2E 核对交互屏障一撤掉正文就已排好，
-//   不再空白一阵（UR-044，docs-ui 补丁）；
-// - docs-drawing 的 Facade（插入图片，只读入口清单的图片一项用）：编辑器自己不引用它。它只往 FDocument 上加方法、不注册插件与服务，
-//   随探针在就绪之后加载，已有的文档对象同样拿得到这些方法（同表格的 probe-facades.ts）。
+//   不再空白一阵（UR-044，docs-ui 补丁）。
 // M6-P2 S10 另加 SDK 挂着的右键菜单（contextMenus，同表格的探针）：页面自检核对只读时不挂正文的右键菜单、能编辑时挂上。
 // M6-P3 S10 另加 SDK 自己的 `/` 菜单请求（slashMenuRequests）：slash.spec.ts 按请求数判断 SDK 开没开 `/` 菜单，不靠等几帧看菜单在不在。
 // M6-P3 S4 另加图片画在页面上的位置（drawingRect）：tables.spec.ts 从那里拖动图片，表格守卫取消之后核对图片回到了原处。
+// M6-P4 S10 另加页面上一个矩形里画着的字（textIn）：image-float.spec.ts 核对浮动图片下面有没有字、一行有没有从中间断开。
 // 只引用文字文档与共用的部分，不连带表格的包
 import type { Univer } from '@univerjs/core'
 import type { FUniver } from '@univerjs/core/facade'
@@ -25,23 +24,22 @@ import type { OpenCheck } from '../profile/open-check.ts'
 import type { ProbeCommand } from './command-log.ts'
 import type { ProbeMenuItem } from './menu-registry.ts'
 import type { ProbeShortcut } from './probe-shortcuts.ts'
-import { contextMenuHosts, docDrawingRect, watchDocSlashMenuRequests } from '../internal-api/common-ui.ts'
-import { DOC_TRANSITIONAL_COMMANDS, DOC_UNSUPPORTED_COMMANDS } from '../profile/doc-entry-guards.ts'
+import { contextMenuHosts, docDrawingRect, docTextIn, watchDocSlashMenuRequests } from '../internal-api/common-ui.ts'
+import { DOC_EDIT_ONLY_COMMANDS, DOC_UNSUPPORTED_COMMANDS } from '../profile/doc-entry-guards.ts'
 import { DOC_HIDDEN_MENU_ITEMS } from '../profile/doc-ui-config.ts'
 import { DOC_READ_ONLY_GUARDED_COMMANDS } from '../read-only/doc-read-only.ts'
 import { startCommandLog } from './command-log.ts'
 import { registeredMenus } from './menu-registry.ts'
 import { registeredShortcuts } from './probe-shortcuts.ts'
-import '@univerjs/docs-drawing/facade'
 
 /** 这一页的隐藏与守卫的清单（id），与编辑器装的是同一份 */
 export interface DocProbePolicy {
-  /** 隐藏的菜单项：M0 的 30 项、3 个右键子菜单父项与过渡期的各项（profile/doc-ui-config.ts） */
+  /** 隐藏的菜单项：M0 的 30 项与 3 个右键子菜单父项（profile/doc-ui-config.ts） */
   readonly hiddenMenus: readonly string[]
   /** 不支持的命令：M0 的 15 个（profile/doc-entry-guards.ts） */
   readonly unsupportedCommands: readonly string[]
-  /** 过渡期守卫的命令（同上） */
-  readonly transitionalCommands: readonly string[]
+  /** 只在编辑时有意义、只读时取消并说明的命令（同上，M6-P4 S3） */
+  readonly editOnlyCommands: readonly string[]
   /** 只读时另外取消的命令（read-only/doc-read-only.ts） */
   readonly readOnlyCommands: readonly string[]
 }
@@ -50,7 +48,7 @@ export interface DocProbePolicy {
 const POLICY: DocProbePolicy = {
   hiddenMenus: DOC_HIDDEN_MENU_ITEMS.map(item => item.id),
   unsupportedCommands: DOC_UNSUPPORTED_COMMANDS.map(command => command.id),
-  transitionalCommands: DOC_TRANSITIONAL_COMMANDS.map(command => command.id),
+  editOnlyCommands: DOC_EDIT_ONLY_COMMANDS.map(command => command.id),
   readOnlyCommands: DOC_READ_ONLY_GUARDED_COMMANDS.map(command => command.id),
 }
 
@@ -88,6 +86,8 @@ export interface DocEditorProbe {
    * 不是图片的数据。没有这张图片的对象时为 undefined（M6-P3 S4）
    */
   readonly drawingRect: (drawingId: string) => ReturnType<typeof docDrawingRect>
+  /** 画在页面上这个矩形里的字（internal-api 的 docTextIn；每次调用时现读，单元格里的不算）；还没有排好版时为 undefined（M6-P4 S10） */
+  readonly textIn: (rect: Parameters<typeof docTextIn>[2]) => string | undefined
   /** 这一页的隐藏与守卫的清单 */
   readonly policy: DocProbePolicy
   /** 屏幕上现在的视图状态（每次调用时现读；不同于 DocEditor.viewState，恢复完成之前也不交回待恢复的那一份） */
@@ -130,6 +130,7 @@ export function installDocProbe({ univer, univerAPI, document, changeSeq, openCh
     contextMenus: () => contextMenuHosts(univer),
     slashMenuRequests: () => slashRequests.count(),
     drawingRect: drawingId => docDrawingRect(univer, document.getId(), drawingId),
+    textIn: rect => docTextIn(univer, document.getId(), rect),
     policy: POLICY,
     viewState,
     viewportReady,

@@ -1,6 +1,6 @@
 import { ASSET_MAX_BYTES } from '@nerve-office/contracts'
 import { describe, expect, it, vi } from 'vitest'
-import { classifyImageInput, IMAGE_INPUT_ACCEPT, IMAGE_INPUT_FILE_LIMIT, IMAGE_INPUT_HTML_LIMIT, imageFileInput, ImageFileInputError } from './image-input-policy.ts'
+import { classifyImageInput, htmlHasContent, IMAGE_INPUT_ACCEPT, IMAGE_INPUT_FILE_LIMIT, IMAGE_INPUT_HTML_LIMIT, imageFileInput, ImageFileInputError } from './image-input-policy.ts'
 
 function file(name = 'sample.png', type = 'image/png', size = 1): File {
   const input = new File([new Uint8Array([1])], name, { type })
@@ -143,5 +143,23 @@ describe('表格、图片与文字的输入优先级', () => {
     expect(classifyImageInput(input).kind).toBe('images')
     expect(document.body.innerHTML).toBe(before)
     expect(input.html).toBe(html)
+  })
+})
+
+describe('HTML 里有没有能当正文的内容（文字文档的粘贴用，M6-P4 S5）', () => {
+  it.each([
+    ['看得见的文字', '<p>正文</p><img src="https://outside.invalid/a.png">'],
+    ['表格，格子是空的也算', '<table><tr><td></td></tr></table>'],
+    ['太大的不解析，当作有', ' '.repeat(IMAGE_INPUT_HTML_LIMIT + 1)],
+  ])('有：%s', (_name, html) => {
+    expect(htmlHasContent(html)).toBe(true)
+  })
+
+  it.each([
+    ['空的', ''],
+    ['只有图片与空白', '<p>\u00A0</p><img src="https://outside.invalid/a.png">'],
+    ['只有样式、脚本、标题与元信息', '<meta charset="utf-8"><title>页面</title><style>p{}</style><script>1</script>'],
+  ])('没有：%s', (_name, html) => {
+    expect(htmlHasContent(html)).toBe(false)
   })
 })

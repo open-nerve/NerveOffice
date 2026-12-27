@@ -1,5 +1,6 @@
-// 文字文档页面自检的共用部分（M6-P2 S10；M6-P3 S7 起 doc-slash 分在 ./doc-selftest-slash.ts，与 ./doc-selftest.ts 的几个场景共用这里）：
-// 一次自检的会话（DocSession）、正文与快照、让 SDK 的输入框拿到焦点与放选区，以及编辑的场景开头的前提与点“保存”的核对。
+// 文字文档页面自检的共用部分（M6-P2 S10；M6-P3 S7 起 doc-slash 分在 ./doc-selftest-slash.ts，M6-P4 S8 起 doc-paste 分在 ./doc-selftest-paste.ts，
+// 与 ./doc-selftest.ts 的几个场景共用这里）：一次自检的会话（DocSession）、正文与快照、让 SDK 的输入框拿到焦点与放选区、新起一个空段落，
+// 以及编辑的场景开头的前提与点“保存”的核对。
 // 两类编辑器共用的部分在 ./selftest-session.ts、./selftest-dom.ts、./selftest-autosave.ts；这里只引用文字文档与共用的部分，不连带表格的包
 // （tools/src/lint/doc-editor-closure.test.ts 从 ./doc-selftest.ts 走到这里核对）
 import type { DocEditorProbe } from './doc-probe.ts'
@@ -9,11 +10,11 @@ import type { ToastWatch } from './doc-selftest-input.ts'
 import type { AutosaveSetup } from './selftest-autosave.ts'
 import type { SelftestRun } from './selftest-session.ts'
 import { canonicalJson, contentOf, sameContent } from './content-compare.ts'
-import { uniqueOffset } from './doc-selftest-edits.ts'
-import { docCanvas, docInputOf } from './doc-selftest-input.ts'
+import { insertedAt, paragraphEndOf, streamDifference, uniqueOffset } from './doc-selftest-edits.ts'
+import { DOC_KEYS, docCanvas, docInputOf } from './doc-selftest-input.ts'
 import { prepareAutosave, triggerText, untilUploaded } from './selftest-autosave.ts'
-import { clickAt, waitFor } from './selftest-dom.ts'
-import { check, CHECK_TIMEOUT_MS, chromeButton, fail, fetchServerContent, fetchServerDocument, hitTarget, readyChromeButton, SIGNAL_TIMEOUT_MS } from './selftest-session.ts'
+import { clickAt, pressKeys, waitFor } from './selftest-dom.ts'
+import { check, CHECK_TIMEOUT_MS, chromeButton, fail, fetchServerContent, fetchServerDocument, has, hitTarget, lastSeq, readyChromeButton, seenSince, SIGNAL_TIMEOUT_MS } from './selftest-session.ts'
 
 /** 文字文档的一次自检：当前编辑器的探针、打开时的快照与弹出的消息 */
 export interface DocSession extends SelftestRun {
@@ -28,6 +29,8 @@ export interface DocSession extends SelftestRun {
   readonly toasts: ToastWatch
 }
 
+/** SDK 的回车（docs-ui 的 EnterCommand：先看自动格式，再断行）：执行完时新段落已经起好 */
+const ENTER_COMMAND = 'doc.command.enter'
 /** 点“保存”之后等上传存上最多多久（服务器确认；Playwright 的三个浏览器里一秒以内） */
 const SAVE_UPLOAD_MS = 20_000
 
@@ -112,6 +115,35 @@ export async function select(session: DocSession, text: string, from: number, to
     fail(`正文里没有“${text}”，或者不止一处`)
   await selectOffsets(session, at + from, at + to, `“${text}”的第 ${from} 到 ${to} 个字`)
   return at
+}
+
+/** 正文变成 expected（when 说明是什么之后）：插入经命令执行，等它写进正文 */
+export async function expectStream(session: DocSession, expected: string, when: string): Promise<void> {
+  if (!await waitFor(() => streamOf(session) === expected, SIGNAL_TIMEOUT_MS))
+    fail(`${when}，正文不对：${streamDifference(streamOf(session), expected)}`)
+}
+
+/** 光标放到正文的偏移 at：先让隐藏输入框拿到焦点（点画布会移动光标），再经 Facade 放光标。交回输入框 */
+export async function caretAt(session: DocSession, at: number, what: string): Promise<HTMLElement> {
+  const input = await focusDoc(session)
+  await selectOffsets(session, at, at, what)
+  return input
+}
+
+/** anchor 那一段的末尾按回车新起一个空段落，光标在里面：交回隐藏输入框与光标的偏移 */
+export async function emptyParagraphAfter(session: DocSession, anchor: string): Promise<{ readonly input: HTMLElement, readonly at: number }> {
+  const { probe } = session
+  const before = streamOf(session)
+  const end = paragraphEndOf(before, anchor)
+  const input = await caretAt(session, end, `“${anchor}”那一段的末尾`)
+  const mark = lastSeq(probe)
+  pressKeys(input, DOC_KEYS.enter)
+  if (!await waitFor(() => has(probe, mark, 'executed', ENTER_COMMAND), SIGNAL_TIMEOUT_MS))
+    fail(`在“${anchor}”那一段的末尾按回车，${ENTER_COMMAND} 没有执行完；${seenSince(probe, mark)}`)
+  await expectStream(session, insertedAt(before, end, '\r'), `在“${anchor}”那一段的末尾按回车（新起一个空段落）之后`)
+  if (!await waitFor(() => selectionIs(session, end + 1), SIGNAL_TIMEOUT_MS))
+    fail(`按回车之后光标不在新的空段落里：选区是 ${JSON.stringify(probe.viewState()?.selection ?? null)}（应当在 ${end + 1}）`)
+  return { input, at: end + 1 }
 }
 
 // ---- 编辑时才跑 ----

@@ -1,7 +1,7 @@
 // 文字文档的页面自检（M6-P2 S10 spec §3，P2 设计 §3.11）：在 Playwright 驱动不了的真实 Safari 里复核文字文档。
 // 编辑器页在测试构建、地址带 selftest=<场景> 时，文字文档的挂接（features/doc-editor/selftest-hook.ts）到 steady 之后动态引入这里：
 // 用文字文档的探针（./doc-probe.ts 装在 window.__nerveDocProbe 上）执行编译进测试构建的检查，跑完把结果（./selftest-report.ts）带到地址里的 next。
-// 五个场景（spec §3.1–3.4；doc-slash 与组字之后的撤销重做是 M6-P3 S7 加的，P3 设计 §3.9）：
+// 六个场景（spec §3.1–3.4；doc-slash 与组字之后的撤销重做是 M6-P3 S7 加的，P3 设计 §3.9；doc-paste 是 M6-P4 S8 加的，P4 设计 §3.9）：
 // - doc-read-only（查看者，阅读）：页头只能查看、没有功能区与右键菜单；M0 的 8 个入口按 read 的预期（与 E2E 共用 ./doc-read-only-entries.ts），
 //   SDK 拒绝时的提示是只读的说法、不提保护；撤销、重做的快捷键被取消；内存与服务器上的内容都不变；
 // - doc-format（作者，编辑）：每种入口各设一项格式（./doc-selftest-edits.ts 的五项），每项之后撤销、重做；点“保存”存上，最后退出编辑交还编辑权
@@ -12,7 +12,8 @@
 //   上传存上，服务器上的正文在落笔处是选定的字、没有拼音残留；之后按快捷键撤销一次回到组字之前、重做一次回到选定的字（提交的顺序按浏览器，
 //   WebKit 与真实 Safari 是 WebKit 的顺序：不装输入策略时 SDK 1.0.1 按拼音的长度撤销，DEF-013），再上传存上；
 // - doc-slash（作者，编辑）：平台的 `/` 在空段落、单元格与非空段落里，菜单的 Esc、“标题1”与“插入表格”，点“保存”之后服务器上的内容；
-//   在 ./doc-selftest-slash.ts。
+//   在 ./doc-selftest-slash.ts；
+// - doc-paste（作者，编辑）：粘贴网页内容、“仅保留文本”、本平台内容的复制与粘贴，点“保存”之后服务器上的内容；在 ./doc-selftest-paste.ts。
 // 共用的规矩同表格的自检（./selftest.ts）：合成的指针、按键与输入事件（./selftest-dom.ts、./doc-selftest-input.ts）；等确定的信号（命令执行完、
 // 被取消、被拒绝，选区移过去，菜单出现），不用固定时长；每项有时限，场景有总时限，页面中途被隐藏时余下的不做——都照样把结果交回。
 // 一次运行的共用部分在 ./selftest-session.ts，开始与交回在 ./selftest-run.ts，文字文档几个场景共用的在 ./doc-selftest-common.ts。
@@ -31,6 +32,7 @@ import { DOC_FACADE_ENTRIES, DOC_PROTECTION_WORDING, DOC_READ_ONLY_TEXT, DOC_UI_
 import { bodyOf, checkDocEditing, checkSaveButton, docDifferences, expectRevision, focusDoc, scopeOf, select, streamOf } from './doc-selftest-common.ts'
 import { DOC_COMPOSITION, DOC_ENTER_EXIT_TYPING, DOC_FORMAT_EDITS, docFormatProblem, docFormatProblems, insertedBefore, streamDifference, uniqueOffset } from './doc-selftest-edits.ts'
 import { compositionCommitEvents, compositionStartEvents, compositionStepEvents, dispatchInputSteps, DOC_KEYS, docInputOf, pasteText, ribbonItem, ribbonSplitMain, typeText, watchToasts } from './doc-selftest-input.ts'
+import { pasteScenario } from './doc-selftest-paste.ts'
 import { slashScenario } from './doc-selftest-slash.ts'
 import { compositionOrderOf } from './ime-records.ts'
 import { autosaveControl, capturesIn, holdTimedAutosave, triggerText, untilUploaded } from './selftest-autosave.ts'
@@ -694,6 +696,7 @@ const SCENARIOS: Readonly<Record<DocSelftestScenario, (session: DocSession) => P
   'doc-enter-exit': enterExitScenario,
   'doc-composition': compositionScenario,
   'doc-slash': slashScenario,
+  'doc-paste': pasteScenario,
 }
 
 /** 跑一次文字文档的自检，返回结果（不跳转） */

@@ -59,6 +59,18 @@ class TransportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, self.assertRaisesRegex(ValueError, 'transport-evidence-path'):
             self.receive(Path(directory).resolve(), [('groups/other/tests/e2e/test-results/data.json', b'{}', tarfile.REGTYPE)])
 
+    def test_full_suite_exports_only_its_own_browser_groups(self):
+        trace = lambda group: ('groups/' + group + '/tests/e2e/test-results/case/trace.zip', group.encode(), tarfile.REGTYPE)
+        for suite, groups in (('chromium', ['chromium']), ('webkit', ['webkit-1', 'webkit-2', 'webkit-3', 'webkit-after'])):
+            with self.subTest(suite=suite), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory).resolve()
+                self.receive(root, [trace(group) for group in groups], suite=suite)
+                for group in groups:
+                    self.assertEqual((root / 'evidence/groups' / group / 'tests/e2e/test-results/case/trace.zip').read_bytes(), group.encode())
+        for suite, group in (('webkit', 'chromium'), ('webkit', 'webkit'), ('chromium', 'webkit-1')):
+            with self.subTest(suite=suite, group=group), tempfile.TemporaryDirectory() as directory, self.assertRaisesRegex(ValueError, 'transport-evidence-path'):
+                self.receive(Path(directory).resolve(), [trace(group)], suite=suite)
+
     def test_other_profile_cannot_disappear_as_empty_or_filtered_group(self):
         for suite, extra in (('calibration', 'selftest'), ('selftest', 'calibration'), ('selftest', 'stories')):
             entries = [

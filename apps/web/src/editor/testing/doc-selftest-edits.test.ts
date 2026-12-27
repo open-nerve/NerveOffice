@@ -1,9 +1,10 @@
 // 文字文档页面自检落笔的地方与预期的值（doc-selftest-edits.ts，M6-P2 S10 spec §3.5）：按文字找落笔的地方（只出现一次才算）、
-// 按键的子集核对写进文档的值、五项格式各走一种入口、插入之后的正文；M6-P3 S7 的 doc-slash 做完之后的正文与“标题1”那一段。
+// 按键的子集核对写进文档的值、五项格式各走一种入口、插入之后的正文；M6-P3 S7 的 doc-slash 做完之后的正文与“标题1”那一段；
+// M6-P4 S8 的 doc-paste 做完之后的正文与粘贴的格式。
 // 与样本的一致性（只出现一次、互不重叠）在 E2E 的 support/doc-samples.test.ts 里核对（样本在那里）
 import { DOC_TABLE_TOKENS } from '@nerve-office/contracts'
 import { describe, expect, it } from 'vitest'
-import { DOC_COMPOSITION, DOC_ENTER_EXIT_TYPING, DOC_FORMAT_EDITS, DOC_SLASH, DOC_TABLE_FIRST_CELL, DOC_TABLE_MARKS, docFormatProblem, docFormatProblems, docSlashProblems, docSlashStream, docTableStream, insertedAt, insertedBefore, paragraphEndOf, sameValue, streamDifference, uniqueOffset } from './doc-selftest-edits.ts'
+import { DOC_COMPOSITION, DOC_ENTER_EXIT_TYPING, DOC_FORMAT_EDITS, DOC_PASTE, DOC_SLASH, DOC_TABLE_FIRST_CELL, DOC_TABLE_MARKS, docFormatProblem, docFormatProblems, docPasteFormatProblems, docPasteProblems, docPasteStream, docSlashProblems, docSlashStream, docTableStream, docTextTable, insertedAt, insertedBefore, paragraphEndOf, sameValue, streamDifference, uniqueOffset } from './doc-selftest-edits.ts'
 
 /** 一份小正文：两段（“甲乙丙丁”“戊己庚辛”），段落结尾的 \r 在下标 4、9 */
 function body(overrides: { textRuns?: { st: number, ed: number, ts?: Record<string, unknown> }[], paragraphs?: { startIndex: number, paragraphStyle?: Record<string, unknown>, bullet?: { listType: string } }[] } = {}) {
@@ -213,5 +214,55 @@ describe('doc-slash（M6-P3 S7，P3 设计 §3.9）', () => {
     expect(docSlashProblems({ dataStream, paragraphs: titled }, SMALL)).toEqual([])
     // 正文里没有“五级标题”：两条都说
     expect(docSlashProblems({ dataStream: '正文\r\n', paragraphs: [] }, SMALL)).toEqual([`正文不是 doc-slash 做完的样子：${streamDifference('正文\r\n', dataStream)}`, '正文里没有“五级标题”'])
+  })
+})
+
+describe('doc-paste（M6-P4 S8，P4 设计 §3.9）', () => {
+  /** 含全部锚点的一份小正文 */
+  const SMALL = '正文检查换行。\r居中段落\r五级标题\r\r\n'
+  const { web, own } = DOC_PASTE
+
+  /** 做完之后的正文：标题、列表、两处的粗体与链接都在 */
+  function pasted(dataStream = docPasteStream(SMALL)) {
+    const end = (text: string): number => dataStream.indexOf(`${text}\r`) + text.length
+    const places = [dataStream.indexOf(own.text), dataStream.lastIndexOf(own.text)]
+    return {
+      dataStream,
+      paragraphs: [{ startIndex: end(web.heading), paragraphStyle: { namedStyleType: 5 } }, ...web.items.map(item => ({ startIndex: end(item), bullet: { listType: 'BULLET_LIST' } })), { startIndex: end('只要文字') }],
+      textRuns: places.map(at => ({ st: at + 2, ed: at + 4, ts: { bl: 1 } })),
+      customRanges: places.map(at => ({ startIndex: at + 6, endIndex: at + 7, properties: { url: own.url } })),
+    }
+  }
+
+  it('做完之后的正文：仅保留文本的两段在第一个锚点之后新起的一段，网页内容在第二个之后，复制的一段在最后的空段落里', () => {
+    const table = docTextTable([['甲', '乙'], ['丙', '丁']])
+    expect(docPasteStream(SMALL)).toBe(`正文检查换行。\r只要文字\r粗与斜\r居中段落\r粘贴的标题\r正文加粗，见说明。\r一项\r两项\r${table}配图\r\r五级标题\r正文加粗，见说明。\r\n`)
+    expect(() => docPasteStream('正文\r\n')).toThrow(/检查换行。/)
+  })
+
+  it('粘贴的内容带着一张外站的图片，正文里没有它；复制的是网页内容里带粗体与链接的一段', () => {
+    expect(web.html).toContain(`src="https://${web.thirdParty}/`)
+    expect(docPasteStream(SMALL)).not.toContain(web.thirdParty)
+    expect(web.html).toContain(`<b>${own.bold}</b>`)
+    expect(web.html).toContain(`<a href="${own.url}">${own.link}</a>`)
+  })
+
+  it('正文与格式都对时没有问题', () => {
+    expect(docPasteProblems(pasted(), SMALL)).toEqual([])
+  })
+
+  it('哪里不对就说哪里：正文、标题、项目符号、粗体、链接，仅保留文本却带着标题，少了一处', () => {
+    const body = pasted()
+    expect(docPasteProblems({ ...body, dataStream: `${body.dataStream}多` }, SMALL)).toEqual([`正文不是 doc-paste 做完的样子：${streamDifference(`${body.dataStream}多`, body.dataStream)}`])
+    expect(docPasteProblems({ ...body, paragraphs: [] }, SMALL)).toEqual([
+      '“粘贴的标题”的样式是 namedStyleType undefined，应当是标题 2（5）',
+      '“一项”的编号是 undefined，应当是项目符号',
+      '“两项”的编号是 undefined，应当是项目符号',
+    ])
+    expect(docPasteProblems({ ...body, textRuns: body.textRuns.slice(1) }, SMALL)).toEqual(['第 1 处“正文加粗，见说明。”里的“加粗”不是粗体'])
+    expect(docPasteProblems({ ...body, customRanges: body.customRanges.slice(0, 1) }, SMALL)).toEqual([`第 2 处“正文加粗，见说明。”里“说明”的链接是 undefined，应当是 ${own.url}`])
+    const styled = body.paragraphs.map(paragraph => 'bullet' in paragraph || 'paragraphStyle' in paragraph ? paragraph : { ...paragraph, paragraphStyle: { namedStyleType: 6 } })
+    expect(docPasteProblems({ ...body, paragraphs: styled }, SMALL)).toEqual(['“仅保留文本”的“只要文字”带着标题的样式 6'])
+    expect(docPasteFormatProblems(body, 1)).toEqual(['“正文加粗，见说明。”有 2 处，应当是 1 处'])
   })
 })

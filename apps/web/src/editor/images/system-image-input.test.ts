@@ -1,5 +1,6 @@
 import type { ImageInputCommands, SelectedInputImage } from '../internal-api/ui.ts'
-import type { ImageInputState, SystemImageInputOptions } from './system-image-input.ts'
+import type { ImageInputState } from './image-input-state.ts'
+import type { SystemImageInputOptions } from './system-image-input.ts'
 import { File as NodeFile } from 'node:buffer'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError, NetworkError } from '../../shared/api/api-errors.ts'

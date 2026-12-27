@@ -45,7 +45,7 @@ export type DocPluginGroup = ProfilePluginGroup<DocProfileContext, ProfileResour
 type UIConfig = ConstructorParameters<typeof UniverUIPlugin>[0]
 
 /**
- * 界面插件的配置：挂到给定的容器，隐藏本期不提供与过渡期的菜单项（doc-ui-config.ts，两种方式相同），
+ * 界面插件的配置：挂到给定的容器，隐藏本期不提供的菜单项（doc-ui-config.ts，两种方式相同），
  * SDK 的偏好只留在内存里（memoryLocalStorageOverride，与表格相同）。只读时另外关掉工具栏与右键菜单（整体关掉，与表格相同）
  */
 function uiConfig(container: HTMLElement, access: EditorAccess): UIConfig {

@@ -26,7 +26,7 @@ export interface DocProbeMenuItem {
 export interface DocProbePolicy {
   readonly hiddenMenus: readonly string[]
   readonly unsupportedCommands: readonly string[]
-  readonly transitionalCommands: readonly string[]
+  readonly editOnlyCommands: readonly string[]
   readonly readOnlyCommands: readonly string[]
 }
 
@@ -65,6 +65,8 @@ interface DocEditorProbe {
   readonly slashMenuRequests: () => number
   /** 一张图片现在画在页面上的位置（M6-P3 S4；没有这张图片的对象时为 undefined） */
   readonly drawingRect: (drawingId: string) => DocDrawingRect | undefined
+  /** 画在页面上这个矩形里的字（M6-P4 S10；还没有排好版时为 undefined） */
+  readonly textIn: (rect: DocDrawingRect) => string | undefined
 }
 
 declare global {
@@ -227,6 +229,15 @@ export async function docViewportReady(page: Page): Promise<boolean> {
 export async function docDrawingRect(page: Page, drawingId: string): Promise<DocDrawingRect | undefined> {
   await docProbeIn(page)
   return page.evaluate(id => window.__nerveDocProbe?.drawingRect(id), drawingId)
+}
+
+/** 画在页面上这个矩形里的正文文字，一行接一行（按排版结果，单元格里的不算） */
+export async function docTextIn(page: Page, rect: DocDrawingRect): Promise<string> {
+  await docProbeIn(page)
+  const text = await page.evaluate(box => window.__nerveDocProbe?.textIn(box), rect)
+  if (text === undefined)
+    throw new Error('文字文档还没有排好版')
+  return text
 }
 
 /** 这个编辑器的打开自检的结果 */

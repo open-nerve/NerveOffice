@@ -105,6 +105,11 @@ export const ARTIFACT_POLICY: ArtifactPolicy = {
       source: '@nerve-office/contracts 的链接地址判定（documents/link-address.ts，编辑器页的链接改写器经 normalizeCellLinks 用它，M3-P3 S2）',
       reason: '本站相对地址（/…）按它解析、再比较来源是否不变（new URL(path, 它)），只用来解析与比较，不发请求；.invalid 按 RFC 2606 不会解析成任何主机。先例是 react-router 的 http://localhost',
     },
+    {
+      address: 'https://example.com',
+      source: '文字文档的链接对话框（editor/profile/doc-locale.ts，M6-P4 S3）',
+      reason: '地址不能用时，说明里举的例子，只是显示的文字；example.com 按 RFC 2606 留给举例用',
+    },
   ],
   /**
    * `Function('return this')()` 这类全局对象探测的次数上限。

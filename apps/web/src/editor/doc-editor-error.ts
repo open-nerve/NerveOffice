@@ -11,6 +11,8 @@ export type DocEditorFailure
     | 'read-only-failed'
   /** 到时限还没有渲染完成 */
     | 'ready-timeout'
+  /** SDK 排不出这份文档（M6-P4 S6）：它不报失败，画面是一片空白，页头却照常 */
+    | 'layout-failed'
   /** 测试构建的模块（探针）没能引入，多半是整页跳转取消了加载（只在测试构建里） */
     | 'testing-module-failed'
 

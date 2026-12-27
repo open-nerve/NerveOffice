@@ -1,7 +1,7 @@
 import type { IDisposable, Univer } from '@univerjs/core'
 import type { FUniver } from '@univerjs/core/facade'
+import type { ImageWriteRejection } from '../images/image-input-state.ts'
 import type { ImageSourceResult } from '../images/image-source-policy.ts'
-import type { ImageWriteRejection } from '../images/system-image-input.ts'
 import type { ImageCleanupScope, LegacyImageRemoval } from '../internal-api/ui.ts'
 import { acceptsImageTransition, imageTransition, normalizeImageCell, normalizeImageFragment, normalizeImageSheet } from '../images/image-source-policy.ts'
 import { createImageCommandPreview, IMAGE_COMMAND_PROTOCOL, prepareLegacyImageRemoval } from '../internal-api/ui.ts'

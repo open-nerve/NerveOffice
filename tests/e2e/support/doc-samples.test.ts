@@ -1,9 +1,9 @@
 // E2E 的文字文档样本（doc-samples.ts，M6-P2 S5 spec §2）：与 M0 经 SDK 保存的原件相同，资源过得了 doc@1 的检查，正文有只读入口要找的几段
 import { readFileSync } from 'node:fs'
-import { canonicalContentText, checkLinkRange, checkResources, DOC_MODERN_FLAVOR, docSectionBreaksAllowed, isDeepEmpty } from '@nerve-office/contracts'
+import { canonicalContentText, checkDocLinkRange, checkResources, DOC_MODERN_FLAVOR, docSectionBreaksAllowed, isDeepEmpty } from '@nerve-office/contracts'
 import { describe, expect, it } from 'vitest'
 import { DOC_UI_SPOTS } from '../../../apps/web/src/editor/testing/doc-read-only-entries.ts'
-import { DOC_COMPOSITION, DOC_ENTER_EXIT_TYPING, DOC_FORMAT_EDITS, DOC_SLASH, docFormatProblems, docSlashProblems, docSlashStream, paragraphEndOf, uniqueOffset } from '../../../apps/web/src/editor/testing/doc-selftest-edits.ts'
+import { DOC_COMPOSITION, DOC_ENTER_EXIT_TYPING, DOC_FORMAT_EDITS, DOC_PASTE, DOC_SLASH, docFormatProblems, docPasteProblems, docPasteStream, docSlashProblems, docSlashStream, paragraphEndOf, uniqueOffset } from '../../../apps/web/src/editor/testing/doc-selftest-edits.ts'
 import { BAD_LINK_PARAGRAPH, DOC_OUTLINE_HEADINGS, DOC_SAMPLE_TEXT, docBadLinkFor, docBareSectionBreakFor, docExtraSectionBreakFor, docHeaderFooterFor, docLongSampleFor, docOutlineSampleFor, docSampleFor, docTraditionalFor, EXTRA_SECTION_BREAK_AT, LONG_DOC_PARAGRAPHS, LONG_DOC_TARGET_PARAGRAPH, longDocText, outlineBodyText } from './doc-samples.ts'
 
 /** M0 经 SDK 保存的原件（只读，作出处的核对） */
@@ -15,7 +15,7 @@ interface Sample {
     readonly dataStream: string
     readonly paragraphs: readonly { readonly startIndex: number, readonly paragraphId: string, readonly paragraphStyle?: { readonly horizontalAlign?: number } }[]
     readonly customBlocks: readonly unknown[]
-    readonly customRanges: readonly unknown[]
+    readonly customRanges: readonly { readonly startIndex: number, readonly endIndex: number }[]
     readonly tables: readonly unknown[]
     readonly sectionBreaks: readonly unknown[]
   }
@@ -126,6 +126,21 @@ describe('E2E 的文字文档样本', () => {
     expect(done.length - body.dataStream.length).toBeGreaterThan(0)
     expect(docSlashProblems(body, body.dataStream)).toHaveLength(2)
   })
+
+  it('doc-paste 落笔的地方（M6-P4 S8）：两个锚点在样本里各只出现一次、所在的段落没有标题样式；“五级标题”之后是样本最后的空段落；粘贴的文字样本里原来没有；做完之后的正文算得出', () => {
+    const { body } = sample()
+    const { web, textOnly, own } = DOC_PASTE
+    for (const anchor of [web.anchor, textOnly.anchor]) {
+      const end = paragraphEndOf(body.dataStream, anchor)
+      const paragraph = body.paragraphs.find(item => item.startIndex === end) as { readonly paragraphStyle?: Readonly<Record<string, unknown>> } | undefined
+      expect(paragraph?.paragraphStyle?.namedStyleType, `“${anchor}”那一段不是标题`).toBeUndefined()
+    }
+    expect(body.paragraphs.at(-1)?.startIndex, '“五级标题”之后是样本最后的空段落').toBe(paragraphEndOf(body.dataStream, own.after) + 1)
+    for (const text of [web.heading, ...web.items, web.last, own.text, ...textOnly.text.split('\n')])
+      expect(body.dataStream, `样本里原来没有“${text}”`).not.toContain(text)
+    expect(docPasteStream(body.dataStream).length).toBeGreaterThan(body.dataStream.length)
+    expect(docPasteProblems(body, body.dataStream).length, '样本原样时不成立').toBeGreaterThan(1)
+  })
 })
 
 describe('加载时规范与拒收的样本（M6-P2 S6 spec §6）：各在一处与合规的样本不同', () => {
@@ -177,7 +192,7 @@ describe('加载时规范与拒收的样本（M6-P2 S6 spec §6）：各在一�
     const [link] = snapshot.body.customRanges as { startIndex: number, endIndex: number, properties: { url: string } }[]
     const paragraphEnds = snapshot.body.paragraphs.map(paragraph => paragraph.startIndex)
     expect(paragraphEnds.findIndex(end => end >= (link?.startIndex ?? Number.NaN))).toBe(BAD_LINK_PARAGRAPH)
-    expect(checkLinkRange(link)).toEqual({ ok: false, rule: 'link-address' })
+    expect(checkDocLinkRange(link)).toEqual({ ok: false, rule: 'link-address' })
   })
 })
 

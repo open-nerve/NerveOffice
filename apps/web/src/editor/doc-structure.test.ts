@@ -1,7 +1,7 @@
 // 文字文档正文里一个位置的判定（doc-structure.ts，M6-P3 S3 spec §5、S4 spec §4.1）：是否空段落、是否在表格里，按 doc@1 的控制符
 import { DOC_TABLE_TOKENS } from '@nerve-office/contracts'
 import { describe, expect, it } from 'vitest'
-import { docPositionAt } from './doc-structure.ts'
+import { docPositionAt, isDocParagraphStart } from './doc-structure.ts'
 
 const { tableStart, rowStart, cellStart, cellEnd, rowEnd, tableEnd } = DOC_TABLE_TOKENS
 /** 内联图片（custom block） */
@@ -100,5 +100,16 @@ describe('文字文档正文里一个位置的判定（S3 spec §5、S4 spec §4
     expect(docPositionAt(BODY, BODY.length + 1)).toBeUndefined()
     expect(docPositionAt(BODY, 1.5)).toBeUndefined()
     expect(docPositionAt(BODY, Number.NaN)).toBeUndefined()
+  })
+})
+
+describe('一段的开头（插入图片单独成段时用，M6-P4 S4）', () => {
+  it('文档开头、段落结尾与分节符之后、单元格的开头、表格之后都是；段落中间、图片之后不是', () => {
+    const table = `${tableStart}${rowStart}${cellStart}格\r\n${cellEnd}${rowEnd}${tableEnd}`
+    const text = `甲乙\r${table}\b丙\r\n`
+    const cell = text.indexOf('格')
+    const after = text.indexOf('\b')
+    expect([0, 3, cell, after].map(offset => isDocParagraphStart(text, offset))).toEqual([true, true, true, true])
+    expect([1, 2, cell + 1, after + 1, after + 2].map(offset => isDocParagraphStart(text, offset))).toEqual([false, false, false, false, false])
   })
 })

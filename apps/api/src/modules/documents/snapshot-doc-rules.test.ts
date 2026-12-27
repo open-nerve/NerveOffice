@@ -233,6 +233,11 @@ describe('文字文档里的链接（doc@1 的 links）：作用于正文的 cus
     expect(links(doc({}, { customRanges: undefined }))).toEqual({ rule: 'ok' })
   })
 
+  it('一条链接在中间断开（按回车、插图片）之后，SDK 把后一截写成 原 id$1：照收（M6-P4 S3，不收的话这份文档就存不了）', () => {
+    expect(links(doc({}, { customRanges: [link(0, 'https://example.com/', 'r1'), link(4, 'https://example.com/', 'r1$1')] }))).toEqual({ rule: 'ok' })
+    expect(links(doc({}, { customRanges: [link(0, 'https://example.com/', 'r1$')] }))).toEqual({ rule: 'link-range-id', linkLocations: [{ kind: 'paragraph', paragraph: 0 }] })
+  })
+
   it('每一条链接规则报出区间起点所在的段落（从 0 起：第一个 startIndex 不小于区间起点的段落）', () => {
     expect(links(doc({}, { customRanges: [link(0, 'https://example.com')] }))).toEqual({ rule: 'link-address', linkLocations: [{ kind: 'paragraph', paragraph: 0 }] })
     expect(links(doc({}, { customRanges: [link(3, 'javascript:alert(1)')] }))).toEqual({ rule: 'link-address', linkLocations: [{ kind: 'paragraph', paragraph: 0 }] })

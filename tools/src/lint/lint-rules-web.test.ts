@@ -442,7 +442,7 @@ describe('US-M1-11 lint 规则的自测：按需加载的页面不进平台页�
         // 编辑器页的文案也由共用编辑会话层引用（M6-P1 S6：恢复的提示）
         [importTexts('../../../shared/i18n/zh-cn/editor.ts', 'editorMessages'), 'apps/web/src/features/document-editor/recovery/recovery-notice.tsx'],
         // 文字文档编辑器的页头插槽（M6-P2 S4）
-        [importTexts('../../shared/i18n/zh-cn/editor.ts', 'editorMessages'), 'apps/web/src/features/doc-editor/doc-chrome.ts'],
+        [importTexts('../../shared/i18n/zh-cn/editor.ts', 'editorMessages'), 'apps/web/src/features/doc-editor/doc-chrome.tsx'],
       ]
       for (const [code, file] of allowed)
         expect(await rulesFor(code, file), `${file}：${code}`).not.toContain('boundaries/dependencies')

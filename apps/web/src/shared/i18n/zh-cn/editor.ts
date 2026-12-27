@@ -283,6 +283,10 @@ export const editorMessages = {
       'write-limit': '涉及的图片内容过大或层级过深。',
       'write-structure': '内容格式不受支持。',
       'write-unsupported': '暂不支持这类图片操作。',
+      // 文字文档（M6-P4 S4）
+      'offline': '离线时不能插入图片，联网后可用。',
+      'in-table': '表格里不能放图片。',
+      'no-place': '请先把光标放到要插入图片的地方。',
     },
     busy: (operation: string): string => `正在${operation}…`,
     complete: (operation: string): string => `${operation}已完成。`,

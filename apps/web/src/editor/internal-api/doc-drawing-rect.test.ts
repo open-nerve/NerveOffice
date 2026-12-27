@@ -1,9 +1,16 @@
-// 文字文档里一张图片在页面上的位置（doc-drawing-rect.ts，M6-P3 S4 spec §5.2，测试构建的探针用）
-import { Univer } from '@univerjs/core'
+// 文字文档里图片与文字在页面上的位置（doc-drawing-rect.ts，M6-P3 S4 spec §5.2、M6-P4 S10 spec §7，测试构建的探针用）。图片的位置用假的渲染
+// 单元；文字的位置用真实的排版（testing/doc-layout.test-support.ts）
+import { PositionedObjectLayoutType, Univer } from '@univerjs/core'
 import { getDrawingShapeKeyByDrawingSearch } from '@univerjs/drawing'
 import { IRenderManagerService, Vector2 } from '@univerjs/engine-render'
-import { describe, expect, it } from 'vitest'
-import { docDrawingRect } from './doc-drawing-rect.ts'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { canvasStandIn, docOf, openLaidOutDoc, textUnder } from '../testing/doc-layout.test-support.ts'
+import { docDrawingRect, docTextIn } from './doc-drawing-rect.ts'
+
+vi.hoisted(() => {
+  // jsdom 没有 Path2D：界面包在模块求值时可能创建它。这里不渲染
+  globalThis.Path2D ??= class {} as unknown as typeof Path2D
+})
 
 const UNIT = 'doc-1'
 const DRAWING = 'img-1'
@@ -83,6 +90,50 @@ describe('图片在页面上的位置', () => {
     }
     finally {
       univer.dispose()
+    }
+  })
+})
+
+describe('页面上的一块里画着的字', () => {
+  const words = Array.from({ length: 200 }, (_, index) => String.fromCodePoint(0x4E00 + index)).join('')
+  const overlay = { id: DRAWING, width: 100, height: 40, layoutType: PositionedObjectLayoutType.WRAP_NONE, positionH: { relativeFrom: 3, posOffset: 60 }, positionV: { relativeFrom: 1, posOffset: 3 } }
+
+  beforeEach(() => {
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => canvasStandIn())
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('浮于文字上方的图片下面的字；换成页面上的坐标，滚动、缩放之后仍是这几个', () => {
+    const doc = openLaidOutDoc(docOf(`\b${words}\r\n`, [overlay]))
+    try {
+      const covered = textUnder(doc.lines(), doc.painted(DRAWING))
+      expect(covered, '前提：图片盖着字，不止一行').toMatch(/^[\s\S]{12,}$/)
+      const read = (): string | undefined => {
+        const rect = docDrawingRect(doc.univer, UNIT, DRAWING)
+        return rect && docTextIn(doc.univer, UNIT, rect)
+      }
+      expect(read()).toBe(covered)
+      doc.look({ scroll: { x: 20, y: 35 }, scale: 2 })
+      expect(read()).toBe(covered)
+    }
+    finally {
+      doc.dispose()
+    }
+  })
+
+  it('没有字的地方是空的；占位、段落结尾不算', () => {
+    const doc = openLaidOutDoc(docOf('\b甲\r乙\r\n', [overlay]))
+    try {
+      const everywhere = { x: 0, y: 0, width: 5000, height: 5000 }
+      expect(docTextIn(doc.univer, UNIT, everywhere)).toBe('甲乙')
+      expect(docTextIn(doc.univer, UNIT, { ...everywhere, y: 4000 })).toBe('')
+      expect(docTextIn(doc.univer, 'other', everywhere)).toBeUndefined()
+    }
+    finally {
+      doc.dispose()
     }
   })
 })

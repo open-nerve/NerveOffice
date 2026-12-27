@@ -76,7 +76,7 @@ describe('文字文档的页面自检开始时页面已经隐藏', () => {
 })
 
 describe('开始时看得见：照常检查', () => {
-  it.each(['doc-format', 'doc-composition', 'doc-slash'])('%s 要在编辑时跑：页面按阅读打开时第一项不通过、说明原因，余下的不做（不是记为没有做）', async (scenario) => {
+  it.each(['doc-format', 'doc-composition', 'doc-slash', 'doc-paste'])('%s 要在编辑时跑：页面按阅读打开时第一项不通过、说明原因，余下的不做（不是记为没有做）', async (scenario) => {
     vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
     window.__nerveDocProbe = PROBE
     const report = await runDocSelftest(host(), scenario)

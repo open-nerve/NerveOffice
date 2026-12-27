@@ -2,7 +2,7 @@
 // 样本由调用方传入（只有那两个测试文件能引用 contracts 里的 M0 样本，ESLint 的边界规则），这里都先拷贝、不改传进来的对象
 import type { IDocumentData } from '@univerjs/core'
 import { HYPERLINK_RANGE_TYPE } from '@nerve-office/contracts'
-import { updateAttributeByInsert } from '@univerjs/core'
+import { updateAttributeByDelete, updateAttributeByInsert } from '@univerjs/core'
 
 type Snapshot = Partial<IDocumentData>
 
@@ -32,6 +32,15 @@ export function withInserted(snapshot: Snapshot, index: number, text: string): S
   const around = body.textRuns?.find(run => run.st < index && index < run.ed)
   const textRuns = around === undefined ? undefined : [{ ...structuredClone(around), st: 0, ed: text.length }]
   updateAttributeByInsert(body, { dataStream: text, ...(textRuns === undefined ? {} : { textRuns }) }, text.length, index)
+  return result
+}
+
+/** 从 dataStream 的 index 起删去 length 个字符，连同它们的条目（SDK 删字用的 updateAttributeByDelete：之后的各类下标随之前移） */
+export function withoutChars(snapshot: Snapshot, index: number, length: number): Snapshot {
+  const result = structuredClone(snapshot)
+  if (result.body === undefined)
+    throw new Error('样本里没有正文')
+  updateAttributeByDelete(result.body, length, index)
   return result
 }
 

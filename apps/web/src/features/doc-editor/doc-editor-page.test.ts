@@ -3,7 +3,7 @@
 // - 载入详情之后选中文字文档的装配，页面走通载入、阅读、进入编辑、保存、退出编辑与卸载；
 // - 编辑器的工厂收到的只有槽位给的与页面绑定的：创建的选项是空的（进入编辑时服务端说"公式待更新"也不带表格的重算）；
 // - 编辑模式的扩展什么也不加：视图里没有扩展的部分，保存的状态机不当作有公式待补存，不挡动作；
-// - 页面扩展的挂点什么也不做、不挡；交给使用方的成员只有页头的插槽（doc-chrome.ts）。
+// - 页面扩展的挂点什么也不做、不挡；交给使用方的成员只有页头的插槽（doc-chrome.tsx）。
 // 通用页面本身的行为由 document-editor/editor-page.test.ts 核对；表格的装配由 sheet-editor/sheet-editor-page.test.ts 核对
 import type { AcquiredEditLease, DocumentDetail, EditRequestOutcome, HandedOverEditLease, RenewedEditLease, SaveContentResponse, SessionResponse } from '@nerve-office/contracts'
 import type { DocEditor, ImageInputState } from '../../editor/doc.ts'
@@ -18,7 +18,7 @@ import { setCsrfToken } from '../../shared/api/index.ts'
 import { fakeLeaseClock, settle } from '../../shared/outbox/fake-lease-clock.test-support.ts'
 import { createEditorPage, fakeBrowser, memoryIssuedRequest, sameBrowserFor } from '../document-editor/index.test-support.ts'
 import { DEFAULT_AUTOSAVE_LIMITS } from '../document-editor/index.ts'
-import { docChrome } from './doc-chrome.ts'
+import { docChrome } from './doc-chrome.tsx'
 import { docPageAssembler } from './doc-editor-page.ts'
 
 const DOCUMENT_ID = '0199a2c4-1f2e-7a3b-8c4d-5e6f7a8b9c0d'

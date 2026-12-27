@@ -251,6 +251,7 @@ const UNIVER_PUBLIC_VALUES: Readonly<Record<string, readonly string[]>> = {
   '@univerjs/core': ['CellValueType', 'CommandType', 'LifecycleStages', 'LocaleType', 'LogLevel', 'mergeLocales', 'Univer', 'UniverInstanceType'],
   '@univerjs/core/facade': ['FUniver'],
   '@univerjs/data-validation': ['UniverDataValidationPlugin'],
+  '@univerjs/design': ['Button', 'Input'],
   '@univerjs/docs': ['UniverDocsPlugin'],
   '@univerjs/docs-drawing': ['UniverDocsDrawingPlugin'],
   '@univerjs/docs-drawing-ui': ['UniverDocsDrawingUIPlugin'],

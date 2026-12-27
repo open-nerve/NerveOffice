@@ -104,6 +104,31 @@ test.describe('US-M5-14 在单元格编辑器与编辑栏里粘贴带图片的�
     expect(cell?.p?.drawings ?? {}).toEqual({})
   })
 
+  for (const [name, reopen] of [
+    ['编辑栏', async (page: Page) => page.locator('[data-u-comp="formula-bar"] [data-u-comp="formula-editor"]').click()],
+    ['单元格编辑器', async (page: Page) => page.keyboard.press('F2')],
+  ] as const) {
+    test(`对照：${name}里选中一段再粘贴纯文字，只换掉选中的（粘贴的命令与文字文档共用，补丁 UR-061 改过它）`, async ({ page }) => {
+      await open(page, 'paste-over')
+      await editInCell(page)
+      await page.keyboard.type('bcd')
+      await commit(page)
+      // 重新点开已有的内容：方向键在编辑框里挪光标，不去别的单元格
+      await selectCell(page, 'B2')
+      await reopen(page)
+      await nextFrames(page)
+      await page.keyboard.press('ArrowLeft')
+      await page.keyboard.press('Shift+ArrowLeft')
+      await page.keyboard.press('Shift+ArrowLeft')
+      await nextFrames(page)
+      const mark = await commandMark(page)
+      expect(await paste(page, 'text')).toBe(true)
+      await waitForCommand(page, mark, { phase: 'executed', id: 'doc.command.inner-paste' })
+      await commit(page)
+      expect(JSON.stringify(await b2(page))).toContain('axyzd')
+    })
+  }
+
   test('单元格编辑器按纯文字粘贴（不拦）：带图片与文字的 HTML 贴进去只有文字；只有图片时什么也不贴', async ({ page }) => {
     await open(page, 'paste-cell')
     await editInCell(page)

@@ -19,6 +19,9 @@ from lifecycle import Store, Run, atomic_bytes, atomic_json, contained, group_al
 
 MIN_FREE = 12 * 1024 ** 3
 MAX_LOG = 32 * 1024 ** 2
+# 收到停止信号之后留给命令自己收尾的秒数，到点强制结束。要停容器、导出证据、关环境的命令 10 秒收不完，由调用处用 --stop-grace 写明
+STOP_GRACE = 10
+MAX_STOP_GRACE = 600
 BOOTSTRAP = "import os,sys; fd=int(sys.argv[1]); ready=os.read(fd,1); os.close(fd); ready==b'1' or sys.exit(125); os.execvpe(sys.argv[2],sys.argv[2:],os.environ)"
 
 
@@ -318,6 +321,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--repo", type=Path, default=Path(__file__).resolve().parents[2])
     parser.add_argument("--ci-state", type=Path)
+    parser.add_argument("--stop-grace", type=int, default=STOP_GRACE)
     parser.add_argument("kind")
     parser.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args()
@@ -330,6 +334,10 @@ def main():
     command = args.command[1:] if args.command[:1] == ["--"] else args.command
     if not command:
         parser.error("需要测试命令")
+    if not 1 <= args.stop_grace <= MAX_STOP_GRACE:
+        parser.error("--stop-grace 只能是 1 到 %d 秒" % MAX_STOP_GRACE)
+    if args.stop_grace != STOP_GRACE and args.kind != "container":
+        parser.error("--stop-grace 只用于 container：本机的浏览器在桌面会话出事时要尽快停下")
     store.sweep()
     store.hosted_budget()
     if shutil.disk_usage(store.repo).free < MIN_FREE:
@@ -454,7 +462,7 @@ def main():
                         run.update(stopReason='hosted-resource-budget', budgetError=str(error))
                 if stopped:
                     stop_at = stop_at or time.monotonic()
-                    if time.monotonic() - stop_at > 10:
+                    if time.monotonic() - stop_at > args.stop_grace:
                         signal_live_child(signal.SIGKILL)
                 time.sleep(.1)
             code = child.wait()

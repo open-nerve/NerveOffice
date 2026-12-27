@@ -1,25 +1,15 @@
 import type { IDisposable } from '@univerjs/core'
 import type { FUniver } from '@univerjs/core/facade'
-import { canonicalLink } from '@nerve-office/contracts'
 import { LINK_INPUT_COMMANDS } from '../internal-api/ui.ts'
+import { normalizeLinkInput, openLinkAddress } from '../link-address.ts'
 import { LINK_INPUT_INVALID_MESSAGE } from './locale.ts'
-
-/** 明确输入不猜协议；与保存检查、自动链接清洗共用同一地址规则。 */
-export function normalizeLinkInput(value: unknown): string | null {
-  if (typeof value !== 'string')
-    return null
-  const result = canonicalLink(value)
-  return result.ok ? result.href : null
-}
 
 /** 配置本身无 I/O；SDK 只在明确点击时调用导航，内部锚点由其原 resolver 处理。 */
 export const linkUiConfig = {
   urlHandler: {
     normalizeUrl: normalizeLinkInput,
     navigateToOtherWebsite: (url: string): void => {
-      const href = normalizeLinkInput(url)
-      if (href !== null && !href.startsWith('#'))
-        window.open(href, '_blank', 'noopener,noreferrer')
+      openLinkAddress(url)
     },
   },
 }

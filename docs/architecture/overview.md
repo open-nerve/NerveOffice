@@ -1,5 +1,11 @@
 # 架构总览
 
+> **2026-12-27 M6-P4**：图片、链接与粘贴。合并与遗留以 [P4 交接单](../v0.1/M6-文字文档/handoffs/P4-交接单.md) 为准；从 WPS 复制来源与真实输入法的核对放到 M6 收官前（DEF-006、DEF-103）。
+> - 文字文档：超链接、图片（插入、粘贴、拖放、浮动的位置与绕排）、从网页、Word、WPS 与本平台粘贴、合并的格子（US-M6-04、05、06、11）；平台策略见 [ADR-028](../adr/ADR-028-文字文档档案与平台策略.md)。
+> - 两类共用：没有谁接的文件与链接，松手在页面哪里都不让浏览器打开；输入法处理过的 Esc 不关对话框（[ADR-015](../adr/ADR-015-查看者的只读加固.md)）。
+> - SDK 补丁新加 10 处（UR-061～UR-065、UR-067、UR-074～UR-076、UR-080，[ADR-010](../adr/ADR-010-编辑器适配层与内部API登记.md)），打补丁的包仍是 18 个。
+> - 测试：一个浏览器的全套回归改在本机 Docker 的 Linux 里跑，不占桌面（[测试资源规范](../testing/test-resource-lifecycle.md)）。见文末“M6-P4 图片、链接与粘贴”一节。
+
 > **2026-12-26 M6-P3**：中文输入与编辑体验。合并与遗留以 [P3 交接单](../v0.1/M6-文字文档/handoffs/P3-交接单.md) 为准；真实输入法的人工核对与 Codex 评审放到 M6 收官前补（DEF-103、DEF-104）。
 > - 文字文档：输入法事件归一（撤销重做不多删、不插回拼音）、`/` 不吞字与平台的菜单、表格与守卫、查找替换（US-M6-07、09，US-M6-04 的表格部分）；平台策略见 [ADR-028](../adr/ADR-028-文字文档档案与平台策略.md)。
 > - 两类共用：交互屏障在页面载入时注册一次、开始切换之前先收尾输入（[ADR-027](../adr/ADR-027-共用编辑会话层与编辑器接口.md)）；表格编辑器页的全部编辑框也装上归一；构建不再产生模块预加载（[ADR-008](../adr/ADR-008-平台前端的基础与界面组件库.md)）。
@@ -310,7 +316,7 @@ apps/web/src/
   features/doc-editor/ 文字文档编辑器页（M6-P2 S4）：轻的启动装配 `start.ts`（kit：档案取 `clientFormatOf('doc')`，选中文字文档时才动态引入
                       分块的根 `assembly.ts`；对适配层只值引用 `load-errors.ts`，`doc.ts` 只引类型）；分块里是文字文档编辑器（适配层的 `doc.ts`）、
                       页面装配 `doc-editor-page.ts` 与编辑模式 `doc-edit-mode.ts`（会话层的扩展点是给表格的公式与 CSV 用的，这里都是空的）、页头插槽
-                      `doc-chrome.ts`（模块级的一份，按文字文档说）；页面自检的挂接 `selftest-hook.ts` 只认领文字文档的四个场景（只在测试构建里，S10）。
+                      `doc-chrome.tsx`（模块级的一份，按文字文档说）；页面自检的挂接 `selftest-hook.ts` 只认领文字文档的六个场景（只在测试构建里，M6-P2 S10；M6-P3 S7、M6-P4 S8 各加一个）。
                       公开入口 `index.ts` 只转出 `docEditorPageKit`；与表格编辑器彼此不引用（§5）
   editor/             编辑器适配层（Univer 的一切，ADR-010）：档案、公式 Worker、身份、变更检测、公式收齐、IMAGE()、入口守卫、internal-api/；
                       只读守卫 read-only/（M2-P3，ADR-015）；视图状态 view-state.ts（M3-P2）；testing/ 是 E2E 的探针与真实 Safari 的页面自检（M3-P2；M3-P4 加自动保存的控制、捕获时机与自动保存的自检、主线程公式模式与档案故障的开关；M3-P5 加交接日志 `handover-log.ts`（含页面关闭时的处理 `page-hide`）与交接的自检 `selftest-handover.ts`——两个标签页的本人接管、收不到交接消息（挂接的 `deafenHandoverChannel`）、刷新时在途的保存，编排与判定在 `tests/e2e/support/selftest-handover.ts`；M3-P6 加请求编辑的自检 `selftest-request.ts`——请求方在后台停在"交给了我"、回到前台才进入，被盖住的持有者两条都认（被暂停走到到期、空闲满 2 分钟自动交出），交接与请求编辑共用的观察 `selftest-timeline.ts`、持有者的前半段 `selftest-holder.ts`，挂接的 `host.subscribe` 与请求方、持有者两侧的进展，编排与判定在 `tests/e2e/support/selftest-request.ts`（另一方经接口扮演），驱动脚本的空闲、锁屏与盖屏在 `tests/e2e/safari/desktop.ts`），只在测试构建里（只能动态引入，lint，M2-P6）
@@ -318,13 +324,13 @@ apps/web/src/
                       加载失败：编辑器页在知道类型之前就要认出它们），表格编辑器仍经 `index.ts`；文字文档编辑器 `doc-editor.ts`、快照的基本核对
                       `document-snapshot.ts`、加载时的规范 `doc-normalize.ts`（S6）、视图状态 `doc-view-state.ts`（S5），两类共用的实例部件
                       `editor-instance.ts` 与只计数的 `change-tracking/change-counter.ts`（S3）；档案 `profile/doc-profile.ts` 与它的隐藏菜单
-                      `doc-ui-config.ts`、入口守卫 `doc-entry-guards.ts`、粘贴只收纯文本 `doc-paste-policy.ts`、语言包 `doc-locale.ts`；只读守卫
+                      `doc-ui-config.ts`、入口守卫 `doc-entry-guards.ts`、语言包 `doc-locale.ts`；只读守卫
                       `read-only/doc-read-only.ts`（ADR-015 的 M6-P2 补充）；internal-api 另有两个不连带表格的出口 `common.ts`、`common-ui.ts`（S3）；
                       testing/ 里文字文档的探针 `doc-probe.ts`（`window.__nerveDocProbe`）、只读入口清单 `doc-read-only-entries.ts` 与页面自检
                       `doc-selftest.ts`（S10）。文字文档编辑器与它静态引用到的都不连带表格与公式的包（`tools/src/lint/doc-editor-closure.test.ts` 核对，
                       门禁 `budgets` 再按构建产物核对文字文档编辑器页的首屏）。
                       M6-P3 加输入的部分（只在编辑时装，建 Univer 之前装上）：两类共用的输入法事件归一 `ime/ime-normalize.ts` 与按键判定
-                      `ime/ime-key.ts`；文字文档的输入策略 `doc-input/`（装配 `input-policy.ts`：窗口捕获阶段的一组监听，先归一、再判定、再接管；
+                      `shared/lib/ime-key.ts`；文字文档的输入策略 `doc-input/`（装配 `input-policy.ts`：窗口捕获阶段的一组监听，先归一、再判定、再接管；
                       `/` 的接管 `slash-input.ts`、平台的 `/` 菜单 `slash-menu.ts` 与菜单项 `slash-items.ts`、选区不折叠时以 `/` 提交组字的替换
                       `replace-selection.ts`）；表格编辑器页的输入策略 `sheet-input-policy.ts`（同一个归一，认页面上全部 docs-ui 编辑框的隐藏输入框，
                       DEF-097、DEF-098）；位置判定 `doc-structure.ts`（空段落、表格的内部，`/` 菜单与表格守卫共用）；表格守卫
@@ -332,6 +338,14 @@ apps/web/src/
                       只看与清掉，以及测试构建用的 SDK `/` 菜单请求的计数与图片画在页面上的位置（ADR-010 的 M6-P3 补充）；testing/ 加 DEF-013 记录的
                       副本与转换（`def013-records/`、`ime-records.ts`）、不装输入策略的开关 `input-policy-switch.ts`（地址带 `inputPolicy=off`，SDK 行为的
                       对照用例用），页面自检的 `doc-slash` 场景 `doc-selftest-slash.ts` 与几个场景共用的 `doc-selftest-common.ts`
+                      M6-P4 加内容进到文字文档的几条路，接线在 `doc-content.ts`（装哪些、按什么先后；所属的插件没有注册时不接管）：超链接
+                      `doc-links/`（平台自己的对话框与地址规则，按整条编辑、去掉）；图片 `doc-images/`（插入流程 `image-flow.ts`、位置
+                      `image-place.ts`、接管 SDK 命令的 `image-policy.ts`、带着文件的粘贴与拖放 `image-transfer.ts`）；粘贴与复制 `doc-paste/`
+                      （平台的块模型 `paste-blocks.ts`、网页的 HTML 变成块 `html-blocks.ts`、正文变成块 `body-blocks.ts`、清洗 `paste-clean.ts`、
+                      拼回正文 `doc-fragment.ts`、复制时改对下标 `copied-cells.ts`、接线 `paste-policy.ts`）。正文的规则：表格前后保证有段落
+                      `profile/doc-table-paragraph-guard.ts`（判定在 `doc-table-paragraphs.ts`）、浮动图片旁边的删除键 `profile/doc-anchor-delete.ts`。
+                      两类共用的另有链接地址 `link-address.ts`，图片任务的执行、状态与选文件 `images/image-input-runner.ts`、
+                      `image-input-state.ts`、`pick-files.ts`；页头那一行提示的句子在 `features/document-editor/image-input-notice.ts`
   shared/             请求层（api；M2-P6 加带 requestId 的新建共用的请求标识记账 request-ids）、界面组件（ui，改写后的 shadcn/ui：M2-P1 加弹窗、表格、标签、原生选择框；M2-P6 加人名 PersonName、句子里嵌元素的 Phrase、说明条 Notice、输入的文字说明 FieldProblem；M2-P5 加读屏的状态区 StatusRegion（M3-P6 加可选的 keepFocusInView：长列表上方的状态区变高之后把排在它后面、有焦点的元素滚回可视区域，用 lib 的 use-keep-focus-in-view；账户页、成员页、转移页接上）、空间的呈现 SpaceLabel、按需加载失败的说明 ChunkLoadNotice；Codex 评审之后加列表没能刷新的说明 RefreshProblem（M3-P2 加详情的变体 DetailRefreshProblem 与 fallbackFocus）、M3-P2 加第一次就没取到时的重试按钮 RetryButton、说明里"列表还在刷新"的 StillRefreshing）与主题变量、界面文字（i18n：M2-P6 起按范围分文件，只在按需加载的页面用到的不进首屏）、
                       小工具（lib：登录页与管理界面的地址、整页跳转、延时取值、会话复核、渲染之后移焦点等；M2-P6 加焦点兜底 useFocusRescue（M3-P2 加焦点交接 use-focus-hand-off、第一次就没取到时的重试 use-first-load-retry）、页面标题 useDocumentTitle、输入校验的说明 validation、先取消在路上的请求再刷新、可以要求刷新失败时抛出的 refresh-queries，时限之后后台刷新成功时改回说法的 use-outcome-refresh；Codex 评审之后加成功之后的刷新还在后台的 use-still-refreshing、按确定的写入结果改分页列表缓存的 paged-cache；写操作成功之后的有时限的刷新在 api 的 write-outcome（refreshAfterSuccess）；M3-P6 加有焦点的元素上方的内容变高之后把它滚回可视区域的 use-keep-focus-in-view（ResizeObserver 盯一直在的容器，只在变高时滚；状态区的 keepFocusInView 与转移页"有文档已经不在了"的说明用它））
   shared/local-drafts/ 共享恢复判定、只读目录/原件、逐条副本与清理、退出协调和启动维护；无 Univer/React，不反向引用 features（M4-P4）
@@ -564,6 +578,7 @@ M5-P7 新增迁移 `0039_m5_revision_asset_ids`：`document_revisions.unlinked_a
 | 2026-11-22 | M6-P1 | 文字文档底座：`doc` 类型与 doc@1 档案（迁移 0040）、响应宽容；资源规则的判别联合与 doc@1 的快照规则、按档案的规范化；DEF-055 上报的档案与文档的档案交叉核对；共用编辑会话层 `features/document-editor`（编辑模式的核心与扩展、按类型装配的编辑器页与页档案注入、页头骨架与插槽、启动与 kit），表格行为不变；#106 自检前提（方案 A）。见文末一节 |
 | 2026-12-10 | M6-P2 | 文字文档编辑器与只读：补装四个包、文字文档编辑器与 doc@1 定稿（ADR-028；DEF-089、DEF-090 完成，DEF-007 用主线程排版）；按类型装配与懒加载、两种编辑器的首屏预算；隐藏菜单、只读与过渡期守卫；加载时的规范与写回；新建文字文档与列表的类型显示；页面自检的文字文档场景与真实 Safari 首跑；docs-ui 补丁 UR-044；托管 Mac 的 WebKit 拆两片；合并前评审：侧栏里攒着的改动先等（CX2）。见文末一节 |
 | 2026-12-26 | M6-P3 | 中文输入与编辑体验：输入法事件归一与按键判定（两类编辑器，DEF-097、DEF-098）；`/` 不吞字与平台的菜单；交互屏障载入时注册一次、切换之前收尾输入；开放表格与守卫；面板编辑框撤销之后的焦点（DEF-099）；查找替换与附加能力；页面自检 `doc-slash`；补丁 UR-045～UR-053；构建不再产生模块预加载（UR-054）；托管 Mac 固定网络地址；12-25 起先本机、后远程。真实输入法的人工核对与 Codex 评审放到 M6 收官前补（DEF-103、DEF-104）。见文末一节 |
+| 2026-12-27 | M6-P4 | 图片、链接与粘贴：超链接的平台对话框与地址规则；图片的插入、粘贴、拖放、浮动的位置与绕排；粘贴由平台转换与清洗、复制出去的 HTML；表格前后的段落；合并的格子与行列命令；页面自检 `doc-paste`；补丁 UR-061～UR-065、UR-067、UR-074～UR-076、UR-080；一个浏览器的全套回归在本机 Docker 的 Linux 里跑。从 WPS 复制来源与真实输入法的核对放到 M6 收官前补（DEF-006、DEF-103）。见文末一节 |
 
 P4 S6 修复补充（2026-10-14，整阶段验收中）：成功会话响应的取消覆盖到最终采纳；普通失效暂停记录仅供同一原代次确证停用使用的 suspendedFrom，重登/成功复核切断关系；同一清理被后台完成后前台仍退出原服务端会话；OPFS 根读取失败保留原件与墓碑，不当作 unsupported 或已清空。同 Document 会话通知共享原生端点，避免本页广播回声触发额外网络复核；新增草稿入口后页头在 md 以下为账户保留独立行。首轮完整门禁失败已保存，修复后默认定向 179 通过/1 既有跳过、running 84 通过，完整验收仍待重跑。详见 ADR-007/020 与 P4 审查报告。
 
@@ -888,7 +903,7 @@ M5 整体独立审查（[报告](../v0.1/M5-表格能力与资源/reviews/P6-M5�
 **输入法事件归一（S2，[S2 spec](../v0.1/M6-文字文档/specs/P3-S2-输入法事件归一与按键判定.md)，US-M6-10）**
 - SDK 1.0.1 的缺陷（UR-012）：组字按 WebKit 的顺序提交（真实 Safari，DEF-013 已证实）时，撤销按拼音的长度多删、重做插回拼音。
 - 归一（`ime/ime-normalize.ts`）：这份文档的隐藏输入框上，文字与最后一次 update 不同的 compositionend 拦下；当即补发携带最终文字的 compositionupdate，一个宏任务之后补发文字相同的 compositionend。待发期间来了按键、输入、指针、失焦、粘贴、隐藏页面等事件，先同步补发再放行。前提是 SDK 记下组字的文字只经过微任务，按 1.0.1 的代码核对成立。
-- 按键判定（`ime/ime-key.ts`）：keyCode 229 或 `isComposing` 的按键已由输入法处理，不当普通按键。Safari 中文标点状态下先给 beforeinput、再补发 keyCode 229 的 keydown，`/` 只插一次。
+- 按键判定（`shared/lib/ime-key.ts`，平台的弹窗也用）：keyCode 229 或 `isComposing` 的按键已由输入法处理，不当普通按键。Safari 中文标点状态下先给 beforeinput、再补发 keyCode 229 的 keydown，`/` 只插一次。
 - DEF-013 的五份真实记录（Safari 27.0.1、Chrome 156）复制进 `testing/def013-records/`，由 `ime-records.ts` 转换并按两种节奏回放；单元测试与三个浏览器的 E2E（`specs/doc-editor/ime.spec.ts`）核对。组字进行中照旧不捕获（M3-P4 的组合观察只看到补发的结束）。
 - 表格编辑器页（DEF-097，需求方 12-11 定；S12 扩到全部编辑框，DEF-098）：`sheet-input-policy.ts` 用同一个归一，认页面上全部 docs-ui 编辑框的隐藏输入框（单元格编辑器、编辑栏、面板里的公式框与范围选择框等），别的元素原样放行。E2E `specs/editor/ime.spec.ts`。
 - 对照用例：测试构建里地址带 `inputPolicy=off` 时不装策略，E2E 据此锁定 SDK 1.0.1 的缺陷仍在，上游修好时报出。
@@ -919,7 +934,7 @@ M5 整体独立审查（[报告](../v0.1/M5-表格能力与资源/reviews/P6-M5�
   - drawing-ui：浮动工具栏的环绕方式等命令执行成功才按文档更新显示（UR-050，[ADR-022](../adr/ADR-022-图片实例与SDK修复.md) 的 M6-P3 S4 补充）。
 - 开放表格：删去过渡期的 3 项隐藏与 2 个守卫，只读入口清单、守卫与只读的 E2E、自检随之同步（[ADR-015](../adr/ADR-015-查看者的只读加固.md)、[ADR-028](../adr/ADR-028-文字文档档案与平台策略.md) 的 M6-P3 S4 补充）。只改界面的配置与守卫，不是档案变更；服务端不拒嵌套表格与单元格里的图片。
 - 往返回归加一份单元格里有文字与格式的样本 `doc-table-text`（只加测试数据，M0 的 7 份不变）。UR-018 在单元格里事先没有图片的样本上（一张内联、一张浮动）在 1.0.1 上重跑，结论成立。
-- 浮动工具栏的提示框盖住下拉第一项、下拉关上之后焦点落在 body 等 SDK 行为登记为 DEF-100，随 P4 开放图片处理。
+- 浮动工具栏的提示框盖住下拉第一项、下拉关上之后焦点落在 body 等 SDK 行为登记为 DEF-100，P4 S7 已由补丁改对（UR-064）。
 
 **面板编辑框撤销之后的焦点（S11～S13，DEF-098、DEF-099）**
 - S11 核对：表格面板里的公式框按 WebKit 的顺序组字之后撤销同样多删（DEF-098），需求方 12-12 定在 P3 修，由 S12 让表格编辑器页的归一认全部编辑框。
@@ -955,3 +970,51 @@ M5 整体独立审查（[报告](../v0.1/M5-表格能力与资源/reviews/P6-M5�
 - 改了产品代码的两处：表格守卫请 SDK 重画图片失败时交给 `reportError`，不再吞掉（R5）；紧挨图片时取消插入表格的说明改为“紧挨在图片前面的位置不能插入表格。”，判定不变（R7）。其余是测试的加强（两处断言不再恒真、自检打完第一个字就核对菜单关上、表格一侧补 UR-053 的正向用例）与文字订正。
 - 第二轮分支 CI 失败的处置，在推送第三轮之前另经一位同模型审查员复核：阻断 0、重要 1（推测）、一般 3，都已处理。
 - 第三轮分支 CI（#128，`24e98d95`）的原六项全部通过。之后只改了页面自检（点页头的按钮之前等它能按）与测试工具，都另经同模型只读审查或三个浏览器的校准；需求方 12-25 定先本机、后远程，不再跑最终一轮。S8 的人工核对与 Codex 评审放到 M6 收官前补（需求方 12-26，DEF-103、DEF-104）。
+
+## M6-P4 图片、链接与粘贴（2026-12-26～12-27）
+
+依据 [P4 设计](../v0.1/M6-文字文档/04-P4-图片链接与粘贴.md)；逐步的失败用例、诊断与验证见 [P4 实施记录](../v0.1/M6-文字文档/reviews/P4-实施记录.md)。P4 开放文字文档的图片、超链接与粘贴，对应 US-M6-05、06、11，US-M6-04 补齐粘贴与插入图片。P2 起的过渡期隐藏与守卫全部去掉。SDK 仍是 1.0.1，docs-ui、drawing-ui、engine-render、ui 的补丁新加十处。
+
+**做法的共同点**
+- SDK 自己的流程能用就用，不对的地方在编辑器适配层接管命令或改写参数；适配层没有合适地方处理的十处才打补丁（需求方 2026-12-27 决定，[S7 spec](../v0.1/M6-文字文档/specs/P4-S7-SDK补丁与真实样本.md)）。登记见 [ADR-010](../adr/ADR-010-编辑器适配层与内部API登记.md) 的 M6-P4 各节，平台策略见 [ADR-028](../adr/ADR-028-文字文档档案与平台策略.md)。
+- 写正文的变更由平台自己拼（core 公开的 `TextX`、`JSONX`），一次变更、一步撤销。
+- 所属的插件没有注册时不接管，由打开自检报出，页面以只读打开（A17）。
+
+**表格前后的段落（S2，[S2 spec](../v0.1/M6-文字文档/specs/P4-S2-表格前后的段落与图片旁的删除.md)）**
+- 排版时，表格开始之前没有段落结尾的文字会从画面上消失，两张表格紧挨着时先后颠倒。平台在变更执行之前看执行之后的样子，缺的段落结尾接进同一次变更，所有的路都盖住；加载时再规范一次。服务端不加检查。
+- 光标紧挨着浮动图片时，删除键先把光标挪到图片的占位另一边，不越过图片删别的东西。
+
+**合并的格子（S11，[S11 spec](../v0.1/M6-文字文档/specs/P4-S11-合并的格子与行列命令.md)，US-M6-04）**
+- 文字文档没有“合并单元格”的入口，合并的格子随粘贴进来。SDK 的行列命令与 Tab 不认得它们，增删一行就对不上，还会丢字；平台接管这五条（`doc-tables/`），合并的范围跟着变大变小，看得见的字只随整个删掉的格子去掉，一次变更、一步撤销。
+- 选中的几格碰到合并的格子时，退格、剪切、复制、改格式、粘贴按画出来的范围；最后一格被合并掉的表格，从外面拖过它、全选都选得中（补丁 UR-080）。方向键照旧跳过被合并掉的格子。
+
+**超链接（S3，[S3 spec](../v0.1/M6-文字文档/specs/P4-S3-超链接.md)，US-M6-06）**
+- 接管 SDK 的五条链接命令，用平台自己的对话框。地址与服务端同一份规则，写进文档的一律是规范写法；打开时再判一次，新标签页，不带 opener 与来路。
+- 对话框直接用 SDK 的对话框服务、按自己的 id 开关：经 Facade 的写法会与开着的查找面板互相弄坏（UR-066）。
+
+**图片（S4、S5、S10，US-M6-05）**
+- 功能区、段落把手、`/` 菜单、粘贴、拖放都走同一个流程（`doc-images/image-flow.ts`，[S4 spec](../v0.1/M6-文字文档/specs/P4-S4-图片.md)）：逐张上传、逐张插入，位置跟着正文的变更换算，不抢光标；一张失败就停下，前面的留着；组字期间等组字结束再插。
+- 粘贴与拖放的分流见 [S5 spec](../v0.1/M6-文字文档/specs/P4-S5-图片的粘贴与拖放.md)：只有图片文件时插入图片，有能当正文的内容时按正文粘贴。
+- 选中的图片与文字选区一起走：选区去了别处就取消选中，占位搬走时选区跟着走，两个删除键与 Esc 都能用。
+- 浮动图片的位置与绕排在适配层改对（`doc-images/image-float.ts`，[S10 spec](../v0.1/M6-文字文档/specs/P4-S10-浮动图片的位置与绕排.md)）：写进文档的位置只有一种写法；改环绕方式、拖动、缩放之后量一遍、补上差的；变更之后画面当即跟上。SDK 升级时先核对 DEF-105。
+- 表格里不放图片：插入、粘贴、拖放、拖动都拦，粘贴来的表格里的图片也去掉，都说明。
+
+**粘贴与复制（S6，[S6 spec](../v0.1/M6-文字文档/specs/P4-S6-粘贴与复制.md)，US-M6-11）**
+- `doc-paste/`：剪贴板服务的入口、HTML 转换器与写进文档之前的钩子由平台接上。所有来源（网页、Word、WPS、内部片段、纯文本、“粘贴选项”切换之后）先读成平台自己的块，只留认识的内容，再重新拼成 SDK 的正文。
+- HTML 由平台用 `DOMParser` 转换：不执行脚本、不加载图片；Word、WPS 的编号按 `mso-list` 认；夹带的 `data:` 图片先上传；外站的图片去掉并说明，不发请求（A19）。
+- 两道兜底：SDK 排到一半出错，粘贴退回之前并说明；已经存下的、排不出来的文档，打开时按加载失败处理，给出从历史恢复的入口。
+- 复制成 HTML 之前，字体、颜色与地址换成规范的写法（UR-014 的 M6 部分），复制几格时改对下标（UR-059）。
+
+**两类编辑器共用的变化**
+- 页面守卫（`features/document-editor/page-guards.ts`）：没有谁接的文件与链接，松手在页面哪里都不让浏览器打开。
+- 普通输入框里，输入法处理过的 Esc 不关对话框（Safari 先结束组字、再发这个 Esc）；平台自己的弹窗同样。
+- 画布上的弹出层（悬停的链接、批注、“粘贴选项”）跟着滚动时，位置更新到最后一次（补丁 UR-065）；单元格里很长、没有空格的字排得出来，不再整张表格一片空白（补丁 UR-074）。
+
+**测试与工具**
+- 一个浏览器的全套回归在本机 Docker 的 Linux 里跑（S1，`pnpm test:e2e:linux:chromium`、`:webkit`，[测试资源规范](../testing/test-resource-lifecycle.md)），不占桌面。
+- 粘贴的样本真的用 SDK 排一遍、画一遍，画布是替身（`apps/web/src/editor/testing/doc-layout.test-support.ts`）；随机拼的 HTML 与片段各 300 份。
+- 页面自检加 `doc-paste`，文字文档共六步（S8）。
+
+**审查（S9，[审查报告](../v0.1/M6-文字文档/reviews/P4-审查报告.md)）**
+- 十二位同模型只读审查员分片看（A～L），55 条：阻断 2、重要 11、一般 42。一条是 P3 就有的（查找还没搜完就点进正文，DEF-106），在 P5 处理，其余都已处理。阻断的两条都在粘贴：网页能往剪贴板里放一份缺了必需数据的内部片段，贴进来之后整份文档打不开（R10、R11）。
+- 主审核实审查意见时自己另查出的，从 P3 开放表格起就有的两处最要紧：从格子里选到外面再打字，内容放错地方、这份文档可能从此存不上（UR-075）；紧挨在表格下面那一段的画面与内容不一致（UR-076）。都随 S7 的补丁改对。

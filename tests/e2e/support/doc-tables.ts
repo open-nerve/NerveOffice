@@ -3,7 +3,9 @@
 // - 插入表格的对话框（docs-ui 的 DocCreateTableOperation 经确认框打开，标题是 docs-ui.toolbar.table.insert“插入表格”；行数与列数是
 //   design 的 InputNumber，输入框改了即生效）；
 // - 功能区“插入”页签上的“表格”按钮（doc.menu.table）与它下拉里的“插入表格”；
-// - 段落把手（docs-ui 的段落菜单，:28949 的 data-u-comp="paragraph-menu"）：鼠标停在一段的文字上时出现，点开是这一段的菜单；
+// - 段落把手（docs-ui 的段落菜单，:28949 的 data-u-comp="paragraph-menu"）：鼠标停在一段的文字上时出现，点开是这一段的菜单；停在表格的
+//   上沿时是表格的把手；
+// - 单元格的右键菜单、拖着选中几格；连同合并的格子把表格画成几行字（M6-P4 S11）；
 // - 锚点在单元格里的浮动图片的样本（改前由 SDK 自己拖进去、保存下来，S4 spec §5.2 第 8 条）。
 import type { Locator, Page } from '@playwright/test'
 import type { CanvasPoint } from './doc-format.ts'
@@ -47,6 +49,17 @@ export async function confirmTableDialog(page: Page, size?: TableSize): Promise<
   }
   await dialog.getByRole('button', { name: '确定' }).click()
   await expect(dialog, '确定之后对话框关上').toHaveCount(0)
+}
+
+/** 光标在空段落里：键入 `/`，在平台的菜单里按键选“插入表格”（倒数第二项），打开对话框 */
+export async function openTableDialogFromSlashMenu(page: Page): Promise<void> {
+  await page.keyboard.press('/')
+  const menu = page.locator('[data-nerve-slash-menu="menu"]')
+  await expect(menu, '平台的菜单打开').toBeVisible()
+  await page.keyboard.press('ArrowUp')
+  await page.keyboard.press('ArrowUp')
+  await expect(menu.locator('[aria-selected="true"]'), '当前项').toHaveText('插入表格')
+  await page.keyboard.press('Enter')
 }
 
 /** 等对话框打开，点“取消”，等对话框关上 */
@@ -99,6 +112,15 @@ export async function caretPointAt(page: Page, at: number): Promise<CanvasPoint>
       throw new Error('页面里没有文字文档的探针')
     document.setSelection(offset, offset)
   }, at)
+  return settledCaret(page, `等 SDK 把输入框挪到偏移 ${at}`)
+}
+
+/** 光标现在的位置（页面坐标，光标的左上角），不动选区：等 SDK 的隐藏输入框停稳。光标滚出画面时在画布外面 */
+export async function currentCaretPoint(page: Page): Promise<CanvasPoint> {
+  return settledCaret(page, '等 SDK 把输入框挪到光标处')
+}
+
+async function settledCaret(page: Page, message: string): Promise<CanvasPoint> {
   let last = ''
   await expect.poll(async () => {
     await nextFrames(page)
@@ -106,7 +128,7 @@ export async function caretPointAt(page: Page, at: number): Promise<CanvasPoint>
     const settled = current !== '' && current === last
     last = current
     return settled
-  }, { message: `等 SDK 把输入框挪到偏移 ${at}` }).toBe(true)
+  }, { message }).toBe(true)
   const [x = Number.NaN, y = Number.NaN] = last.split(',').map(Number)
   return { x, y }
 }
@@ -132,6 +154,19 @@ function paragraphMenuItem(page: Page, label: string): Locator {
 /** 偏移 at 那一段的段落把手：点开菜单，依次选 path（中间各级悬停展开子菜单，最后一级点击） */
 export async function chooseFromParagraphMenu(page: Page, at: number, path: readonly string[]): Promise<void> {
   await showParagraphHandle(page, at)
+  await chooseFromHandle(page, path)
+}
+
+/** 表格的把手（cell 是它第一格的偏移）：鼠标移到表格的上沿，它出现；点开菜单，依次选 path */
+export async function chooseFromTableMenu(page: Page, cell: number, path: readonly string[]): Promise<void> {
+  const point = await caretPointAt(page, cell)
+  await page.mouse.move(point.x + 300, point.y - 60)
+  await page.mouse.move(point.x + 300, point.y - 45, { steps: 4 })
+  await expect(paragraphHandle(page).locator('.univerjs-icon-grid-icon'), '表格的把手出现').toBeVisible()
+  await chooseFromHandle(page, path)
+}
+
+async function chooseFromHandle(page: Page, path: readonly string[]): Promise<void> {
   await paragraphHandle(page).click()
   for (const [index, label] of path.entries()) {
     const item = paragraphMenuItem(page, label)
@@ -141,6 +176,70 @@ export async function chooseFromParagraphMenu(page: Page, at: number, path: read
     else
       await item.click()
   }
+}
+
+/** 单元格里右键（at 是格子里的偏移）：点开右键菜单，悬停 path[0] 展开子菜单，点 path[1] */
+export async function chooseFromCellMenu(page: Page, at: number, path: readonly [string, string]): Promise<void> {
+  const point = await caretPointAt(page, at)
+  await openCellMenu(page, { x: point.x + 1, y: point.y + LINE_INSET }, path)
+}
+
+/** 在画布的这一点右键，不先动选区：选中了几格时用 */
+export async function openCellMenu(page: Page, { x, y }: CanvasPoint, path: readonly [string, string]): Promise<void> {
+  await page.mouse.click(x, y, { button: 'right' })
+  // 右键菜单的面板（ui 的 ContextMenuPanel，tabIndex -1 的根）按单元格里也有的“段落设置”认
+  const panel = page.locator('div[tabindex="-1"]').filter({ has: page.getByText('段落设置', { exact: true }) }).last()
+  await expect(panel, '右键菜单打开').toBeVisible()
+  await panel.getByText(path[0], { exact: true }).hover()
+  await page.locator('[data-u-context-menu-submenu]').getByText(path[1], { exact: true }).click()
+}
+
+/** 从偏移 from 按下鼠标拖到偏移 to 松开（分别在两格里）：选中一片格子。交回松开的地方 */
+export async function dragAcrossCells(page: Page, from: number, to: number): Promise<CanvasPoint> {
+  const place = async (at: number): Promise<CanvasPoint> => {
+    const { x, y } = await caretPointAt(page, at)
+    return { x: x + 1, y: y + LINE_INSET }
+  }
+  const start = await place(from)
+  const end = await place(to)
+  await page.mouse.move(start.x, start.y)
+  await page.mouse.down()
+  await page.mouse.move((start.x + end.x) / 2, (start.y + end.y) / 2, { steps: 5 })
+  await page.mouse.move(end.x, end.y, { steps: 5 })
+  await page.mouse.up()
+  return end
+}
+
+interface TableSnapshot {
+  readonly body: { readonly dataStream: string }
+  readonly tableSource?: Readonly<Record<string, { readonly tableRows: readonly { readonly tableCells: readonly { readonly rowSpan?: number, readonly columnSpan?: number }[] }[] }>>
+}
+
+/**
+ * 快照里仅有的一张表格画成几行字：一格写它的文字，被左边的格子盖住的写 ←，被上面的盖住的写 ↑。盖住的格子对不上（没有谁盖着它、里面还有字、
+ * 两处合并叠在一起）时写 ？
+ */
+export function drawnTable(snapshotText: string): string[][] {
+  const { body: { dataStream }, tableSource = {} } = JSON.parse(snapshotText) as TableSnapshot
+  const [source, ...others] = Object.values(tableSource)
+  expect([source, ...others], '快照里正好一张表格').toHaveLength(1)
+  const { tableStart, tableEnd, rowStart, cellStart, cellEnd } = DOC_TABLE_TOKENS
+  const texts = dataStream.slice(dataStream.indexOf(tableStart), dataStream.indexOf(tableEnd)).split(rowStart).slice(1).map(row => row.split(cellStart).slice(1).map(cell => cell.slice(0, cell.indexOf(cellEnd)).replace(/\r\n$/, '')))
+  const spans = source?.tableRows.map(row => row.tableCells.map(({ rowSpan = 1, columnSpan = 1 }) => ({ rowSpan, columnSpan }))) ?? []
+  const drawn = texts.map((row, line) => row.map((text, column) => {
+    const { rowSpan, columnSpan } = spans[line]?.[column] ?? { rowSpan: 0, columnSpan: 0 }
+    return rowSpan > 0 && columnSpan > 0 ? text : '？'
+  }))
+  for (const [row, line] of spans.entries()) {
+    for (const [column, { rowSpan, columnSpan }] of line.entries()) {
+      for (let covered = 1; covered < rowSpan * columnSpan; covered += 1) {
+        const [below, right] = [row + Math.floor(covered / columnSpan), column + covered % columnSpan]
+        const target = drawn[below] ?? []
+        target[right] = target[right] === '？' && texts[below]?.[right] === '' ? below === row ? '←' : '↑' : '？？'
+      }
+    }
+  }
+  return drawn
 }
 
 /** 锚点在单元格里的浮动图片的样本（doc-all 经 SDK 拖动之后保存下来，换上占位；createRoundtripDocument 的模板） */

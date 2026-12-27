@@ -6,11 +6,12 @@ import { expect, it } from 'vitest'
 import { REPO_ROOT } from '../shared/repo.ts'
 import { ContainerRunResources } from './container-e2e-resources.ts'
 import { createSettings } from './container-e2e.ts'
-import { browserPlan, budgetProblem, GIB, guestExitStatus, linuxSuite, PLAYWRIGHT_IMAGE, stopWithMeter, withLinuxCleanup } from './linux-browser.ts'
+import { LARGE_DIRECTORIES } from './linux-browser-measurement.ts'
+import { browserPlan, budgetProblem, GIB, GUEST_EXIT_MS, guestExitStatus, linuxSuite, memoryProblem, overTime, PLAYWRIGHT_IMAGE, stopWithMeter, withLinuxCleanup } from './linux-browser.ts'
 
 it('只生成原生隔离的一条校准和十三条故事，不修改原 timeout/retry/trace', () => {
   const plan = browserPlan('nerve-office-e2e-example', '/owned/scratch', ['run=one', 'repo=two'])
-  expect(plan.groups.map(group => [group.name, group.count])).toEqual([['calibration', 1], ['stories', 13]])
+  expect(plan.groups).toMatchObject([{ name: 'calibration', count: 1 }, { name: 'stories', count: 13 }])
   expect(plan.runner).toContain(PLAYWRIGHT_IMAGE)
   expect(plan.runner).toContain('--pull=never')
   expect(plan.runner).toContain('--memory=4g')
@@ -18,8 +19,9 @@ it('只生成原生隔离的一条校准和十三条故事，不修改原 timeou
   expect(plan.runner).toContain('--shm-size=1g')
   const args = plan.runner.join(' ')
   expect(args).not.toMatch(/privileged|docker\.sock|ipc=host|network=host|pid=host|amd64/)
-  expect(plan.groups.flatMap(group => group.args)).not.toEqual(expect.arrayContaining(['--retries=0', '--timeout=300000']))
-  expect(plan.groups.every(group => group.args.includes('--workers=1') && group.args.includes('--project=chromium'))).toBe(true)
+  const groups = plan.groups.map(group => 'args' in group ? group.args : [])
+  expect(groups.flat()).not.toEqual(expect.arrayContaining(['--retries=0', '--timeout=300000']))
+  expect(groups.every(group => group.includes('--workers=1') && group.includes('--project=chromium'))).toBe(true)
 })
 
 it('预算在 16 GiB 或空间少于 12 GiB 时停止；未知采样不能放行', () => {
@@ -27,6 +29,19 @@ it('预算在 16 GiB 或空间少于 12 GiB 时停止；未知采样不能放行
   expect(budgetProblem({ workspace: 0, scratch: 10 * GIB, writable: GIB, database: 0, image: 5 * GIB, available: 20 * GIB })).toBe('environment-budget')
   expect(budgetProblem({ workspace: 0, scratch: 0, writable: 0, database: 0, image: 0, available: 12 * GIB - 1 })).toBe('disk-reserve')
   expect(budgetProblem({ workspace: 0, scratch: Number.NaN, writable: 0, database: 0, image: 0, available: 20 * GIB })).toBe('measurement-invalid')
+})
+
+it('中途停下时逐级留够时间：容器里的入口、编排脚本、最外层的 run.py，外面的总比里面的长', () => {
+  const guest = readFileSync(join(REPO_ROOT, 'tools/test-resources/linux_browser_guest.py'), 'utf8')
+  const graceSeconds = Number(/def run_step\(args, cwd, grace=(\d+)\)/.exec(guest)?.[1])
+  expect(graceSeconds).toBeGreaterThan(0)
+  expect(GUEST_EXIT_MS).toBeGreaterThanOrEqual((graceSeconds + 10) * 1000)
+  const { scripts } = JSON.parse(readFileSync(join(REPO_ROOT, 'package.json'), 'utf8')) as { scripts: Record<string, string> }
+  const linux = Object.entries(scripts).filter(([name]) => name.startsWith('test:e2e:linux'))
+  expect(linux).toHaveLength(4)
+  // 入口停下之后还要停数据库与计量容器、导出证据、删掉容器网络与卷
+  for (const [name, command] of linux)
+    expect(Number(/run\.py --stop-grace (\d+) container /.exec(command)?.[1]), name).toBeGreaterThanOrEqual(GUEST_EXIT_MS / 1000 + 180)
 })
 
 it('selftest 固定为原两文件共 29 条，首错停止且不带故事过滤器', () => {
@@ -42,12 +57,57 @@ it('selftest 固定为原两文件共 29 条，首错停止且不带故事过滤
   expect(plan.runner.join(' ')).not.toMatch(/E2E_AUTOSAVE|retries|timeout|trace|--grep/)
 })
 
+// WebKit 分四段：一次跑完时，各工作进程攒下的临时文件一路涨到环境的占用上限（2026-12-26，P4 实施记录 S1）；段与段之间全部退出。
+// 浏览器项目先分两片，最高涨到 8.4 GiB，宿主磁盘剩 20 GiB 时碰到 12 GiB 的保留线（2026-12-27），改分三片
+const FULL_GROUPS = {
+  chromium: [{ name: 'chromium', browser: 'chromium', workers: 3 }],
+  webkit: [
+    { name: 'webkit-1', browser: 'webkit', workers: 3, part: 'browsers:1/3' },
+    { name: 'webkit-2', browser: 'webkit', workers: 3, part: 'browsers:2/3' },
+    { name: 'webkit-3', browser: 'webkit', workers: 3, part: 'browsers:3/3' },
+    { name: 'webkit-after', browser: 'webkit', workers: 3, part: 'after-browsers' },
+  ],
+}
+
+it.each(['chromium', 'webkit'] as const)('全套 %s：只选浏览器与哪一段，跑哪些项目交给 Playwright 配置；资源照线上一片的比例给，仍然隔离', (browser) => {
+  const plan = browserPlan('full-run', '/owned/scratch', [], browser)
+  expect(plan.groups).toEqual(FULL_GROUPS[browser])
+  expect(plan.runner.slice(-2)).toEqual(['/owned/source/tools/test-resources/linux-browser-bootstrap.sh', browser])
+  expect(plan.runner).toEqual(expect.arrayContaining(['--cpus=6', '--memory=12g', '--memory-swap=12g', '--shm-size=2g']))
+  expect(plan.database).toEqual(expect.arrayContaining(['--cpus=2', '--memory=1g', '--memory-swap=1g']))
+  expect(plan.runner.join(' ')).not.toMatch(/privileged|docker\.sock|ipc=host|network=host|pid=host|amd64|E2E_AUTOSAVE|retries|timeout|--grep|CI=/)
+})
+
+it('采样的间隔与整轮的时限按范围给，记录写得下；不限时的固定小清单照旧', () => {
+  const calibration = browserPlan('small-run', '/owned/scratch', [])
+  expect(calibration.limits).toEqual({ daemonMemory: 6 * GIB, samplingMs: 2000, runMs: null, directoriesMs: null })
+  expect(browserPlan('small-run', '/owned/scratch', [], 'selftest').limits).toEqual(calibration.limits)
+  for (const browser of ['chromium', 'webkit'] as const) {
+    const { limits } = browserPlan('full-run', '/owned/scratch', [], browser)
+    expect(limits.daemonMemory).toBeGreaterThanOrEqual(16 * GIB)
+    // 一条记录按 4 KiB 算（实测约 2 KiB），大目录的一份按最多的个数、每个 256 字节算，整轮的记录仍在 4 MiB 的上限以内
+    const records = limits.runMs! / limits.samplingMs * 4 * 1024
+    const directories = limits.runMs! / limits.directoriesMs! * LARGE_DIRECTORIES * 256
+    expect(records + directories).toBeLessThan(4 * 1024 ** 2)
+  }
+  expect(overTime(undefined, 10, 5)).toBe(false)
+  expect(overTime(0, 10, null)).toBe(false)
+  expect(overTime(0, 5, 5)).toBe(false)
+  expect(overTime(0, 6, 5)).toBe(true)
+})
+
+it('Docker 的内存不够时说清差多少、要调到多少：它报的比设置里给的少一点', () => {
+  expect(memoryProblem(16 * GIB, 16 * GIB)).toBeUndefined()
+  expect(memoryProblem(15.6 * GIB, 16 * GIB)).toBe('Docker 的内存不够：现在 15.6 GiB，这一项要 16 GiB。在 Docker Desktop 的设置里调到 17 GiB 以上再跑')
+})
+
 it('入口拒绝自定义范围，宿主和 Python 验收读取同一固定清单', () => {
   expect(linuxSuite([])).toBe('calibration')
-  expect(linuxSuite(['selftest'])).toBe('selftest')
-  for (const args of [['other'], ['selftest', '--grep=one'], ['--project=webkit'], ['']])
+  for (const suite of ['selftest', 'chromium', 'webkit'] as const)
+    expect(linuxSuite([suite])).toBe(suite)
+  for (const args of [['other'], ['selftest', '--grep=one'], ['--project=webkit'], [''], ['calibration'], ['chrome'], ['chromium', 'webkit']])
     expect(() => linuxSuite(args)).toThrow('linux-browser-fixed-suite-only')
-  for (const suite of ['calibration', 'selftest'] as const) {
+  for (const suite of ['calibration', 'selftest', 'chromium', 'webkit'] as const) {
     const guest = execFileSync('python3', ['-B', '-c', 'import sys,json; sys.path.insert(0, sys.argv[1]); from linux_browser_evidence import linux_profile; print(json.dumps(linux_profile(sys.argv[2])))', join(REPO_ROOT, 'tools/test-resources'), suite], { encoding: 'utf8' })
     expect(JSON.parse(guest)).toEqual(browserPlan('shared', '/unused', [], suite).groups)
   }

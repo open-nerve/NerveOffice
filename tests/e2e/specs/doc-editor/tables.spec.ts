@@ -7,33 +7,26 @@
 // - 边界（S4 spec §5.2 第 12 条）：表格上面那一段的末尾按 Delete 文档不变（补丁 UR-051），另外三个边界按删除键也不变，表格上方的空行用退格删。
 // - 文档：回归样本 doc-all 的收敛形态（正文、标题、内联图片 H2Qtn4 与四周型的浮动图片 psivdm、3 行 3 列的空表格，表格之后两个空段落）；
 //   第 8 条的后两步用锚点在单元格里的浮动图片的样本（support/doc-tables/floating-image-in-cell.json，改前由 SDK 自己拖进去、保存下来）。
-// - 视口 1280×1400：样本从标题到表格之后的空段落都在视口里（图片约在 960、第一格约在 1070），拖动与点击不用滚动。
-// - 撤销：SDK 把 300 毫秒之内的编辑合成一步（docs 的 DEBOUNCE_DELAY），要分开的两步之间等 QUIET_MS。
+// - 视口 1280×1400（support/doc-editing.ts）：样本从标题到表格之后的空段落都在视口里（图片约在 960、第一格约在 1070），拖动与点击不用滚动。
+// - 撤销：SDK 把 300 毫秒之内的编辑合成一步（docs 的 DEBOUNCE_DELAY），要分开的两步之间等 QUIET_MS（support/doc-editing.ts）。
 // - 页面错误由夹具在每条用例结束时核对一条也没有。
 // 用到探针与测试构建：标签 @test-build
-import type { Locator, Page } from '@playwright/test'
+import type { Page } from '@playwright/test'
 import type { CanvasPoint } from '../../support/doc-format.ts'
 import type { DocDrawingRect } from '../../support/doc-probe.ts'
 import { DOC_TABLE_TOKENS } from '@nerve-office/contracts'
-import { createUser } from '../../support/database.ts'
+import { cellAt, clickAt, drawingRect, expectCaret, inserted, openDoc, paragraphEnd, pressPointOf, QUIET_MS, stream, wait } from '../../support/doc-editing.ts'
 import { bodyOf, chooseFromRibbon, expectSavedAndReopened, LINE_INSET, paragraphOf } from '../../support/doc-format.ts'
+import { chooseWrapOption, imageToolbar, panelWrapOption, panelWrapRadio, selectImage, toolbarWrapStyle } from '../../support/doc-images.ts'
 import { composeInDoc, redoByShortcut, undoByShortcut } from '../../support/doc-ime.ts'
-import { docMessages, recordDocMessages } from '../../support/doc-messages.ts'
-import { docCommandMark, docCommands, docDrawingRect, docSnapshot, docUnitIdOf, docViewState, executeDocCommand, expectDocUnchanged, focusDoc, waitForDocCommand } from '../../support/doc-probe.ts'
-import { createRoundtripDocument, uploadRoundtripImages } from '../../support/doc-roundtrip-documents.ts'
-import { convergedTemplate } from '../../support/doc-roundtrip.ts'
-import { cancelTableDialog, caretPointAt, chooseFromParagraphMenu, confirmTableDialog, emptyTableStream, floatingImageInCellTemplate, focusInDocInput, insertTableFromRibbon, ribbonTab, ribbonTableButton, tableDialog, tableStreamOf } from '../../support/doc-tables.ts'
+import { docMessages, messagesGone, recordDocMessages } from '../../support/doc-messages.ts'
+import { docCommandMark, docCommands, docDrawingRect, docSnapshot, docUnitIdOf, docViewState, executeDocCommand, expectDocUnchanged, waitForDocCommand } from '../../support/doc-probe.ts'
+import { cancelTableDialog, caretPointAt, chooseFromCellMenu, chooseFromParagraphMenu, confirmTableDialog, emptyTableStream, floatingImageInCellTemplate, focusInDocInput, insertTableFromRibbon, openTableDialogFromSlashMenu, ribbonTab, ribbonTableButton, tableDialog, tableStreamOf } from '../../support/doc-tables.ts'
 import { expect, test } from '../../support/fixtures.ts'
-import { loginThroughApi } from '../../support/session.ts'
-import { EDITOR_TEST_TIMEOUT, openAndEnterEditing, saveStatus } from '../../support/sheet.ts'
+import { EDITOR_TEST_TIMEOUT } from '../../support/sheet.ts'
 
 // 打开编辑器的用例：整份 spec 放宽时限（support/sheet.ts 里有实测数字与理由）
 test.describe.configure({ timeout: EDITOR_TEST_TIMEOUT })
-
-const VIEWPORT = { width: 1280, height: 1400 }
-
-/** SDK 合并历史的间隔是 300 毫秒：等过它，之前的编辑就各自进了历史 */
-const QUIET_MS = 400
 
 /** 守卫的说明（apps/web/src/editor/profile/doc-locale.ts 的 DOC_NESTED_TABLE_MESSAGE、DOC_TABLE_BESIDE_IMAGE_MESSAGE、DOC_IMAGE_IN_TABLE_MESSAGE） */
 const NESTED = '表格里不能再插入表格。'
@@ -49,55 +42,9 @@ const HEADING_2 = 5
 
 const { tableStart: TABLE_START, tableEnd: TABLE_END, cellStart: CELL_START } = DOC_TABLE_TOKENS
 
-/** 作者经接口新建一份文字文档（模板默认 doc-all 的收敛形态），打开、进入编辑，键盘焦点在正文里。交回文档 id */
-async function openDoc(page: Page, prefix: string, template = convergedTemplate('doc-all')): Promise<string> {
-  await page.setViewportSize(VIEWPORT)
-  await loginThroughApi(page, await createUser(prefix, '作者'))
-  const { documentId } = await createRoundtripDocument(page, template, await uploadRoundtripImages(page))
-  await openAndEnterEditing(page, documentId, 'steady')
-  await expect(saveStatus(page), '打开不算修改').toHaveText('已保存到云端')
-  await focusDoc(page)
-  return documentId
-}
-
-/** 内存里正文的 dataStream */
-async function stream(page: Page): Promise<string> {
-  return bodyOf(await docSnapshot(page)).dataStream
-}
-
-/** s 的 at 处插入 text */
-function inserted(s: string, at: number, text: string): string {
-  return `${s.slice(0, at)}${text}${s.slice(at)}`
-}
-
-async function wait(page: Page, ms: number): Promise<void> {
-  await page.evaluate(async ms => new Promise(resolve => setTimeout(resolve, ms)), ms)
-}
-
 /** 样本里第一张表格的开始与结束（结束标记之后的偏移） */
 function tableRange(s: string): { readonly start: number, readonly end: number } {
   return { start: s.indexOf(TABLE_START), end: s.indexOf(TABLE_END) + 1 }
-}
-
-/** 第一张表格里第 index 个单元格（从 0 起）的段落开头 */
-function cellAt(s: string, index: number): number {
-  let at = s.indexOf(TABLE_START)
-  for (let i = 0; i <= index; i++)
-    at = s.indexOf(CELL_START, at + 1)
-  return at + 1
-}
-
-/** text 所在段落的结尾（\r 的偏移） */
-function paragraphEnd(s: string, text: string): number {
-  return s.indexOf('\r', s.indexOf(text))
-}
-
-/** 点在偏移 at 处（画布上光标的位置往下 LINE_INSET），光标与键盘焦点随之到那里 */
-async function clickAt(page: Page, at: number): Promise<void> {
-  const point = await caretPointAt(page, at)
-  await page.mouse.click(point.x + 1, point.y + LINE_INSET)
-  await expect.poll(async () => focusInDocInput(page), { message: `点在偏移 ${at}：焦点在隐藏输入框里` }).toBe(true)
-  await expect.poll(async () => (await docViewState(page))?.selection, { message: `点在偏移 ${at}：光标在那里` }).toEqual({ start: at, end: at })
 }
 
 /** 在“正文段落”那一段的末尾按回车新起一个空段落，交回它的偏移（光标在那里） */
@@ -108,11 +55,6 @@ async function newEmptyParagraph(page: Page): Promise<number> {
   await expect.poll(async () => (await docViewState(page))?.selection, { message: '回车之后光标在新的空段落里' }).toEqual({ start: at + 1, end: at + 1 })
   await wait(page, QUIET_MS)
   return at + 1
-}
-
-/** 选区：光标在 at */
-async function expectCaret(page: Page, at: number, message: string): Promise<void> {
-  await expect.poll(async () => (await docViewState(page))?.selection, { message }).toEqual({ start: at, end: at })
 }
 
 /** 等 mark 之后 id 在执行前被取消，并且弹出说明 message（之前已弹出 shown） */
@@ -137,25 +79,6 @@ async function expectDragCanceled(page: Page, mark: number, id: string, shown: r
   await expect.poll(async () => docMessages(page), { message: `${id}：弹出一条说明“${message}”` }).toEqual([...shown, message])
 }
 
-/** 单元格里右键：点开右键菜单，悬停 path[0] 展开子菜单，点 path[1] */
-async function chooseFromContextMenu(page: Page, at: number, path: readonly [string, string]): Promise<void> {
-  const point = await caretPointAt(page, at)
-  await page.mouse.click(point.x + 1, point.y + LINE_INSET, { button: 'right' })
-  // 右键菜单的面板（ui 的 ContextMenuPanel，tabIndex -1 的根）按单元格里也有的“段落设置”认
-  const panel = page.locator('div[tabindex="-1"]').filter({ has: page.getByText('段落设置', { exact: true }) }).last()
-  await expect(panel, '右键菜单打开').toBeVisible()
-  await panel.getByText(path[0], { exact: true }).hover()
-  await page.locator('[data-u-context-menu-submenu]').getByText(path[1], { exact: true }).click()
-}
-
-/** 页面上图片 drawingId 的矩形（画布坐标换成页面坐标）；没有这张图片时报错 */
-async function drawingRect(page: Page, drawingId: string): Promise<DocDrawingRect> {
-  const rect = await docDrawingRect(page, drawingId)
-  if (rect === undefined)
-    throw new Error(`页面上没有图片 ${drawingId}`)
-  return rect
-}
-
 /** 光标的偏移（选区是一个点）；不是时报错 */
 async function caretOffset(page: Page): Promise<number> {
   const selection = (await docViewState(page))?.selection
@@ -164,70 +87,19 @@ async function caretOffset(page: Page): Promise<number> {
   return selection.start
 }
 
-/** 图片的中心 */
-function centerOf(rect: DocDrawingRect): CanvasPoint {
-  return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }
-}
-
 /** 两个矩形在半个像素之内相同 */
 function sameRect(a: DocDrawingRect | undefined, b: DocDrawingRect): boolean {
   return a !== undefined && [a.x - b.x, a.y - b.y, a.width - b.width, a.height - b.height].every(d => Math.abs(d) <= 0.5)
 }
 
-/** 先点一下选中图片，再从它的中心按下、分几步拖到 to 松开 */
+/** 先点一下选中图片，再从同一处（pressPointOf）按下、分几步拖到 to 松开 */
 async function dragImage(page: Page, rect: DocDrawingRect, to: CanvasPoint): Promise<void> {
-  const from = centerOf(rect)
+  const from = pressPointOf(rect)
   await page.mouse.click(from.x, from.y)
   await page.mouse.move(from.x, from.y)
   await page.mouse.down()
   await page.mouse.move(to.x, to.y, { steps: 12 })
   await page.mouse.up()
-}
-
-/** 选中图片之后出现的浮动工具栏（drawing-ui 的 DocImageFloatingToolbar）：第一个按钮是环绕方式的下拉，之后是“编辑”“裁剪”“删除” */
-function imageToolbar(page: Page): Locator {
-  return page.locator('[data-u-comp="doc-image-floating-toolbar"]')
-}
-
-/** 浮动工具栏的环绕方式下拉里的各项（drawing-ui 1.0.1 的 ToolbarDropdownButton，:3304：当前的一项带 univer-bg-primary-50） */
-function wrapOptions(page: Page): Locator {
-  return page.locator('[data-radix-popper-content-wrapper]').getByRole('button')
-}
-
-/** 浮动工具栏的下拉现在标着哪一种环绕方式：点开看当前的一项，再点一次按钮关上 */
-async function toolbarWrapStyle(page: Page): Promise<string> {
-  const trigger = imageToolbar(page).locator('button').first()
-  await trigger.click()
-  await expect(wrapOptions(page).first(), '环绕方式的下拉打开').toBeVisible()
-  const current = await wrapOptions(page).evaluateAll(buttons => buttons.filter(button => button.classList.contains('univer-bg-primary-50')).map(button => (button.textContent ?? '').trim()))
-  await trigger.click()
-  await expect(wrapOptions(page), '下拉关上').toHaveCount(0)
-  return current.join('、')
-}
-
-/**
- * 在浮动工具栏的下拉里点 label 那一项：点在这一项左端的图标上。下拉按钮的提示框（design 的 Tooltip，显示当前的环绕方式）放在按钮正下方，
- * 宽约 56 像素、居中，正好盖住同样居中、宽 128 像素的第一项的中间；它在鼠标移上去时保持显示（提示框自己的 onMouseEnter），点中间点到的是
- * 提示框。左端的图标不在它下面（临时诊断，P3 实施记录 S4 第 3 批）
- */
-async function chooseWrapOption(page: Page, label: string): Promise<void> {
-  await imageToolbar(page).locator('button').first().click()
-  const option = wrapOptions(page).filter({ hasText: label })
-  await expect(option, '环绕方式的下拉打开').toBeVisible()
-  await option.click({ position: { x: 12, y: 16 } })
-}
-
-/** 图片面板（浮动工具栏的“编辑”打开）里的环绕方式单选（读选中与否） */
-function panelWrapRadio(page: Page, name: string): Locator {
-  return page.getByRole('complementary').getByRole('radio', { name, exact: true })
-}
-
-/**
- * 图片面板里环绕方式的一项，点它用：design 的 Radio 是一个 label，里面的 input 宽高为 0、透明（看不见，点不了），用户点的是这个 label
- * （圆点与文字）
- */
-function panelWrapOption(page: Page, name: string): Locator {
-  return page.getByRole('complementary').locator('label[data-u-comp="radio"]').filter({ has: page.getByText(name, { exact: true }) })
 }
 
 test.describe('US-M6-04 文字文档的表格（M6-P3 S4）@test-build', () => {
@@ -288,7 +160,7 @@ test.describe('US-M6-04 文字文档的表格（M6-P3 S4）@test-build', () => {
     for (const step of steps) {
       await test.step(step.path.join(' → '), async () => {
         const before = await stream(page)
-        await chooseFromContextMenu(page, start + 3, step.path)
+        await chooseFromCellMenu(page, start + 3, step.path)
         await expect.poll(async () => stream(page), { message: '改了表格' }).toBe(step.expected)
         await wait(page, QUIET_MS)
         await undoByShortcut(page)
@@ -325,13 +197,10 @@ test.describe('US-M6-04 文字文档的表格（M6-P3 S4）@test-build', () => {
       await wait(page, QUIET_MS)
     })
 
-    await test.step('`/` 菜单：新起的空段落里键入 `/`，↑ 回绕到“插入表格”，回车（对话框，默认 3 行 5 列）', async () => {
+    await test.step('`/` 菜单：新起的空段落里键入 `/`，按键选“插入表格”，回车（对话框，默认 3 行 5 列）', async () => {
       const at = await newEmptyParagraph(page)
       const base = await stream(page)
-      await page.keyboard.press('/')
-      await expect(page.locator('[data-nerve-slash-menu="menu"]'), '平台的菜单打开').toBeVisible()
-      await page.keyboard.press('ArrowUp')
-      await page.keyboard.press('Enter')
+      await openTableDialogFromSlashMenu(page)
       await confirmTableDialog(page)
       await expect.poll(async () => stream(page), { message: '`/` 删去，表格插在这个空段落的位置' }).toBe(inserted(base, at, `${emptyTableStream(3, 5)}\r`))
       await expectCaret(page, at + 3, '光标在第一格')
@@ -406,6 +275,7 @@ test.describe('US-M6-04 文字文档的表格（M6-P3 S4）@test-build', () => {
 
     await test.step('之后从功能区选“标题2”：改的是光标所在的“正文段落”，正文不多出段落（插入位置已清掉）', async () => {
       await clickAt(page, base.indexOf('正文段落') + 1)
+      await messagesGone(page)
       await ribbonTab(page, '开始').click()
       const mark = await docCommandMark(page)
       await chooseFromRibbon(page, 'doc.command.set-paragraph-named-style', '标题2')
@@ -445,7 +315,7 @@ test.describe('US-M6-04 文字文档的表格（M6-P3 S4）@test-build', () => {
     const shown: string[] = []
     const cases = [
       { name: '内联图片拖进第一格', drawingId: INLINE_IMAGE, command: MOVE_INLINE_DRAWING, to: (cell: CanvasPoint) => ({ x: cell.x + 2, y: cell.y + LINE_INSET }) },
-      { name: '浮动图片拖到第一格上', drawingId: FLOATING_IMAGE, command: 'doc.command.transform-non-inline-drawing', to: (cell: CanvasPoint, rect: DocDrawingRect) => ({ x: cell.x + rect.width / 2 + 4, y: cell.y + rect.height / 2 + 2 }) },
+      { name: '浮动图片拖到第一格上', drawingId: FLOATING_IMAGE, command: 'doc.command.transform-non-inline-drawing', to: (cell: CanvasPoint, rect: DocDrawingRect) => ({ x: cell.x + pressPointOf(rect).x - rect.x + 4, y: cell.y + pressPointOf(rect).y - rect.y + 2 }) },
     ] as const
     for (const item of cases) {
       await test.step(item.name, async () => {
@@ -474,9 +344,7 @@ test.describe('US-M6-04 文字文档的表格（M6-P3 S4）@test-build', () => {
     expect(anchor > start && anchor < end, '前提：浮动图片的锚点在表格里').toBe(true)
     await recordDocMessages(page)
 
-    const center = centerOf(await drawingRect(page, FLOATING_IMAGE))
-    await page.mouse.click(center.x, center.y)
-    await expect(imageToolbar(page), '选中图片：浮动工具栏出现').toBeVisible()
+    await selectImage(page, FLOATING_IMAGE)
 
     await test.step('浮动工具栏的下拉：选“嵌入型”', async () => {
       expect(await toolbarWrapStyle(page), '前提：下拉标着四周型').toBe('四周型')
@@ -599,15 +467,7 @@ test.describe('US-M6-04 插入表格的对话框关上之后键盘焦点回到�
 
   const routes: readonly DialogRoute[] = [
     { name: '功能区', open: async page => insertTableFromRibbon(page) },
-    {
-      name: '`/` 菜单',
-      open: async (page) => {
-        await page.keyboard.press('/')
-        await expect(page.locator('[data-nerve-slash-menu="menu"]'), '平台的菜单打开').toBeVisible()
-        await page.keyboard.press('ArrowUp')
-        await page.keyboard.press('Enter')
-      },
-    },
+    { name: '`/` 菜单', open: async page => openTableDialogFromSlashMenu(page) },
     { name: '段落把手的“在下方插入”', open: async page => chooseFromParagraphMenu(page, (await stream(page)).indexOf('正文段落') + 1, ['在下方插入', '插入表格']) },
   ]
 

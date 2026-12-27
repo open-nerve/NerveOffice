@@ -17,6 +17,8 @@ export type { EditingSession } from './editing-session.ts'
 export type { EditorChromeSlots } from './editor-chrome.tsx'
 export type { AssembleEditorPage, EditorPage, EditorPageAssembly, EditorPageBindings, EditorPageExtension, EditorPageView } from './editor-page.ts'
 export type { CreateSlotEditor, EditorSlot, EditorSurface } from './editor-slot.ts'
+// 图片操作的一行提示（M6-P4 S4）：两类文档的页头插槽都用它
+export { imageInputNotice } from './image-input-notice.ts'
 export type { OpenCheckContext } from './open-check-report.ts'
 // 快照被拒的说明（M6-P2 S4 spec §5）：两类文档的页头插槽都用它
 export { snapshotProblem } from './snapshot-problem.ts'

@@ -1,7 +1,8 @@
-// 文字文档只读入口的共用清单（doc-read-only-entries.ts，M6-P2 S5 spec §8）：只读的说法与语言包一致；能编辑时不改动的恰好是过渡期守卫的两项；
+// 文字文档只读入口的共用清单（doc-read-only-entries.ts，M6-P2 S5 spec §8）：只读的说法与语言包一致；能编辑时每一项都执行完；
 // 每个 Facade 入口的调用只用参数（E2E 把它序列化到页面里执行），序列化之后照样调得到它要调的 Facade
+import { isPlatformAssetAddress } from '@nerve-office/contracts'
 import { describe, expect, it } from 'vitest'
-import { DOC_TRANSITIONAL_COMMANDS } from '../profile/doc-entry-guards.ts'
+import { DOC_EDIT_ONLY_COMMANDS } from '../profile/doc-entry-guards.ts'
 import { DOC_READ_ONLY_MESSAGE } from '../profile/doc-locale.ts'
 import { DOC_FACADE_ENTRIES, DOC_PROTECTION_WORDING, DOC_READ_ONLY_TEXT, DOC_UI_OUTCOMES, DOC_UI_SPOTS } from './doc-read-only-entries.ts'
 
@@ -64,18 +65,11 @@ describe('文字文档只读入口的共用清单：入口与预期', () => {
     expect(new Set(Object.values(DOC_UI_SPOTS)).size).toBe(5)
   })
 
-  it('能编辑时不改动的恰好是图片：能编辑时被过渡期守卫取消，取消的是守卫清单里的命令；其余的（含 M6-P3 S4 开放的表格）能编辑时执行完', () => {
-    const transitional = DOC_TRANSITIONAL_COMMANDS.map(command => command.id)
-    for (const entry of DOC_FACADE_ENTRIES) {
-      if (entry.unchangedWhenEditable === true) {
-        expect('canceled' in entry.edit ? transitional : [], entry.name).toContain('canceled' in entry.edit ? entry.edit.canceled : '（不是取消）')
-        expect(entry.read, entry.name).toEqual(entry.edit)
-      }
-      else {
-        expect('executed' in entry.edit, entry.name).toBe(true)
-      }
-    }
-    expect(DOC_FACADE_ENTRIES.filter(entry => entry.unchangedWhenEditable).map(entry => entry.name.split('：')[0])).toEqual(['图片'])
+  it('能编辑时每一项都执行完（表格在 M6-P3 S4、图片在 M6-P4 S4 开放）；图片只读时由入口守卫取消', () => {
+    for (const entry of DOC_FACADE_ENTRIES)
+      expect('executed' in entry.edit, entry.name).toBe(true)
+    const image = DOC_FACADE_ENTRIES.find(entry => entry.id === 'image')?.read
+    expect(DOC_EDIT_ONLY_COMMANDS.map(command => command.id)).toContain(image !== undefined && 'canceled' in image ? image.canceled : '（不是取消）')
     for (const [name, outcome] of Object.entries(DOC_UI_OUTCOMES))
       expect('executed' in outcome.edit, name).toBe(true)
   })
@@ -91,15 +85,16 @@ describe('文字文档只读入口的共用清单：入口与预期', () => {
     expect(calls.every(call => /^(?:api|document)\b/.test(call.path))).toBe(true)
   })
 
-  it('各入口调的是预期的 Facade：标题改“居中段落”的样式，列表与表格执行守卫清单里的命令，图片宽高都给出、地址同源', async () => {
+  it('各入口调的是预期的 Facade：标题改“居中段落”的样式，列表、表格与图片各执行自己的命令，图片宽高都给出、地址是平台的写法', async () => {
     const [heading, list, table, image] = await Promise.all(DOC_FACADE_ENTRIES.map(async entry => runSerialized(entry.call)))
     expect(heading?.map(call => call.path)).toEqual(['document.findParagraphByText', 'document.findParagraphByText().setStyle'])
     expect(heading?.[0]?.args).toEqual(['居中段落'])
     expect(heading?.[1]?.args).toEqual([{ namedStyleType: 5 }])
     expect(list?.find(call => call.path === 'api.executeCommand')?.args).toEqual(['doc.command.bullet-list'])
     expect(table?.find(call => call.path === 'api.executeCommand')?.args[0]).toBe('doc.command.create-table')
-    const options = image?.find(call => call.path === 'document.insertImage')?.args[0] as { source: string, width: number, height: number }
-    expect(options.source).toMatch(/^\/[^/]/)
-    expect([typeof options.width, typeof options.height]).toEqual(['number', 'number'])
+    const [command, params] = image?.find(call => call.path === 'api.executeCommand')?.args as [string, { image: { source: string, width: number, height: number } }]
+    expect(command).toBe('doc.command.insert-doc-image')
+    expect(isPlatformAssetAddress(params.image.source, '')).toBe(true)
+    expect([typeof params.image.width, typeof params.image.height]).toEqual(['number', 'number'])
   })
 })

@@ -2,7 +2,7 @@
 // 依次派发时每个事件之后清空微任务、之间不让出宏任务；打字是 beforeinput 与 input（beforeinput 被取消时不插入）；粘贴交回页面有没有处理它；
 // SDK 的消息按弹出的先后记下；功能区的项只在看得见的工具栏里找。
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { compositionCommitEvents, compositionStartEvents, compositionStepEvents, dispatchInputSteps, DOC_KEYS, docInputOf, letterKey, pasteText, ribbonItem, ribbonSplitMain, safariPunctuation, typeKey, typeText, watchToasts } from './doc-selftest-input.ts'
+import { compositionCommitEvents, compositionStartEvents, compositionStepEvents, dispatchInputSteps, DOC_KEYS, docInputOf, letterKey, pasteContent, pasteText, ribbonItem, ribbonSplitMain, safariPunctuation, typeKey, typeText, watchToasts } from './doc-selftest-input.ts'
 
 afterEach(() => {
   document.body.innerHTML = ''
@@ -145,6 +145,17 @@ describe('粘贴', () => {
     expect(pasteText(input, '检查')).toBe(true)
     expect(texts).toEqual(['检查'])
     expect(pasteText(document.createElement('div'), '检查')).toBe(false)
+  })
+
+  it('网页内容与纯文字一起交给页面', () => {
+    stubClipboard()
+    const input = document.createElement('div')
+    const seen: unknown[] = []
+    input.addEventListener('paste', (event) => {
+      seen.push([event.clipboardData?.getData('text/html'), event.clipboardData?.getData('text/plain')])
+    })
+    pasteContent(input, { html: '<p>甲</p>', text: '甲' })
+    expect(seen).toEqual([['<p>甲</p>', '甲']])
   })
 })
 

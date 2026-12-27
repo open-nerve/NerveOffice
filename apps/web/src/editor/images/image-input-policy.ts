@@ -46,22 +46,39 @@ export type ImageInputDecision
     | { readonly kind: 'reject', readonly reason: 'count' | 'size' | 'type' | 'image-without-file' }
 
 /** 只解析本次输入；template 的内容从不连接页面，图片节点不触发加载。 */
+function parsedHtml(html: string): DocumentFragment {
+  const template = document.createElement('template')
+  template.innerHTML = html
+  return template.content
+}
+
+function hasTable(content: DocumentFragment): boolean {
+  return content.querySelector('table td, table th') !== null
+}
+
+/** 有没有看得见的文字。CSS/脚本是格式或元数据，不把它们误认作可粘贴的正文；会从 content 里去掉它们。 */
+function hasText(content: DocumentFragment): boolean {
+  for (const element of content.querySelectorAll('script, style, template, title'))
+    element.remove()
+  return (content.textContent ?? '').trim() !== ''
+}
+
 export function classifyImageHtml(html: string): 'delegate' | 'image-only' | 'ordinary' {
   // 长表格留给原表格路径；不能因不解析 HTML 就把附带的图片预览当作正文。
   if (html.length > IMAGE_INPUT_HTML_LIMIT)
     return 'delegate'
-  const template = document.createElement('template')
-  template.innerHTML = html
-  if (template.content.querySelector('table td, table th') !== null)
+  const content = parsedHtml(html)
+  if (hasTable(content))
     return 'delegate'
-  if (template.content.querySelector('img') !== null) {
-    // CSS/脚本是格式或元数据，不把它们误认作可粘贴的正文。
-    for (const element of template.content.querySelectorAll('script, style, template, title'))
-      element.remove()
-    if ((template.content.textContent ?? '').trim() === '')
-      return 'image-only'
-  }
-  return 'ordinary'
+  return content.querySelector('img') !== null && !hasText(content) ? 'image-only' : 'ordinary'
+}
+
+/** 有没有能当正文的内容（表格或看得见的文字，文字文档的粘贴用）；太大的不解析，当作有。 */
+export function htmlHasContent(html: string): boolean {
+  if (html.length > IMAGE_INPUT_HTML_LIMIT)
+    return true
+  const content = parsedHtml(html)
+  return hasTable(content) || hasText(content)
 }
 
 export function classifyImageInput(data: ImageInputData): ImageInputDecision {

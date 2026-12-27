@@ -1,8 +1,65 @@
 diff --git a/lib/cjs/index.js b/lib/cjs/index.js
-index 71c91a2f47aa6a7c5bb8702dbaed8835c7a0a138..e8ab7c339f272c6c0514cc85455b41ac10d4d6f3 100644
+index 71c91a2f47aa6a7c5bb8702dbaed8835c7a0a138..2f633cc2e1263b3e91247de70b59acd4f6b3549f 100644
 --- a/lib/cjs/index.js
 +++ b/lib/cjs/index.js
-@@ -3483,6 +3483,17 @@ let DocSelectionRenderService = class DocSelectionRenderService extends _univerj
+@@ -2705,6 +2705,28 @@ var RectRange = class {
+ 	get spanEntireTable() {
+ 		return this.spanEntireRow && this.spanEntireColumn;
+ 	}
++	// A rect that touches merged cells keeps the two points of the pointer, while the whole area they reach is drawn. These are the offsets of that
++	// area, in the shape of any other rect: whole rows as one range, otherwise one range for each row. With the two points, deleting, cutting,
++	// copying and formatting missed some of the highlighted cells (UR-080).
++	getAreaOffsets() {
++		const { startRow, endRow, startColumn, endColumn, tableId } = this;
++		const viewModel = this._docSkeleton.getViewModel();
++		const rows = viewModel.findTableNodeById(tableId)?.children ?? [];
++		const merged = rangeIntersectsMergedCell(viewModel.getSnapshot().tableSource?.[tableId], {
++			startRowIndex: startRow,
++			endRowIndex: endRow,
++			startColumnIndex: startColumn,
++			endColumnIndex: endColumn
++		});
++		if (!merged || rows[endRow]?.children[endColumn] == null) return [{}];
++		const getOffsets = (first, last) => ({
++			startOffset: rows[first].children[startColumn].startIndex + 1,
++			endOffset: rows[last].children[endColumn].endIndex - 2,
++			startRow: first,
++			endRow: last
++		});
++		return this.spanEntireRow ? [getOffsets(startRow, endRow)] : rows.slice(startRow, endRow + 1).map((_, index) => getOffsets(startRow + index, startRow + index));
++	}
+ 	get startNodePosition() {
+ 		const { anchorNodePosition, focusNodePosition } = this;
+ 		return compareNodePositionInTable(anchorNodePosition, focusNodePosition) ? anchorNodePosition : focusNodePosition;
+@@ -3106,6 +3128,16 @@ function serializeTextRange(textRange) {
+ 		isActive: textRange.isActive()
+ 	};
+ }
++function serializeRectRanges(rectRange) {
++	const range = serializeRectRange(rectRange);
++	return rectRange.getAreaOffsets().map((offsets) => ({
++		...range,
++		...offsets
++	}));
++}
++function containsRectRange(outer, inner) {
++	return outer.tableId === inner.tableId && outer.startRow <= inner.startRow && outer.endRow >= inner.endRow && outer.startColumn <= inner.startColumn && outer.endColumn >= inner.endColumn;
++}
+ function serializeRectRange(rectRange) {
+ 	const serializedTextRange = serializeTextRange(rectRange);
+ 	const { startRow, startColumn, endRow, endColumn, tableId, spanEntireRow, spanEntireColumn, spanEntireTable } = rectRange;
+@@ -3410,7 +3442,9 @@ let DocSelectionRenderService = class DocSelectionRenderService extends _univerj
+ 				if (textRange) this._addTextRange(textRange);
+ 			} else if (rangeType === _univerjs_core.DOC_RANGE_TYPE.RECT) {
+ 				const rectRange = getRectRangeFromCharIndex(startOffset, endOffset, scene, document, docSkeleton, rangeStyle, segmentId, segmentPage);
+-				if (rectRange) this._addRectRanges([rectRange]);
++				// Each row handed out for a rect with merged cells grows back to the whole rect: draw it once (UR-080).
++				if (rectRange && this._rectRangeList.some((range) => containsRectRange(range, rectRange))) rectRange.dispose();
++				else if (rectRange) this._addRectRanges([rectRange]);
+ 			} else if (rangeType === _univerjs_core.DOC_RANGE_TYPE.TEXT) try {
+ 				let textRange = null;
+ 				if (startNodePosition && endNodePosition) textRange = getTextRangeFromCharIndex(startNodePosition.isBack ? startOffset : startOffset - 1, endNodePosition.isBack ? endOffset : endOffset - 1, scene, document, docSkeleton, rangeStyle, segmentId, segmentPage, startNodePosition.isBack, endNodePosition.isBack);
+@@ -3483,6 +3517,17 @@ let DocSelectionRenderService = class DocSelectionRenderService extends _univerj
  	focus() {
  		if (!this._input.hasAttribute("tabindex")) this._input.tabIndex = -1;
  		this._input.focus({ preventScroll: true });
@@ -20,7 +77,83 @@ index 71c91a2f47aa6a7c5bb8702dbaed8835c7a0a138..e8ab7c339f272c6c0514cc85455b41ac
  	}
  	blur() {
  		this._input.blur();
-@@ -6303,6 +6314,9 @@ const DeleteRightCommand = {
+@@ -3685,7 +3730,7 @@ let DocSelectionRenderService = class DocSelectionRenderService extends _univerj
+ 		return this._rangeList.map(serializeTextRange);
+ 	}
+ 	_getAllRectRanges() {
+-		return this._rectRangeList.map(serializeRectRange);
++		return this._rectRangeList.flatMap(serializeRectRanges);
+ 	}
+ 	getAllTextRanges() {
+ 		return this._getAllTextRanges();
+@@ -3899,7 +3944,7 @@ let DocSelectionRenderService = class DocSelectionRenderService extends _univerj
+ 		this._addRectRangesToCache(rectRanges);
+ 		if (this._movingSelection$.observed) this._movingSelection$.next({
+ 			textRanges: this._rangeListCache.map(serializeTextRange),
+-			rectRanges: this._rectRangeListCache.map(serializeRectRange),
++			rectRanges: this._rectRangeListCache.flatMap(serializeRectRanges),
+ 			segmentId: this._currentSegmentId,
+ 			segmentPage: this._currentSegmentPage,
+ 			style: this._selectionStyle,
+@@ -3972,7 +4017,7 @@ let DocSelectionRenderService = class DocSelectionRenderService extends _univerj
+ 		this._addRectRangesToCache(rectRanges);
+ 		if (this._movingSelection$.observed) this._movingSelection$.next({
+ 			textRanges: this._rangeListCache.map(serializeTextRange),
+-			rectRanges: this._rectRangeListCache.map(serializeRectRange),
++			rectRanges: this._rectRangeListCache.flatMap(serializeRectRanges),
+ 			segmentId: this._currentSegmentId,
+ 			segmentPage: this._currentSegmentPage,
+ 			style: this._selectionStyle,
+@@ -5190,7 +5235,7 @@ const InnerPasteCommand = {
+ 			const docSkeletonManagerService = getCommandSkeleton(accessor, unitId);
+ 			if (!docSkeletonManagerService) return false;
+ 			const wholeBodySelected = (selectionInfo === null || selectionInfo === void 0 || (_selectionInfo$option2 = selectionInfo.options) === null || _selectionInfo$option2 === void 0 ? void 0 : _selectionInfo$option2.wholeDocument) === true || isWholeBodySelected(selections, rectRanges, originBody);
+-			const insertOffset = wholeBodySelected ? 0 : getDocRangeInsertOffset(selections, rectRanges);
++			const insertOffset = wholeBodySelected ? 0 : getDocRangeInsertOffset(selections, rectRanges, originBody);
+ 			if (insertOffset == null) return false;
+ 			selectionCutActions = getCutActionsFromDocRanges(selections, rectRanges, docDataModel, docSkeletonManagerService.getViewModel(), segmentId, wholeBodySelected);
+ 			pasteSelections = [{
+@@ -5308,7 +5353,9 @@ const InnerPasteCommand = {
+ 					len: body.dataStream.length
+ 				});
+ 			} else {
+-				const dos = _univerjs_core.BuildTextUtils.selection.delete([selection], body, memoryCursor.cursor, cloneBody, pasteSelections.length === 1);
++				// Deleting the selection takes the body the selection is in. The pasted body was passed here: its table cells and lists were then
++				// read as if they were in the document, which left some of the selected text and put its list on another paragraph (UR-061).
++				const dos = _univerjs_core.BuildTextUtils.selection.delete([selection], originBody, memoryCursor.cursor, cloneBody, pasteSelections.length === 1);
+ 				textX.push(...dos);
+ 			}
+ 			memoryCursor.reset();
+@@ -5616,7 +5663,7 @@ function getCutActionsFromDocRanges(textRanges, rectRanges, docDataModel, viewMo
+ function getReplaceDocRangesActions(textRanges, rectRanges, docDataModel, viewModel, segmentId, insertBody, wholeBodySelected = false) {
+ 	var _docDataModel$getSelf6;
+ 	const body = (_docDataModel$getSelf6 = docDataModel.getSelfOrHeaderFooterModel(segmentId)) === null || _docDataModel$getSelf6 === void 0 ? void 0 : _docDataModel$getSelf6.getBody();
+-	const insertOffset = wholeBodySelected || body && isWholeBodySelected(textRanges, rectRanges, body) ? 0 : getDocRangeInsertOffset(textRanges, rectRanges);
++	const insertOffset = wholeBodySelected || body && isWholeBodySelected(textRanges, rectRanges, body) ? 0 : getDocRangeInsertOffset(textRanges, rectRanges, body);
+ 	if (insertOffset == null) return null;
+ 	const cutActions = getCutActionsFromDocRanges(textRanges, rectRanges, docDataModel, viewModel, segmentId, wholeBodySelected);
+ 	const textX = new _univerjs_core.TextX();
+@@ -5635,8 +5682,17 @@ function getReplaceDocRangesActions(textRanges, rectRanges, docDataModel, viewMo
+ 		insertOffset
+ 	};
+ }
+-function getDocRangeInsertOffset(textRanges, rectRanges) {
+-	const insertOffset = [...Array.isArray(textRanges) ? textRanges : [], ...Array.isArray(rectRanges) ? rectRanges : []].filter((range) => range.startOffset != null && range.endOffset != null).reduce((offset, range) => Math.min(offset, range.startOffset), Number.POSITIVE_INFINITY);
++// A cell selection starts in its first cell. A selected table is deleted with its three opening marks, and rows that reach the last one leave
++// no cell behind them: count back to where the table was, or to the text behind it. Without this the text typed or pasted over the selection
++// was put a few characters too far, even behind the end of the document, which can then never be saved (UR-075).
++function getRangeInsertOffset({ startOffset, endOffset, spanEntireRow, spanEntireTable }, body) {
++	if (!body) return startOffset;
++	if (spanEntireTable) return startOffset - 3;
++	const rowEnd = spanEntireRow ? body.dataStream.indexOf(_univerjs_core.DataStreamTreeTokenType.TABLE_ROW_END, endOffset) : -1;
++	return rowEnd !== -1 && body.dataStream[rowEnd + 1] === _univerjs_core.DataStreamTreeTokenType.TABLE_END ? startOffset - 1 : startOffset;
++}
++function getDocRangeInsertOffset(textRanges, rectRanges, body) {
++	const insertOffset = [...Array.isArray(textRanges) ? textRanges : [], ...Array.isArray(rectRanges) ? rectRanges : []].filter((range) => range.startOffset != null && range.endOffset != null).reduce((offset, range) => Math.min(offset, getRangeInsertOffset(range, body)), Number.POSITIVE_INFINITY);
+ 	return Number.isFinite(insertOffset) ? insertOffset : null;
+ }
+ const CutContentCommand = {
+@@ -6303,6 +6359,9 @@ const DeleteRightCommand = {
  			const needDeleteGlyph = skeleton.findNodeByCharIndex(startOffset, segmentId, segmentPage);
  			const nextGlyph = skeleton.findNodeByCharIndex(startOffset + 1);
  			if (needDeleteGlyph.streamType === _univerjs_core.DataStreamTreeTokenType.PARAGRAPH && (nextGlyph === null || nextGlyph === void 0 ? void 0 : nextGlyph.streamType) === _univerjs_core.DataStreamTreeTokenType.SECTION_BREAK) return false;
@@ -30,7 +163,18 @@ index 71c91a2f47aa6a7c5bb8702dbaed8835c7a0a138..e8ab7c339f272c6c0514cc85455b41ac
  			if (needDeleteGlyph.content === "\r") result = await commandService.executeCommand(MergeTwoParagraphCommand.id, {
  				direction: _univerjs_core.DeleteDirection.RIGHT,
  				range: activeRange
-@@ -11547,6 +11561,20 @@ const DocCreateTableOperation = {
+@@ -7862,7 +7921,9 @@ const DOC_PASTE_OPTIONS = [
+ function getClipboardPlainText(doc) {
+ 	var _doc$body;
+ 	const token = _univerjs_core.DataStreamTreeTokenType;
+-	return (((_doc$body = doc.body) === null || _doc$body === void 0 ? void 0 : _doc$body.dataStream) ?? "").split(`${token.TABLE_CELL_END}${token.TABLE_CELL_START}`).join("	").split(`${token.TABLE_ROW_END}${token.TABLE_ROW_START}`).join("\n").replace(/\r\n/g, "").replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, "");
++	// A table ends without a paragraph mark of its own: put a line break there when something follows it, or the text below the table is
++	// joined to its last cell (UR-063).
++	return (((_doc$body = doc.body) === null || _doc$body === void 0 ? void 0 : _doc$body.dataStream) ?? "").split(`${token.TABLE_CELL_END}${token.TABLE_CELL_START}`).join("	").split(`${token.TABLE_ROW_END}${token.TABLE_ROW_START}`).join("\n").replace(/\x0F(?!$)/g, "\n").replace(/\r\n/g, "").replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, "");
+ }
+ function applyDocPasteMode(source, mode, style, text) {
+ 	var _body$paragraphs;
+@@ -11547,6 +11608,20 @@ const DocCreateTableOperation = {
  		const localeService = accessor.get(_univerjs_core.LocaleService);
  		const confirmService = accessor.get(_univerjs_core.IConfirmService);
  		const commandService = accessor.get(_univerjs_core.ICommandService);
@@ -51,7 +195,7 @@ index 71c91a2f47aa6a7c5bb8702dbaed8835c7a0a138..e8ab7c339f272c6c0514cc85455b41ac
  		const tableCreateParams = {
  			rowCount: 3,
  			colCount: 5
-@@ -11567,10 +11595,13 @@ const DocCreateTableOperation = {
+@@ -11567,10 +11642,13 @@ const DocCreateTableOperation = {
  			width: "auto",
  			title: { title: localeService.t("docs-ui.toolbar.table.insert") },
  			onConfirm: () => {
@@ -65,7 +209,7 @@ index 71c91a2f47aa6a7c5bb8702dbaed8835c7a0a138..e8ab7c339f272c6c0514cc85455b41ac
  				confirmService.close(COMPONENT_DOC_CREATE_TABLE_CONFIRM_ID);
  			}
  		});
-@@ -15013,6 +15044,16 @@ function getTableHorizontalViewportGeometry(tableLeft, tableWidth, viewport) {
+@@ -15013,6 +15091,16 @@ function getTableHorizontalViewportGeometry(tableLeft, tableWidth, viewport) {
  function hasHorizontalTableViewport(viewport) {
  	return viewport != null && (viewport.leadingInsetLeft ?? 0) + viewport.contentWidth + (viewport.trailingInsetRight ?? 0) > viewport.viewportWidth;
  }
@@ -82,7 +226,7 @@ index 71c91a2f47aa6a7c5bb8702dbaed8835c7a0a138..e8ab7c339f272c6c0514cc85455b41ac
  let DocEventManagerService = class DocEventManagerService extends _univerjs_core.Disposable {
  	get hoverParagraph() {
  		return this._hoverParagraph$.value;
-@@ -15031,7 +15072,7 @@ let DocEventManagerService = class DocEventManagerService extends _univerjs_core
+@@ -15031,7 +15119,7 @@ let DocEventManagerService = class DocEventManagerService extends _univerjs_core
  		this._context = _context;
  		this._docSkeletonManagerService = _docSkeletonManagerService;
  		_defineProperty(this, "_hoverCustomRanges$", new rxjs.BehaviorSubject([]));
@@ -91,7 +235,7 @@ index 71c91a2f47aa6a7c5bb8702dbaed8835c7a0a138..e8ab7c339f272c6c0514cc85455b41ac
  		_defineProperty(this, "_clickCustomRanges$", new rxjs.Subject());
  		_defineProperty(this, "clickCustomRanges$", this._clickCustomRanges$.asObservable());
  		_defineProperty(this, "_pointerDownCustomRanges$", new rxjs.Subject());
-@@ -15085,11 +15126,13 @@ let DocEventManagerService = class DocEventManagerService extends _univerjs_core
+@@ -15085,11 +15173,13 @@ let DocEventManagerService = class DocEventManagerService extends _univerjs_core
  	}
  	_initPointer() {
  		let preCursor = _univerjs_engine_render.CURSOR_TYPE.TEXT;
@@ -107,7 +251,7 @@ index 71c91a2f47aa6a7c5bb8702dbaed8835c7a0a138..e8ab7c339f272c6c0514cc85455b41ac
  		}));
  	}
  	_initResetDirty() {
-@@ -16624,7 +16667,7 @@ function getTableDisabledObservable(accessor) {
+@@ -16624,7 +16714,7 @@ function getTableDisabledObservable(accessor) {
  	const docSelectionManagerService = accessor.get(_univerjs_docs.DocSelectionManagerService);
  	const univerInstanceService = accessor.get(_univerjs_core.IUniverInstanceService);
  	return new rxjs.Observable((subscriber) => {
@@ -116,7 +260,7 @@ index 71c91a2f47aa6a7c5bb8702dbaed8835c7a0a138..e8ab7c339f272c6c0514cc85455b41ac
  			if (selection == null) {
  				subscriber.next(true);
  				return;
-@@ -16661,7 +16704,11 @@ function getTableDisabledObservable(accessor) {
+@@ -16661,7 +16751,11 @@ function getTableDisabledObservable(accessor) {
  				}
  			}
  			subscriber.next(false);
@@ -129,7 +273,17 @@ index 71c91a2f47aa6a7c5bb8702dbaed8835c7a0a138..e8ab7c339f272c6c0514cc85455b41ac
  		return () => subscription.unsubscribe();
  	});
  }
-@@ -25430,6 +25477,9 @@ let DocResizeRenderController = class DocResizeRenderController extends _univerj
+@@ -21838,7 +21932,8 @@ let DocMoveCursorController = class DocMoveCursorController extends _univerjs_co
+ 	_isRenderableCursorOffset(skeleton, dataStream, cursor, segmentId, segmentPage) {
+ 		if (cursor < 0 || cursor >= dataStream.length) return false;
+ 		if (this._getNonRenderableCursorTokens().includes(dataStream[cursor])) return false;
+-		return skeleton.findNodePositionByCharIndex(cursor, true, segmentId, segmentPage) != null;
++		// Look for the cell itself: a covered cell has the position of the merged cell that covers it, and the arrow keys would turn back there (UR-080).
++		return skeleton.findNodeByCharIndex(cursor, segmentId, segmentPage) != null;
+ 	}
+ 	_normalizeWholeEntityRanges(customRanges, cursor, direction) {
+ 		customRanges.filter((range) => range.wholeEntity && range.startIndex < cursor && range.endIndex >= cursor).forEach((range) => {
+@@ -25430,6 +25525,9 @@ let DocResizeRenderController = class DocResizeRenderController extends _univerj
  	_initResize() {
  		this.disposeWithMe((0, _univerjs_core.fromEventSubject)(this._context.engine.onTransformChange$).pipe((0, rxjs.throttleTime)(0, rxjs.animationFrameScheduler)).subscribe(() => this._refreshLayoutAndSelection()));
  		this.disposeWithMe(this._sidebarService.sidebarOptions$.pipe((0, rxjs.observeOn)(rxjs.animationFrameScheduler)).subscribe(() => this._refreshLayoutAndSelection()));
@@ -139,7 +293,17 @@ index 71c91a2f47aa6a7c5bb8702dbaed8835c7a0a138..e8ab7c339f272c6c0514cc85455b41ac
  	}
  	_refreshLayoutAndSelection() {
  		if (this._disposed) return;
-@@ -30471,6 +30521,15 @@ function isSheetFormulaEditor(editorUnitId, univerInstanceService) {
+@@ -27758,7 +27856,8 @@ let DocParagraphMenuService = class DocParagraphMenuService extends _univerjs_co
+ 					this.hideParagraphMenu(true);
+ 					return;
+ 				}
+-				this._docSelectionManagerService.textSelection$.pipe((0, rxjs.first)()).subscribe(() => {
++				// The editor may be disposed before the selection changes again: first() then throws an EmptyError that nothing catches (UR-062).
++				this._docSelectionManagerService.textSelection$.pipe((0, rxjs.take)(1)).subscribe(() => {
+ 					if (!this._isCursorInActiveParagraph()) this.hideParagraphMenu(true);
+ 				});
+ 			},
+@@ -30471,6 +30570,15 @@ function isSheetFormulaEditor(editorUnitId, univerInstanceService) {
  	const documentModel = univerInstanceService.getUnit(editorUnitId, _univerjs_core.UniverInstanceType.UNIVER_DOC);
  	return (documentModel === null || documentModel === void 0 || (_documentModel$getBod = documentModel.getBody()) === null || _documentModel$getBod === void 0 || (_documentModel$getBod = _documentModel$getBod.dataStream) === null || _documentModel$getBod === void 0 ? void 0 : _documentModel$getBod.startsWith("=")) ?? false;
  }
@@ -155,7 +319,7 @@ index 71c91a2f47aa6a7c5bb8702dbaed8835c7a0a138..e8ab7c339f272c6c0514cc85455b41ac
  function executeEditorUndoRedoCommand(options) {
  	var _univerInstanceServic;
  	const { commandId, commandService, editorUnitId, univerInstanceService } = options;
-@@ -30480,7 +30539,7 @@ function executeEditorUndoRedoCommand(options) {
+@@ -30480,7 +30588,7 @@ function executeEditorUndoRedoCommand(options) {
  	const shouldRestoreFocus = !shouldUseSheetEditorContext && previousFocusedUnitId !== null && previousFocusedUnitId !== editorUnitId;
  	if (!shouldUseSheetEditorContext && previousFocusedUnitId !== editorUnitId) univerInstanceService.focusUnit(editorUnitId);
  	commandService.executeCommand(commandId).finally(() => {
@@ -165,10 +329,67 @@ index 71c91a2f47aa6a7c5bb8702dbaed8835c7a0a138..e8ab7c339f272c6c0514cc85455b41ac
  }
  function createEditorUndoRedoKeyboardConfig(options) {
 diff --git a/lib/es/index.js b/lib/es/index.js
-index 2f6b43020902d1c3ea8b8e5bd41cdc07e04b3e51..eee93b7331ec54f2df7d630cba2032be18bd6665 100644
+index 2f6b43020902d1c3ea8b8e5bd41cdc07e04b3e51..ce3390be14850e461409308d3b2767a9ed615bbb 100644
 --- a/lib/es/index.js
 +++ b/lib/es/index.js
-@@ -3455,6 +3455,17 @@ let DocSelectionRenderService = class DocSelectionRenderService extends RxDispos
+@@ -2677,6 +2677,28 @@ var RectRange = class {
+ 	get spanEntireTable() {
+ 		return this.spanEntireRow && this.spanEntireColumn;
+ 	}
++	// A rect that touches merged cells keeps the two points of the pointer, while the whole area they reach is drawn. These are the offsets of that
++	// area, in the shape of any other rect: whole rows as one range, otherwise one range for each row. With the two points, deleting, cutting,
++	// copying and formatting missed some of the highlighted cells (UR-080).
++	getAreaOffsets() {
++		const { startRow, endRow, startColumn, endColumn, tableId } = this;
++		const viewModel = this._docSkeleton.getViewModel();
++		const rows = viewModel.findTableNodeById(tableId)?.children ?? [];
++		const merged = rangeIntersectsMergedCell(viewModel.getSnapshot().tableSource?.[tableId], {
++			startRowIndex: startRow,
++			endRowIndex: endRow,
++			startColumnIndex: startColumn,
++			endColumnIndex: endColumn
++		});
++		if (!merged || rows[endRow]?.children[endColumn] == null) return [{}];
++		const getOffsets = (first, last) => ({
++			startOffset: rows[first].children[startColumn].startIndex + 1,
++			endOffset: rows[last].children[endColumn].endIndex - 2,
++			startRow: first,
++			endRow: last
++		});
++		return this.spanEntireRow ? [getOffsets(startRow, endRow)] : rows.slice(startRow, endRow + 1).map((_, index) => getOffsets(startRow + index, startRow + index));
++	}
+ 	get startNodePosition() {
+ 		const { anchorNodePosition, focusNodePosition } = this;
+ 		return compareNodePositionInTable(anchorNodePosition, focusNodePosition) ? anchorNodePosition : focusNodePosition;
+@@ -3078,6 +3100,16 @@ function serializeTextRange(textRange) {
+ 		isActive: textRange.isActive()
+ 	};
+ }
++function serializeRectRanges(rectRange) {
++	const range = serializeRectRange(rectRange);
++	return rectRange.getAreaOffsets().map((offsets) => ({
++		...range,
++		...offsets
++	}));
++}
++function containsRectRange(outer, inner) {
++	return outer.tableId === inner.tableId && outer.startRow <= inner.startRow && outer.endRow >= inner.endRow && outer.startColumn <= inner.startColumn && outer.endColumn >= inner.endColumn;
++}
+ function serializeRectRange(rectRange) {
+ 	const serializedTextRange = serializeTextRange(rectRange);
+ 	const { startRow, startColumn, endRow, endColumn, tableId, spanEntireRow, spanEntireColumn, spanEntireTable } = rectRange;
+@@ -3382,7 +3414,9 @@ let DocSelectionRenderService = class DocSelectionRenderService extends RxDispos
+ 				if (textRange) this._addTextRange(textRange);
+ 			} else if (rangeType === DOC_RANGE_TYPE.RECT) {
+ 				const rectRange = getRectRangeFromCharIndex(startOffset, endOffset, scene, document, docSkeleton, rangeStyle, segmentId, segmentPage);
+-				if (rectRange) this._addRectRanges([rectRange]);
++				// Each row handed out for a rect with merged cells grows back to the whole rect: draw it once (UR-080).
++				if (rectRange && this._rectRangeList.some((range) => containsRectRange(range, rectRange))) rectRange.dispose();
++				else if (rectRange) this._addRectRanges([rectRange]);
+ 			} else if (rangeType === DOC_RANGE_TYPE.TEXT) try {
+ 				let textRange = null;
+ 				if (startNodePosition && endNodePosition) textRange = getTextRangeFromCharIndex(startNodePosition.isBack ? startOffset : startOffset - 1, endNodePosition.isBack ? endOffset : endOffset - 1, scene, document, docSkeleton, rangeStyle, segmentId, segmentPage, startNodePosition.isBack, endNodePosition.isBack);
+@@ -3455,6 +3489,17 @@ let DocSelectionRenderService = class DocSelectionRenderService extends RxDispos
  	focus() {
  		if (!this._input.hasAttribute("tabindex")) this._input.tabIndex = -1;
  		this._input.focus({ preventScroll: true });
@@ -186,7 +407,83 @@ index 2f6b43020902d1c3ea8b8e5bd41cdc07e04b3e51..eee93b7331ec54f2df7d630cba2032be
  	}
  	blur() {
  		this._input.blur();
-@@ -6275,6 +6286,9 @@ const DeleteRightCommand = {
+@@ -3657,7 +3702,7 @@ let DocSelectionRenderService = class DocSelectionRenderService extends RxDispos
+ 		return this._rangeList.map(serializeTextRange);
+ 	}
+ 	_getAllRectRanges() {
+-		return this._rectRangeList.map(serializeRectRange);
++		return this._rectRangeList.flatMap(serializeRectRanges);
+ 	}
+ 	getAllTextRanges() {
+ 		return this._getAllTextRanges();
+@@ -3871,7 +3916,7 @@ let DocSelectionRenderService = class DocSelectionRenderService extends RxDispos
+ 		this._addRectRangesToCache(rectRanges);
+ 		if (this._movingSelection$.observed) this._movingSelection$.next({
+ 			textRanges: this._rangeListCache.map(serializeTextRange),
+-			rectRanges: this._rectRangeListCache.map(serializeRectRange),
++			rectRanges: this._rectRangeListCache.flatMap(serializeRectRanges),
+ 			segmentId: this._currentSegmentId,
+ 			segmentPage: this._currentSegmentPage,
+ 			style: this._selectionStyle,
+@@ -3944,7 +3989,7 @@ let DocSelectionRenderService = class DocSelectionRenderService extends RxDispos
+ 		this._addRectRangesToCache(rectRanges);
+ 		if (this._movingSelection$.observed) this._movingSelection$.next({
+ 			textRanges: this._rangeListCache.map(serializeTextRange),
+-			rectRanges: this._rectRangeListCache.map(serializeRectRange),
++			rectRanges: this._rectRangeListCache.flatMap(serializeRectRanges),
+ 			segmentId: this._currentSegmentId,
+ 			segmentPage: this._currentSegmentPage,
+ 			style: this._selectionStyle,
+@@ -5162,7 +5207,7 @@ const InnerPasteCommand = {
+ 			const docSkeletonManagerService = getCommandSkeleton(accessor, unitId);
+ 			if (!docSkeletonManagerService) return false;
+ 			const wholeBodySelected = (selectionInfo === null || selectionInfo === void 0 || (_selectionInfo$option2 = selectionInfo.options) === null || _selectionInfo$option2 === void 0 ? void 0 : _selectionInfo$option2.wholeDocument) === true || isWholeBodySelected(selections, rectRanges, originBody);
+-			const insertOffset = wholeBodySelected ? 0 : getDocRangeInsertOffset(selections, rectRanges);
++			const insertOffset = wholeBodySelected ? 0 : getDocRangeInsertOffset(selections, rectRanges, originBody);
+ 			if (insertOffset == null) return false;
+ 			selectionCutActions = getCutActionsFromDocRanges(selections, rectRanges, docDataModel, docSkeletonManagerService.getViewModel(), segmentId, wholeBodySelected);
+ 			pasteSelections = [{
+@@ -5280,7 +5325,9 @@ const InnerPasteCommand = {
+ 					len: body.dataStream.length
+ 				});
+ 			} else {
+-				const dos = BuildTextUtils.selection.delete([selection], body, memoryCursor.cursor, cloneBody, pasteSelections.length === 1);
++				// Deleting the selection takes the body the selection is in. The pasted body was passed here: its table cells and lists were then
++				// read as if they were in the document, which left some of the selected text and put its list on another paragraph (UR-061).
++				const dos = BuildTextUtils.selection.delete([selection], originBody, memoryCursor.cursor, cloneBody, pasteSelections.length === 1);
+ 				textX.push(...dos);
+ 			}
+ 			memoryCursor.reset();
+@@ -5588,7 +5635,7 @@ function getCutActionsFromDocRanges(textRanges, rectRanges, docDataModel, viewMo
+ function getReplaceDocRangesActions(textRanges, rectRanges, docDataModel, viewModel, segmentId, insertBody, wholeBodySelected = false) {
+ 	var _docDataModel$getSelf6;
+ 	const body = (_docDataModel$getSelf6 = docDataModel.getSelfOrHeaderFooterModel(segmentId)) === null || _docDataModel$getSelf6 === void 0 ? void 0 : _docDataModel$getSelf6.getBody();
+-	const insertOffset = wholeBodySelected || body && isWholeBodySelected(textRanges, rectRanges, body) ? 0 : getDocRangeInsertOffset(textRanges, rectRanges);
++	const insertOffset = wholeBodySelected || body && isWholeBodySelected(textRanges, rectRanges, body) ? 0 : getDocRangeInsertOffset(textRanges, rectRanges, body);
+ 	if (insertOffset == null) return null;
+ 	const cutActions = getCutActionsFromDocRanges(textRanges, rectRanges, docDataModel, viewModel, segmentId, wholeBodySelected);
+ 	const textX = new TextX();
+@@ -5607,8 +5654,17 @@ function getReplaceDocRangesActions(textRanges, rectRanges, docDataModel, viewMo
+ 		insertOffset
+ 	};
+ }
+-function getDocRangeInsertOffset(textRanges, rectRanges) {
+-	const insertOffset = [...Array.isArray(textRanges) ? textRanges : [], ...Array.isArray(rectRanges) ? rectRanges : []].filter((range) => range.startOffset != null && range.endOffset != null).reduce((offset, range) => Math.min(offset, range.startOffset), Number.POSITIVE_INFINITY);
++// A cell selection starts in its first cell. A selected table is deleted with its three opening marks, and rows that reach the last one leave
++// no cell behind them: count back to where the table was, or to the text behind it. Without this the text typed or pasted over the selection
++// was put a few characters too far, even behind the end of the document, which can then never be saved (UR-075).
++function getRangeInsertOffset({ startOffset, endOffset, spanEntireRow, spanEntireTable }, body) {
++	if (!body) return startOffset;
++	if (spanEntireTable) return startOffset - 3;
++	const rowEnd = spanEntireRow ? body.dataStream.indexOf(DataStreamTreeTokenType.TABLE_ROW_END, endOffset) : -1;
++	return rowEnd !== -1 && body.dataStream[rowEnd + 1] === DataStreamTreeTokenType.TABLE_END ? startOffset - 1 : startOffset;
++}
++function getDocRangeInsertOffset(textRanges, rectRanges, body) {
++	const insertOffset = [...Array.isArray(textRanges) ? textRanges : [], ...Array.isArray(rectRanges) ? rectRanges : []].filter((range) => range.startOffset != null && range.endOffset != null).reduce((offset, range) => Math.min(offset, getRangeInsertOffset(range, body)), Number.POSITIVE_INFINITY);
+ 	return Number.isFinite(insertOffset) ? insertOffset : null;
+ }
+ const CutContentCommand = {
+@@ -6275,6 +6331,9 @@ const DeleteRightCommand = {
  			const needDeleteGlyph = skeleton.findNodeByCharIndex(startOffset, segmentId, segmentPage);
  			const nextGlyph = skeleton.findNodeByCharIndex(startOffset + 1);
  			if (needDeleteGlyph.streamType === DataStreamTreeTokenType.PARAGRAPH && (nextGlyph === null || nextGlyph === void 0 ? void 0 : nextGlyph.streamType) === DataStreamTreeTokenType.SECTION_BREAK) return false;
@@ -196,7 +493,18 @@ index 2f6b43020902d1c3ea8b8e5bd41cdc07e04b3e51..eee93b7331ec54f2df7d630cba2032be
  			if (needDeleteGlyph.content === "\r") result = await commandService.executeCommand(MergeTwoParagraphCommand.id, {
  				direction: DeleteDirection.RIGHT,
  				range: activeRange
-@@ -11519,6 +11533,20 @@ const DocCreateTableOperation = {
+@@ -7834,7 +7893,9 @@ const DOC_PASTE_OPTIONS = [
+ function getClipboardPlainText(doc) {
+ 	var _doc$body;
+ 	const token = DataStreamTreeTokenType;
+-	return (((_doc$body = doc.body) === null || _doc$body === void 0 ? void 0 : _doc$body.dataStream) ?? "").split(`${token.TABLE_CELL_END}${token.TABLE_CELL_START}`).join("	").split(`${token.TABLE_ROW_END}${token.TABLE_ROW_START}`).join("\n").replace(/\r\n/g, "").replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, "");
++	// A table ends without a paragraph mark of its own: put a line break there when something follows it, or the text below the table is
++	// joined to its last cell (UR-063).
++	return (((_doc$body = doc.body) === null || _doc$body === void 0 ? void 0 : _doc$body.dataStream) ?? "").split(`${token.TABLE_CELL_END}${token.TABLE_CELL_START}`).join("	").split(`${token.TABLE_ROW_END}${token.TABLE_ROW_START}`).join("\n").replace(/\x0F(?!$)/g, "\n").replace(/\r\n/g, "").replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, "");
+ }
+ function applyDocPasteMode(source, mode, style, text) {
+ 	var _body$paragraphs;
+@@ -11519,6 +11580,20 @@ const DocCreateTableOperation = {
  		const localeService = accessor.get(LocaleService);
  		const confirmService = accessor.get(IConfirmService);
  		const commandService = accessor.get(ICommandService);
@@ -217,7 +525,7 @@ index 2f6b43020902d1c3ea8b8e5bd41cdc07e04b3e51..eee93b7331ec54f2df7d630cba2032be
  		const tableCreateParams = {
  			rowCount: 3,
  			colCount: 5
-@@ -11539,10 +11567,13 @@ const DocCreateTableOperation = {
+@@ -11539,10 +11614,13 @@ const DocCreateTableOperation = {
  			width: "auto",
  			title: { title: localeService.t("docs-ui.toolbar.table.insert") },
  			onConfirm: () => {
@@ -231,7 +539,7 @@ index 2f6b43020902d1c3ea8b8e5bd41cdc07e04b3e51..eee93b7331ec54f2df7d630cba2032be
  				confirmService.close(COMPONENT_DOC_CREATE_TABLE_CONFIRM_ID);
  			}
  		});
-@@ -14985,6 +15016,16 @@ function getTableHorizontalViewportGeometry(tableLeft, tableWidth, viewport) {
+@@ -14985,6 +15063,16 @@ function getTableHorizontalViewportGeometry(tableLeft, tableWidth, viewport) {
  function hasHorizontalTableViewport(viewport) {
  	return viewport != null && (viewport.leadingInsetLeft ?? 0) + viewport.contentWidth + (viewport.trailingInsetRight ?? 0) > viewport.viewportWidth;
  }
@@ -248,7 +556,7 @@ index 2f6b43020902d1c3ea8b8e5bd41cdc07e04b3e51..eee93b7331ec54f2df7d630cba2032be
  let DocEventManagerService = class DocEventManagerService extends Disposable {
  	get hoverParagraph() {
  		return this._hoverParagraph$.value;
-@@ -15003,7 +15044,7 @@ let DocEventManagerService = class DocEventManagerService extends Disposable {
+@@ -15003,7 +15091,7 @@ let DocEventManagerService = class DocEventManagerService extends Disposable {
  		this._context = _context;
  		this._docSkeletonManagerService = _docSkeletonManagerService;
  		_defineProperty(this, "_hoverCustomRanges$", new BehaviorSubject([]));
@@ -257,7 +565,7 @@ index 2f6b43020902d1c3ea8b8e5bd41cdc07e04b3e51..eee93b7331ec54f2df7d630cba2032be
  		_defineProperty(this, "_clickCustomRanges$", new Subject());
  		_defineProperty(this, "clickCustomRanges$", this._clickCustomRanges$.asObservable());
  		_defineProperty(this, "_pointerDownCustomRanges$", new Subject());
-@@ -15057,11 +15098,13 @@ let DocEventManagerService = class DocEventManagerService extends Disposable {
+@@ -15057,11 +15145,13 @@ let DocEventManagerService = class DocEventManagerService extends Disposable {
  	}
  	_initPointer() {
  		let preCursor = CURSOR_TYPE.TEXT;
@@ -273,7 +581,7 @@ index 2f6b43020902d1c3ea8b8e5bd41cdc07e04b3e51..eee93b7331ec54f2df7d630cba2032be
  		}));
  	}
  	_initResetDirty() {
-@@ -16596,7 +16639,7 @@ function getTableDisabledObservable(accessor) {
+@@ -16596,7 +16686,7 @@ function getTableDisabledObservable(accessor) {
  	const docSelectionManagerService = accessor.get(DocSelectionManagerService);
  	const univerInstanceService = accessor.get(IUniverInstanceService);
  	return new Observable((subscriber) => {
@@ -282,7 +590,7 @@ index 2f6b43020902d1c3ea8b8e5bd41cdc07e04b3e51..eee93b7331ec54f2df7d630cba2032be
  			if (selection == null) {
  				subscriber.next(true);
  				return;
-@@ -16633,7 +16676,11 @@ function getTableDisabledObservable(accessor) {
+@@ -16633,7 +16723,11 @@ function getTableDisabledObservable(accessor) {
  				}
  			}
  			subscriber.next(false);
@@ -295,7 +603,17 @@ index 2f6b43020902d1c3ea8b8e5bd41cdc07e04b3e51..eee93b7331ec54f2df7d630cba2032be
  		return () => subscription.unsubscribe();
  	});
  }
-@@ -25402,6 +25449,9 @@ let DocResizeRenderController = class DocResizeRenderController extends Disposab
+@@ -21810,7 +21904,8 @@ let DocMoveCursorController = class DocMoveCursorController extends Disposable {
+ 	_isRenderableCursorOffset(skeleton, dataStream, cursor, segmentId, segmentPage) {
+ 		if (cursor < 0 || cursor >= dataStream.length) return false;
+ 		if (this._getNonRenderableCursorTokens().includes(dataStream[cursor])) return false;
+-		return skeleton.findNodePositionByCharIndex(cursor, true, segmentId, segmentPage) != null;
++		// Look for the cell itself: a covered cell has the position of the merged cell that covers it, and the arrow keys would turn back there (UR-080).
++		return skeleton.findNodeByCharIndex(cursor, segmentId, segmentPage) != null;
+ 	}
+ 	_normalizeWholeEntityRanges(customRanges, cursor, direction) {
+ 		customRanges.filter((range) => range.wholeEntity && range.startIndex < cursor && range.endIndex >= cursor).forEach((range) => {
+@@ -25402,6 +25497,9 @@ let DocResizeRenderController = class DocResizeRenderController extends Disposab
  	_initResize() {
  		this.disposeWithMe(fromEventSubject(this._context.engine.onTransformChange$).pipe(throttleTime(0, animationFrameScheduler)).subscribe(() => this._refreshLayoutAndSelection()));
  		this.disposeWithMe(this._sidebarService.sidebarOptions$.pipe(observeOn(animationFrameScheduler)).subscribe(() => this._refreshLayoutAndSelection()));
@@ -305,7 +623,17 @@ index 2f6b43020902d1c3ea8b8e5bd41cdc07e04b3e51..eee93b7331ec54f2df7d630cba2032be
  	}
  	_refreshLayoutAndSelection() {
  		if (this._disposed) return;
-@@ -30443,6 +30493,15 @@ function isSheetFormulaEditor(editorUnitId, univerInstanceService) {
+@@ -27730,7 +27828,8 @@ let DocParagraphMenuService = class DocParagraphMenuService extends Disposable {
+ 					this.hideParagraphMenu(true);
+ 					return;
+ 				}
+-				this._docSelectionManagerService.textSelection$.pipe(first()).subscribe(() => {
++				// The editor may be disposed before the selection changes again: first() then throws an EmptyError that nothing catches (UR-062).
++				this._docSelectionManagerService.textSelection$.pipe(take(1)).subscribe(() => {
+ 					if (!this._isCursorInActiveParagraph()) this.hideParagraphMenu(true);
+ 				});
+ 			},
+@@ -30443,6 +30542,15 @@ function isSheetFormulaEditor(editorUnitId, univerInstanceService) {
  	const documentModel = univerInstanceService.getUnit(editorUnitId, UniverInstanceType.UNIVER_DOC);
  	return (documentModel === null || documentModel === void 0 || (_documentModel$getBod = documentModel.getBody()) === null || _documentModel$getBod === void 0 || (_documentModel$getBod = _documentModel$getBod.dataStream) === null || _documentModel$getBod === void 0 ? void 0 : _documentModel$getBod.startsWith("=")) ?? false;
  }
@@ -321,7 +649,7 @@ index 2f6b43020902d1c3ea8b8e5bd41cdc07e04b3e51..eee93b7331ec54f2df7d630cba2032be
  function executeEditorUndoRedoCommand(options) {
  	var _univerInstanceServic;
  	const { commandId, commandService, editorUnitId, univerInstanceService } = options;
-@@ -30452,7 +30511,7 @@ function executeEditorUndoRedoCommand(options) {
+@@ -30452,7 +30560,7 @@ function executeEditorUndoRedoCommand(options) {
  	const shouldRestoreFocus = !shouldUseSheetEditorContext && previousFocusedUnitId !== null && previousFocusedUnitId !== editorUnitId;
  	if (!shouldUseSheetEditorContext && previousFocusedUnitId !== editorUnitId) univerInstanceService.focusUnit(editorUnitId);
  	commandService.executeCommand(commandId).finally(() => {

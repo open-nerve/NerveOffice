@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import arrayFormulaAnchorsSource from './array-formula-anchors.ts?raw'
 import cellLinksSource from './cell-links.ts?raw'
+import commandsSource from './commands.ts?raw'
 import * as commonUiApi from './common-ui.ts'
 import commonUiSource from './common-ui.ts?raw'
 import * as commonApi from './common.ts'
@@ -8,13 +9,25 @@ import commonSource from './common.ts?raw'
 import contextMenuSource from './context-menu.ts?raw'
 import csvArrayCellsSource from './csv-array-cells.ts?raw'
 import csvSheetCommandSource from './csv-sheet-command.ts?raw'
+import docBodyEditSource from './doc-body-edit.ts?raw'
 import docBodySource from './doc-body.ts?raw'
+import docClipboardSource from './doc-clipboard.ts?raw'
+import docDialogSource from './doc-dialog.ts?raw'
 import docDrawingRectSource from './doc-drawing-rect.ts?raw'
+import docImageEditSource from './doc-image-edit.ts?raw'
+import docImageKeysSource from './doc-image-keys.ts?raw'
+import docImageLayoutSource from './doc-image-layout.ts?raw'
+import docImageSelectionSource from './doc-image-selection.ts?raw'
 import docInputSource from './doc-input.ts?raw'
 import docInsertRangeSource from './doc-insert-range.ts?raw'
+import docLinkEditSource from './doc-link-edit.ts?raw'
+import docMenuSource from './doc-menu.ts?raw'
+import docOffsetsSource from './doc-offsets.ts?raw'
 import docSlashMenuSource from './doc-slash-menu.ts?raw'
+import docTableEditSource from './doc-table-edit.ts?raw'
 import docViewSource from './doc-view.ts?raw'
 import domMarkersSource from './dom-markers.ts?raw'
+import drawingPanelSource from './drawing-panel.ts?raw'
 import formulaProtocolSource from './formula-protocol.ts?raw'
 import imageCellsSource from './image-cells.ts?raw'
 import imageCleanupSource from './image-cleanup.ts?raw'
@@ -24,6 +37,7 @@ import imageInputInsertSource from './image-input-insert.ts?raw'
 import imageInputSource from './image-input.ts?raw'
 import imageJsonSource from './image-json.ts?raw'
 import imageServicesSource from './image-services.ts?raw'
+import imageSizeSource from './image-size.ts?raw'
 import imageStructureSource from './image-structure.ts?raw'
 import * as internalApi from './index.ts'
 import source from './index.ts?raw'
@@ -33,6 +47,7 @@ import linkShortcutSource from './link-shortcut.ts?raw'
 import localeServiceSource from './locale-service.ts?raw'
 import memoryLocalStorageSource from './memory-local-storage.ts?raw'
 import panelDebouncesSource from './panel-debounces.ts?raw'
+import pasteValuesSource from './paste-values.ts?raw'
 import { INTERNAL_API_REGISTRY } from './registry.ts'
 import registrySource from './registry.ts?raw'
 import resourceLoadGuardSource from './resource-load-guard.ts?raw'
@@ -92,16 +107,29 @@ const SOURCES: Readonly<Record<string, string>> = {
   'common-ui.ts': commonUiSource,
   'array-formula-anchors.ts': arrayFormulaAnchorsSource,
   'cell-links.ts': cellLinksSource,
+  'commands.ts': commandsSource,
   'context-menu.ts': contextMenuSource,
   'csv-array-cells.ts': csvArrayCellsSource,
   'csv-sheet-command.ts': csvSheetCommandSource,
   'doc-body.ts': docBodySource,
+  'doc-body-edit.ts': docBodyEditSource,
+  'doc-clipboard.ts': docClipboardSource,
+  'doc-dialog.ts': docDialogSource,
   'doc-drawing-rect.ts': docDrawingRectSource,
+  'doc-image-edit.ts': docImageEditSource,
+  'doc-image-keys.ts': docImageKeysSource,
+  'doc-image-layout.ts': docImageLayoutSource,
+  'doc-image-selection.ts': docImageSelectionSource,
   'doc-input.ts': docInputSource,
   'doc-insert-range.ts': docInsertRangeSource,
+  'doc-link-edit.ts': docLinkEditSource,
+  'doc-menu.ts': docMenuSource,
+  'doc-offsets.ts': docOffsetsSource,
   'doc-slash-menu.ts': docSlashMenuSource,
+  'doc-table-edit.ts': docTableEditSource,
   'doc-view.ts': docViewSource,
   'dom-markers.ts': domMarkersSource,
+  'drawing-panel.ts': drawingPanelSource,
   'formula-protocol.ts': formulaProtocolSource,
   'image-cells.ts': imageCellsSource,
   'image-cleanup.ts': imageCleanupSource,
@@ -111,6 +139,7 @@ const SOURCES: Readonly<Record<string, string>> = {
   'image-input-insert.ts': imageInputInsertSource,
   'image-json.ts': imageJsonSource,
   'image-services.ts': imageServicesSource,
+  'image-size.ts': imageSizeSource,
   'image-structure.ts': imageStructureSource,
   'injector.ts': injectorSource,
   'locale-service.ts': localeServiceSource,
@@ -118,6 +147,7 @@ const SOURCES: Readonly<Record<string, string>> = {
   'link-shortcut.ts': linkShortcutSource,
   'memory-local-storage.ts': memoryLocalStorageSource,
   'panel-debounces.ts': panelDebouncesSource,
+  'paste-values.ts': pasteValuesSource,
   'registry.ts': registrySource,
   'resource-load-guard.ts': resourceLoadGuardSource,
   'undo-focus.ts': undoFocusSource,

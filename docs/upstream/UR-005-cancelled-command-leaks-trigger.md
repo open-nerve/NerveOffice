@@ -7,6 +7,8 @@
 
 命令服务在调用 `beforeCommandExecuted` 监听之前就把命令压进执行栈，只在成功路径上释放。Facade 的 `BeforeCommandExecute`、`BeforeUndo`、`BeforeRedo` 取消命令的方式是在监听里抛出 `CanceledError`，命令服务捕获后返回 `false`，但栈项没有释放，会在实例的整个生命周期里一直留着。被 SDK 自己的权限检查拦下的命令同样如此：sheets 的 `SheetPermissionCheckController` 也是在 `beforeCommandExecuted` 监听里抛出 `CustomCommandExecutionError`（`blockExecuteWithoutPermission`），所以只读的工作簿里每一次被拦下的键入、粘贴、改格式都会在栈里留下一项（M2-P3 审查 A5）。之后在任何命令之外执行的 mutation（公式计算的开始、进度与完成通知、结果与结果写回等）都会在 `trigger` 里带上这个早已取消的命令 id；留下的是 COMMAND（例如被取消的撤销）时，连 mutation 已有的 `trigger` 也会被覆盖。M1-P4 的探针（1.0.1）在 Ctrl/Cmd+K 被入口守卫取消之后，看到公式的开始与完成通知带 `sheet.operation.insert-hyper-link-toolbar`；2026-09-28 用 1.0.1 在 Node.js 上复现了"取消一次操作"与"取消一次撤销"两种情形，并确认留下的 COMMAND 会覆盖已有的 `trigger`。SDK 自己有按 `trigger` 做判断的地方（例如公式是否因一次写入而重算、自动填充界面是否退出），但我们没有观察到功能上的影响。平台目前不受影响：变更检测与公式收齐都不看 `trigger`；M3 若要按 `trigger` 区分来源，需要先规避（DEF-020）。上游有一个未合并的 PR #7455 顺带修了这一点，并带有针对这一情形的测试。
 
+2026-12-26 补充（M6-P4，发布包 1.0.1，单元测试里实测）：处理函数或监听里抛错的命令同样留在栈里。文字文档粘贴的内容排不出来时，`doc.command.inner-paste` 排到一半抛错，之后在命令之外执行的正文变更都带上它的 `trigger`，docs 因此把它们记进撤销历史。平台退回这次粘贴的变更写明 `noHistory`，不受影响（`apps/web/src/editor/internal-api/doc-clipboard.ts` 的 `undoBrokenDocPaste`）。
+
 ## 已有的上游讨论
 
 - [#7455](https://github.com/dream-num/univer/pull/7455) feat(core): add result-aware command completion hook —— **打开、未合并**（2026-08-09 创建，最后更新 2026-08-11）。这个 PR 的主要目的是新增 `onCommandExecutionCompleted` 钩子，但它把 `executeCommand` / `syncExecuteCommand` 的执行放进 `try … finally { stackItemDisposable.dispose() }`，并新增测试 "Should report a before-listener rejection and remove its command from the trigger stack"（断言之后的 mutation `params.trigger` 为 `undefined`）。合并后会修复本问题。

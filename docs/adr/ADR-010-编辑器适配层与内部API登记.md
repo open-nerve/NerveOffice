@@ -536,3 +536,159 @@ Codex 合并前评审 CX2：文字文档改了“段落设置”的行距之后�
   - 文字文档与表格共用这个对话框，表格的查找替换一并改好（需求方同意）。直接打开的查找、替换面板不变；桌面的界面没有从替换面板收回查找面板的入口（`hideReplace` 只有移动端的设置调用）。
 - **测试（UR-053）**：对话框组件没有导出，只由插件启动时的 `ComponentsController`（也没有导出）登记，单元测试搭不出真实的对话框，按浏览器用例先失败：`specs/doc-editor/find-replace.spec.ts` 的“替换”与“表格里的文字”两条，补丁之前在 Chromium 上失败。表格的查找替换用例照旧回归。
 - **移除条件（UR-053）**：上游修复同一处之后，须通过上述浏览器用例，再移除本补丁。上游记录见 `docs/upstream/UR-053-find-input-focus-after-advanced.md`。
+
+## M6-P4 S2 的补充：表格前后的段落、浮动图片旁边的删除键（2026-12-26）
+
+- **问题**：engine-render 排版时丢掉表格开始之前没有段落结尾的文字，两张表格紧挨着时先后颠倒；数据都在，服务端照收。UR-051 只堵住了一条路，段落把手的“删除”、挪动段落、浮动图片旁边的删除键还造得出来（[S2 spec](../v0.1/M6-文字文档/specs/P4-S2-表格前后的段落与图片旁的删除.md) §1）。
+- **新增登记**（都在不连带表格的出口 `common.ts`，`internal-api/doc-body-edit.ts`）：
+  - `previewDocBodyEdit`：从 `doc.mutation.rich-text-editing` 的参数里读出正文的文字编辑，拼出执行之后的 `dataStream`。变更的内部写法（json1 的数组、TextX 的保留、插入、删除）只在这里认；认不出的交回 `undefined`，调用方照原样放行。
+  - `withDocParagraphs`：把缺的段落结尾用 core 公开的 `JSONX.compose` 接进同一次变更，并换算光标的偏移。撤销随之是一步。
+  - `insertDocParagraphs`：直接在一份正文里补，给加载时的规范用。
+- **依赖的 SDK 行为**：执行前的监听拿到的 `params` 与命令自己拿到的是同一个对象（core 的 `syncExecuteCommand`），所以改 `params.actions` 就改了要执行的内容；docs 的 `RichTextEditingMutation` 从它算撤销、交给历史。撤销与重做执行变更时，`params.trigger` 是它们的命令 id，守卫据此放行。
+- **平台的接线**（只在编辑时装，随编辑器销毁）：
+  - `profile/doc-table-paragraph-guard.ts`：规则在 `doc-table-paragraphs.ts`，与加载时的规范共用。审查之后另加一条：缺的段落补上之后，正文仍不以段落结尾加分节符结束的，取消这次变更（UR-075 的兜底，[S2 spec](../v0.1/M6-文字文档/specs/P4-S2-表格前后的段落与图片旁的删除.md) §3）；
+  - `profile/doc-anchor-delete.ts`：两条删除命令执行之前，经 Facade 把光标挪到零宽锚点的另一边。只用公开的接口，不在登记之列。
+- **不打补丁**：UR-051 保留，段末按 Delete 什么也不做；没有它，守卫也不会丢内容，只是会多出一次等于没做的修改。
+- **测试**：`internal-api/doc-body-edit.test.ts` 用随机的变更核对预览与真实的 `JSONX.apply` 逐次相同；`profile/doc-table-paragraph-guard.test.ts` 用真实的 SDK 执行、撤销；E2E `specs/doc-editor/table-edges.spec.ts`。
+- **移除条件**：上游排版时不再丢掉表格之前的文字，或者编辑命令自己保证表格前后有段落；届时 E2E 的几条在去掉守卫之后仍通过，再移除。
+
+## M6-P4 S3 的补充：接管文字文档的链接命令（2026-12-26）
+
+- **问题**：SDK 的链接表单与平台的地址规则不一致，写坏 `mailto:`，没写成时丢掉输入；修改时重写文字；取消时只去掉第一截（UR-055）。要改它得给 docs-hyper-link-ui 新打补丁，而命令都按 id 执行，换掉处理函数就够（[S3 spec](../v0.1/M6-文字文档/specs/P4-S3-超链接.md) §2）。
+- **新增登记**：
+  - `replaceCommand`（`common.ts`，`internal-api/commands.ts`）：撤掉 SDK 登记的一条命令，用同一个 id 登记平台的。插件启动之后才能调用；SDK 里没有这条命令时抛错，升级之后改了名当场就知道。表格接管插入图片的两条命令（`image-input.ts`）用的是同一种做法，那里另有自己的登记。
+  - `replaceDocMenuButton`（`common-ui.ts`，`internal-api/doc-menu.ts`）：按键换掉一个菜单按钮的工厂，先后与宫格位置不变。SDK 的工厂自己决定禁用，菜单配置只能给固定值，去不掉。
+  - `linkDocText`、`replaceWithDocLink`（`common.ts`，`internal-api/doc-link-edit.ts`）：用 core 公开的 TextX、JSONX 拼出链接的变更。
+  - `docTextSelections`、`focusDoc`（`common-ui.ts`，`internal-api/doc-view.ts`）：读正文里的全部文字选区；把键盘焦点放回这份文档（`ILayoutService.focus`，与 UR-049 的补丁同一个入口）。
+  - `openDocDialog`（`common-ui.ts`，`internal-api/doc-dialog.ts`，审查之后加的）：平台自己的对话框直接用 ui 的 `IDialogService`。Facade 的 `openDialog` 在查找面板开着时第一次画不出来，关上时又把查找面板一起清掉（UR-066）。
+- **依赖的 SDK 行为**：
+  - 处理函数里执行的 mutation 带上这条命令的 id 作 `trigger`（core 的 `_attachMutationTrigger`），撤销栈与选区靠它，所以变更必须在 COMMAND 里执行；
+  - 保留动作带 `customRanges` 时，SDK 先在两端把区间拆开，再把落在里面的整个换掉，给空的就是去掉；
+  - `mergeContinuousRanges` 去掉 id 里 `$` 起的部分，合并相邻且地址相同的几截，再重新编号。contracts 的 `checkDocLinkRange` 据此放宽 id 的写法。
+- **不打补丁**。`@univerjs/design` 的 `Button`、`Input` 加进公开值的白名单（`eslint.config.ts`），平台的对话框用它们画。
+- **测试**：`internal-api/` 下 `commands`、`doc-menu`（用 docs-hyper-link-ui 真实的菜单表）、`doc-link-edit`（真实的 JSONX 执行与撤销）、`doc-view` 各一份，`doc-links/link-policy.test.ts` 用真实的 docs 插件走完整流程；E2E `specs/doc-editor/links.spec.ts`。
+- **移除条件**：上游的表单改用可以由宿主给出的地址规则、写不成时留着输入，并修复 UR-055 之后，再评估退回 SDK 的表单。UR-066 修好之后，`doc-dialog.ts` 可以退回 Facade 的写法：`doc-dialog.test.ts` 有一条核对 SDK 的那两处，改了会先失败。
+
+## M6-P4 S4 的补充：接管文字文档插入图片的命令（2026-12-26）
+
+- **问题**：SDK 插入图片的流程有五处不能用：全部图片并行上传；另建 `Image` 加载地址量尺寸，绕过平台的读取；落点在点击时记下，上传期间改了正文就过时；段落把手设下的插入位置既不用也不清；空白文档的第一张落在第二段（[S4 spec](../v0.1/M6-文字文档/specs/P4-S4-图片.md) §1）。命令都按 id 执行，照 S3 换掉处理函数，不打补丁。
+- **新增登记**（`common.ts`）：
+  - `insertDocImage`（`internal-api/doc-image-edit.ts`）：拼出插入一张图片的变更，占位、图片数据与先后在同一次里。不用 core 的 `BuildTextUtils.drawing.add`：它把位置 0 改成 1，也不能单独成段；
+  - `docOffsetAfter`、`docRangesAfter`（`internal-api/doc-offsets.ts`）：用 docs 公开的 `transformDocumentTextRanges` 换算一次变更之后的偏移与选区；
+  - `docCellsSelected`、`onDocSelectionChange`、`flushDocHistory`（同一个文件）：选中的是不是几个单元格；选区变了的通知；把攒着的键入先收进历史；
+  - `onDocBodyChange`（同一个文件，审查之后加的）：正文每变一次的通知，换算插入位置用。原来听命令执行之后的事件：SDK 的排版也听它、排在前面，排版抛错时平台收不到这一次，却收得到接着退回的那一次，记着的位置就偏了；
+  - `platformImage`、`fitImageSize`（`internal-api/image-size.ts`）：插入之前对地址与尺寸的核对与缩放，从表格的 `image-input-insert.ts` 抽出来共用。
+- **新增登记**（`common-ui.ts`）：
+  - `installDocImageKeys`（`internal-api/doc-image-keys.ts`）：选中图片之后补上另一个删除键，加上 Esc；
+  - `keepImageLeftOnWrap`（`internal-api/doc-image-wrap.ts`）：图片由嵌入型改成浮动时，按排版结果重写水平位置，留在画面上原来的地方（UR-057）。S10 改为接管整条命令，这一项去掉，见下；
+  - `hideDrawingArrange`（`internal-api/drawing-panel.ts`）：把 drawing-ui 登记的组件 `drawing-ui.arrange` 换成什么也不画的，收起侧栏的“层级”；
+  - `replaceDocMenuButton` 多收三样：与键不同的命令、执行时的参数、平台自己算的禁用（一订阅就先算一次）；
+  - `selectedDocImages`、`deselectDocImages`（`internal-api/doc-image-selection.ts`，审查之后加的）：选中的是哪几张图片，取消选中。SDK 选中图片时让文字选区盖住占位，反过来文字选区去了别处图片仍算选中，平台据此取消（S4 spec §6.5）；
+  - `docCaretInView`（`internal-api/doc-view.ts`，审查之后加的）：光标在画面里露出来没有。看不见时插入图片的变更带 `isEditing: false`，画面不被拉回光标处（S4 spec §4.4）。
+- **依赖的 SDK 行为**：
+  - 变更带着 `textRanges` 执行时，SDK 当即按它更新选区；给空的就不动选区；`isEditing` 不写算真，为真时把光标滚进画面；
+  - `docRangesAfter` 用的换算两端同一个方向，选中了内容的，末端由平台换另一个方向再算一次；
+  - 变更执行之后，SDK 按路径认出新加、去掉的图片，再交给画面（`getAddOrRemoveDrawings`）；
+  - 焦点在对话框、查找框这类输入框里时，SDK 刷新选区不抢焦点（`_shouldPreserveExternalFocus`）；
+  - 隐藏输入框得到焦点时，SDK 当即让图片响应点击（UR-056）；`doc.command.move-inline-drawing` 只带 `needRefreshDrawings` 时只重画图片（P3 起表格守卫就用；UR-058 起初也用它，S10 起改为补排一次）；
+- **测试**：`internal-api/` 下 `doc-image-edit`（与 SDK 自己的写法逐项对照）、`doc-offsets`、`doc-image-keys`、`drawing-panel`、`image-size` 各一份，`doc-images/image-policy.test.ts` 用真实的 docs 插件走完整流程；E2E `specs/doc-editor/images.spec.ts`。
+- **移除条件**：上游逐张上传、按上传的响应定尺寸、插入那一刻再定位置，并且会用、会清段落把手的位置之后，再评估退回 SDK 的流程。点图片之前先放回焦点（`image-click-focus.ts`）另看 UR-056：单元测试用的是替身，看不出上游改了；升级时去掉它，`images.spec.ts` 的“第一次点图片就选中它”照样通过就不用留。
+
+## M6-P4 S5 的补充：文字文档粘贴的入口与拖放的位置（2026-12-26）
+
+- **问题**：粘贴图片文件时，SDK 不收图片却仍插入一个空段落；拖文件进来，浏览器会打开它、离开当前页面（[S5 spec](../v0.1/M6-文字文档/specs/P4-S5-图片的粘贴与拖放.md) §1）。
+- **新增登记**（`common-ui.ts`）：
+  - `interceptDocPaste`（`internal-api/doc-clipboard.ts`）：在剪贴板服务的实例上包一层 `legacyPaste`。键盘、右键、段落把手与“粘贴选项”最后都到这一个方法。例外：浏览器不给用剪贴板接口时（用 http 访问），右键与段落把手贴的是本页刚复制、留在内存里的那一份，不经过它；清洗照常，只少了分流与说明，正式部署是 HTTPS，碰不到；服务自己的钩子要等内容转成正文之后才看得到，也不能取消；
+  - `placeDocCaretAt`（`internal-api/doc-view.ts`）：把光标放到页面上的一点。用 docs-ui 在触屏上点一下正文时的同一个调用（`DocSelectionRenderService.setCursorManually`），选中的图片先取消选中。键盘焦点在别的输入框里时 SDK 避让，要回到正文就再用一次 `focusDoc`。
+- **依赖的 SDK 行为**：`legacyPaste` 经 `this` 调用，“下一次按纯文本”的标记在它里面同步取走，所以要交给 SDK 的当即就交；SDK 的键盘粘贴只收四种图片（没有 GIF），所以键盘的分流在页面的捕获阶段做，不等到这里。
+- **测试**：`internal-api/doc-clipboard.test.ts`、`doc-view.test.ts`，`doc-paste/`、`doc-images/image-transfer.test.ts`，接线在 `doc-content.test.ts`；E2E `specs/doc-editor/image-transfer.spec.ts`。
+- **移除条件**：SDK 的剪贴板服务给出能在转换之前取消的钩子。
+
+## M6-P4 S6 的补充：文字文档的粘贴与复制（2026-12-26）
+
+- **问题**：SDK 把网页的 HTML 转成正文时丢内容（空行、删除线、`h6`），编号与链接会错位，多行代码块会让整份文档存不了（UR-060）；内部片段由任何网页都能伪造，不经清洗就写进文档；复制表格里的几格，贴出来的下标是错的（UR-059）。
+- **决定**：转换与清洗由平台做，SDK 的剪贴板服务只换掉用得到的几处，“粘贴选项”、本页刚复制的内容仍由它处理（[S6 spec](../v0.1/M6-文字文档/specs/P4-S6-粘贴与复制.md) §2）。
+- **新增登记**（`common-ui.ts`）：
+  - `replaceDocHtmlConverter`、`hookDocClipboard`、`transformCopiedHtml`（`internal-api/doc-clipboard.ts`），连同 S5 的 `interceptDocPaste`。其中 `replaceDocHtmlConverter` 换的是服务的**私有字段** `_htmlToUDM`。平台此前没有换过 SDK 的私有字段，这是第一处；接受的理由：SDK 没有别的入口，换在这里，同页复制、内部片段与粘贴选项的切换都仍由 SDK 处理；字段不在时打开编辑器就抛错，不会悄悄用回 SDK 的转换；
+  - `undoBrokenDocPaste`（同一个文件，审查之后加的）：包一层服务的**私有方法** `_paste`，方法不在时同样抛错。它自己接住排版抛出的错误、只交回 false，正文却已经改了；平台看到它说没成、历史却多了一项，就退回这一项（`rollback`），用户的上一步不动。它写的时候清空了重做，“粘贴选项”换一种方式时 SDK 正要重做先前贴的那一次，平台把那一项放回去。退回的变更写明 `noHistory`：抛错的命令留在执行栈上（UR-005），不写的话这次退回也会记成一步历史，撤销一次又把它带回来；
+  - `docLayoutFailed`（`internal-api/doc-view.ts`，审查之后加的）：打开之后 SDK 排出来了没有。SDK 创建文档时排版抛错，渲染单元没有登记上，生命周期却照样走到渲染完成；
+  - `DOC_FRAGMENT_TYPE`、`dropDocFragment`（同一个文件）：SDK 复制时写进剪贴板的完整片段，一份是自己的类型，一份编码之后放在 HTML 的注释里。两个写法 SDK 都没有导出；
+  - `docTextArea`（`internal-api/doc-view.ts`）：排版结果里正文的宽与左边的页边距（S10 之前叫 `docContentWidth`，只有宽）；
+  - `genTableSource`：docs-ui 公开导出的新建表格的数据。
+- **新增登记**（`common.ts`）：
+  - `createParagraphId`、`createSectionId`、`generateRandomId`、`validateDocBodyStructure`：core 公开导出，`doc-paste/doc-fragment.ts` 拼正文用；
+  - `namedColor`、`pasteListType`、`orderedListType`、`PASTE_LIST_TYPES`（`internal-api/paste-values.ts`）：有名字的颜色与预设的编号；
+  - `docImageDrawing`（`internal-api/doc-image-edit.ts`）、`docPartialCellsSelected`、`docSelectionKey`（`internal-api/doc-offsets.ts`）。
+- **去掉登记**：`IDocClipboardService` 不再直接交出去，只剩上面几个窄接口；P2 的 `profile/doc-paste-policy.ts` 随过渡期结束删去。
+- **依赖的 SDK 行为**：
+  - 转换器每次粘贴现取；内部片段、HTML 注释里的片段、本页刚复制的那一份都优先于它；
+  - `onBeforePaste` 能改正文与随它的数据，不能取消；`doc.command.inner-paste` 不看正文是不是空的，所以空的在执行前取消；
+  - `inner-paste` 收 `tableSource` 与 `drawings`，不收 `lists`：文档自己定义的编号带不过去，换成预设的。
+- **测试**：`internal-api/` 下 `doc-clipboard`、`paste-values`、`doc-view`、`doc-offsets`；`doc-paste/` 各模块一份，另有随机拼的内容；E2E `specs/doc-editor/paste.spec.ts`。SDK 升级时先看 `replaceDocHtmlConverter` 与这份用例。
+- **移除条件**：SDK 给出替换 HTML 转换的公开接口之后，不再动私有字段；转换与清洗的规则是平台策略，留着。例外是 UR-059：上游修好的那次升级里就要去掉 `copied-cells.ts` 的后移，否则移两次，链接又错位。它的单元测试用 1.0.1 的手写数据，看不出上游改了；每次升级都要跑 `paste.spec.ts` 的“表格里的几格”。
+
+## M6-P4 S10 的补充：浮动图片的位置与绕排（2026-12-26）
+
+- **问题**：SDK 1.0.1 的浮动图片在连续版式里，画、绕排、拖动与段落的起点各按各的算法：图片压着字，松手之后跑到别处，拖动之后接着打字还会改坏正文（[S10 spec](../v0.1/M6-文字文档/specs/P4-S10-浮动图片的位置与绕排.md) §2、§3，UR-068～UR-073）。
+- **决定**：不打补丁。平台写进文档的浮动位置只有一种：水平以页边距为准、竖直以段落为准，1.0.1 里只有它几处一致。改环绕方式的命令照 S3 接管；拖动的命令照旧，执行前改写它带的位置与占位；两样改完都再量一遍，竖直差多少补多少，合成一步撤销。图片的数据每变一次，比排版新就补排一次，SDK 排过的请它把图片重画一次。写的都是绝对的值，上游改好之后不会多算。
+- **新增登记**（`common.ts`）：
+  - `changeDocImages`、`DOC_IMAGE_WRAPS`、`isDocImageWrapStyle`、`floatingImagePosition`（`internal-api/doc-image-edit.ts`）：几张图片的环绕方式、位置与占位在同一次变更里改；
+  - `isPlacedFloating`、`changesDocImages`（同一个文件，审查之后加的）：位置已经是平台的写法没有；一次变更动了图片的数据没有，只打字、只改格式的不去看排版；
+  - `afterCommand`（`internal-api/commands.ts`）：命令执行完之后通知，排在 SDK 自己的监听后面。Facade 的 `CommandExecuted` 排在前面，那时 SDK 还没有重新排版。
+- **新增登记**（`common-ui.ts`）：
+  - `docImageLayout`、`relayoutChangedImages`（`internal-api/doc-image-layout.ts`）：从排版结果、从画布读图片的位置，段落的起点；补排一次，交回排了没有；
+  - `coverDocImages`（`internal-api/doc-image-selection.ts`）：把文字选区盖到图片的占位上；
+  - `hideDocDrawingPosition`（`internal-api/drawing-panel.ts`）：图片侧栏去掉“位置”；
+  - `docTextIn`、`laidOutLines`（`internal-api/doc-drawing-rect.ts`）：一个矩形里画着哪些字，只给测试用。
+- **去掉登记**：`keepImageLeftOnWrap`。
+- **依赖的 SDK 行为**：
+  - 图片的 `aLeft`、`aTop` 与各行的 `top`、`lineHeight` 是排版结果里的字段，不是公开的约定；
+  - 以页边距为准的水平位置在连续版式里多加一个页边距。上游改掉时已有文档要换算（DEF-105）；
+  - 变更之后，SDK 重新排过的图片数据与快照里的是同一个对象，没有排过就不是；
+  - 我们的文档总是一次排完、当即排完，命令执行完的通知里读到的就是新的排版结果；
+  - 带 `debounce: true` 的几次变更合成一步撤销，`flushPendingChanges` 收口；
+  - 图片侧栏是一个 `div`，里面依次是三块。
+- **测试**：`internal-api/doc-image-layout.test.ts` 在 jsdom 里跑 SDK 真实的排版，钉住上面几条；`doc-images/image-float.test.ts`；E2E `specs/doc-editor/image-float.spec.ts`。SDK 升级时先看这三份。
+- **移除条件**：上游修好 UR-057、UR-058、UR-068～UR-073 之后，退回 SDK 的两条命令；位置的写法与 DEF-105 一起定。
+
+## M6-P4 S11 的补充：接管文字文档表格的行列命令（2026-12-27）
+
+- **问题**：合并的格子只能随粘贴进来，SDK 画得对，它的四条行列命令与 Tab 却不看合并：增删之后合并的范围对不上，删行时丢字，Tab 停住；右方插入列还把底色、边框错开一列（[S11 spec](../v0.1/M6-文字文档/specs/P4-S11-合并的格子与行列命令.md) §1，UR-077～UR-079）。
+- **决定**：不打补丁。五条命令照 S3 换掉处理函数，要改哪几处由平台算好，正文与表格的属性在同一次变更里改，一步撤销。没有合并的表格，改出来的正文与属性、插入之后的光标都与 SDK 自己的命令相同；删除之后光标放在顶上来的那一格，SDK 总放回第一格。删除表格仍是 SDK 的。
+- **新增登记**（`common.ts`）：
+  - `editDocTable`、`emptyDocCells`、`copyDocContent`、`docContentIds`，类型 `DocBodyPatch`、`DocContentIds`、`DocTablePatch`（`internal-api/doc-table-edit.ts`）：拼一次变更；空格子的正文；一段正文的拷贝，段落与链接换新的 id；正文里已有的 id，一次改动只收一遍；
+  - `docSelectedCells`（`internal-api/doc-offsets.ts`）：选中的是哪几行哪几列，按画出来的范围。
+- **依赖的 SDK 行为**：
+  - 合并写在左上角的一格（`rowSpan`、`columnSpan`），被盖住的格子也在数据流里，两项都写 0；
+  - 矩形选区的 `startRow` 等四项已经按合并扩过；`startOffset`、`endOffset` 由补丁 UR-080 改成同一个范围（见 M6-P4 S7 的补充）；
+  - `getBodySliceForTextXAction` 只收整个落在一段里面的表格；撤销插回来的段落遇到已有的 id 会换一个。
+- **测试**：`doc-tables/` 三份（真实的变更、撤销与排版，另有随机的一串命令），`internal-api/doc-table-edit.test.ts`；E2E `specs/doc-editor/table-merges.spec.ts`。SDK 升级时先看 `table-policy.test.ts` 里与 SDK 对照的几条。
+- **移除条件**：上游的命令认得合并、规则与 S11 spec §3 相当之后，退回 SDK 的。
+
+## M6-P4 S7 的补充：十处补丁（2026-12-27）
+
+需求方 2026-12-27 定：前面几步与审查查出、平台这边没有合适地方处理的十处 SDK 1.0.1 缺陷，都补丁修 SDK（[S7 spec](../v0.1/M6-文字文档/specs/P4-S7-SDK补丁与真实样本.md)）。打补丁的包仍是 18 个。上游最新的 1.7.0 里只有 UR-062、UR-067 修好了，升级代替不了这些补丁。
+
+- **docs-ui**（ES、CJS 对称，说明文件 `patches/univer-native-focus.json`）：
+  1. **UR-061**：`InnerPasteCommand` 算“删掉选中的文字”时改传原文的正文，与同一个包里键入、回车、替换的写法一致。原来传的是粘贴进来的正文：里面表格每一格的段落结尾受保护、不许删，原文里同一位置的字就留了下来；里面有编号时，编号落到原文的另一段上。
+  2. **UR-062**：段落把手的菜单等下一次选区变化，由 `first()` 改成 `take(1)`。编辑器先销毁时，前者抛出没有人接的 `EmptyError`。
+  3. **UR-063**：`getClipboardPlainText` 在表格结束、后面还有内容的地方换行。原来“仅保留文本”时，表格的最后一格与下面的文字连在一起。
+  4. **UR-075**：`getDocRangeInsertOffset` 算换掉选区之后写进去的位置时，整张表格往前数 3（表格、行、格的开始标记随表格删掉），到最后一行为止的几行往前数 1（那里没有格子了，写在表格后面）。另收一个正文的参数，算写在哪里的两处调用都传；输入法命令自己的一处只看那个位置的格式与链接，不传，照旧取选区的开头。原来一律取选区的开头：写到后面的字里，字不够多时写到正文末尾的分节符后面，画面上看不见，服务端也不收，这份文档从此存不上。
+  5. **UR-080**（与下面 engine-render 的一处合起来修好）：`RectRange` 新增 `getAreaOffsets`，选区碰到合并的格子时按画出来的范围给偏移：选中整行是一个范围，否则每行一个，形状与没有合并时一样。交出选区的三处都用它；重新应用选区时，每行一个的范围各自扩成整块，只留一个。方向键改看这一格有没有真的排出来（`_isRenderableCursorOffset` 用 `findNodeByCharIndex`），照旧跳过被盖住的格子。原来交出去的是鼠标起止的两点，退格、剪切、复制、改格式、粘贴只管高亮的一部分。没有碰到合并的格子时，结果逐项不变。
+- **drawing-ui**（只改 ES，说明文件 `patches/univer-images.json`）：
+  6. **UR-064**（DEF-100）：图片浮动工具栏的下拉（`ToolbarDropdownButton`）打开着时不显示按钮的提示框；打开时记下焦点所在的元素，关上时焦点落空就还给它。做法同 design 的 UR-048。安装文件的首行说明同时补上 UR-050 与这一处（P3 审查 R8）。
+- **ui**（同上）：
+  7. **UR-065**：画布上弹出层的位置，一帧里取第一个值，也取最后一个（`throttleTime` 的 `leading`、`trailing`）。原来只取第一个：粘贴引起滚动时，弹出层停在滚动之前算出的位置，那里在画布外面，就不显示。
+- **engine-render**（同上）：
+  8. **UR-067**：挨着的几张嵌入型图片不再并成一组，一行放不下就折到下一行；浮动图片的占位（宽度为 0）照旧与旁边的图片同组。
+  9. **UR-074**：一行放不下的词一个字一个字地排，不再每排一行递归一层；末尾的空格与段落结尾留在一起，与上游后来的写法相同。收集一个词、把一组字放进一行时，也不再把全部的字当作一次调用的参数。原来词长到要排几百行，或者不换行的单元格里有十几万个字母时，栈溢出：这时正文已经改了，画面排不出来，再打开也是空白。
+  10. **UR-076**：紧挨在表格下面的那一段，只改文字时从 `contentStartIndex` 数位置（`DataStreamTreeNode` 的 `insertText`、`minus`）；字正好写在表格开始处时退回去重新整理全文。原来从表格开始的地方数，打的字排到段落结尾后面，删掉的字还画着，而正文是对的。
+  11. **UR-080** 的另一半：`findNodePositionByCharIndex` 遇到被合并盖住的格子，用盖住它的那一格的开头。这些格子不参加排版，原来找不到位置，经过表格的选区就整个丢掉：最后一格被合并掉的表格从外面拖不中、全选选不中，全选再复制少掉整张表格。
+- **跨模块**：docs-ui、ui、engine-render 两类编辑器共用。
+  - 单元格编辑器与编辑栏：选中一段再粘贴，走的就是 UR-061 改的命令，结果不变（`specs/editor/paste-images.spec.ts` 的两条对照）；单元格编辑器粘贴时只取纯文字、不带进表格，用不到 UR-063、UR-075、UR-080；
+  - 弹出层：表格编辑器里链接、批注、数据验证的浮层同样取最后的位置；
+  - 文字排版：表格里自动换行的富文本单元格、单元格编辑器同样。原来富文本单元格里有很长、不能断开的词时，整张表格一片空白（M5 已交付的范围），随之修好。表格的单元格图片一格只有一张，UR-067 不影响它；单元格的富文本里没有表格，UR-076 也不影响它。
+- **测试**：
+  - 真实 SDK 的单元测试，补丁之前有效失败：`internal-api/doc-paste-selection.test.ts`（UR-061）、`doc-table-selection.test.ts`（UR-075、080）、`doc-tables/table-selection.test.ts`（UR-080，走 SDK 真实的选区服务，另有随机造的一批）、`ui-canvas-popup-last-position.test.tsx`（UR-065）、`engine-render-inline-images-wrap.test.ts`（UR-067）、`engine-render-long-word.test.ts`（UR-074）、`engine-render-behind-table.test.ts`（UR-076，另与重新打开的排版逐字比较）；
+  - 浏览器用例，补丁之前在 Chromium 上失败：`specs/doc-editor/paste.spec.ts`（UR-061、063、065、074）、`images.spec.ts`（UR-064）、`image-transfer.spec.ts`（UR-067）、`extras.spec.ts`（UR-062）、`table-edges.spec.ts`（UR-075、076）、`table-merges.spec.ts`（UR-080）、`specs/editor/capabilities-formatting.spec.ts`（UR-074 的表格一条）。
+- **移除条件**：上游修复同一处之后，须通过上述用例，再逐项移除。UR-062、UR-067 在上游 1.7.0 已经修好，升级到那一版时先试着去掉；UR-064、UR-074 只修了一半。上游记录见 `docs/upstream/` 的同号文件。UR-074 移除之后，粘贴退回去的兜底（`undoBrokenDocPaste`、`docLayoutFailed`）仍留着：别的原因排不出来时照样要用。UR-075 移除之后，“写坏正文末尾的变更不执行”（`doc-table-paragraph-guard.ts`）同样留着。

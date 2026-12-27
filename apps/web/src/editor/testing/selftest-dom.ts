@@ -186,6 +186,7 @@ const ROLE_SELECTORS = {
   dialog: '[role="dialog"], [role="alertdialog"], dialog[open]',
   heading: 'h1, h2, h3, h4, h5, h6, [role="heading"]',
   menuitem: '[role="menuitem"]',
+  menuitemcheckbox: '[role="menuitemcheckbox"]',
   tab: '[role="tab"]',
   toolbar: '[role="toolbar"]',
 } as const
