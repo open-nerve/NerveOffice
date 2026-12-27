@@ -400,6 +400,21 @@ describe('页头的本机恢复操作', () => {
     expect(f.page.retryRecovery).toHaveBeenCalledOnce()
   })
 
+  it.each([
+    ['失去编辑权，读不到了', { mode: lost({ kind: 'not-found', error: new ApiError(404, 'NOT_FOUND', '不存在') }) }],
+    ['放弃本页的修改时读不到了，内容不存在', { load: { kind: 'not-found' }, mode: { kind: 'unavailable' } }],
+    ['另存为副本时才得知读不到了', { mode: lost({ kind: 'forced', by: undefined }, { copy: { kind: 'failed', error: new ApiError(404, 'NOT_FOUND', '不存在') } }) }],
+  ] satisfies [string, Partial<SheetEditorPageView>][])('%s，清理没有得出结论：页面上可以重新检查（M6-P5 S9）', (_case, patch) => {
+    const f = renderChrome({ ...patch, save: undefined, recovery: { ...recovery, decision: { kind: 'preserve', reason: 'offline' } } })
+    fireEvent.click(screen.getByRole('button', { name: '重新检查本机修改' }))
+    expect(f.page.retryRecovery).toHaveBeenCalledOnce()
+  })
+
+  it('失去编辑权、还读得到（包括另存因为别的原因没成）：本机的那一份由页面上的另存与放弃处理，不给重新检查', () => {
+    renderChrome({ mode: lost({ kind: 'forced', by: undefined }, { copy: { kind: 'failed', error: new NetworkError('断网') } }), save: undefined, recovery: { ...recovery, decision: { kind: 'preserve', reason: 'offline' } } })
+    expect(screen.queryByRole('button', { name: '重新检查本机修改' })).toBeNull()
+  })
+
   it('放弃先确认，取消不删除；确认始终使用打开时的原意图', async () => {
     const f = renderChrome({ mode: READING, save: undefined, recovery })
     const intent = Object.freeze({ updatedAt: recovery.updatedAt })

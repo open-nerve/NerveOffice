@@ -81,6 +81,7 @@ import { Alert, AlertDescription, Button, buttonVariants, PersonName, Phrase } f
 import { DetailRefreshProblem } from '../../shared/ui/refresh-problem.tsx'
 import { StatusRegion } from '../../shared/ui/status-region.tsx'
 import { ConfirmDialog } from '../confirmation/index.ts'
+import { foundUnreadable } from './edit-mode.ts'
 import { editorQueryClient } from './editor-query-client.ts'
 import { CONNECTION_WARNING_MS, localSaveIndicator } from './local-save-indicator.ts'
 import { RecoveryNotice } from './recovery/recovery-notice.tsx'
@@ -1230,6 +1231,7 @@ export function EditorChrome<Extension extends EditorChromeMembers<Extra, ImageS
       available={available}
       active={view.session === 'active' && !view.confirmingSession && view.sessionProblem === undefined && !blocked}
       reading={reading !== undefined || mode === undefined}
+      unreadable={mode !== undefined && foundUnreadable(mode)}
       entering={entering}
       canRestore={!blocked && reading?.canEdit === true && !reading.gone && reading.blocked === undefined && reading.damaged === undefined && reading.holder === undefined && reading.request === undefined && reading.takeover === undefined}
       onRestore={() => void page.enterEditing()}

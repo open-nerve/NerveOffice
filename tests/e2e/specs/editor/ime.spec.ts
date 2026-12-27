@@ -19,7 +19,7 @@
 // 的 inputPolicy=off，同一个组字控制器）。用到探针：标签 @test-build
 // DEF-107（M6-P5 S8；需求方 2026-12-27 决定在 P5 修）：拼音打到一半、还没选词时离开编辑。SDK 在组字中就把拼音写进单元格编辑器；离开时先提交开着的
 // 单元格、再捕获，不等组字结束，拼音就存进了表格。只选中有内容的单元格、直接打拼音的，第一个字母让编辑器打开、清空原有的内容，整格换成了拼音。
-// 现在开始离开的那一刻（交互屏障拦下输入之前）先撤回还没选定的拼音：打好的字照常提交；整个编辑只有这段拼音的，放弃这次编辑，原有的内容不动。
+// 现在开始离开的那一刻（交互屏障拦下输入之前）先撤回还没选定的拼音：打好的字照常提交；整次编辑里只打过拼音的，放弃这次编辑，原有的内容不动。
 // 文字文档的同一组在 specs/doc-editor/reliability.spec.ts、specs/doc-editor/ime.spec.ts。合成的组字不随失焦结束：真实的输入法在旧页失去焦点时
 // 多半先把字母上屏，成了普通的文字，所以人真会碰到的是走开、在另一台设备上接手
 import type { Page } from '@playwright/test'
@@ -226,54 +226,72 @@ const HALF = ['n', 'ni', 'nihao']
 /** 组字之前打好的字 */
 const TYPED = '已经打的'
 
-/** 开始编辑的三种样子（CELL 里已经有“abcdef”） */
+/** 停在哪里的几种样子（CELL 里已经有“abcdef”） */
 interface HalfTyped {
   readonly title: string
-  /** 组字所在的隐藏输入框 */
-  readonly inputId: string
-  /** 开始编辑，交回编辑器里拼音前面的文字 */
-  readonly start: (page: Page) => Promise<string>
+  /** 开始编辑，停在那里 */
+  readonly stop: (page: Page) => Promise<void>
   /** 离开之后单元格里应有的文字 */
   readonly kept: string
 }
 
+/** 拼音打到一半停在那里：核对它在编辑器里、跟在 typed 后面（离开时要从这里拿掉） */
+async function composeHalf(page: Page, inputId: string, typed: string): Promise<void> {
+  await dispatchImeGroups(page, composingGroups(HALF), { inputId })
+  await expect.poll(async () => formulaBarText(page), { message: '组字中 SDK 把拼音写进编辑器' }).toBe(`${typed}${HALF.at(-1) ?? ''}`)
+}
+
+/** 只选中 CELL、直接打一段拼音又取消（按 Esc，或者把字母删光）：编辑器还开着，SDK 已经清空原有的内容，里面什么也没有 */
+async function composeAndCancel(page: Page): Promise<void> {
+  await selectFilledCell(page)
+  await dispatchImeGroups(page, composingGroups(['c', 'ceshi']), { inputId: CELL_EDITOR_INPUT })
+  await expect.poll(async () => formulaBarText(page)).toBe('ceshi')
+  await dispatchImeGroups(page, [[{ type: 'compositionupdate', data: '' }, { type: 'compositionend', data: '' }]], { inputId: CELL_EDITOR_INPUT })
+  await expect.poll(async () => formulaBarText(page), { message: '取消之后里面什么也没有' }).toBe('')
+}
+
 const IN_CELL: HalfTyped = {
   title: '双击打开单元格，打了字接着打',
-  inputId: CELL_EDITOR_INPUT,
-  start: async (page) => {
+  stop: async (page) => {
     await editInCell(page)
     await page.keyboard.insertText(TYPED)
-    return `${BASE}${TYPED}`
+    await composeHalf(page, CELL_EDITOR_INPUT, `${BASE}${TYPED}`)
   },
   kept: `${BASE}${TYPED}`,
 }
 
 const IN_FORMULA_BAR: HalfTyped = {
   title: '在编辑栏里打了字接着打',
-  inputId: FORMULA_BAR_INPUT,
-  start: async (page) => {
+  stop: async (page) => {
     await editInFormulaBar(page)
     await page.keyboard.insertText(TYPED)
-    return `${BASE}${TYPED}`
+    await composeHalf(page, FORMULA_BAR_INPUT, `${BASE}${TYPED}`)
   },
   kept: `${BASE}${TYPED}`,
 }
 
 const DIRECT_ON_CELL: HalfTyped = {
   title: '只选中有内容的单元格，直接打',
-  inputId: CELL_EDITOR_INPUT,
-  start: async (page) => {
+  stop: async (page) => {
     await selectFilledCell(page)
-    return ''
+    await composeHalf(page, CELL_EDITOR_INPUT, '')
   },
   kept: BASE,
 }
 
-/** 开始编辑，拼音打到一半停在那里：核对它在编辑器里（离开时要从这里拿掉） */
-async function stopHalfway(page: Page, shape: HalfTyped): Promise<void> {
-  const typed = await shape.start(page)
-  await dispatchImeGroups(page, composingGroups(HALF), { inputId: shape.inputId })
-  await expect.poll(async () => formulaBarText(page), { message: '组字中 SDK 把拼音写进编辑器' }).toBe(`${typed}${HALF.at(-1) ?? ''}`)
+const DIRECT_TWICE: HalfTyped = {
+  title: '只选中有内容的单元格，直接打一段、取消，再打一段',
+  stop: async (page) => {
+    await composeAndCancel(page)
+    await composeHalf(page, CELL_EDITOR_INPUT, '')
+  },
+  kept: BASE,
+}
+
+const DIRECT_CANCELLED: HalfTyped = {
+  title: '只选中有内容的单元格，直接打一段又取消',
+  stop: composeAndCancel,
+  kept: BASE,
 }
 
 /** 新表格进入编辑，CELL 里的“abcdef”已经存上 */
@@ -287,11 +305,11 @@ async function openFilled(page: Page, person: TestUser): Promise<string> {
 }
 
 test.describe('DEF-107 拼音打到一半、还没选词时离开编辑（装着输入法事件的归一）', { tag: '@test-build' }, () => {
-  for (const shape of [IN_CELL, IN_FORMULA_BAR, DIRECT_ON_CELL]) {
+  for (const shape of [IN_CELL, IN_FORMULA_BAR, DIRECT_ON_CELL, DIRECT_TWICE, DIRECT_CANCELLED]) {
     test(`走开了，10 分钟没有操作（${shape.title}）：存上再释放编辑权，单元格里是“${shape.kept}”，没有拼音`, async ({ page }) => {
       await page.clock.install()
       const documentId = await openFilled(page, await createUser('sheet-half-idle', '作者'))
-      await stopHalfway(page, shape)
+      await shape.stop(page)
       await page.clock.fastForward('10:00')
       await waitForEditorAccess(page, 'read', 'steady')
       await expect(statusRegion(page)).toHaveText('10 分钟没有操作，已保存并释放编辑权')
@@ -305,7 +323,7 @@ test.describe('DEF-107 拼音打到一半、还没选词时离开编辑（装着
     const person = await createUser('sheet-half-device', '作者')
     const documentId = await openFilled(page, person)
     const asleep = await disconnectTab(page)
-    await stopHalfway(page, IN_CELL)
+    await IN_CELL.stop(page)
     await loginThroughApi(anotherDevice, person)
     await openReader(anotherDevice, documentId, 'steady')
     await takeOverHere(anotherDevice, 'steady')
@@ -323,7 +341,7 @@ test.describe('DEF-107 拼音打到一半、还没选词时离开编辑（装着
     // 另有没保存的修改，退出时才要保存
     await setCellValue(page, 'D4', '没保存的')
     const saves = await blockSaves(page)
-    await stopHalfway(page, DIRECT_ON_CELL)
+    await DIRECT_ON_CELL.stop(page)
     await startExitInPlace(page)
     await expect(saveStatus(page), '保存失败，留在编辑').toHaveText('保存失败，稍后自动重试')
     await waitForEditorAccess(page, 'edit')
@@ -333,6 +351,23 @@ test.describe('DEF-107 拼音打到一半、还没选词时离开编辑（装着
     await dispatchImeGroups(page, [commitGroup('webkit', DIRECT)], { inputId: CELL_EDITOR_INPUT })
     await page.keyboard.press('Enter')
     await expect.poll(async () => cellText(page, CELL), { message: '选好的词换掉了原来的内容' }).toBe(DIRECT)
+  })
+
+  // 边界：离开时已经照回车提交，选中的格移到下一格；同一次组字接着选定，词进下一格的编辑器，看得见，按 Esc 可以不要
+  test('双击打开单元格、打了字接着打拼音，退出编辑没成：打好的字已经在这一格里；同一次组字接着选定，词在下一格的编辑器里，没有丢', async ({ page }) => {
+    await openFilled(page, await createUser('sheet-half-next', '作者'))
+    const saves = await blockSaves(page)
+    await IN_CELL.stop(page)
+    await startExitInPlace(page)
+    await expect(saveStatus(page), '保存失败，留在编辑').toHaveText('保存失败，稍后自动重试')
+    await waitForEditorAccess(page, 'edit')
+    await saves.unblock()
+    expect(await cellText(page, CELL)).toBe(IN_CELL.kept)
+    await dispatchImeGroups(page, [commitGroup('webkit', DIRECT)], { inputId: CELL_EDITOR_INPUT })
+    await expect.poll(async () => formulaBarText(page), { message: '在下一格的编辑器里' }).toBe(DIRECT)
+    await page.keyboard.press('Enter')
+    await expect.poll(async () => cellText(page, 'B3')).toBe(DIRECT)
+    expect(await cellText(page, CELL), '打好的字不动').toBe(IN_CELL.kept)
   })
 
   test('正在存上、离开编辑的当口才开始打拼音，离开没成、留在编辑：选好的词照常进单元格', async ({ page }) => {

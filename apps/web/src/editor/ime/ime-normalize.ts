@@ -69,9 +69,9 @@ export interface ImeNormalizer {
   readonly settle: () => void
   /**
    * 收尾，并撤回还没选定的组字（见文件头）：有待发的 compositionend 照 settle 补发；认得的输入框上还在组字的，SDK 撤回写进去的文字。
-   * 监听不动；没有在组字时同 settle；可以重复调用。交回撤回了没有
+   * 监听不动；没有在组字时同 settle；可以重复调用
    */
-  readonly withdraw: () => boolean
+  readonly withdraw: () => void
   /** 有待发的 compositionend 先补发，再撤掉监听；可以重复调用 */
   readonly dispose: () => void
 }
@@ -231,20 +231,15 @@ export function normalizeImeEvents(view: Window, options: ImeNormalizeOptions): 
 
   return {
     settle: () => guarded(flush),
-    withdraw: () => {
-      let withdrew = false
-      guarded(() => {
-        flush()
-        const target = composing
-        if (target === undefined)
-          return
-        composing = undefined
-        lastUpdate = ''
-        withdrew = true
-        supply(target, 'compositionend', '')
-      })
-      return withdrew
-    },
+    withdraw: () => guarded(() => {
+      flush()
+      const target = composing
+      if (target === undefined)
+        return
+      composing = undefined
+      lastUpdate = ''
+      supply(target, 'compositionend', '')
+    }),
     dispose() {
       if (disposed)
         return

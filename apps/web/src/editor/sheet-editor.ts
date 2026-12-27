@@ -150,8 +150,8 @@ export interface SheetEditor {
   readonly settlePanels: () => Promise<void>
   /**
    * 收尾输入（M6-P3 S10，S3 独立审查 I-1）：编辑模式开始切换（退出编辑、失去编辑权等）、页面挂上交互屏障之前调用。输入策略当即补发
-   * 单元格编辑器与编辑栏里待发的组字结束，撤回还没选定的拼音（sheet-input-policy.ts 的 settle，M6-P5 S8；阅读时没有输入策略）；还没做完的图片操作
-   * 取消（M6-P4 S4：切换里最后一次捕获之后才插进来的图片会悄悄丢掉）。销毁之后什么也不做
+   * 单元格编辑器与编辑栏里待发的组字结束，撤回还没选定的拼音（sheet-input-policy.ts 的 settle；阅读时没有输入策略）；整次编辑里只打过拼音的，
+   * 放弃这次编辑（M6-P5 S8，DEF-107）；还没做完的图片操作取消（M6-P4 S4：切换里最后一次捕获之后才插进来的图片会悄悄丢掉）。销毁之后什么也不做
    */
   readonly settleInput: () => void
   /** 捕获：JSON.stringify(save())；捕获前不调用 Facade 的读取方法（它们可能改动模型） */
@@ -352,15 +352,7 @@ async function mount(options: CreateSheetEditorOptions, snapshot: WorkbookSnapsh
   // 输入策略（sheet-input-policy.ts，M6-P3 S2 spec §9，DEF-097）：只在编辑时装（阅读时不能输入）。在编辑器所在窗口的捕获阶段监听、按 id 现查
   // 两个编辑器的隐藏输入框，不需要它们已经建好；装在创建 Univer 之前，监听排在 SDK 的快捷键服务（构造时在窗口的捕获阶段监听 keydown）之前
   // （S3 spec §1.3、§6.3）
-  /** 工作簿建好之前没有 */
-  let liveWorkbook: Workbook | undefined
-  const inputPolicy = access === 'edit'
-    ? installSheetInputPolicy({
-        view: container.ownerDocument.defaultView ?? window,
-        cellEditorOpen: () => liveWorkbook?.isCellEditing() === true,
-        abortCellEdit: () => void liveWorkbook?.abortEditingAsync().catch((error: unknown) => reportError(error)),
-      })
-    : undefined
+  const inputPolicy = access === 'edit' ? installSheetInputPolicy({ view: container.ownerDocument.defaultView ?? window }) : undefined
   let univer: Univer
   try {
     univer = createEditorUniver({ access, locale: SHEET_ZH_CN, resourceGuard })
@@ -374,6 +366,7 @@ async function mount(options: CreateSheetEditorOptions, snapshot: WorkbookSnapsh
   if (inputPolicy !== undefined)
     cleanup.defer(() => inputPolicy.dispose())
   // 图片刷新只重读文档里仍引用的来源（M5R-M-11）：工作簿建好之前没有文档，全部重读；取不到（例如正在销毁）时同样全部重读
+  let liveWorkbook: { readonly save: () => unknown } | undefined
   const liveSources = (): ReadonlySet<string> | undefined => {
     try {
       return liveWorkbook === undefined ? undefined : liveAssetPaths(liveWorkbook.save(), location.origin)
@@ -445,13 +438,13 @@ async function mount(options: CreateSheetEditorOptions, snapshot: WorkbookSnapsh
   // 主线程模式：从这时起销毁之前都要先停下正在算的一轮（计算要到创建工作簿之后才开始；跟踪器从这里起看得到每一轮）
   if (formula.execution.kind === 'main-thread')
     rounds.round = formulaRoundOf(univerAPI, changes)
-  const cellEditing = watchCellEditing(univerAPI, snapshot.unitId, changes.onChange)
-  cleanup.defer(cellEditing.dispose)
-  const lifecycle = watchLifecycle({ univerAPI, installImagePolicy: async () => installRestrictedImageFunction(univer, location.origin) })
-  cleanup.defer(lifecycle.dispose)
   // 组合输入与面板的防抖（M3-P4）：只看页面上的 DOM 事件，与 SDK 无关；随编辑器销毁
   const composition = watchComposition(container.ownerDocument, { ignoreWithin: options.pageUi })
   cleanup.defer(composition.dispose)
+  const cellEditing = watchCellEditing(univerAPI, snapshot.unitId, changes.onChange, composition.composing)
+  cleanup.defer(cellEditing.dispose)
+  const lifecycle = watchLifecycle({ univerAPI, installImagePolicy: async () => installRestrictedImageFunction(univer, location.origin) })
+  cleanup.defer(lifecycle.dispose)
   const panels = watchPanelDebounces(container.ownerDocument, { ignoreWithin: options.pageUi })
   cleanup.defer(panels.dispose)
 
@@ -655,6 +648,9 @@ export async function createSheetEditor(options: CreateSheetEditorOptions): Prom
       if (disposed)
         return
       inputPolicy?.settle()
+      // 选中单元格直接打拼音，SDK 一打开编辑器就清空了原有的内容：拼音都撤回、取消了，随后的提交会把它换成空的，放弃这次编辑（同按 Esc）
+      if (cellEditing.emptyAfterComposing())
+        void workbook.abortEditingAsync().catch((error: unknown) => reportError(error))
       // 还没做完的图片操作一并取消（M6-P4 S4）：切换里最后一次捕获之后还要等释放编辑权，这时才插进来的图片会悄悄丢掉
       imageInput?.cancel()
     },

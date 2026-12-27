@@ -1488,7 +1488,7 @@ describe('真实来源进入页面的准备顺序', () => {
     expect(h.api.save).not.toHaveBeenCalled()
   })
 
-  it('编辑中得知读不到了（404）：旧的本机宿主关上、不会再有写入之后，才交给恢复流程清理本机的那一份（M6-P5 S9，DEF-108）', async () => {
+  it.each([['捕获得了本页的内容', false], ['捕获不了本页的内容', true]])('编辑中得知读不到了（404），%s：旧的本机宿主关上、不会再有写入之后，才交给恢复流程清理本机的那一份（M6-P5 S9，DEF-108）', async (_case, captureFails) => {
     const local = await localDrafts()
     const h = await recoverySetup({ localDrafts: local.options, editLease: { renew: async () => ({ ...RENEWED, localKeyVersion: 1 }) } })
     const closedAtDiscover: boolean[] = []
@@ -1496,16 +1496,25 @@ describe('真实来源进入页面的准备顺序', () => {
       closedAtDiscover.push(local.hosts.length > 0 && local.hosts.every(host => host.broken()))
     })
     await editing(h)
-    h.factory.last().edit('没同步的')
+    const writer = h.factory.last()
+    writer.edit('没同步的')
     await h.time.advance(DEFAULT_AUTOSAVE_LIMITS.captureQuietMs)
     await vi.waitFor(() => expect(local.store.rawDraft(h.key)).toBeDefined())
     expect(local.hosts.some(host => host.broken())).toBe(false)
+    if (captureFails) {
+      vi.spyOn(writer.editor, 'capture').mockImplementation(() => {
+        throw new Error('捕获出错')
+      })
+    }
     h.editLease.renew.mockRejectedValue(new ApiError(404, 'NOT_FOUND', '内容不存在'))
     await h.time.advance(HEARTBEAT_MS)
-    await vi.waitFor(() => expect(discover).toHaveBeenCalledOnce())
-    expect(closedAtDiscover).toEqual([true])
-    expect(modeOf(h.mode)).toMatchObject({ kind: 'lost', loss: { kind: 'not-found' }, readable: false })
-    expect(h.factory.last().snapshot, '页面上还是自己写的').toBe(snapshotOf('没同步的'))
+    await vi.waitFor(() => expect(discover).toHaveBeenCalled())
+    // 替身不给结论，所以会再交一次（local-check.ts）：每一次都在宿主关上之后
+    expect(closedAtDiscover).not.toContain(false)
+    expect(modeOf(h.mode)).toMatchObject({ kind: 'lost', loss: { kind: 'not-found' }, readable: false, captureFailed: captureFails })
+    // 页面上还是自己写的：捕获得了就用它以只读重建；捕获不了时编辑器留着，不换成载入的内容
+    expect(h.factory.last() === writer).toBe(captureFails)
+    expect(h.factory.last().snapshot).toBe(captureFails ? writer.snapshot : snapshotOf('没同步的'))
   })
 
   it('磁盘栅栏触发的核对不算本机锁被抢，服务端 elsewhere 且位置查询失败时仍显示别处接管', async () => {

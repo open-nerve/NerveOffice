@@ -13,6 +13,11 @@ export interface RecoveryNoticeProps {
   readonly available: boolean
   readonly active: boolean
   readonly reading: boolean
+  /**
+   * 不在阅读、页面已经得知读不到了（edit-mode.ts 的 foundUnreadable）：本机的那一份随之清掉（M6-P5 S9）。没有得出结论的可以重新检查；
+   * 核实时又读得到的，恢复与另存要重新加载之后再做
+   */
+  readonly unreadable: boolean
   readonly canRestore: boolean
   readonly entering: boolean
   readonly onRestore: () => void
@@ -96,8 +101,9 @@ export function RecoveryNotice(props: RecoveryNoticeProps) {
   const copy = reading && (copyRetry || (actionable && (copyIdle || view?.copy.kind === 'saving')))
   const discard = reading && actionable && view?.copy.kind !== 'done'
   const retryCleanup = view !== undefined && !changed && (view.cleanup?.kind === 'quota' || view.cleanup?.kind === 'failed' || view.cleanup?.kind === 'unavailable')
-  const retry = props.reading && view !== undefined && (changed || decision?.kind === 'preserve' || decision?.kind === 'refresh-key' || view.problem !== undefined)
-  const reload = (decision?.kind === 'preserve' && decision.reason === 'newer-format') || (view?.copy.kind === 'refused' && view.copy.refusal === 'outdated')
+  const readableAgain = props.unreadable && ready && (actionable || decision?.kind === 'confirmed' || (decision?.kind === 'preserve' && decision.reason === 'server'))
+  const retry = (props.reading || props.unreadable) && !readableAgain && view !== undefined && (changed || decision?.kind === 'preserve' || decision?.kind === 'refresh-key' || view.problem !== undefined)
+  const reload = readableAgain || (decision?.kind === 'preserve' && decision.reason === 'newer-format') || (view?.copy.kind === 'refused' && view.copy.refusal === 'outdated')
   const lines = view === undefined
     ? []
     : [

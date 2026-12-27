@@ -1478,6 +1478,40 @@ describe('文档页本机恢复的身份与早期错误', () => {
     expect(r.remove).toHaveBeenCalledTimes(2)
   })
 
+  it('编辑中得知读不到了、核实没有得出结论：原件不动；失去编辑权的页面上可以重新检查，核实读不到才清掉（M6-P5 S9）', async () => {
+    const r = await recoveryReader()
+    r.observe.mockResolvedValue({ ...r.original, record: { kind: 'absent' } })
+    const h = setup({ recoveryReader: () => r.reader, editLease: { renew: vi.fn(async () => Promise.reject(new ApiError(404, 'NOT_FOUND', '不存在'))) } })
+    await h.editorPage.load()
+    expect(modeOf(h.editorPage)?.kind).toBe('editing')
+    r.observe.mockResolvedValue(r.original)
+    const down = new ApiError(502, 'BAD_GATEWAY', '暂时出错')
+    vi.mocked(h.api.editStatus).mockRejectedValueOnce(down).mockRejectedValueOnce(down)
+    await h.time.advance(10_000)
+    await settle()
+    expect(modeOf(h.editorPage)).toMatchObject({ kind: 'lost', readable: false })
+    await vi.waitFor(() => expect(h.editorPage.view().recovery).toMatchObject({ decision: { kind: 'preserve', reason: 'offline' }, operation: undefined }))
+    expect(r.remove).not.toHaveBeenCalled()
+
+    vi.mocked(h.api.editStatus).mockRejectedValueOnce(new ApiError(404, 'NOT_FOUND', '不存在'))
+    await h.editorPage.retryRecovery()
+    expect(r.remove).toHaveBeenCalledExactlyOnceWith(r.original.observation)
+    expect(h.editorPage.view().recovery).toMatchObject({ stage: 'finished', decision: { kind: 'remove', reason: 'unreadable' } })
+  })
+
+  it('失去编辑权、还读得到：本机的那一份由页面上的另存与放弃处理，重新检查不做', async () => {
+    const r = await recoveryReader()
+    r.observe.mockResolvedValue({ ...r.original, record: { kind: 'absent' } })
+    const h = setup({ recoveryReader: () => r.reader, editLease: { renew: vi.fn(async () => Promise.reject(new ApiError(403, 'PERMISSION_DENIED', '空间已归档，只能查看'))) } })
+    await h.editorPage.load()
+    await h.time.advance(10_000)
+    await settle()
+    expect(modeOf(h.editorPage)).toMatchObject({ kind: 'lost', readable: true })
+    const asked = r.observe.mock.calls.length
+    await h.editorPage.retryRecovery()
+    expect(r.observe).toHaveBeenCalledTimes(asked)
+  })
+
   it('初次文档请求在途时换人又换回，旧 404 不能借新的会话清理', async () => {
     const r = await recoveryReader()
     const pending = deferred<DocumentDetail>()

@@ -62,7 +62,7 @@ import { createRecoveryReader } from '../../shared/local-drafts/recovery-reader.
 import { draftSessionPermitOf } from '../../shared/local-drafts/session-activation.ts'
 import { subscribeLocalSession } from '../../shared/local-drafts/session-events.ts'
 import { DEFAULT_AUTOSAVE_LIMITS, retryDelay } from './autosave.ts'
-import { switchingMode } from './edit-mode.ts'
+import { foundUnreadable, switchingMode } from './edit-mode.ts'
 import { EditorAssemblyLoadError } from './editor-assembly-error.ts'
 import { createEditorImageAccess } from './image-access.ts'
 import { installInteractionBarrier } from './interaction-barrier.ts'
@@ -1028,12 +1028,13 @@ export function createEditorPage<Extension extends object, Extra extends object,
     cleanups.push(recovery.subscribe(update))
   }
 
-  async function recoveryAction(work: (current: DocumentRecovery) => Promise<void>, reading = true): Promise<void> {
+  /** allowed：编辑模式在哪些状态时可以做（没有编辑模式是打开时就读不到） */
+  async function recoveryAction(work: (current: DocumentRecovery) => Promise<void>, allowed: (state: EditModeState) => boolean = state => state.kind === 'reading'): Promise<void> {
     const owned = recovery
     if (owned === undefined || !serverAvailable() || (!confirmedForWrite() && !(await readyToWrite())) || !confirmedForWrite())
       return
-    const state = mode?.view().mode.kind
-    if (recovery !== owned || (reading && state !== undefined && state !== 'reading'))
+    const state = mode?.view().mode
+    if (recovery !== owned || (state !== undefined && !allowed(state)))
       return
     await work(owned)
   }
@@ -1165,12 +1166,13 @@ export function createEditorPage<Extension extends object, Extra extends object,
 
   return {
     extension: () => extension,
-    retryRecovery: async () => recoveryAction(async current => current.discover()),
+    // 不在阅读、已经得知读不到了的页面上也可以：清理本机的那一份没有得出结论（M6-P5 S9）
+    retryRecovery: async () => recoveryAction(async current => current.discover(), state => state.kind === 'reading' || foundUnreadable(state)),
     copyRecovery: async () => recoveryAction(async current => current.copy()),
     beginDiscardRecovery: () => confirmedForWrite() && (mode === undefined || mode.view().mode.kind === 'reading') ? recovery?.beginDiscard() : undefined,
     discardRecovery: async intent => recoveryAction(async current => current.discard(intent)),
-    retryRecoveryCleanup: async () => recoveryAction(async current => current.retryCleanup(), false),
-    acknowledgeRecovery: async at => recoveryAction(async current => current.acknowledge(at), false),
+    retryRecoveryCleanup: async () => recoveryAction(async current => current.retryCleanup(), () => true),
+    acknowledgeRecovery: async at => recoveryAction(async current => current.acknowledge(at), () => true),
     view: () => current,
     subscribe: (listener) => {
       listeners.add(listener)

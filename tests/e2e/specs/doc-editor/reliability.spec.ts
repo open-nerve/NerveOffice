@@ -300,6 +300,8 @@ test.describe('US-M6-15 文字文档的可靠性（M6-P5）', { tag: '@test-buil
 
     await grantDocument(documentId, other, 'editor', author)
     await openReader(anotherDevice, documentId, 'steady')
+    // 失去访问时释放不了编辑权，服务端还记着自己在编辑：接手。接手之前先处理完本机没同步的：没有要恢复的，内容是云端的
+    await takeOverHere(anotherDevice, 'steady')
     expect(await stream(anotherDevice)).toBe(base)
     await expect(recovery, '没有要恢复的').toHaveText('')
   })

@@ -1,6 +1,6 @@
 import type { CreatedDocument } from '@nerve-office/contracts'
 import type { ObserveResult } from '../outbox/draft-writer.ts'
-import type { RecoveryAccessFacts, RecoveryInstall } from './document-recovery.ts'
+import type { RecoveryAccessFacts, RecoveryInstall, RecoveryView } from './document-recovery.ts'
 import type { RecoveryReader } from './recovery-reader.ts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ApiError, NetworkError } from '../api/index.ts'
@@ -8,7 +8,7 @@ import { gunzipBytes, gzipBytes } from '../outbox/draft-codec.ts'
 import { DOCUMENT_ID, NOW, sampleMeta, USER_ID } from '../outbox/draft-record.test-support.ts'
 import { fakeLeaseClock, settle } from '../outbox/fake-lease-clock.test-support.ts'
 import { deferred } from '../outbox/outbox-lock.test-support.ts'
-import { createDocumentRecovery } from './document-recovery.ts'
+import { createDocumentRecovery, recoveryConcluded } from './document-recovery.ts'
 
 const KEY = { userId: USER_ID, documentId: DOCUMENT_ID }
 const BODY = '{"body":"原本机未同步内容"}'
@@ -675,6 +675,49 @@ describe('文档恢复的发现与条件动作', () => {
     await h.recovery.discover()
     expect(h.remove).toHaveBeenCalledExactlyOnceWith(h.original.observation)
     expect(h.recovery.view()).toMatchObject({ decision: { kind: 'remove', reason: 'unreadable' } })
+  })
+
+  it('因为读不到了、已经清掉的：之后再查仍读不到、本机也没有，说明照旧；又读得到了再查，说明才换掉（M6-P5 S9）', async () => {
+    const h = await fixture()
+    h.facts.mockResolvedValue({ ...FACTS, access: 'unreadable' })
+    await h.recovery.discover()
+    const cleared = { stage: 'finished', decision: { kind: 'remove', reason: 'unreadable' } }
+    expect(h.recovery.view()).toMatchObject(cleared)
+    h.observe.mockResolvedValue({ ...h.original, record: { kind: 'absent' } })
+    await h.recovery.discover()
+    expect(h.recovery.view()).toMatchObject(cleared)
+    expect(h.remove).toHaveBeenCalledOnce()
+    h.facts.mockResolvedValue(FACTS)
+    await h.recovery.discover()
+    expect(h.recovery.view()).toMatchObject({ stage: 'ready', decision: { kind: 'none' } })
+  })
+})
+
+describe('上一次检查有没有得出结论（recoveryConcluded，M6-P5 S9）', () => {
+  const VIEW: RecoveryView = { stage: 'ready', decision: undefined, updatedAt: undefined, operation: undefined, cleanup: undefined, copy: { kind: 'idle' }, notice: undefined, problem: undefined }
+
+  it.each([
+    ['本机没有', { decision: { kind: 'none' } }],
+    ['已经清掉', { stage: 'finished', decision: { kind: 'remove', reason: 'unreadable' } }],
+    ['还读得到：可以恢复', { decision: { kind: 'restore', baseRevision: 7, formulasPending: false, reason: 'fast-forward' } }],
+    ['还读得到：有人在编辑', { decision: { kind: 'held' } }],
+    ['还读得到：要取得编辑权再核对', { decision: { kind: 'preserve', reason: 'server' } }],
+    ['还读得到：由更新的版本写入', { decision: { kind: 'preserve', reason: 'newer-format' } }],
+    ['还读得到：取不到密钥', { decision: { kind: 'preserve', reason: 'key' } }],
+    ['不是本人的，再查也一样', { decision: { kind: 'preserve', reason: 'identity' } }],
+  ] satisfies [string, Partial<RecoveryView>][])('%s：有结论', (_case, patch) => {
+    expect(recoveryConcluded({ ...VIEW, ...patch })).toBe(true)
+  })
+
+  it.each([
+    ['还没查过', { stage: 'unchecked' }],
+    ['断网', { decision: { kind: 'preserve', reason: 'offline' } }],
+    ['会话没有确认', { decision: { kind: 'preserve', reason: 'session' } }],
+    ['本机存储读不出', { decision: { kind: 'preserve', reason: 'storage' } }],
+    ['没删成', { decision: { kind: 'remove', reason: 'unreadable' }, cleanup: { kind: 'quota' } }],
+    ['中途作废（正在确认会话）', { decision: { kind: 'none' }, problem: 'invalidated' }],
+  ] satisfies [string, Partial<RecoveryView>][])('%s：没有结论，以后可以再查', (_case, patch) => {
+    expect(recoveryConcluded({ ...VIEW, ...patch })).toBe(false)
   })
 })
 

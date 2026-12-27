@@ -1,9 +1,11 @@
 // M4-P3 S3：原件由合法加密夹具落盘；用户动作、SDK、保存与清理使用产品入口。
-import type { Page, Request } from '@playwright/test'
+import type { Page, Request, Route } from '@playwright/test'
+import type { DraftKey } from '../../support/outbox-probe.ts'
 import type { Workbook } from '../../support/sheet.ts'
 import { randomUUID } from 'node:crypto'
 import { acquiredEditLeaseSchema } from '@nerve-office/contracts'
 import { recordWrites, saveParam } from '../../support/autosave.ts'
+import { mirrorDigests } from '../../support/cleanup-fault.ts'
 import { CURRENT_CLIENT } from '../../support/client-format.ts'
 import { clickNeedingConnection, controlChanged } from '../../support/connection-click.ts'
 import { archiveSpace, createDocumentIn, createTeamSpace, createUser, revisionOf, writeVersion } from '../../support/database.ts'
@@ -19,6 +21,14 @@ import { cellOf, clickToEdit, createSheetThroughApi, EDITOR_TEST_TIMEOUT, enterE
 
 test.describe.configure({ timeout: EDITOR_TEST_TIMEOUT })
 
+/** 核实不了时的说明 */
+const UNREACHABLE = '当前无法连接服务器，本机修改仍保留，联网后可以重新检查'
+
+/** 断着网核实时的说明：Playwright 的 WebKit 这时连读本机草稿的 Worker 脚本也加载不了，说的是读不出来 */
+function offlineReason(browserName: string): string {
+  return browserName === 'webkit' ? '暂时无法读取本机草稿，可以稍后重新检查' : UNREACHABLE
+}
+
 async function documentFor(page: Page, prefix: string) {
   const owner = await createUser(prefix)
   await loginThroughApi(page, owner)
@@ -29,6 +39,47 @@ async function documentFor(page: Page, prefix: string) {
 
 function notice(page: Page) {
   return page.locator('[data-slot="recovery-notice"]')
+}
+
+/** 只有核实还读不读得到的请求（读编辑状态）按 answer 应付，别的照常。asked 是应付了几次，restore 撤掉 */
+async function failVerification(page: Page, documentId: string, answer: (route: Route) => Promise<void>) {
+  const path = `**/api/documents/${documentId}/edit-lease`
+  let asked = 0
+  const handler = async (route: Route): Promise<void> => {
+    if (route.request().method() !== 'GET')
+      return route.continue()
+    asked += 1
+    await answer(route)
+  }
+  await page.route(path, handler)
+  return { asked: () => asked, restore: async () => page.unroute(path, handler) }
+}
+
+/** 编辑中写了一格、已经存在本机，文档随后被删除：按 answer 应付核实的请求，按保存得知读不到了 */
+async function goneWhileEditing(page: Page, prefix: string, answer: (route: Route) => Promise<void>) {
+  const h = await documentFor(page, prefix)
+  await openAndEnterEditing(page, h.documentId, 'steady')
+  await typeInCell(page, 'A1', '还没同步的')
+  await expect.poll(async () => (await readLocalDisk(page, h.key)).draft, { message: '已经存在本机' }).not.toBeNull()
+  await actAs(page, 'DELETE', `/api/documents/${h.documentId}`)
+  const verification = await failVerification(page, h.documentId, answer)
+  await page.keyboard.press('ControlOrMeta+s')
+  await expect(lostNotice(page)).toContainText('你已无法访问这份文档')
+  return { ...h, verification }
+}
+
+/** 连着两次没有得出结论之后歇着：再过 30 秒，或者自己点，才再查一次（document-editor/local-check.ts） */
+async function restingAfterTwo(page: Page, verification: { readonly asked: () => number }): Promise<void> {
+  await expect.poll(verification.asked, { message: '第一次没有结论，当即再核实一次' }).toBe(2)
+  await expect(notice(page).getByText('正在检查本机修改…')).toHaveCount(0)
+  await expect(notice(page).getByText(UNREACHABLE)).toBeVisible()
+}
+
+/** 因为读不到了已经清掉：只有说明，没有要做的；本机不留 */
+async function expectClearedAsUnreadable(page: Page, key: DraftKey): Promise<void> {
+  await expect(notice(page).getByText('已无法访问这份文档，对应的本机草稿已清除')).toBeVisible()
+  await expect(notice(page).getByRole('button')).toHaveCount(0)
+  expect((await readLocalDisk(page, key)).draft).toBeNull()
 }
 
 /** 两个既定案例共用恢复协议，公式案例额外携带故意错误的跨表缓存。 */
@@ -267,13 +318,48 @@ test.describe('US-M4-03 手动恢复与冲突处理', { tag: '@test-build' }, ()
     await openAndEnterEditing(page, h.documentId, 'steady')
     await typeInCell(page, 'A1', '还没同步的')
     await expect.poll(async () => (await readLocalDisk(page, h.key)).draft, { message: '已经存在本机' }).not.toBeNull()
+    await expect.poll(async () => (await mirrorDigests(page, h.key)).length, { message: '备份也写了' }).toBeGreaterThan(0)
     await actAs(page, 'DELETE', `/api/documents/${h.documentId}`)
     await page.keyboard.press('ControlOrMeta+s')
     await expect(lostNotice(page)).toContainText('你已无法访问这份文档')
     await expect(notice(page).getByText('已无法访问这份文档，对应的本机草稿已清除')).toBeVisible()
     expect((await readLocalDisk(page, h.key)).draft).toBeNull()
+    expect(await mirrorDigests(page, h.key), '备份一并清掉').toEqual([])
     await waitForEditorAccess(page, 'read', 'steady')
     expect(await shownCell(page, 'A1')).toBe('还没同步的')
+  })
+
+  // 清掉之前要向服务端核实一次：没有得出结论就不能动原件，也不能从此不管（S9 的独立复核）
+  test('编辑中得知读不到了、核实时断了网：没同步的那一份先留着、说明原因；恢复联网之后当即清掉', async ({ page, context, browserName }) => {
+    const h = await goneWhileEditing(page, 'recovery-gone-offline', async (route) => {
+      await context.setOffline(true)
+      await route.abort('internetdisconnected')
+    })
+    await expect(notice(page).getByText(offlineReason(browserName))).toBeVisible()
+    expect((await readLocalDisk(page, h.key)).draft, '没有核实就不动').not.toBeNull()
+    await h.verification.restore()
+    await context.setOffline(false)
+    await expectClearedAsUnreadable(page, h.key)
+  })
+
+  test('编辑中得知读不到了、只有核实的请求断掉（浏览器没有报断网，别的请求照常）：没同步的那一份先留着；过 30 秒自动再查，核实了就清掉', async ({ page }) => {
+    await page.clock.install()
+    const h = await goneWhileEditing(page, 'recovery-gone-drop', async route => route.abort('internetdisconnected'))
+    await restingAfterTwo(page, h.verification)
+    expect((await readLocalDisk(page, h.key)).draft, '没有核实就不动').not.toBeNull()
+    await h.verification.restore()
+    await page.clock.fastForward(30_000)
+    await expectClearedAsUnreadable(page, h.key)
+  })
+
+  test('编辑中得知读不到了、核实时服务端暂时出错：没同步的那一份先留着，页面上可以重新检查；核实了就清掉', async ({ page }) => {
+    const h = await goneWhileEditing(page, 'recovery-gone-busy', async route => route.fulfill({ status: 502, contentType: 'text/html', body: 'bad gateway' }))
+    await restingAfterTwo(page, h.verification)
+    await expect(notice(page).getByRole('button'), '恢复、另存与放弃都不给').toHaveText(['重新检查本机修改'])
+    expect((await readLocalDisk(page, h.key)).draft, '没有核实就不动').not.toBeNull()
+    await h.verification.restore()
+    await clickNeedingConnection(page, notice(page).getByRole('button', { name: '重新检查本机修改' }), '重新检查本机修改')
+    await expectClearedAsUnreadable(page, h.key)
   })
 
   test('阅读中得知读不到了：提示里没同步的那一份同样当场清掉，不再提供恢复', async ({ page }) => {

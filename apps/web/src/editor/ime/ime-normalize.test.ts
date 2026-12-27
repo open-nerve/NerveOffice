@@ -419,16 +419,6 @@ describe('收尾（settle）', () => {
 
 // 停止输入时用（文字文档 M6-P5 S6，表格 S8）：组字中 SDK 已经把拼音写进文档，编辑权交出、失去之后没有下一次捕获来覆盖它
 describe('撤回还没选定的组字（withdraw）', () => {
-  it('交回撤回了没有：在组字时是 true；没有在组字、已经撤回、选定了 end 还待发时是 false', async () => {
-    expect(h().normalizer.withdraw(), '没有在组字').toBe(false)
-    await compose(h(), ['ni'])
-    expect(h().normalizer.withdraw(), '在组字').toBe(true)
-    expect(h().normalizer.withdraw(), '已经撤回').toBe(false)
-    await compose(h(), ['ni'])
-    await commitWebkit(h(), '你')
-    expect(h().normalizer.withdraw(), '选定了，end 还待发').toBe(false)
-  })
-
   it('组字中：SDK 收到补发的、文字为空的 end（它据此撤回写进正文的拼音），组合观察随之结束；可以重复调用', async () => {
     await compose(h(), ['ni', 'ni hao'])
     h().normalizer.withdraw()
@@ -521,7 +511,7 @@ describe('没有见到开始的组字（屏障挂着时才开始的）', () => {
 
     h().received.length = 0
     await h().native(h().input, composition('compositionupdate', 'ma'))
-    expect(h().normalizer.withdraw()).toBe(true)
+    h().normalizer.withdraw()
     expect(compositionsAtSdk(h())).toEqual(['compositionstart:（补）', 'compositionupdate:ma', 'compositionend:（补）'])
   })
 
