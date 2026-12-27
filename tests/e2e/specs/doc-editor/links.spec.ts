@@ -7,8 +7,8 @@
 // 文档是回归样本 doc-all 的收敛形态，“链接：外部网页、发邮件”一段里有两条链接。用到探针与测试构建：标签 @test-build
 import type { Locator, Page } from '@playwright/test'
 import type { DocLinkText } from '../../support/doc-links.ts'
-import { cellAt, centerOf, clickAt, drawingRect, expectCaret, expectTypingAt, inserted, openDoc, QUIET_MS, stream, wait } from '../../support/doc-editing.ts'
-import { closeFind, findDialog, findInput } from '../../support/doc-find.ts'
+import { cellAt, clickAt, drawingRect, expectCaret, expectTypingAt, inserted, openDoc, pressPointOf, QUIET_MS, stream, wait } from '../../support/doc-editing.ts'
+import { closeFind, findDialog, findInput, findOnly } from '../../support/doc-find.ts'
 import { bodyOf, docRibbonItem, expectSavedAndReopened, LINE_INSET, offsetOf, stylesOf } from '../../support/doc-format.ts'
 import { composeInDoc, redoByShortcut, undoByShortcut } from '../../support/doc-ime.ts'
 import { confirmLink, linkDialog, linkFields, linkPopup, linkTexts, popupEdit, popupUnlink } from '../../support/doc-links.ts'
@@ -207,8 +207,7 @@ test.describe('US-M6-06 插入链接（M6-P4 S3）@test-build', () => {
     const base = await stream(page)
     const at = base.indexOf('居中段落')
     await pressUniverShortcut(page, 'F')
-    await findInput(page).fill('居中段落')
-    await expect(findDialog(page)).toContainText('1/1')
+    await findOnly(page, '居中段落')
     await clickAt(page, at + 1)
     await setDocSelection(page, '居中段落', 2, 4)
     const dialog = await openByShortcut(page, '插入链接')
@@ -218,8 +217,7 @@ test.describe('US-M6-06 插入链接（M6-P4 S3）@test-build', () => {
     await confirmLink(dialog)
     expect((await links(page))[0]).toEqual({ text: '段落', url: 'https://example.com/' })
     await expect(findDialog(page), '确定之后查找面板还在').toBeVisible()
-    await findInput(page).fill(WEB.text)
-    await expect(findDialog(page), '还能接着找').toContainText('1/1')
+    await findOnly(page, WEB.text)
 
     await clickAt(page, at + 3)
     const again = await openByShortcut(page, '编辑链接')
@@ -268,7 +266,7 @@ test.describe('US-M6-06 插入链接（M6-P4 S3）@test-build', () => {
     await pressUniverShortcut(page, 'K')
     await expect.poll(async () => docMessages(page), { message: '选中几个单元格：说明' }).toEqual([NOTHING_SELECTED])
 
-    const image = centerOf(await drawingRect(page, 'psivdm'))
+    const image = pressPointOf(await drawingRect(page, 'psivdm'))
     await page.mouse.click(image.x, image.y)
     await messagesGone(page)
     await ribbonTab(page, '插入').click()

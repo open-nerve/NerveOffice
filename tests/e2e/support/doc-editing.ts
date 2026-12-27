@@ -125,6 +125,14 @@ export async function expectDrawingAt(page: Page, drawingId: string, place: Canv
   }, { message }).toBe('在')
 }
 
+/**
+ * 选中图片时点的地方：宽的四分之一、高的六分之一处，不点中间。鼠标移到图片上，那一段的段落把手就在段落左边弹出来；图片也在正文左边的
+ * 空白处时（样本里四周型的 psivdm），把手盖着图片的中间，它先弹出来，点到的就是它（三个浏览器都一样，UR-081）。选中之后把手收起来
+ */
+export function pressPointOf(rect: DocDrawingRect): CanvasPoint {
+  return { x: rect.x + rect.width / 4, y: rect.y + rect.height / 6 }
+}
+
 /** 图片的中心 */
 export function centerOf(rect: DocDrawingRect): CanvasPoint {
   return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }

@@ -6,7 +6,7 @@ import { Buffer } from 'node:buffer'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import sharp from 'sharp'
-import { centerOf, clickCanvas, drawingRect } from './doc-editing.ts'
+import { clickCanvas, drawingRect, pressPointOf } from './doc-editing.ts'
 import { docDrawingRect } from './doc-probe.ts'
 import { expect } from './fixtures.ts'
 
@@ -206,9 +206,9 @@ export function imageToolbar(page: Page): Locator {
   return page.locator('[data-u-comp="doc-image-floating-toolbar"]')
 }
 
-/** 点图片的中间选中它，等浮动工具栏出来 */
+/** 点一下图片选中它（点在哪里见 pressPointOf），等浮动工具栏出来 */
 export async function selectImage(page: Page, drawingId: string): Promise<void> {
-  await clickCanvas(page, centerOf(await drawingRect(page, drawingId)))
+  await clickCanvas(page, pressPointOf(await drawingRect(page, drawingId)))
   await expect(imageToolbar(page), '选中图片：浮动工具栏出现').toBeVisible()
 }
 

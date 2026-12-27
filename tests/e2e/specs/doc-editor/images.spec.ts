@@ -10,7 +10,7 @@ import type { DocImage, SampleImage } from '../../support/doc-images.ts'
 import { DOC_TABLE_TOKENS } from '@nerve-office/contracts'
 import { createUser, grantDocument } from '../../support/database.ts'
 import { cellAt, centerOf, clickAt, DOC_VIEWPORT, drawingRect, expectCaret, expectDrawingAt, expectTypingAt, inserted, openDoc, paragraphEnd, QUIET_MS, reenterEditing, stream, wait } from '../../support/doc-editing.ts'
-import { closeFind, findDialog, findInput } from '../../support/doc-find.ts'
+import { closeFind, findOnly } from '../../support/doc-find.ts'
 import { bodyOf, chooseFromRibbon, expectSavedAndReopened, LINE_INSET, paragraphOf } from '../../support/doc-format.ts'
 import { chooseImages, chooseWrapOption, docImages, expectImagePainted, holdUploads, imageOperation, imagePanel, imageToolbar, openWrapMenu, ribbonImageButton, selectImage, toolbarWrapStyle, watchUploads, wrapOptions } from '../../support/doc-images.ts'
 import { commitGroup, composingGroups, dispatchImeGroups, redoByShortcut, undoByShortcut } from '../../support/doc-ime.ts'
@@ -406,8 +406,7 @@ test.describe('US-M6-05 选中、环绕与显示（M6-P4 S4）', { tag: '@test-b
 
     await selectImage(page, INLINE_IMAGE)
     await pressUniverShortcut(page, 'F')
-    await findInput(page).fill('居中段落')
-    await expect(findDialog(page)).toContainText('1/1')
+    await findOnly(page, '居中段落')
     await expect(imageToolbar(page), '找到之后图片不再选中').toHaveCount(0)
     await closeFind(page)
     await expect.poll(async () => focusInDocInput(page), { message: '查找面板关上，焦点回到正文' }).toBe(true)

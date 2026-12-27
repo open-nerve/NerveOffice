@@ -15,9 +15,9 @@ import type { Page } from '@playwright/test'
 import type { CanvasPoint } from '../../support/doc-format.ts'
 import type { DocDrawingRect } from '../../support/doc-probe.ts'
 import { DOC_TABLE_TOKENS } from '@nerve-office/contracts'
-import { cellAt, centerOf, clickAt, drawingRect, expectCaret, inserted, openDoc, paragraphEnd, QUIET_MS, stream, wait } from '../../support/doc-editing.ts'
+import { cellAt, clickAt, drawingRect, expectCaret, inserted, openDoc, paragraphEnd, pressPointOf, QUIET_MS, stream, wait } from '../../support/doc-editing.ts'
 import { bodyOf, chooseFromRibbon, expectSavedAndReopened, LINE_INSET, paragraphOf } from '../../support/doc-format.ts'
-import { chooseWrapOption, imageToolbar, panelWrapOption, panelWrapRadio, toolbarWrapStyle } from '../../support/doc-images.ts'
+import { chooseWrapOption, imageToolbar, panelWrapOption, panelWrapRadio, selectImage, toolbarWrapStyle } from '../../support/doc-images.ts'
 import { composeInDoc, redoByShortcut, undoByShortcut } from '../../support/doc-ime.ts'
 import { docMessages, messagesGone, recordDocMessages } from '../../support/doc-messages.ts'
 import { docCommandMark, docCommands, docDrawingRect, docSnapshot, docUnitIdOf, docViewState, executeDocCommand, expectDocUnchanged, waitForDocCommand } from '../../support/doc-probe.ts'
@@ -92,9 +92,9 @@ function sameRect(a: DocDrawingRect | undefined, b: DocDrawingRect): boolean {
   return a !== undefined && [a.x - b.x, a.y - b.y, a.width - b.width, a.height - b.height].every(d => Math.abs(d) <= 0.5)
 }
 
-/** 先点一下选中图片，再从它的中心按下、分几步拖到 to 松开 */
+/** 先点一下选中图片，再从同一处（pressPointOf）按下、分几步拖到 to 松开 */
 async function dragImage(page: Page, rect: DocDrawingRect, to: CanvasPoint): Promise<void> {
-  const from = centerOf(rect)
+  const from = pressPointOf(rect)
   await page.mouse.click(from.x, from.y)
   await page.mouse.move(from.x, from.y)
   await page.mouse.down()
@@ -315,7 +315,7 @@ test.describe('US-M6-04 文字文档的表格（M6-P3 S4）@test-build', () => {
     const shown: string[] = []
     const cases = [
       { name: '内联图片拖进第一格', drawingId: INLINE_IMAGE, command: MOVE_INLINE_DRAWING, to: (cell: CanvasPoint) => ({ x: cell.x + 2, y: cell.y + LINE_INSET }) },
-      { name: '浮动图片拖到第一格上', drawingId: FLOATING_IMAGE, command: 'doc.command.transform-non-inline-drawing', to: (cell: CanvasPoint, rect: DocDrawingRect) => ({ x: cell.x + rect.width / 2 + 4, y: cell.y + rect.height / 2 + 2 }) },
+      { name: '浮动图片拖到第一格上', drawingId: FLOATING_IMAGE, command: 'doc.command.transform-non-inline-drawing', to: (cell: CanvasPoint, rect: DocDrawingRect) => ({ x: cell.x + pressPointOf(rect).x - rect.x + 4, y: cell.y + pressPointOf(rect).y - rect.y + 2 }) },
     ] as const
     for (const item of cases) {
       await test.step(item.name, async () => {
@@ -344,9 +344,7 @@ test.describe('US-M6-04 文字文档的表格（M6-P3 S4）@test-build', () => {
     expect(anchor > start && anchor < end, '前提：浮动图片的锚点在表格里').toBe(true)
     await recordDocMessages(page)
 
-    const center = centerOf(await drawingRect(page, FLOATING_IMAGE))
-    await page.mouse.click(center.x, center.y)
-    await expect(imageToolbar(page), '选中图片：浮动工具栏出现').toBeVisible()
+    await selectImage(page, FLOATING_IMAGE)
 
     await test.step('浮动工具栏的下拉：选“嵌入型”', async () => {
       expect(await toolbarWrapStyle(page), '前提：下拉标着四周型').toBe('四周型')
