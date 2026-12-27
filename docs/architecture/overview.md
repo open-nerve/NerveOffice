@@ -266,6 +266,8 @@ Documents 在正式写入的原事务内按 UTC 小时采样不可变 gzip、信
 
 第三入口使公式 Worker 的创建代码可以位于共享模块，安全头测试根据实际同源 Worker 响应定位资源，不依赖入口文件的打包文本。CSP/HSTS 和安全头断言保持原样。原平台、编辑器、公式与发件箱体积上限保持，历史预览另有首屏及全部可达 JS 预算，见 P4-S3 规则 §8。
 
+M6-P5 起历史预览按类型引入编辑器：取到这一版的信息之后才引入表格或文字文档的分块，与取正文并行；入口里没有 Univer。预算随之按“类型未知时”与两类分别计量，文字文档的预览不带表格与公式。分块没下载下来时说明原因，请人整页重新打开。
+
 ## 4. 前端
 
 ```text
@@ -273,12 +275,13 @@ apps/web/src/
   entries/platform/   平台页面的入口：只写副作用导入，按顺序关掉 zod 的 JIT（CSP）→ 样式 → 挂载（建运行时，从往返缓存恢复时重新加载）
   entries/editor/     编辑器页的入口：同样先关掉 zod 的 JIT → 样式（不含 Tailwind 的基础重置）→ 挂载；挂载处 `mount.tsx` 是组合处，M6-P2 S4 起
                       只静态引入会话层的启动与两类的轻 kit（`editor-kit.ts` 把两份合成一份），两类编辑器都在选中那一类时才引入
-  entries/history-preview/ 独立历史预览入口：只读 SDK 与权限复核，不启动租约、发件箱或自动保存（M5-P4）
+  entries/history-preview/ 独立历史预览入口：只读 SDK 与权限复核，不启动租约、发件箱或自动保存（M5-P4）；两类编辑器按类型引入（M6-P5）
   entries/csp-probe/  CSP 阳性对照（只在测试构建里）
   app/                运行时（路由、请求缓存、会话的全局处理：整页跳转、多标签页）、布局、404 与错误页
   features/auth/      登录页、会话、需要登录的外层路由
   features/document-history/ 用户历史列表、恢复副本与管理员清除；当前正文自检失败时提供真实历史入口（M5-P4）
-  features/history-preview/ 独立预览控制器、身份与时效复核、只读画布和失效清理（M5-P4）
+  features/history-preview/ 独立预览控制器、身份与时效复核、只读画布和失效清理（M5-P4）；`preview-editors.ts` 是按类型的装配表，
+                      `sheet-preview.ts`、`doc-preview.ts` 是两类分块的根（M6-P5）
   features/local-data/ 退出预览/确认与服务端、本机分别呈现的结果，启动维护的状态说明（M4-P4）
   features/local-drafts/ 本机草稿页，逐条恢复/副本/放弃与存储状态；按需加载，不引用编辑器功能层（M4-P4）
   features/account/   修改密码；接受邀请与重置密码的公开页面（令牌从 # 读出后从地址里去掉）（M2-P1）
@@ -425,7 +428,7 @@ S1–S5 已验收；S6 独立审查的唯一 Important（连续两轮组字竞�
 - `@univerjs/*` 只能在 `apps/web/src/editor/` 下引用（静态导入、再导出、动态导入都算），任何位置都不能引用 `@univerjs-pro/*`。
 - **web** 分层：
   - 入口（`src/entries/*`）→ 应用（`src/app`）→ 功能（`src/features/*`）→ 共享（`src/shared`）；
-  - 编辑器适配层（`src/editor`）只依赖共享与 contracts；别处只经它的公开入口引用，M6-P2 S4 起按类型有三个：表格编辑器在 `index.ts`，只由编辑器页的入口、`features/sheet-editor` 与 `features/history-preview` 的 `start.tsx` 引用；文字文档编辑器在 `doc.ts`，只由 `features/doc-editor` 引用（值引用只在它分块的根，轻 kit `start.ts` 只引类型，S11 起 lint 直接拦值引用）；只转出两类加载失败的 `load-errors.ts` 只由两类的轻 kit 引用（另有轻 kit 与组合处的测试）；
+  - 编辑器适配层（`src/editor`）只依赖共享与 contracts；别处只经它的公开入口引用，M6-P2 S4 起按类型有三个：表格编辑器在 `index.ts`，只由编辑器页的入口、`features/sheet-editor` 与 `features/history-preview` 的 `sheet-preview.ts` 引用；文字文档编辑器在 `doc.ts`，只由 `features/doc-editor` 与 `features/history-preview` 的 `doc-preview.ts` 引用（值引用只在它分块的根，轻 kit `start.ts` 只引类型，S11 起 lint 直接拦值引用）；只转出两类加载失败的 `load-errors.ts` 只由两类的轻 kit 与 `doc-preview.ts` 引用（另有轻 kit、历史预览与组合处的测试）；
   - `features/sheet-editor` 与 `features/doc-editor`（M6-P2 S4）只由编辑器页的入口引用：平台的应用层、其他入口与其他功能都不引用它们（Univer 不进平台页面的包）；两类编辑器彼此也不引用，编辑器页的组合处把两份 kit 合成一份；
   - `features/document-editor`（M6-P1，ADR-027）只由编辑器页引用：编辑器页的入口与两类编辑器（`features/sheet-editor`，M6-P2 起另有 `features/doc-editor`）。依赖方向是两类编辑器 → document-editor；document-editor 不引用任何一类编辑器，也不引用编辑器适配层，类型也不行。两类编辑器的生产代码只经它的 `index.ts`，测试另经 `index.test-support.ts`；它的 `start.tsx` 只由编辑器页的入口直接引用（组合处专用的窄入口）。这几个功能里只属于测试构建的模块只能在 e2e 分支里动态引入；例外是两类页面自检的挂接静态引用会话层的 `testing/selftest-page.ts`（挂接本身只在测试构建里，由 kit 在 e2e 分支里动态引入，M6-P2 S10）；
   - `features/admin` 与 `features/members` 只由 `app/routes.ts` 动态引用它们的公开入口；在平台页面里，`features/confirmation`、`features/colleagues` 只由这两个功能引用，弹窗文件 `shared/ui/dialog.tsx` 只由这两个功能与 `features/confirmation` 引用（编辑器页是另一个包，不受这几条限制）；弹窗类的 Radix 原语只在 `shared/ui/dialog.tsx` 里引入，对 web 的全部文件生效（M2-P1、M2-P2）；

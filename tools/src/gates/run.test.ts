@@ -327,12 +327,17 @@ describe('US-M1-11 产物门禁的装配', () => {
 
 describe('US-M1-11 体积预算门禁的装配', () => {
   /** 编辑器页按需引入的三页（M6-P2 S4）：表格编辑器页、从 CSV 新建表格页与文字文档编辑器页的分块的根（预算表 LAZY_PAGE_BUDGETS 指向它们） */
-  const LAZY_ROOTS = {
+  const EDITOR_ROOTS = {
     'src/features/sheet-editor/assembly.ts': { file: 'assets/sheet.js', isDynamicEntry: true },
     'src/features/sheet-editor/csv-create-start.tsx': { file: 'assets/csv-create.js', isDynamicEntry: true },
     'src/features/doc-editor/assembly.ts': { file: 'assets/doc.js', isDynamicEntry: true },
   }
-  const LAZY_FILES = { 'assets/sheet.js': 'console.log("sheet")', 'assets/csv-create.js': 'console.log("csv")', 'assets/doc.js': 'console.log("doc")' }
+  /** 历史预览按需引入的两类（M6-P5 S3） */
+  const PREVIEW_ROOTS = {
+    'src/features/history-preview/sheet-preview.ts': { file: 'assets/sheet-preview.js', isDynamicEntry: true },
+    'src/features/history-preview/doc-preview.ts': { file: 'assets/doc-preview.js', isDynamicEntry: true },
+  }
+  const LAZY_FILES = { 'assets/sheet.js': 'console.log("sheet")', 'assets/csv-create.js': 'console.log("csv")', 'assets/doc.js': 'console.log("doc")', 'assets/sheet-preview.js': 'console.log("sheet preview")', 'assets/doc-preview.js': 'console.log("doc preview")' }
 
   /** 平台按需草稿页与编辑器共用本机草稿 Worker，公式 Worker 仍只属编辑器。 */
   function dist(indexContent: string, previewAssets: string[] = ['assets/formula.worker-a1b2c3d4.js']): string {
@@ -340,9 +345,10 @@ describe('US-M1-11 体积预算门禁的装配', () => {
       '.vite/manifest.json': JSON.stringify({
         'index.html': { file: 'assets/index.js', isEntry: true, dynamicImports: ['src/local-drafts.ts'] },
         'src/local-drafts.ts': { file: 'assets/local-drafts.js', assets: ['assets/outbox.worker-b2c3d4e5.js'] },
-        'editor.html': { file: 'assets/editor.js', isEntry: true, dynamicImports: Object.keys(LAZY_ROOTS), assets: ['assets/formula.worker-a1b2c3d4.js', 'assets/outbox.worker-b2c3d4e5.js'] },
-        ...LAZY_ROOTS,
-        'history-preview.html': { file: 'assets/history-preview.js', isEntry: true, assets: previewAssets },
+        'editor.html': { file: 'assets/editor.js', isEntry: true, dynamicImports: Object.keys(EDITOR_ROOTS), assets: ['assets/formula.worker-a1b2c3d4.js', 'assets/outbox.worker-b2c3d4e5.js'] },
+        ...EDITOR_ROOTS,
+        'history-preview.html': { file: 'assets/history-preview.js', isEntry: true, dynamicImports: Object.keys(PREVIEW_ROOTS), assets: previewAssets },
+        ...PREVIEW_ROOTS,
       }),
       ...LAZY_FILES,
       'assets/index.js': indexContent,
@@ -363,7 +369,7 @@ describe('US-M1-11 体积预算门禁的装配', () => {
 
   it('入口没有引用应登记的 Worker：编辑器的两份和平台按需恢复分别违规', () => {
     const noWorker = writeDist({
-      '.vite/manifest.json': JSON.stringify({ 'index.html': { file: 'assets/index.js', isEntry: true }, 'editor.html': { file: 'assets/editor.js', isEntry: true, dynamicImports: Object.keys(LAZY_ROOTS) }, ...LAZY_ROOTS, 'history-preview.html': { file: 'assets/history-preview.js', isEntry: true } }),
+      '.vite/manifest.json': JSON.stringify({ 'index.html': { file: 'assets/index.js', isEntry: true }, 'editor.html': { file: 'assets/editor.js', isEntry: true, dynamicImports: Object.keys(EDITOR_ROOTS) }, ...EDITOR_ROOTS, 'history-preview.html': { file: 'assets/history-preview.js', isEntry: true, dynamicImports: Object.keys(PREVIEW_ROOTS) }, ...PREVIEW_ROOTS }),
       ...LAZY_FILES,
       'assets/index.js': 'console.log(1)',
       'assets/editor.js': 'console.log(2)',
@@ -388,9 +394,9 @@ describe('US-M1-11 体积预算门禁的装配', () => {
     expect(budgetsGate(join(tmpdir(), 'nerve-no-such-dist')).violations.map(v => v.rule)).toEqual(['budgets/missing-build'])
   })
 
-  it('入口之后按需引入的页面也计量（M6-P2 S4）：给出各页的实测值；预算指向的根编辑器页加载不到时违规', () => {
+  it('入口之后按需引入的页面也计量（M6-P2 S4、M6-P5 S3）：给出各页的实测值；预算指向的根，它的入口加载不到时违规', () => {
     const result = budgetsGate(dist('console.log(1)'))
-    expect(result.notes).toEqual(expect.arrayContaining([expect.stringContaining('表格编辑器页（src/features/sheet-editor/assembly.ts）首屏'), expect.stringContaining('从 CSV 新建表格页（src/features/sheet-editor/csv-create-start.tsx）首屏'), expect.stringContaining('文字文档编辑器页（src/features/doc-editor/assembly.ts）首屏')]))
+    expect(result.notes).toEqual(expect.arrayContaining([expect.stringContaining('表格编辑器页（src/features/sheet-editor/assembly.ts）首屏'), expect.stringContaining('从 CSV 新建表格页（src/features/sheet-editor/csv-create-start.tsx）首屏'), expect.stringContaining('文字文档编辑器页（src/features/doc-editor/assembly.ts）首屏'), expect.stringContaining('历史预览（表格）（src/features/history-preview/sheet-preview.ts）首屏'), expect.stringContaining('历史预览（文字文档）（src/features/history-preview/doc-preview.ts）首屏')]))
     const unreachable = writeDist({
       '.vite/manifest.json': JSON.stringify({
         'index.html': { file: 'assets/index.js', isEntry: true, dynamicImports: ['src/local-drafts.ts'] },
@@ -409,6 +415,8 @@ describe('US-M1-11 体积预算门禁的装配', () => {
       { rule: 'budgets/unreachable-root', subject: 'src/features/sheet-editor/assembly.ts' },
       { rule: 'budgets/unreachable-root', subject: 'src/features/sheet-editor/csv-create-start.tsx' },
       { rule: 'budgets/unreachable-root', subject: 'src/features/doc-editor/assembly.ts' },
+      { rule: 'budgets/unreachable-root', subject: 'src/features/history-preview/sheet-preview.ts' },
+      { rule: 'budgets/unreachable-root', subject: 'src/features/history-preview/doc-preview.ts' },
     ])
   })
 })

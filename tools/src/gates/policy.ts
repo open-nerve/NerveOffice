@@ -172,7 +172,7 @@ export const AUDIT_EXCEPTIONS: readonly AuditException[] = []
 export const ENTRY_BUDGETS: readonly EntryBudget[] = [
   { entry: 'index.html', label: '平台页面', maxGzipBytes: 182 * 1024, maxInitialFiles: 3, reason: 'M5-P4 新增独立预览后为入口、三个页面共用、平台与编辑器共用三块。保持预览不引入草稿运行时，沿自动分块；设计与基线对照见 P4-S3 复核。M6-P2：react-router 8.4.0 有两条高危通告，升到 8.5.3 之后首屏由 179.75 KiB 增至 181.12 KiB（增量全在 react-router 本身），原 180 KiB 放不下；需求方 2026-12-03 决定放到 182 KiB' },
   { entry: 'editor.html', label: '编辑器页（类型未知时）', maxGzipBytes: 300 * 1024, reason: 'M6-P2 S4：编辑器按类型在取到文档信息之后才引入（各类的首屏见 LAZY_PAGE_BUDGETS），入口只剩会话层、各类的轻 kit 与新建表格页的轻启动；实测 248.0 KiB（React、会话层、contracts 与 zod 等，没有 Univer 的包；第三批 246.6 KiB，第四批加上文字文档的轻 kit、合成 kit 与两类共用的快照被拒说明），预算比实测多约 21%。原表格编辑器页的 2350 KiB（M1-P4 实测 1991 KiB）移到表格编辑器页的那一项' },
-  { entry: 'history-preview.html', label: '历史只读预览', maxGzipBytes: 2350 * 1024, maxReachableGzipBytes: 3300 * 1024, reason: 'M5-P4-S3：首屏沿编辑器 2350 KiB；全可达 JS 另设 3300 KiB（初测 3060 KiB，旧编辑器已有约 1 MiB 延迟语言包）。不运行编辑会话或草稿维护' },
+  { entry: 'history-preview.html', label: '历史只读预览（类型未知时）', maxGzipBytes: 300 * 1024, maxReachableGzipBytes: 3300 * 1024, reason: 'M6-P5 S3：编辑器按类型在取到这一版的信息之后才引入（各类的首屏见 LAZY_PAGE_BUDGETS），入口实测 123.1 KiB，上限同编辑器页。全可达 JS 沿 M5-P4-S3 的 3300 KiB（那时 3060 KiB，约 1 MiB 是延迟的语言包），两类合起来实测 3167.8 KiB。不运行编辑会话或草稿维护' },
 ]
 
 /**
@@ -184,6 +184,8 @@ export const LAZY_PAGE_BUDGETS: readonly LazyPageBudget[] = [
   { entry: 'editor.html', root: 'src/features/sheet-editor/assembly.ts', label: '表格编辑器页', maxGzipBytes: 2350 * 1024, reason: 'M6-P2 S4：表格编辑器改为选中表格时引入，上限沿 M1-P4 定的 2350 KiB（改前 editor.html 首屏实测 2161.9 KiB；第四批之后 2168.1 KiB：两类共用的 Univer 部分拆成共用块，块与块之间的引用列表多约 6 KiB）' },
   { entry: 'editor.html', root: 'src/features/sheet-editor/csv-create-start.tsx', label: '从 CSV 新建表格页', maxGzipBytes: 2350 * 1024, reason: 'M6-P2 S4：新建表格页改为先引入它的分块，它连带表格编辑器；上限同表格编辑器页' },
   { entry: 'editor.html', root: 'src/features/doc-editor/assembly.ts', label: '文字文档编辑器页', maxGzipBytes: 1350 * 1024, forbiddenMarkers: ['SHEET_PLUGIN', 'SHEET_UI_PLUGIN', 'UNIVER_ENGINE_FORMULA_PLUGIN', 'SHEETS_FORMULA_PLUGIN'], reason: 'M6-P2 S4：文字文档编辑器在选中文字文档时引入。实测 1227.8 KiB：入口 248.0 KiB，加上文字文档分块与两类共用的 Univer 块约 980 KiB（M0 量的文字文档编辑器 0.99 MiB）；预算比实测多约 10%，留给 P3～P5 的粘贴、图片与表格，超出时按实测与理由调整。首屏里不能有表格与公式的插件：表格、表格界面、公式引擎与表格公式的插件名在产物里以字符串出现' },
+  { entry: 'history-preview.html', root: 'src/features/history-preview/sheet-preview.ts', label: '历史预览（表格）', maxGzipBytes: 2350 * 1024, reason: 'M6-P5 S3：表格编辑器改为选中表格的历史时引入，上限沿 M5-P4-S3 的 2350 KiB；实测 2057.8 KiB' },
+  { entry: 'history-preview.html', root: 'src/features/history-preview/doc-preview.ts', label: '历史预览（文字文档）', maxGzipBytes: 1350 * 1024, forbiddenMarkers: ['SHEET_PLUGIN', 'SHEET_UI_PLUGIN', 'UNIVER_ENGINE_FORMULA_PLUGIN', 'SHEETS_FORMULA_PLUGIN'], reason: 'M6-P5 S3：文字文档的历史用同一个编辑器只读打开，上限与不许有表格、公式的插件同文字文档编辑器页；实测 1163.3 KiB' },
 ]
 
 /** 入口能创建的 Worker：各自的脚本与静态依赖另列预算，包含按需启动的本机草稿 Worker。 */

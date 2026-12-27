@@ -700,3 +700,11 @@ Codex 合并前评审 CX2：文字文档改了“段落设置”的行距之后�
 - **不打补丁的理由**：`FindModel`、`IFindMoveParams` 与提供者都是公开的类型，`noFocus` 正是为“不该抢焦点”留的，SDK 在正文改动之后重新匹配时已经这样用。
 - **测试**：`doc-find.test.ts`（真的查找服务）、`doc-editor.test.ts`；E2E `specs/doc-editor/find-replace.spec.ts` 的“查找还没搜完就回到正文”。
 - **移除条件**：上游搜完时自己看焦点在不在正文里之后，去掉这一层，上面的浏览器用例仍须通过。
+
+## M6-P5 S3 的补充：历史预览按类型引用公开入口（2026-12-27）
+
+历史预览原来在组装入口 `start.tsx` 里静态引用 `index.ts`，只有表格。文字文档也能预览之后，改为与编辑器页相同的做法：知道这份历史是哪一类，才引入那一类的分块。
+
+- 分块的根各一个：`sheet-preview.ts` 引用 `index.ts`，`doc-preview.ts` 引用 `doc.ts` 与 `load-errors.ts`，各用各的，不能互引。组装入口、控制器与装配表（`preview-editors.ts`）都不引用编辑器，由 lint 与 `tools/src/lint/doc-editor-closure.test.ts` 核对。
+- “这种失败还能不能预览”由分块的根判定（`isDataFailure`）：组装入口不认识任何一类编辑器的错误。
+- 只读打开用的是同一个 `createDocEditor`、`createSheetEditor`，适配层没有为预览另开接口。

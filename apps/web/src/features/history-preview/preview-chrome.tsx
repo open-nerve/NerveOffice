@@ -6,8 +6,20 @@ import { formatDateTime } from '../../shared/lib/format.ts'
 import { loginPath } from '../../shared/lib/login-path.ts'
 import { useDocumentTitle } from '../../shared/lib/use-document-title.ts'
 import { Alert, AlertDescription, Button, buttonVariants, PersonName, RetryButton } from '../../shared/ui/index.ts'
+import { PreviewCodeError } from './preview-editors.ts'
 
-export function PreviewChrome({ state, documentId, pathname, imageProblem, retry }: { state: PreviewState, documentId: string | undefined, pathname: string, imageProblem: boolean, retry: () => void }) {
+interface PreviewChromeProps {
+  readonly state: PreviewState
+  readonly documentId: string | undefined
+  readonly pathname: string
+  readonly imageProblem: boolean
+  /** 在这一页里重新确认、重新载入 */
+  readonly retry: () => void
+  /** 整页重新加载 */
+  readonly reopen: () => void
+}
+
+export function PreviewChrome({ state, documentId, pathname, imageProblem, retry, reopen }: PreviewChromeProps) {
   useDocumentTitle(state.kind === 'ready' ? `${state.history.title} · ${text.previewTitle}` : text.previewTitle)
   return (
     <header className="space-y-2 border-b border-border p-3">
@@ -34,11 +46,23 @@ export function PreviewChrome({ state, documentId, pathname, imageProblem, retry
       {state.kind === 'loading' && <p role="status">{text.previewLoading}</p>}
       {state.kind === 'unavailable' && <Alert variant="destructive"><AlertDescription>{text.unavailable}</AlertDescription></Alert>}
       {(state.kind === 'unsupported' || state.kind === 'unusable') && <Alert variant="destructive"><AlertDescription>{state.kind === 'unsupported' ? text.unsupported : text.previewUnusable}</AlertDescription></Alert>}
+      {/* 编辑器的代码没下载下来：浏览器记着失败的模块，在这一页里重试还是失败，整页重新打开（同 shared/ui/chunk-load-notice.tsx） */}
       {state.kind === 'failed' && (
         <Alert variant="destructive">
           <AlertDescription>
-            <p>{describeError(state.error).message}</p>
-            <RetryButton retrying={false} onRetry={retry} />
+            {state.error instanceof PreviewCodeError
+              ? (
+                  <>
+                    <p>{text.previewCodeFailed}</p>
+                    <Button variant="outline" size="sm" onClick={reopen}>{text.reopen}</Button>
+                  </>
+                )
+              : (
+                  <>
+                    <p>{describeError(state.error).message}</p>
+                    <RetryButton retrying={false} onRetry={retry} />
+                  </>
+                )}
           </AlertDescription>
         </Alert>
       )}

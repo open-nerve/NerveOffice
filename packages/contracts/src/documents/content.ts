@@ -2,21 +2,6 @@ import { z } from 'zod'
 import { uuidSchema } from '../ids/ids.ts'
 import { clientFormatQueryShape } from './client-format.ts'
 
-/**
- * 快照解压后的上限（00 号计划书 §12.1）：平台格式的一部分，调整按格式变更处理（P4 设计 §3.11）。
- * 上传的压缩数据同样以它为上限。
- */
-export const SNAPSHOT_MAX_RAW_BYTES = 5 * 1024 * 1024
-
-/**
- * 快照达到容量的 80% 时页面给一条不打断的提示（US-M3-14，00 号计划书 §7.7）：4,194,304 字节。与上限同一个口径——解压后的字节，
- * 也就是快照文字的 UTF-8 字节数（页面压缩上传的正是这段字节）
- */
-export const SNAPSHOT_WARN_RAW_BYTES = (SNAPSHOT_MAX_RAW_BYTES / 5) * 4
-
-/** 快照的嵌套上限（M1 总设计 §6.5 的基本校验）。 */
-export const SNAPSHOT_MAX_DEPTH = 64
-
 /** 上传快照的内容类型：正文是 gzip 压缩的快照 JSON 字节，不经 JSON 请求体的解析（P4 设计 §3.3）。 */
 export const SNAPSHOT_UPLOAD_CONTENT_TYPE = 'application/gzip'
 

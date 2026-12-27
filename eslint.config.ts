@@ -1523,12 +1523,12 @@ export default antfu(
               { element: { type: ['web-feature', 'contracts'], fileInternalPath: PUBLIC_ENTRY } },
             ] },
           },
-          // 编辑器适配层只由编辑器页的入口与编辑器页（sheet-editor 功能）引用，而且只经它的公开入口（P4 设计 §3.1）
+          // 编辑器适配层只由编辑器页的入口、编辑器页（sheet-editor 功能）与历史预览的表格分块引用，而且只经它的公开入口（P4 设计 §3.1）
           {
             from: [
               { element: { type: 'web-entry', captured: { entry: 'editor' } } },
               { element: { type: 'web-feature', captured: { feature: 'sheet-editor' } } },
-              { element: { type: 'web-feature', captured: { feature: 'history-preview' }, fileInternalPath: 'start.tsx' } },
+              { element: { type: 'web-feature', captured: { feature: 'history-preview' }, fileInternalPath: 'sheet-preview.ts' } },
             ],
             allow: { to: { element: { type: 'web-editor', fileInternalPath: PUBLIC_ENTRY } } },
           },
@@ -1551,6 +1551,16 @@ export default antfu(
           {
             from: { element: { type: 'web-feature', captured: { feature: 'doc-editor' } } },
             allow: { to: { element: { type: 'web-editor', fileInternalPath: 'doc.ts' } } },
+          },
+          // 历史预览的文字文档分块的根（M6-P5 S3）：知道是文字文档之后才动态引入；表格的在上面给 sheet-preview.ts 开了 index.ts。
+          // 组装入口（start.tsx）两样都不引用，由分块的根判定加载失败属于哪一种；它的测试造真的加载失败时引用 load-errors.ts
+          {
+            from: { element: { type: 'web-feature', captured: { feature: 'history-preview' }, fileInternalPath: 'doc-preview.ts' } },
+            allow: { to: { element: { type: 'web-editor', fileInternalPath: ['doc.ts', 'load-errors.ts'] } } },
+          },
+          {
+            from: { element: { type: 'web-feature', captured: { feature: 'history-preview' }, fileInternalPath: 'start.test.tsx' } },
+            allow: { to: { element: { type: 'web-editor', fileInternalPath: 'load-errors.ts' } } },
           },
           // 轻 kit 只引类型（S11 审查 B M-3）：放在上一条后面覆盖它，值引用在写的时候就报，不等入口闭包的测试与构建后的核对
           {

@@ -1,6 +1,8 @@
 import type { DocumentHistoryDetail, SessionResponse } from '@nerve-office/contracts'
+import type { OpenableDocumentType } from '../../shared/api/client-format.ts'
 import type { SessionImageAccessController } from '../../shared/lib/session-image-access.ts'
 import { compareVersions, DOCUMENT_PROFILE_OF, PLATFORM_FORMAT_VERSION, UNIVER_SDK_VERSION } from '@nerve-office/contracts'
+import { OPENABLE_DOCUMENT_TYPES } from '../../shared/api/client-format.ts'
 import { isAccessDenied, isAuthenticationError, isTransientError } from '../../shared/api/index.ts'
 import { createSessionImageAccess } from '../../shared/lib/session-image-access.ts'
 
@@ -9,12 +11,16 @@ export interface PreviewEditor {
   readonly usable: boolean
   readonly dispose: () => Promise<void>
 }
+/** 本构建能预览的历史：类型是能打开的两类之一，档案与版本也认得 */
+export type PreviewableHistory = DocumentHistoryDetail & { readonly type: OpenableDocumentType }
 type PreviewActivity = 'user' | 'background'
 export interface PreviewDependencies {
   readonly session: (signal: AbortSignal, activity: PreviewActivity) => Promise<SessionResponse>
   readonly detail: (signal: AbortSignal) => Promise<DocumentHistoryDetail>
   readonly content: (signal: AbortSignal) => Promise<string>
-  readonly mount: (snapshot: string, images: SessionImageAccessController, metadata: DocumentHistoryDetail) => Promise<PreviewEditor>
+  /** 资格确认、要创建编辑器了：与读正文同时开始取这一类的编辑器（M6-P5 S3） */
+  readonly prepare?: (history: PreviewableHistory) => void
+  readonly mount: (snapshot: string, images: SessionImageAccessController, metadata: PreviewableHistory) => Promise<PreviewEditor>
   readonly adopt: (session: SessionResponse | undefined) => void
   /** 数据类的失败（正文解不开、SDK 按数据拒绝）：按“无法预览”的终态处理（M5R-M-05）；由组装处判定，控制器不依赖编辑器模块 */
   readonly unusable?: (error: unknown) => boolean
@@ -36,9 +42,10 @@ function settled(state: PreviewState): boolean {
   return state.kind === 'unusable' || state.kind === 'unsupported' || (state.kind === 'failed' && !isTransientError(state.error))
 }
 
-function supported(history: DocumentHistoryDetail): boolean {
-  return history.compatibility === 'supported' && history.type === 'sheet'
-    && history.profile === DOCUMENT_PROFILE_OF.sheet && history.formatVersion === PLATFORM_FORMAT_VERSION
+function supported(history: DocumentHistoryDetail): history is PreviewableHistory {
+  const type = OPENABLE_DOCUMENT_TYPES.find(type => type === history.type)
+  return type !== undefined && history.compatibility === 'supported'
+    && history.profile === DOCUMENT_PROFILE_OF[type] && history.formatVersion === PLATFORM_FORMAT_VERSION
     && (compareVersions(history.sdkVersion, UNIVER_SDK_VERSION) ?? 1) <= 0
 }
 
@@ -132,6 +139,7 @@ export function createHistoryPreview(deps: PreviewDependencies): HistoryPreviewC
       if (access === undefined || !current(token))
         return
       if (editor === undefined) {
+        deps.prepare?.(access.history)
         const snapshot = await deps.content(signal)
         if (!current(token))
           return

@@ -185,6 +185,34 @@ describe('编辑器页的入口不带 Univer 的包（M6-P2 S4 spec §3）', () 
   })
 })
 
+const PREVIEW_ENTRY = 'apps/web/src/entries/history-preview/main.tsx'
+const SHEET_PREVIEW = 'apps/web/src/features/history-preview/sheet-preview.ts'
+const DOC_PREVIEW = 'apps/web/src/features/history-preview/doc-preview.ts'
+
+// M6-P5 S3：历史预览同样在知道类型之后才引入那一类的编辑器
+describe('历史预览按类型引入编辑器（M6-P5 S3）', () => {
+  it('入口静态走得到的文件不引用任何 @univerjs/ 的包，也走不到两类分块的根与编辑器', () => {
+    const closure = staticClosure(REPO_ROOT, PREVIEW_ENTRY)
+    expect(closure.unresolved).toEqual([])
+    expect(closure.packages.filter(name => name.startsWith('@univerjs/'))).toEqual([])
+    expect(closure.files).toEqual(expect.arrayContaining([
+      'apps/web/src/features/history-preview/start.tsx',
+      'apps/web/src/features/history-preview/preview-controller.ts',
+      'apps/web/src/features/history-preview/preview-editors.ts',
+    ]))
+    for (const lazy of [SHEET_PREVIEW, DOC_PREVIEW, 'apps/web/src/editor/index.ts', DOC_ENTRY])
+      expect(closure.files).not.toContain(lazy)
+  })
+
+  it('文字文档的分块走到文字文档编辑器，不带表格与公式的包，也不带编辑会话与本机草稿', () => {
+    const closure = staticClosure(REPO_ROOT, DOC_PREVIEW)
+    expect(closure.unresolved).toEqual([])
+    expect(closure.packages.filter(name => SHEET_PACKAGE.test(name))).toEqual([])
+    expect(closure.files).toContain(DOC_EDITOR)
+    expect(closure.files.filter(file => file.startsWith('apps/web/src/features/document-editor/') || file.startsWith('apps/web/src/features/doc-editor/') || file.startsWith('apps/web/src/shared/local-drafts/'))).toEqual([])
+  })
+})
+
 describe('静态引用的走法（反例）', () => {
   const roots: string[] = []
 
