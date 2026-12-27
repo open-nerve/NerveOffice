@@ -5,10 +5,11 @@ import type { EditorAccess } from '../editor-access.ts'
 import type { IImageIoService, IURLImageService } from '../internal-api/common-ui.ts'
 import { isPlatformAssetAddress } from '@nerve-office/contracts'
 import { Subject } from 'rxjs'
-import { AssetInputError, readAsset, uploadAsset } from '../../shared/assets/asset-api.ts'
+import { AssetInputError, readableAssets, readAsset, uploadAsset } from '../../shared/assets/asset-api.ts'
 import { imageServiceOverride, ImageSourceType, ImageUploadStatusType } from '../internal-api/common-ui.ts'
 import { decodeImage } from './decode-image.ts'
 import { imageFileInput, ImageFileInputError } from './image-input-policy.ts'
+import { createImagePermissionChecks } from './image-permission-checks.ts'
 import { createImageResources } from './image-resources.ts'
 import { runImageTask } from './image-task.ts'
 import { classifyImageUploadFailure } from './image-upload-error.ts'
@@ -105,6 +106,16 @@ export function createPlatformImageIo(options: PlatformImageIoOptions): Platform
   })
   if (session() === undefined)
     resources.suspend()
+  const checks = createImagePermissionChecks({
+    allowed: () => session() !== undefined,
+    displayed: resources.displayed,
+    readable: async (sources, signal) => readableAssets(sources, { signal, session: session() }),
+    revoke: (lost) => {
+      // 放大预览自己持有解码后的元素，连它一起关掉
+      if (resources.revoke(lost))
+        options.invalidated?.()
+    },
+  })
 
   function setWaiting(count: number): void {
     waiting = Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0
@@ -115,6 +126,7 @@ export function createPlatformImageIo(options: PlatformImageIoOptions): Platform
     if (disposed)
       return
     options.invalidated?.()
+    checks.restart()
     uploads.abort(new DOMException('图片上传代次已更新', 'AbortError'))
     uploads = new AbortController()
     setWaiting(0)
@@ -198,6 +210,7 @@ export function createPlatformImageIo(options: PlatformImageIoOptions): Platform
         return
       disposed = true
       unsubscribe()
+      checks.dispose()
       options.invalidated?.()
       uploads.abort(new DOMException('图片实例已结束', 'AbortError'))
       setWaiting(0)

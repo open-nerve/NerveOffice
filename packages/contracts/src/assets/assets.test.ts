@@ -1,10 +1,27 @@
 import { describe, expect, it } from 'vitest'
 import { isPlatformAssetAddress } from '../documents/asset-address.ts'
 import { errorStatus } from '../errors/error-codes.ts'
-import { assetExtensionSchema, assetIdSchema, assetInvalidDetailsSchema, assetQuotaDetailsSchema, assetUploadResponseSchema, assetUrl } from './assets.ts'
+import { assetExtensionSchema, assetIdSchema, assetInvalidDetailsSchema, assetQuotaDetailsSchema, assetUploadResponseSchema, assetUrl, READABLE_ASSETS_MAX_IDS, readableAssetsQuerySchema, readableAssetsResponseSchema } from './assets.ts'
 
 const ID = '0192d4c3-7a1b-7c2d-8e3f-0123456789ab'
 const response = { assetId: ID, url: `/api/assets/${ID}`, mimeType: 'image/png', width: 8, height: 6, bytes: 120 }
+
+describe('核对还能不能读的批量契约（M6-P5，DEF-088）', () => {
+  const ids = (count: number): string[] => Array.from({ length: count }, (_, index) => `0192d4c3-7a1b-7c2d-8e3f-${String(index).padStart(12, '0')}`)
+
+  it('逗号分隔的标识：统一成小写、去重；空的、不是标识的、超过上限的与重复的参数都不接受', () => {
+    expect(readableAssetsQuerySchema.parse({ ids: `${ID},${ID.toUpperCase()}` })).toEqual({ ids: [ID] })
+    expect(readableAssetsQuerySchema.parse({ ids: ids(READABLE_ASSETS_MAX_IDS).join(',') }).ids).toHaveLength(READABLE_ASSETS_MAX_IDS)
+    for (const refused of [{}, { ids: '' }, { ids: 'a' }, { ids: `${ID},` }, { ids: ids(READABLE_ASSETS_MAX_IDS + 1).join(',') }, { ids: [ID, ID] }, { ids: ID, more: 1 }])
+      expect(readableAssetsQuerySchema.safeParse(refused).success, JSON.stringify(refused).slice(0, 40)).toBe(false)
+  })
+
+  it('响应只列标识：多出的字段丢弃，不是标识的不接受', () => {
+    expect(readableAssetsResponseSchema.parse({ readable: [ID], future: true })).toEqual({ readable: [ID] })
+    expect(readableAssetsResponseSchema.parse({ readable: [] })).toEqual({ readable: [] })
+    expect(readableAssetsResponseSchema.safeParse({ readable: ['a'] }).success).toBe(false)
+  })
+})
 
 describe('图片上传契约', () => {
   it.each(['image/png', 'image/jpeg', 'image/webp', 'image/gif'])('四种正式输出 %s，响应丢弃未来字段', (mimeType) => {

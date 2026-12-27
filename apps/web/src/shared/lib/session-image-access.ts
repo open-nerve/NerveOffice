@@ -4,11 +4,13 @@ import type { SessionResponse } from '@nerve-office/contracts'
 export interface ImageReadFailures {
   readonly has: (source: string) => boolean
   readonly add: (source: string) => void
+  /** 这一轮读不到的来源（规范相对地址） */
+  readonly sources: () => readonly string[]
 }
 
 export function createImageReadFailures(): ImageReadFailures {
   const sources = new Set<string>()
-  return { has: source => sources.has(source), add: source => sources.add(source) }
+  return { has: source => sources.has(source), add: source => sources.add(source), sources: () => [...sources] }
 }
 
 export interface SessionImageAccessController {

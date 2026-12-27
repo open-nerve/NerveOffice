@@ -109,9 +109,16 @@ export async function expectTypingAt(page: Page, at: number, text: string): Prom
   await expect.poll(async () => stream(page), { message: `接着键入的字进了偏移 ${at}` }).toBe(inserted(before, at, text))
 }
 
-/** 页面上图片 drawingId 的矩形（画布坐标换成页面坐标）；没有这张图片时报错 */
+/**
+ * 页面上图片 drawingId 的矩形（画布坐标换成页面坐标）。SDK 等这张图的字节读回来、解码完才把它放到画布上，刚插进正文的先等它出现；
+ * 一直没有时报错
+ */
 export async function drawingRect(page: Page, drawingId: string): Promise<DocDrawingRect> {
-  const rect = await docDrawingRect(page, drawingId)
+  let rect: DocDrawingRect | undefined
+  await expect.poll(async () => {
+    rect = await docDrawingRect(page, drawingId)
+    return rect !== undefined
+  }, { message: `页面上有图片 ${drawingId}` }).toBe(true)
   if (rect === undefined)
     throw new Error(`页面上没有图片 ${drawingId}`)
   return rect

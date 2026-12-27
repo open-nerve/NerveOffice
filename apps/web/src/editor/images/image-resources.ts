@@ -1,9 +1,10 @@
 import type { AssetBytes } from '../../shared/assets/asset-api.ts'
 import type { ImageReadFailures } from '../../shared/lib/session-image-access.ts'
 import type { DecodedImage } from './decode-image.ts'
+import type { DisplayedImages } from './image-permission-checks.ts'
 import { isPlatformAssetAddress } from '@nerve-office/contracts'
 import { ApiError } from '../../shared/api/api-errors.ts'
-import { AssetInputError } from '../../shared/assets/asset-api.ts'
+import { AssetInputError, AssetReadError } from '../../shared/assets/asset-api.ts'
 import { createImageReadFailures } from '../../shared/lib/session-image-access.ts'
 import { runImageTask } from './image-task.ts'
 
@@ -35,6 +36,15 @@ export interface ImageResources {
   readonly revisit: (source: string) => void
   readonly download: (source: string) => Promise<Blob>
   readonly refresh: (retryFailures?: boolean) => void
+  /** 有像素的来源（M6-P5，DEF-088）：已从正文删掉、撤销就会再显示的也算 */
+  readonly displayed: () => DisplayedImages
+  /**
+   * 这些来源现在读不到了（image-permission-checks.ts）：清掉像素、换成占位；核对期间已经重读过的（凭据不同）不动。
+   * - 正文里还引用的：记进本轮失败，合起来报告一次——与读取失败一样，用户点“重新加载图片”才再读；
+   * - 正文里已经删掉的（与 refresh 同一口径）：不报告与当前画面无关的失败，SDK 再次显示时（撤销删除）照常读取，那时读不到才报告。
+   * 返回正文里还引用的有没有被清掉
+   */
+  readonly revoke: (lost: DisplayedImages) => boolean
   readonly suspend: () => void
   readonly dispose: () => void
 }
@@ -357,6 +367,31 @@ export function createImageResources(options: ImageResourcesOptions): ImageResou
       }
       for (const source of dormant)
         void load(source, true).catch(() => {})
+    },
+    displayed: () => new Map([...entries].flatMap(([source, entry]) => entry.decoded === undefined ? [] : [[source, entry.decoded] as const])),
+    revoke: (lost) => {
+      const cleared = disposed || !active
+        ? []
+        : [...lost].flatMap(([source, evidence]) => {
+            const entry = entries.get(source)
+            return entry?.decoded !== undefined && entry.decoded === evidence ? [{ source, entry }] : []
+          })
+      if (cleared.length === 0)
+        return false
+      const live = options.liveSources?.()
+      const shown = cleared.filter(({ source }) => live === undefined || live.has(source))
+      clearDecoded(cleared.map(({ entry }) => entry))
+      for (const { source, entry } of cleared) {
+        if (live?.has(source) === false && held(entry))
+          unread.add(source)
+      }
+      if (shown.length === 0)
+        return false
+      const issuedFailures = failures()
+      for (const { source } of shown)
+        issuedFailures.add(source)
+      options.failed(new AssetReadError(404, undefined))
+      return true
     },
     suspend: () => {
       if (disposed || !active)

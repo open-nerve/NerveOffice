@@ -19,6 +19,19 @@ export const assetIdSchema = uuidSchema
 /** 读取路径先接受字符串，非规范 ID 也进入鉴权后返回统一占位，不能被参数管线提前变成另一类响应。 */
 export const assetReadTargetSchema = z.string()
 
+/** 一次最多核对多少张图片还能不能读（M6-P5，DEF-088）；页面上更多时分批 */
+export const READABLE_ASSETS_MAX_IDS = 100
+
+/** GET /api/assets/readable：逗号分隔的图片标识，先限长、限个数再去重；重复的参数被 HTTP 解析成数组，不接受（同草稿页的批量事实） */
+export const readableAssetsQuerySchema = z.strictObject({
+  ids: z.string().max(READABLE_ASSETS_MAX_IDS * 37 - 1).transform(value => value.split(',')).pipe(z.array(assetIdSchema).min(1).max(READABLE_ASSETS_MAX_IDS)).transform(ids => [...new Set(ids)]),
+})
+export type ReadableAssetsQuery = z.infer<typeof readableAssetsQuerySchema>
+
+/** 其中这个人此刻还能读的；读不到与不存在的不在里面，不说明是哪一种 */
+export const readableAssetsResponseSchema = z.object({ readable: z.array(assetIdSchema).max(READABLE_ASSETS_MAX_IDS) })
+export type ReadableAssetsResponse = z.infer<typeof readableAssetsResponseSchema>
+
 /** 从服务端的资源 ID 生成规范相对地址；纯地址判定模块不因此引入 zod。 */
 export function assetUrl(assetId: string): string {
   return `/api/assets/${assetIdSchema.parse(assetId)}`

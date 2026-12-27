@@ -35,6 +35,7 @@ const PUBLIC_ROUTES: readonly string[] = [
  */
 const BACKGROUND_ROUTES: readonly string[] = [
   'GET /api/assets/:assetId',
+  'GET /api/assets/readable',
   'GET /api/auth/session/check',
   'GET /api/documents/:id/edit-lease',
   'PUT /api/documents/:id/edit-lease',
