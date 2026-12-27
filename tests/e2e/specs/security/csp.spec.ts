@@ -86,13 +86,15 @@ test.describe('US-M1-09 CSP 与安全头', () => {
     expect(cspViolations.list(), '页面还在时加载 blob 图片不违规').toEqual([])
     await page.reload()
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
-    // 误报在新文档刚建好时送到，早于它的任何脚本：标题显示出来之后，送到了的都已经记下。送得比夹具的监听装上还早时收不到
-    // （2026-12-28 本机 Linux 的 WebKit：控制台里有这一条，监听没有收到），所以 WebKit 至多一条；收到了就要认得出来，不能算进违规
+    // 误报送得比夹具的监听装上还早时收不到（2026-12-28 本机 Linux 的 WebKit：控制台里有这一条，监听没有收到），所以 WebKit 至多一条；
+    // 收到了就要认得出来，不能算进违规
+    await expect.poll(cspViolations.list).toEqual([])
     expect(cspViolations.ignored().length, '离开途中的图片：WebKit 至多报一条，别的浏览器不报').toBeLessThanOrEqual(browserName === 'webkit' ? 1 : 0)
-    expect(cspViolations.list()).toEqual([])
+    const ignored = cspViolations.ignored().length
 
     await page.evaluate(async () => fetch(URL.createObjectURL(new Blob(['x']))).catch(() => {}))
-    await expect.poll(() => cspViolations.list().map(({ directive, blockedUri, beforeScripts }) => ({ directive, blockedUri, beforeScripts }))).toEqual([{ directive: 'connect-src', blockedUri: 'blob', beforeScripts: false }])
+    await expect.poll(() => cspViolations.list().map(({ directive, blockedUri }) => ({ directive, blockedUri }))).toEqual([{ directive: 'connect-src', blockedUri: 'blob' }])
+    expect(cspViolations.ignored(), '页面自己取的不当成误报').toHaveLength(ignored)
   })
 
   test.describe('探针', { tag: '@test-build' }, () => {

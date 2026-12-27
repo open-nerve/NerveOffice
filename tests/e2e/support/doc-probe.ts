@@ -136,15 +136,21 @@ export async function executeDocCommand(page: Page, id: string, params?: object)
   }, { commandId: id, commandParams: params })
 }
 
+const NO_PROBE = '页面里没有文字文档的探针：要跑测试构建（web 的 build:e2e），而且编辑器已经就绪'
+
 /** 页面里的文字文档探针；没有时（不是测试构建、或者编辑器还没就绪）等到它出现 */
 async function docProbeIn(page: Page): Promise<void> {
-  await expect.poll(async () => page.evaluate(() => window.__nerveDocProbe !== undefined), { message: '页面里没有文字文档的探针：要跑测试构建（web 的 build:e2e），而且编辑器已经就绪' }).toBe(true)
+  await expect.poll(async () => page.evaluate(() => window.__nerveDocProbe !== undefined), { message: NO_PROBE }).toBe(true)
 }
 
-/** 内存里的快照（与编辑器的捕获相同：JSON.stringify(save())） */
+/** 内存里的快照（与编辑器的捕获相同：JSON.stringify(save())）。编辑器正在重建时没有探针，等新的就绪再读：看有没有与读取是同一步 */
 export async function docSnapshot(page: Page): Promise<string> {
-  await docProbeIn(page)
-  return page.evaluate(() => window.__nerveDocProbe?.snapshot() ?? '')
+  let text: string | undefined
+  await expect.poll(async () => {
+    text = await page.evaluate(() => window.__nerveDocProbe?.snapshot())
+    return text !== undefined
+  }, { message: NO_PROBE }).toBe(true)
+  return text ?? ''
 }
 
 /** 快照的内容（比较用，文字文档的口径：去掉 settings 的缩放等） */

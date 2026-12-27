@@ -23,7 +23,7 @@ import process from 'node:process'
 import { test as base, expect } from '@playwright/test'
 import { applyAutosaveMode, autosaveModeScript } from './autosave.ts'
 import { watchContextCloseDiagnostic } from './context-close-diagnostic.ts'
-import { isLeavingImageNotice } from './csp-violations.ts'
+import { isLeavingImageRequest, sortViolations } from './csp-violations.ts'
 import { isLoginPopupTarget, watchLoginPopupDiagnostic } from './login-popup-diagnostic.ts'
 import { watchPageErrors } from './page-errors.ts'
 import { profileDirFor } from './persistent-profile.ts'
@@ -53,13 +53,16 @@ function listenForViolations(binding: string): void {
       sourceFile: event.sourceFile,
       line: event.lineNumber,
       sample: event.sample,
-      beforeScripts: !performance.getEntriesByType('resource').some(({ name }) => new URL(name).pathname.endsWith('.js')),
     })
   })
 }
 
-/** 这个浏览器上下文里每个文档加载之前挂上监听，违规交给 report */
-async function watchCspViolations(context: BrowserContext, report: (violation: CspViolation) => void): Promise<void> {
+/** 这个浏览器上下文里每个文档加载之前挂上监听，违规交给 report；浏览器记下的离开途中的图片（csp-violations.ts）每张报一次 leavingImage */
+async function watchCspViolations(context: BrowserContext, report: (violation: CspViolation) => void, leavingImage: () => void): Promise<void> {
+  context.on('requestfailed', (request) => {
+    if (isLeavingImageRequest(request.url(), request.resourceType()))
+      leavingImage()
+  })
   await context.exposeBinding(REPORT_BINDING, (_source, violation: CspViolation) => {
     report(violation)
   })
@@ -70,28 +73,28 @@ async function watchCspViolations(context: BrowserContext, report: (violation: C
  * 一个用例的 CSP 违规的收集：cspViolations 交给用例（watch 挂上各个浏览器上下文），check 在用例结束时断言一条也没有（声明了预期的除外）。
  * cspViolations 夹具与崩溃用例的夹具（support/browser-crash.ts：持久上下文不经这里的 context）共用
  */
-export function cspViolationCollector(): { readonly cspViolations: CspViolations, readonly check: () => void } {
-  const violations: CspViolation[] = []
-  const notices: CspViolation[] = []
+export function cspViolationCollector(): { readonly cspViolations: CspViolations, readonly check: () => Promise<void> } {
+  const reported: CspViolation[] = []
+  let leavingImages = 0
   let expected = false
-  const report = (violation: CspViolation) => {
-    if (isLeavingImageNotice(violation))
-      notices.push(violation)
-    else
-      violations.push(violation)
-  }
+  const list = () => sortViolations(reported, leavingImages).violations
   return {
     cspViolations: {
-      list: () => [...violations],
-      ignored: () => [...notices],
+      list,
+      ignored: () => sortViolations(reported, leavingImages).notices,
       expectViolations: () => {
         expected = true
       },
-      watch: async other => watchCspViolations(other, report),
+      watch: async other => watchCspViolations(other, (violation) => {
+        reported.push(violation)
+      }, () => {
+        leavingImages += 1
+      }),
     },
-    check: () => {
+    // 离开途中的图片，违规与没有完成的请求分两路送来，谁先到不一定（相差一两毫秒）：没有违规时当场通过，有时才等另一半
+    check: async () => {
       if (!expected)
-        expect(violations, '页面里出现了 CSP 违规').toEqual([])
+        await expect.poll(list, '页面里出现了 CSP 违规').toEqual([])
     },
   }
 }
@@ -233,7 +236,7 @@ export const test = base.extend<{ cspViolations: CspViolations, pageErrors: Page
     const collector = cspViolationCollector()
     await collector.cspViolations.watch(context)
     await use(collector.cspViolations)
-    collector.check()
+    await collector.check()
   }, { auto: true }],
 })
 

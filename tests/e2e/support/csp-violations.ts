@@ -11,21 +11,45 @@ export interface CspViolation {
   readonly sourceFile: string
   readonly line: number
   readonly sample: string
-  /** 报出来的时候，这份文档还一个脚本都没有载入：平台自己的代码都没有跑 */
-  readonly beforeScripts: boolean
 }
 
 /**
  * 上一份文档离开途中（pagehide 起）才开始加载的 blob 图片：WebKit 把这时的图片请求改走“离开页面也发得出去”的通道，按 connect-src 而不是
  * img-src 检查（策略里 img-src 许 blob:、connect-src 不许），每张图报一条没有出处的违规，还送到了接着打开的新文档上，地址写的也是新文档的。
- * 图片的字节碰巧在离开的那一刻读完就会这样（2026-12-27 main 的 CI #130，退出编辑之后立刻刷新；macOS 的 WebKit 上用真实的文档重现：
- * 送到时新文档一个脚本都没载入）。那张图反正不会再显示，对人没有影响。只排除这一种：新文档还没有载入脚本、指令是 connect-src、被拦的是 blob、
- * 没有出处；别的违规一律照算
+ * 图片的字节碰巧在离开的那一刻读完就会这样（2026-12-27 main 的 CI #130，退出编辑之后立刻刷新）。那张图反正不会再显示，对人没有影响。
+ * 浏览器自己把这样的请求记成 ping、没有完成；页面还在时加载的图片是 image，页面自己取的是 fetch 或 xhr
  */
-export function isLeavingImageNotice(violation: CspViolation): boolean {
-  return violation.beforeScripts
-    && violation.directive === 'connect-src'
+export function isLeavingImageRequest(url: string, resourceType: string): boolean {
+  return resourceType === 'ping' && url.startsWith('blob:')
+}
+
+/** 离开途中的图片报出来的样子：指令是 connect-src、被拦的是 blob、说不出是哪一行。页面自己取 blob 地址，三个浏览器都写得出行号 */
+function looksLikeLeavingImage(violation: CspViolation): boolean {
+  return violation.directive === 'connect-src'
     && violation.blockedUri === 'blob'
     && violation.sourceFile === ''
     && violation.line === 0
+}
+
+export interface SortedViolations {
+  readonly violations: readonly CspViolation[]
+  /** 离开途中的图片的误报 */
+  readonly notices: readonly CspViolation[]
+}
+
+/**
+ * 把收到的违规分成两份。leavingImages 是浏览器记下的、没有完成的离开途中的图片有几张（isLeavingImageRequest）：样子相符的违规，一张图抵一条，
+ * 多出来的照算。不按新文档载入到哪一步判断：网络进程何时答复看机器快慢（CI #132 过了 21 毫秒，新文档的第一个脚本已经从缓存载入）。
+ * 误报比夹具的监听还早时收不到，剩下的图片没有对应的一条，不抵别的
+ */
+export function sortViolations(reported: readonly CspViolation[], leavingImages: number): SortedViolations {
+  const violations: CspViolation[] = []
+  const notices: CspViolation[] = []
+  for (const violation of reported) {
+    if (looksLikeLeavingImage(violation) && notices.length < leavingImages)
+      notices.push(violation)
+    else
+      violations.push(violation)
+  }
+  return { violations, notices }
 }

@@ -479,7 +479,7 @@ export const test = base.extend<{ autosave: AutosaveMode, crashTool: CrashTool }
     await provide(tool)
     await tool.dispose()
     errors.check()
-    csp.check()
+    await csp.check()
   },
 })
 
