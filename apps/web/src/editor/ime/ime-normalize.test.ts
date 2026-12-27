@@ -417,8 +417,18 @@ describe('收尾（settle）', () => {
   })
 })
 
-// 文字文档停止输入时用（M6-P5 S6）：组字中 SDK 已经把拼音写在正文里，编辑权交出、失去之后没有下一次捕获来覆盖它
+// 停止输入时用（文字文档 M6-P5 S6，表格 S8）：组字中 SDK 已经把拼音写进文档，编辑权交出、失去之后没有下一次捕获来覆盖它
 describe('撤回还没选定的组字（withdraw）', () => {
+  it('交回撤回了没有：在组字时是 true；没有在组字、已经撤回、选定了 end 还待发时是 false', async () => {
+    expect(h().normalizer.withdraw(), '没有在组字').toBe(false)
+    await compose(h(), ['ni'])
+    expect(h().normalizer.withdraw(), '在组字').toBe(true)
+    expect(h().normalizer.withdraw(), '已经撤回').toBe(false)
+    await compose(h(), ['ni'])
+    await commitWebkit(h(), '你')
+    expect(h().normalizer.withdraw(), '选定了，end 还待发').toBe(false)
+  })
+
   it('组字中：SDK 收到补发的、文字为空的 end（它据此撤回写进正文的拼音），组合观察随之结束；可以重复调用', async () => {
     await compose(h(), ['ni', 'ni hao'])
     h().normalizer.withdraw()
@@ -496,6 +506,41 @@ describe('撤回还没选定的组字（withdraw）', () => {
     })
     expect(() => h().normalizer.withdraw()).not.toThrow()
     expect(h().reported).toEqual([failure])
+  })
+})
+
+// 交互屏障排在归一之前（M6-P3 S10）：正在存上再离开的当口才开始的组字，开始被它拦下，这里与 SDK 都没有见到；离开没成、留在编辑之后，
+// 同一次组字接着来，SDK 不知道写在哪里，整段丢掉（M6-P5 S8，独立审查 B-3；两类编辑器共用）
+describe('没有见到开始的组字（屏障挂着时才开始的）', () => {
+  it('接着来的 update：先补发开始，再放行；选定照常归一；之后可以照样撤回', async () => {
+    await h().native(h().input, composition('compositionupdate', 'ni hao'))
+    expect(h().composing()).toBe(true)
+    await commitWebkit(h(), '你好')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(compositionsAtSdk(h())).toEqual(['compositionstart:（补）', 'compositionupdate:ni hao', 'compositionupdate:你好（补）', 'compositionend:你好（补）'])
+
+    h().received.length = 0
+    await h().native(h().input, composition('compositionupdate', 'ma'))
+    expect(h().normalizer.withdraw()).toBe(true)
+    expect(compositionsAtSdk(h())).toEqual(['compositionstart:（补）', 'compositionupdate:ma', 'compositionend:（补）'])
+  })
+
+  it('接着就选定了（两种提交顺序）：同样先补发开始', async () => {
+    await commitWebkit(h(), '你')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(compositionsAtSdk(h())).toEqual(['compositionstart:（补）', 'compositionupdate:你（补）', 'compositionend:你（补）'])
+
+    h().received.length = 0
+    await commitChrome(h(), '好')
+    expect(compositionsAtSdk(h())).toEqual(['compositionstart:（补）', 'compositionupdate:好', 'compositionend:好'])
+  })
+
+  it('取消（文字为空的 end）、空的 update、别的元素上的：不补', async () => {
+    await h().native(h().input, composition('compositionupdate', ''))
+    await h().native(h().input, composition('compositionend', ''))
+    await h().native(h().other, composition('compositionupdate', 'ni'))
+    await h().native(h().other, composition('compositionend', '你'))
+    expect(compositionsAtSdk(h())).toEqual(['compositionupdate:', 'compositionend:'])
   })
 })
 

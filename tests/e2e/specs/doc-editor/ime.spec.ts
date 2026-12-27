@@ -13,7 +13,7 @@ import type { Page } from '@playwright/test'
 import type { CompositionOrder, CompositionSegment, ImeReplay } from '../../../../apps/web/src/editor/testing/ime-records.ts'
 import type { ImeComposition, PunctuationKey } from '../../support/doc-ime.ts'
 import { AUTOSAVE_CAPTURE_QUIET_MS, AUTOSAVE_UPLOAD_QUIET_MS } from '@nerve-office/contracts'
-import { autosaveLog, capturesOf, logNow, pausedNow, pauseTime, recordWrites, releaseAutosave, skipAhead, uploadsOf } from '../../support/autosave.ts'
+import { autosaveLog, capturesOf, holdSaves, logNow, pausedNow, pauseTime, recordWrites, releaseAutosave, skipAhead, uploadsOf } from '../../support/autosave.ts'
 import { startComposition } from '../../support/composition.ts'
 import { clickNeedingConnection } from '../../support/connection-click.ts'
 import { createUser } from '../../support/database.ts'
@@ -24,7 +24,7 @@ import { createRoundtripDocument, uploadRoundtripImages } from '../../support/do
 import { convergedTemplate } from '../../support/doc-roundtrip.ts'
 import { expect, test } from '../../support/fixtures.ts'
 import { loginThroughApi } from '../../support/session.ts'
-import { EDITOR_TEST_TIMEOUT, enterEditButton, enterEditing, exitEditButton, exitingStarted, openAndEnterEditing, savedContent, saveStatus, waitForEditorAccess } from '../../support/sheet.ts'
+import { EDITOR_TEST_TIMEOUT, enterEditButton, enterEditing, exitEditButton, exitingStarted, openAndEnterEditing, savedContent, saveStatus, startExitInPlace, waitForEditorAccess } from '../../support/sheet.ts'
 
 // 打开编辑器的用例：整份 spec 放宽时限（support/sheet.ts 里有实测数字与理由）
 test.describe.configure({ timeout: EDITOR_TEST_TIMEOUT })
@@ -362,6 +362,26 @@ test.describe('US-M6-10 拼音打到一半就开始离开编辑（装着输入�
     await composition?.update('ni hao')
     await composition?.commit(PINYIN.commit)
     await expect.poll(async () => bodyOf(await docSnapshot(page)).dataStream).toBe(inserted(typed, caret, PINYIN.commit))
+  })
+
+  // 交互屏障拦下了组字的开始，SDK 没有见到（M6-P5 S8，独立审查 B-3；表格的同一条在 specs/editor/ime.spec.ts）
+  test('正在存上、离开编辑的当口才开始打拼音，离开没成、留在编辑：选好的词照常进正文，在原处', async ({ page }) => {
+    await openDocAll(page, 'ime-exit-late')
+    await setDocSelection(page, PLAIN_SPOT.text, PLAIN_SPOT.offset)
+    const before = await docSnapshot(page)
+    const at = spotOffset(before, PLAIN_SPOT)
+    await page.keyboard.insertText('先打的字')
+    const typed = inserted(bodyOf(before).dataStream, at, '先打的字')
+    const saves = await holdSaves(page)
+    await startExitInPlace(page)
+    await expect.poll(saves.held, { message: '正在存上，交互屏障挂着' }).toBe(1)
+    await dispatchImeGroups(page, composingGroups(['n', 'ni']))
+    expect(bodyOf(await docSnapshot(page)).dataStream, 'SDK 没有收到').toBe(typed)
+    saves.fail()
+    await expect(saveStatus(page), '保存失败，留在编辑').toHaveText('保存失败，稍后自动重试')
+    await waitForEditorAccess(page, 'edit')
+    await dispatchImeGroups(page, [commitGroup('webkit', PINYIN.commit)])
+    await expect.poll(async () => bodyOf(await docSnapshot(page)).dataStream, { message: '选定之后上屏在原处' }).toBe(inserted(typed, at + '先打的字'.length, PINYIN.commit))
   })
 })
 

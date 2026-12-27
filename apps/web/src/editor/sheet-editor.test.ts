@@ -300,7 +300,7 @@ interface FakeCommandEvent {
  */
 function steppingFacade(log: string[], unitId: string) {
   const listeners = new Map<string, Set<(event: never) => void>>()
-  const workbook = { getId: () => unitId, isCellEditing: vi.fn(() => false) }
+  const workbook = { getId: () => unitId, isCellEditing: vi.fn(() => false), abortEditingAsync: vi.fn(async () => true) }
   const subscribers = <T>(name: string): ((event: T) => void)[] => [...(listeners.get(name) ?? [])] as ((event: T) => void)[]
   const fire = (event: FakeCommandEvent): void => {
     for (const listener of subscribers<FakeCommandEvent>('CommandExecuted'))
@@ -515,9 +515,43 @@ describe('表格编辑器页的输入策略（M6-P3 S2 spec §9，DEF-097：单�
   it('编辑时：创建 Univer 之前装上（监听排在 SDK 的快捷键服务之前），给编辑器所在的窗口', async () => {
     const editor = await open('edit')
     try {
-      expect(installSheetInputPolicy).toHaveBeenCalledExactlyOnceWith({ view: window })
+      expect(installSheetInputPolicy).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ view: window }))
       expect(createEditorUniver).toHaveBeenCalledOnce()
       expect(vi.mocked(installSheetInputPolicy).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(createEditorUniver).mock.invocationCallOrder[0] ?? 0)
+    }
+    finally {
+      await editor.dispose()
+    }
+  })
+
+  it('输入策略问单元格编辑器开着没有、放弃这次编辑，都经工作簿的公开接口；工作簿还没建好时算没有开；放弃失败时上报，不抛出（M6-P5 S8，DEF-107）', async () => {
+    const facade = steppingFacade([], 'unit-p3')
+    vi.mocked(sheetPluginEntries).mockReturnValue([])
+    const reported = vi.fn<(error: unknown) => void>()
+    vi.stubGlobal('reportError', reported)
+    let beforeWorkbook: unknown
+    vi.mocked(installSheetInputPolicy).mockImplementationOnce((options) => {
+      beforeWorkbook = options.cellEditorOpen()
+      options.abortCellEdit()
+      return { dispose: inputPolicy.dispose, settle: inputPolicy.settle }
+    })
+    const creating = createSheetEditor({ container: document.createElement('div'), snapshot: sheetSnapshotFor('unit-p3'), access: 'edit' })
+    await reachReady(facade)
+    const editor = await creating
+    try {
+      expect(beforeWorkbook).toBe(false)
+      expect(facade.workbook.abortEditingAsync).not.toHaveBeenCalled()
+      const [options] = vi.mocked(installSheetInputPolicy).mock.calls[0] ?? []
+      facade.workbook.isCellEditing.mockReturnValue(true)
+      expect(options?.cellEditorOpen()).toBe(true)
+      facade.workbook.isCellEditing.mockReturnValue(false)
+      expect(options?.cellEditorOpen()).toBe(false)
+      options?.abortCellEdit()
+      expect(facade.workbook.abortEditingAsync).toHaveBeenCalledOnce()
+      const failure = new Error('放弃时出错')
+      facade.workbook.abortEditingAsync.mockRejectedValueOnce(failure)
+      options?.abortCellEdit()
+      await vi.waitFor(() => expect(reported).toHaveBeenCalledExactlyOnceWith(failure))
     }
     finally {
       await editor.dispose()
