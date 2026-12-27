@@ -50,8 +50,8 @@ export interface DocSelectedCells {
 }
 
 /**
- * 选中的单元格，按画出来的范围：碰到合并的格子时 SDK 已经把它整个圈进来（docs-ui 的 expandRangeByMergedCells），而选区写的偏移仍是鼠标起止的
- * 两点，不能用。SDK 没有合并时每一行各交一项，由调用方并起来
+ * 选中的单元格，按画出来的范围：碰到合并的格子时 SDK 已经把它整个圈进来（docs-ui 的 expandRangeByMergedCells）。行列命令要的是行号、列号，
+ * 不用选区写的偏移（偏移由补丁 UR-080 改成同一个范围）。没有选中整行时 SDK 每一行各交一项，由调用方并起来
  */
 export function docSelectedCells(univer: Univer, unitId: string): DocSelectedCells[] {
   const injector = injectorOf(univer)

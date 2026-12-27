@@ -902,7 +902,7 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
     evidence: [
       '1.0.1 docs 的 lib/es/index.js：transformDocumentTextRanges（:1267）是 SDK 换算别处来的变更之后的选区用的，第三个参数决定正好在插入处的偏移往哪边走；',
       'getDocRanges 是文字选区与矩形选区合在一起（:127），SDK 的变更自己取选区时也用它（:1396）；',
-      '矩形选区碰到合并的格子时，docs-ui 的 getNodePositionGroup 直接交回鼠标起止的两点，startOffset、endOffset 就是它们；startRow 等四项另由 _getTableRectRangeInfo 算出，已经把合并的格子整个圈进来（expandRangeByMergedCells），画高亮用的也是这四项；',
+      '矩形选区的 startRow 等四项由 docs-ui 的 _getTableRectRangeInfo 算出，已经把合并的格子整个圈进来（expandRangeByMergedCells），画高亮用的也是这四项；startOffset、endOffset 原来是鼠标起止的两点，补丁 UR-080 之后是同一个范围；',
       'DocStateChangeManagerService 把带 trigger 的变更攒 300 毫秒再推进历史，flushPendingChanges 当即推进（:3438）；',
       'RichTextEditingMutation 改完正文就经 DocStateEmitService 通知（docStateChangeParams$，订阅时先交回最近的一次），早于各处听 onCommandExecuted 的，SDK 的排版就在其中：排版抛错时，排在它后面的都收不到这一次，却收得到接着退回的那一次',
     ].join(''),

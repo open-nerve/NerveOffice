@@ -660,7 +660,35 @@ Codex 合并前评审 CX2：文字文档改了“段落设置”的行距之后�
   - `docSelectedCells`（`internal-api/doc-offsets.ts`）：选中的是哪几行哪几列，按画出来的范围。
 - **依赖的 SDK 行为**：
   - 合并写在左上角的一格（`rowSpan`、`columnSpan`），被盖住的格子也在数据流里，两项都写 0；
-  - 矩形选区的 `startRow` 等四项已经按合并扩过，`startOffset`、`endOffset` 没有（UR-080）；
+  - 矩形选区的 `startRow` 等四项已经按合并扩过；`startOffset`、`endOffset` 由补丁 UR-080 改成同一个范围（见 M6-P4 S7 的补充）；
   - `getBodySliceForTextXAction` 只收整个落在一段里面的表格；撤销插回来的段落遇到已有的 id 会换一个。
 - **测试**：`doc-tables/` 三份（真实的变更、撤销与排版，另有随机的一串命令），`internal-api/doc-table-edit.test.ts`；E2E `specs/doc-editor/table-merges.spec.ts`。SDK 升级时先看 `table-policy.test.ts` 里与 SDK 对照的几条。
 - **移除条件**：上游的命令认得合并、规则与 S11 spec §3 相当之后，退回 SDK 的。
+
+## M6-P4 S7 的补充：十处补丁（2026-12-27）
+
+需求方 2026-12-27 定：前面几步与审查查出、平台这边没有合适地方处理的十处 SDK 1.0.1 缺陷，都补丁修 SDK（[S7 spec](../v0.1/M6-文字文档/specs/P4-S7-SDK补丁与真实样本.md)）。打补丁的包仍是 18 个。上游最新的 1.7.0 里只有 UR-062、UR-067 修好了，升级代替不了这些补丁。
+
+- **docs-ui**（ES、CJS 对称，说明文件 `patches/univer-native-focus.json`）：
+  1. **UR-061**：`InnerPasteCommand` 算“删掉选中的文字”时改传原文的正文，与同一个包里键入、回车、替换的写法一致。原来传的是粘贴进来的正文：里面表格每一格的段落结尾受保护、不许删，原文里同一位置的字就留了下来；里面有编号时，编号落到原文的另一段上。
+  2. **UR-062**：段落把手的菜单等下一次选区变化，由 `first()` 改成 `take(1)`。编辑器先销毁时，前者抛出没有人接的 `EmptyError`。
+  3. **UR-063**：`getClipboardPlainText` 在表格结束、后面还有内容的地方换行。原来“仅保留文本”时，表格的最后一格与下面的文字连在一起。
+  4. **UR-075**：`getDocRangeInsertOffset` 算换掉选区之后写进去的位置时，整张表格往前数 3（表格、行、格的开始标记随表格删掉），到最后一行为止的几行往前数 1（那里没有格子了，写在表格后面）。另收一个正文的参数，算写在哪里的两处调用都传；输入法命令自己的一处只看那个位置的格式与链接，不传，照旧取选区的开头。原来一律取选区的开头：写到后面的字里，字不够多时写到正文末尾的分节符后面，画面上看不见，服务端也不收，这份文档从此存不上。
+  5. **UR-080**（与下面 engine-render 的一处合起来修好）：`RectRange` 新增 `getAreaOffsets`，选区碰到合并的格子时按画出来的范围给偏移：选中整行是一个范围，否则每行一个，形状与没有合并时一样。交出选区的三处都用它；重新应用选区时，每行一个的范围各自扩成整块，只留一个。方向键改看这一格有没有真的排出来（`_isRenderableCursorOffset` 用 `findNodeByCharIndex`），照旧跳过被盖住的格子。原来交出去的是鼠标起止的两点，退格、剪切、复制、改格式、粘贴只管高亮的一部分。没有碰到合并的格子时，结果逐项不变。
+- **drawing-ui**（只改 ES，说明文件 `patches/univer-images.json`）：
+  6. **UR-064**（DEF-100）：图片浮动工具栏的下拉（`ToolbarDropdownButton`）打开着时不显示按钮的提示框；打开时记下焦点所在的元素，关上时焦点落空就还给它。做法同 design 的 UR-048。安装文件的首行说明同时补上 UR-050 与这一处（P3 审查 R8）。
+- **ui**（同上）：
+  7. **UR-065**：画布上弹出层的位置，一帧里取第一个值，也取最后一个（`throttleTime` 的 `leading`、`trailing`）。原来只取第一个：粘贴引起滚动时，弹出层停在滚动之前算出的位置，那里在画布外面，就不显示。
+- **engine-render**（同上）：
+  8. **UR-067**：挨着的几张嵌入型图片不再并成一组，一行放不下就折到下一行；浮动图片的占位（宽度为 0）照旧与旁边的图片同组。
+  9. **UR-074**：一行放不下的词一个字一个字地排，不再每排一行递归一层；末尾的空格与段落结尾留在一起，与上游后来的写法相同。收集一个词、把一组字放进一行时，也不再把全部的字当作一次调用的参数。原来词长到要排几百行，或者不换行的单元格里有十几万个字母时，栈溢出：这时正文已经改了，画面排不出来，再打开也是空白。
+  10. **UR-076**：紧挨在表格下面的那一段，只改文字时从 `contentStartIndex` 数位置（`DataStreamTreeNode` 的 `insertText`、`minus`）；字正好写在表格开始处时退回去重新整理全文。原来从表格开始的地方数，打的字排到段落结尾后面，删掉的字还画着，而正文是对的。
+  11. **UR-080** 的另一半：`findNodePositionByCharIndex` 遇到被合并盖住的格子，用盖住它的那一格的开头。这些格子不参加排版，原来找不到位置，经过表格的选区就整个丢掉：最后一格被合并掉的表格从外面拖不中、全选选不中，全选再复制少掉整张表格。
+- **跨模块**：docs-ui、ui、engine-render 两类编辑器共用。
+  - 单元格编辑器与编辑栏：选中一段再粘贴，走的就是 UR-061 改的命令，结果不变（`specs/editor/paste-images.spec.ts` 的两条对照）；单元格编辑器粘贴时只取纯文字、不带进表格，用不到 UR-063、UR-075、UR-080；
+  - 弹出层：表格编辑器里链接、批注、数据验证的浮层同样取最后的位置；
+  - 文字排版：表格里自动换行的富文本单元格、单元格编辑器同样。原来富文本单元格里有很长、不能断开的词时，整张表格一片空白（M5 已交付的范围），随之修好。表格的单元格图片一格只有一张，UR-067 不影响它；单元格的富文本里没有表格，UR-076 也不影响它。
+- **测试**：
+  - 真实 SDK 的单元测试，补丁之前有效失败：`internal-api/doc-paste-selection.test.ts`（UR-061）、`doc-table-selection.test.ts`（UR-075、080）、`doc-tables/table-selection.test.ts`（UR-080，走 SDK 真实的选区服务，另有随机造的一批）、`ui-canvas-popup-last-position.test.tsx`（UR-065）、`engine-render-inline-images-wrap.test.ts`（UR-067）、`engine-render-long-word.test.ts`（UR-074）、`engine-render-behind-table.test.ts`（UR-076，另与重新打开的排版逐字比较）；
+  - 浏览器用例，补丁之前在 Chromium 上失败：`specs/doc-editor/paste.spec.ts`（UR-061、063、065、074）、`images.spec.ts`（UR-064）、`image-transfer.spec.ts`（UR-067）、`extras.spec.ts`（UR-062）、`table-edges.spec.ts`（UR-075、076）、`table-merges.spec.ts`（UR-080）、`specs/editor/capabilities-formatting.spec.ts`（UR-074 的表格一条）。
+- **移除条件**：上游修复同一处之后，须通过上述用例，再逐项移除。UR-062、UR-067 在上游 1.7.0 已经修好，升级到那一版时先试着去掉；UR-064、UR-074 只修了一半。上游记录见 `docs/upstream/` 的同号文件。UR-074 移除之后，粘贴退回去的兜底（`undoBrokenDocPaste`、`docLayoutFailed`）仍留着：别的原因排不出来时照样要用。UR-075 移除之后，“写坏正文末尾的变更不执行”（`doc-table-paragraph-guard.ts`）同样留着。

@@ -12,7 +12,7 @@ import { createUser, grantDocument } from '../../support/database.ts'
 import { cellAt, centerOf, clickAt, DOC_VIEWPORT, drawingRect, expectCaret, expectDrawingAt, expectTypingAt, inserted, openDoc, paragraphEnd, QUIET_MS, reenterEditing, stream, wait } from '../../support/doc-editing.ts'
 import { closeFind, findDialog, findInput } from '../../support/doc-find.ts'
 import { bodyOf, chooseFromRibbon, expectSavedAndReopened, LINE_INSET, paragraphOf } from '../../support/doc-format.ts'
-import { chooseImages, chooseWrapOption, docImages, expectImagePainted, holdUploads, imageOperation, imagePanel, imageToolbar, ribbonImageButton, selectImage, toolbarWrapStyle, watchUploads } from '../../support/doc-images.ts'
+import { chooseImages, chooseWrapOption, docImages, expectImagePainted, holdUploads, imageOperation, imagePanel, imageToolbar, openWrapMenu, ribbonImageButton, selectImage, toolbarWrapStyle, watchUploads, wrapOptions } from '../../support/doc-images.ts'
 import { commitGroup, composingGroups, dispatchImeGroups, redoByShortcut, undoByShortcut } from '../../support/doc-ime.ts'
 import { docContentOf, docSnapshot, docViewState, executeDocCommand, focusDoc, setDocSelection } from '../../support/doc-probe.ts'
 import { caretPointAt, chooseFromParagraphMenu, chooseFromTableMenu, focusInDocInput, ribbonTab } from '../../support/doc-tables.ts'
@@ -537,7 +537,7 @@ test.describe('US-M6-05 选中、环绕与显示（M6-P4 S4）', { tag: '@test-b
         await chooseWrapOption(page, label)
         await expect.poll(look, { message: `成了${label}` }).toEqual([layoutType, behindDoc])
         await wait(page, QUIET_MS)
-        // 下拉关上之后键盘焦点不在正文（DEF-100），先点一下正文
+        // 先点一下正文：图片没有选中时撤销、重做，也画在该在的地方（UR-058）
         await clickAt(page, titleEnd)
         await undoByShortcut(page)
         await expect.poll(look, { message: '撤销' }).toEqual(before)
@@ -556,6 +556,44 @@ test.describe('US-M6-05 选中、环绕与显示（M6-P4 S4）', { tag: '@test-b
     await imageToolbar(page).locator('button').nth(1).click()
     await expect(imagePanel(page).getByText('文字环绕', { exact: true }), '图片面板打开').toBeVisible()
     await expect(imagePanel(page).locator('header').filter({ visible: true }), '只有这两块：没有“排列”（层级）与“位置”').toHaveText(['编辑图片', '裁剪', '文字环绕'])
+  })
+
+  test('US-M6-05 环绕方式的下拉：第一项点在中间也选得上，选了之后接着撤销、重做、退格；打开又关上，图片仍选中、按键照样到正文（UR-064）', async ({ page }) => {
+    await openDoc(page, 'images-wrap-menu')
+    const FLOATING = 'psivdm'
+    const layout = async () => (await images(page)).find(image => image.drawingId === FLOATING)?.layoutType
+    expect(await layout(), '前提：样本里是四周型').toBe(3)
+    const tooltip = page.getByRole('tooltip')
+
+    await test.step('打开又关上：再点一次按钮，按 Esc', async () => {
+      for (const close of [async () => imageToolbar(page).locator('button').first().click(), async () => page.keyboard.press('Escape')]) {
+        await selectImage(page, FLOATING)
+        await openWrapMenu(page)
+        await close()
+        await expect(wrapOptions(page), '下拉关上').toHaveCount(0)
+        await expect.poll(async () => focusInDocInput(page), { message: '焦点回到正文' }).toBe(true)
+        await expect(imageToolbar(page), '图片仍选中').toBeVisible()
+      }
+    })
+
+    await test.step('提示框出来之后打开下拉：它收起来，第一项点在中间', async () => {
+      await imageToolbar(page).locator('button').first().hover()
+      await expect(tooltip, '前提：停在按钮上有提示框').toHaveText('四周型')
+      await openWrapMenu(page)
+      await expect(tooltip, '下拉打开着时不显示').toHaveCount(0)
+      await wrapOptions(page).filter({ hasText: '嵌入型' }).click()
+      await expect.poll(layout, { message: '成了嵌入型' }).toBe(0)
+    })
+
+    await test.step('不点正文，接着按键', async () => {
+      await wait(page, QUIET_MS)
+      await undoByShortcut(page)
+      await expect.poll(layout, { message: '撤销' }).toBe(3)
+      await redoByShortcut(page)
+      await expect.poll(layout, { message: '重做' }).toBe(0)
+      await page.keyboard.press('Backspace')
+      await expect.poll(layout, { message: '退格删掉图片' }).toBeUndefined()
+    })
   })
 
   test('US-M6-05 图片读不出来：说明有图片暂时无法显示，文档照常；“重新加载图片”之后画出来，内容没有变', async ({ page }) => {

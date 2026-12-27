@@ -9,10 +9,10 @@
 import type { Locator, Page } from '@playwright/test'
 import type { SampleImage } from '../../support/doc-images.ts'
 import { createUser, grantDocument } from '../../support/database.ts'
-import { cellAt, clickAt, expectCaret, expectTypingAt, inserted, openDoc, QUIET_MS, stream, wait } from '../../support/doc-editing.ts'
+import { cellAt, clickAt, drawingRect, expectCaret, expectTypingAt, inserted, openDoc, QUIET_MS, stream, wait } from '../../support/doc-editing.ts'
 import { findDialog, findInput } from '../../support/doc-find.ts'
 import { expectSavedAndReopened, LINE_INSET } from '../../support/doc-format.ts'
-import { docImages, dropFiles, dropLink, expectImagePainted, holdUploads, imageOperation, imageToolbar, pasteFiles, selectImage, tallImages, watchUploads } from '../../support/doc-images.ts'
+import { docImages, dropFiles, dropLink, expectImagePainted, holdUploads, imageOperation, imageToolbar, pasteFiles, plainImage, selectImage, tallImages, watchUploads } from '../../support/doc-images.ts'
 import { commitGroup, composingGroups, dispatchImeGroups, redoByShortcut, undoByShortcut } from '../../support/doc-ime.ts'
 import { linkDialog } from '../../support/doc-links.ts'
 import { docMessages, recordDocMessages } from '../../support/doc-messages.ts'
@@ -26,6 +26,9 @@ import { EDITOR_TEST_TIMEOUT, openReader } from '../../support/sheet.ts'
 
 // 打开编辑器的用例：整份 spec 放宽时限（support/sheet.ts 里有实测数字与理由）
 test.describe.configure({ timeout: EDITOR_TEST_TIMEOUT })
+
+/** 正文的宽（平台的文档模板：纸宽减去左右页边） */
+const CONTENT_WIDTH = 660
 
 const PNG: SampleImage = 'rgba-text.png'
 /** 样本里的内联图片 */
@@ -80,6 +83,23 @@ test.describe('US-M6-05 粘贴图片（M6-P4 S5）', { tag: '@test-build' }, () 
     expect([uploads.count(), uploads.most()], '三次上传，同时只有一个').toEqual([3, 1])
     const types = await page.evaluate(async sources => Promise.all(sources.map(async source => (await fetch(source)).headers.get('content-type'))), (await imagesFrom(page, at, 3)).map(image => image.source))
     expect(types, '先后不变').toEqual(['image/png', 'image/gif', 'image/webp'])
+  })
+
+  test('US-M6-05 一次粘贴三张宽图：一行放不下的折到下一行，都在页面里（UR-067）；保存重开一致', async ({ page }) => {
+    const documentId = await openDoc(page, 'paste-wide')
+    const base = await stream(page)
+    const at = base.indexOf('居中段落')
+    await clickAt(page, at)
+    await pasteFiles(page, await Promise.all(['a.png', 'b.png', 'c.png'].map(async name => plainImage(400, 60, name))))
+    await expect(imageOperation(page)).toHaveText(pasted(3))
+    expect(await stream(page), '在同一段里').toBe(inserted(base, at, '\b\b\b'))
+    const rects: Awaited<ReturnType<typeof drawingRect>>[] = []
+    for (const { drawingId } of await imagesFrom(page, at, 3))
+      rects.push(await drawingRect(page, drawingId))
+    const { x: left } = await caretPointAt(page, base.indexOf('一级标题'))
+    expect(rects.map(({ x, width }) => x >= left - 1 && x + width <= left + CONTENT_WIDTH + 1), '都在正文的宽度里').toEqual([true, true, true])
+    expect(rects.map(({ y }, index) => index === 0 || y >= (rects[index - 1]?.y ?? 0) + 60), '一张在一张下面').toEqual([true, true, true])
+    await expectSavedAndReopened(page, documentId)
   })
 
   test('US-M6-05 浏览器的“复制图片”：HTML 里只有一张图片、同时带着文件，只插一张，不去读外站的地址', async ({ page }) => {

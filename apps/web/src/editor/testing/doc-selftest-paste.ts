@@ -85,7 +85,7 @@ export async function pasteScenario(session: DocSession): Promise<void> {
   const { web, textOnly, own } = DOC_PASTE
   const requests = watchRequestsTo(web.thirdParty)
   try {
-    // 放在最前面、正文靠上的地方：要点粘贴之后浮出来的按钮，粘贴引起滚动时 SDK 有时不显示它，滚一下才出来（UR-065）
+    // 放在最前面、正文靠上的地方：要点粘贴之后浮出来的按钮，这样粘贴不会引起滚动（滚动时按钮跟不跟得上由 paste.spec.ts 核对，补丁 UR-065）
     await check(session, 'paste.text-only', async () => {
       const { input, at } = await emptyParagraphAfter(session, textOnly.anchor)
       const base = streamOf(session)

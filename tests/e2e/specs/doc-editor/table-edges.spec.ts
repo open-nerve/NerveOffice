@@ -6,19 +6,22 @@
 // 平台的做法：正文的每次变更执行之前补上缺的段落（同一次变更，撤销一步回到原样）；删除键之前先把光标挪到零宽的锚点另一边。
 // 旧文档里已经是这种形态的，打开时补上（加载时的规范，编辑器自己造不出来，用例直接改快照）。
 // 从一段中间拖选进表格再删除、键入不在此列：SDK 连表格一起删，并留下段落结尾（改前实测，spec §1）。
+// S7 另加两处 SDK 补丁的用例：从格子里选到表格下面再打字、粘贴，写在选中的地方（UR-075）；紧挨在表格下面的那一段里打字、退格，画面跟着变（UR-076）。
 // 文档是回归样本 doc-all 的收敛形态：“链接”那一段、只有内联图片 H2Qtn4 与四周型的浮动图片 psivdm 的一段、3 行 3 列的空表格、两个空段落。
 // 用到探针与测试构建：标签 @test-build
 import type { Page } from '@playwright/test'
 import { DOC_TABLE_TOKENS } from '@nerve-office/contracts'
 import { createUser } from '../../support/database.ts'
-import { clickAt, expectCaret, inserted, openDoc, QUIET_MS, stream, wait, withoutChar } from '../../support/doc-editing.ts'
-import { bodyOf, expectSavedAndReopened } from '../../support/doc-format.ts'
-import { redoByShortcut, undoByShortcut } from '../../support/doc-ime.ts'
-import { docCommandMark, docSnapshot, docUnitIdOf, executeDocCommand, expectDocUnchanged, waitForDocCommand } from '../../support/doc-probe.ts'
+import { cellAt, clickAt, DOC_VIEWPORT, expectCaret, inserted, openDoc, QUIET_MS, stream, wait, withoutChar } from '../../support/doc-editing.ts'
+import { bodyOf, expectSavedAndReopened, LINE_INSET } from '../../support/doc-format.ts'
+import { commitGroup, composingGroups, dispatchImeGroups, redoByShortcut, undoByShortcut } from '../../support/doc-ime.ts'
+import { docCommandMark, docSnapshot, docTextIn, docUnitIdOf, executeDocCommand, expectDocUnchanged, waitForDocCommand } from '../../support/doc-probe.ts'
+import { pasteIntoDoc } from '../../support/doc-read-only.ts'
 import { createRoundtripDocument, uploadRoundtripImages } from '../../support/doc-roundtrip-documents.ts'
 import { convergedTemplate } from '../../support/doc-roundtrip.ts'
-import { chooseFromParagraphMenu, emptyTableStream } from '../../support/doc-tables.ts'
+import { caretPointAt, chooseFromParagraphMenu, emptyTableStream, tableStreamOf } from '../../support/doc-tables.ts'
 import { expect, test } from '../../support/fixtures.ts'
+import { pressUniverShortcut } from '../../support/keyboard.ts'
 import { watch } from '../../support/read-only.ts'
 import { loginThroughApi } from '../../support/session.ts'
 import { EDITOR_TEST_TIMEOUT, openAndEnterEditing, openReader, saveAndWait, savedContent, saveStatus } from '../../support/sheet.ts'
@@ -201,5 +204,158 @@ test.describe('US-M6-04 旧文档里看不见的内容：打开时补上表格�
     expect((saved.snapshot as unknown as Stored).body.dataStream).toBe(expected)
     expect(saved.text).not.toContain(INLINE_IMAGE)
     expect(saved.text, '另一张图片还在').toContain(FLOATING_IMAGE)
+  })
+})
+
+/** 偏移 at 处的字是不是粗体 */
+async function isBold(page: Page, at: number): Promise<boolean> {
+  return (bodyOf(await docSnapshot(page)).textRuns ?? []).some(run => run.st <= at && at < run.ed && run.ts?.bl === 1)
+}
+
+/** 用拼音打一个“你” */
+async function composeNi(page: Page): Promise<void> {
+  await dispatchImeGroups(page, [...composingGroups(['n', 'ni']), commitGroup('chrome', '你')])
+}
+
+/** 按住鼠标，从偏移 from 处拖选到偏移 to 处 */
+async function dragSelect(page: Page, from: number, to: number): Promise<void> {
+  const start = await caretPointAt(page, from)
+  const end = await caretPointAt(page, to)
+  await page.mouse.move(start.x + 1, start.y + LINE_INSET)
+  await page.mouse.down()
+  await page.mouse.move((start.x + end.x) / 2, (start.y + end.y) / 2, { steps: 8 })
+  await page.mouse.move(end.x + 1, end.y + LINE_INSET, { steps: 8 })
+  await page.mouse.up()
+}
+
+test.describe('US-M6-04 从格子里选到表格下面，再写进新的内容（M6-P4 S7，UR-075）@test-build', () => {
+  test('US-M6-04 打字、用拼音、粘贴文字、粘贴表格：选中的换成新的内容，写在选中的地方；一步撤销；保存重开一致', async ({ page }) => {
+    const documentId = await openDoc(page, 'edges-select')
+    const opened = await stream(page)
+    const start = opened.indexOf(TABLE_START)
+    const below = opened.lastIndexOf(TABLE_END) + 1
+    await clickAt(page, below)
+    await page.keyboard.insertText('下面的字')
+    const base = inserted(opened, below, '下面的字')
+    await expect.poll(async () => stream(page), { message: '前提：表格下面有字' }).toBe(base)
+    const [above, table, rest] = [base.slice(0, start), base.slice(start, below), base.slice(below + 2)]
+    expect(table, '前提：3 行 3 列的空表格').toBe(emptyTableStream(3, 3))
+
+    for (const [name, write, text] of [
+      ['打字', async () => page.keyboard.type('x'), 'x'],
+      ['拼音', async () => composeNi(page), '你'],
+      ['粘贴文字', async () => pasteIntoDoc(page, { text: '新' }), '新'],
+      ['粘贴表格', async () => pasteIntoDoc(page, { html: '<table><tr><td>a</td><td>b</td></tr></table>' }), tableStreamOf([['a', 'b']])],
+    ] as const) {
+      await test.step(`整张表格与下面的两个字：${name}`, async () => {
+        await wait(page, QUIET_MS)
+        await dragSelect(page, cellAt(base, 0), below + 2)
+        await write()
+        const after = `${above}${text}${rest}`
+        await expect.poll(async () => stream(page), { message: '换成新的内容' }).toBe(after)
+        await expectUndoRedo(page, base, after, name)
+        await undoByShortcut(page)
+        await expect.poll(async () => stream(page), { message: '再撤销，接着下一种' }).toBe(base)
+      })
+    }
+
+    await test.step('最后一行与下面的两个字：前面的行留着，写在表格后面', async () => {
+      await wait(page, QUIET_MS)
+      await dragSelect(page, cellAt(base, 6), below + 2)
+      await page.keyboard.type('x')
+      await expect.poll(async () => stream(page), { message: '换成新的内容' }).toBe(`${above}${emptyTableStream(2, 3)}x${rest}`)
+    })
+
+    await expectSavedAndReopened(page, documentId)
+  })
+
+  test('US-M6-04 从第一格一直选到文档末尾，用拼音、打字：换成新的内容，格子里的字不会少；一步撤销；保存重开一致', async ({ page }) => {
+    const documentId = await openDoc(page, 'edges-select-end', convergedTemplate('minimal'))
+    const opened = (await stream(page)).slice(0, -2)
+    await clickAt(page, opened.length)
+    await page.keyboard.press('Enter')
+    // 表格上面的一段连同它的段落结尾是粗体：新写的字不该照着它
+    await pressUniverShortcut(page, 'b')
+    await page.keyboard.type('bold')
+    await page.keyboard.press('Enter')
+    await pressUniverShortcut(page, 'b')
+    await wait(page, QUIET_MS)
+    const first = `${opened}\rbold`
+    await expect.poll(async () => isBold(page, first.length), { message: '前提：上面一段的段落结尾是粗体' }).toBe(true)
+    await pasteIntoDoc(page, { html: '<table><tr><td>一</td><td>二</td></tr><tr><td>三</td><td>四</td></tr></table>' })
+    await wait(page, QUIET_MS)
+    // 回车把粗体带到了最后一段：关掉再写，换掉的字就都不是粗体
+    await pressUniverShortcut(page, 'b')
+    await page.keyboard.insertText('下面的字')
+    const base = `${first}\r${tableStreamOf([['一', '二'], ['三', '四']])}下面的字\r\n`
+    await expect.poll(async () => stream(page), { message: '前提：表格与最后一段' }).toBe(base)
+    expect(await isBold(page, base.length - 3), '前提：最后一段的字不是粗体').toBe(false)
+    for (const [name, write, text] of [
+      ['拼音', async () => composeNi(page), '你'],
+      ['打字', async () => page.keyboard.type('x'), 'x'],
+    ] as const) {
+      await test.step(name, async () => {
+        await wait(page, QUIET_MS)
+        await dragSelect(page, cellAt(base, 0), base.length - 2)
+        await write()
+        const after = `${first}\r${text}\r\n`
+        await expect.poll(async () => stream(page), { message: '换成新的内容' }).toBe(after)
+        expect(await isBold(page, after.length - 3), '新写的字不照上面那一段的粗体').toBe(false)
+        await expectUndoRedo(page, base, after, name)
+        await undoByShortcut(page)
+        await expect.poll(async () => stream(page), { message: '再撤销，接着下一种' }).toBe(base)
+      })
+    }
+    await expectSavedAndReopened(page, documentId)
+  })
+})
+
+/** 偏移 at 所在的那一行画着的字（按排版结果；单元格里的不算） */
+async function lineAt(page: Page, at: number): Promise<string> {
+  const { y } = await caretPointAt(page, at)
+  return docTextIn(page, { x: 0, y, width: DOC_VIEWPORT.width, height: LINE_INSET * 2 })
+}
+
+test.describe('US-M6-04 紧挨在表格下面的那一段：画面与内容一致（M6-P4 S7，UR-076）@test-build', () => {
+  test('US-M6-04 打字、用拼音：字就在光标那一行，撤销重做也是；保存重开一致', async ({ page }) => {
+    const documentId = await openDoc(page, 'edges-below-type')
+    const below = (await stream(page)).lastIndexOf(TABLE_END) + 1
+    await clickAt(page, below)
+    await page.keyboard.type('abc')
+    await expect.poll(async () => lineAt(page, below), { message: '空段落里打字' }).toBe('abc')
+    await wait(page, QUIET_MS)
+    await clickAt(page, below + 1)
+    await composeNi(page)
+    await expect.poll(async () => lineAt(page, below), { message: '一行字中间用拼音' }).toBe('a你bc')
+    await wait(page, QUIET_MS)
+    await undoByShortcut(page)
+    await expect.poll(async () => lineAt(page, below), { message: '撤销' }).toBe('abc')
+    await redoByShortcut(page)
+    await expect.poll(async () => lineAt(page, below), { message: '重做' }).toBe('a你bc')
+    await expectSavedAndReopened(page, documentId)
+  })
+
+  test('US-M6-04 退格、按 Delete：删掉的字从画面上消失，不会看着还在就多删几个；撤销重做也是；保存重开一致', async ({ page }) => {
+    const documentId = await openDoc(page, 'edges-below-delete')
+    const below = (await stream(page)).lastIndexOf(TABLE_END) + 1
+    await clickAt(page, below)
+    await page.keyboard.insertText('表格下面的话')
+    // 另起一段时 SDK 重新整理全文，这之前打的字在哪里都会画对
+    await page.keyboard.press('Enter')
+    await expect.poll(async () => lineAt(page, below), { message: '前提：打的字画在一行上' }).toBe('表格下面的话')
+    await wait(page, QUIET_MS)
+    await clickAt(page, below + 6)
+    await page.keyboard.press('Backspace')
+    await expect.poll(async () => lineAt(page, below), { message: '退格' }).toBe('表格下面的')
+    await wait(page, QUIET_MS)
+    await clickAt(page, below)
+    await page.keyboard.press('Delete')
+    await expect.poll(async () => lineAt(page, below), { message: '按 Delete' }).toBe('格下面的')
+    await wait(page, QUIET_MS)
+    await undoByShortcut(page)
+    await expect.poll(async () => lineAt(page, below), { message: '撤销' }).toBe('表格下面的')
+    await redoByShortcut(page)
+    await expect.poll(async () => lineAt(page, below), { message: '重做' }).toBe('格下面的')
+    await expectSavedAndReopened(page, documentId)
   })
 })

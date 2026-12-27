@@ -241,31 +241,31 @@ export async function imagePath(page: Page, drawingId: string, act: () => Promis
 }
 
 /** 浮动工具栏的环绕方式下拉里的各项（drawing-ui 1.0.1 的 ToolbarDropdownButton，:3304：当前的一项带 univer-bg-primary-50） */
-function wrapOptions(page: Page): Locator {
+export function wrapOptions(page: Page): Locator {
   return page.locator('[data-radix-popper-content-wrapper]').getByRole('button')
+}
+
+/** 打开浮动工具栏的环绕方式下拉。交回下拉的按钮 */
+export async function openWrapMenu(page: Page): Promise<Locator> {
+  const trigger = imageToolbar(page).locator('button').first()
+  await trigger.click()
+  await expect(wrapOptions(page).first(), '环绕方式的下拉打开').toBeVisible()
+  return trigger
 }
 
 /** 浮动工具栏的下拉现在标着哪一种环绕方式：点开看当前的一项，再点一次按钮关上 */
 export async function toolbarWrapStyle(page: Page): Promise<string> {
-  const trigger = imageToolbar(page).locator('button').first()
-  await trigger.click()
-  await expect(wrapOptions(page).first(), '环绕方式的下拉打开').toBeVisible()
+  const trigger = await openWrapMenu(page)
   const current = await wrapOptions(page).evaluateAll(buttons => buttons.filter(button => button.classList.contains('univer-bg-primary-50')).map(button => (button.textContent ?? '').trim()))
   await trigger.click()
   await expect(wrapOptions(page), '下拉关上').toHaveCount(0)
   return current.join('、')
 }
 
-/**
- * 在浮动工具栏的下拉里点 label 那一项：点在这一项左端的图标上。下拉按钮的提示框（design 的 Tooltip，显示当前的环绕方式）放在按钮正下方，
- * 宽约 56 像素、居中，正好盖住同样居中、宽 128 像素的第一项的中间；它在鼠标移上去时保持显示（提示框自己的 onMouseEnter），点中间点到的是
- * 提示框。左端的图标不在它下面（临时诊断，P3 实施记录 S4 第 3 批）
- */
+/** 在浮动工具栏的下拉里点 label 那一项（点在中间：按钮的提示框不盖着它，UR-064） */
 export async function chooseWrapOption(page: Page, label: string): Promise<void> {
-  await imageToolbar(page).locator('button').first().click()
-  const option = wrapOptions(page).filter({ hasText: label })
-  await expect(option, '环绕方式的下拉打开').toBeVisible()
-  await option.click({ position: { x: 12, y: 16 } })
+  await openWrapMenu(page)
+  await wrapOptions(page).filter({ hasText: label }).click()
 }
 
 /** 图片面板（浮动工具栏的“编辑”打开） */

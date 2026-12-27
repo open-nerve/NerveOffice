@@ -1,11 +1,13 @@
 // US-M5-01/04：内容和格式经过公开 UI、逐项历史与服务器正文，不用 Facade 代替入口。
 import type { Locator, Page } from '@playwright/test'
 import type { Workbook } from '../../support/sheet.ts'
+import sharp from 'sharp'
+import { setCellValue } from '../../support/editor-probe.ts'
 import { expect, test } from '../../support/fixtures.ts'
 import { deleteDrawingKey, pressUniverShortcut } from '../../support/keyboard.ts'
 import { formulaBarEditor, formulaBarInput, grantClipboard } from '../../support/read-only-checks.ts'
 import { cellBounds, committedWorkbook, finishCapabilitySheet, historyStep, openCapabilitySheet, selectAddress } from '../../support/sheet-capabilities.ts'
-import { appendSheet, cellOf, EDITOR_TEST_TIMEOUT, ribbon, savedContent, sheetCanvas, sheetTab } from '../../support/sheet.ts'
+import { appendSheet, cellOf, EDITOR_TEST_TIMEOUT, openReader, ribbon, saveAndWait, savedContent, sheetCanvas, sheetTab } from '../../support/sheet.ts'
 
 test.describe.configure({ timeout: EDITOR_TEST_TIMEOUT })
 
@@ -146,4 +148,32 @@ test('US-M5-01 合并与取消合并均可独立撤销，保存重开仍保留�
   }, [])
   expect(cellOf(await committedWorkbook(page, id), 'A1')?.v).toBe('merge-marker')
   await finishCapabilitySheet(page, actors, 'merge-marker')
+})
+
+test('US-M5-01 自动换行的富文本单元格里有很长、不能断开的词：整张表格照样画得出来，阅读时也是（UR-074）', { tag: '@test-build' }, async ({ page }) => {
+  const { documentId } = await openCapabilitySheet(page, 'cap-long-word')
+  /** 画布上 C1 靠上的一点是什么颜色 */
+  const colorOf = async (): Promise<number[]> => {
+    const rect = cellBounds((await savedContent(page, documentId)).snapshot, 'C1')
+    const { data, info } = await sharp(await sheetCanvas(page).screenshot({ scale: 'css' })).ensureAlpha().raw().toBuffer({ resolveWithObject: true })
+    const offset = (Math.floor(rect.startY + 8) * info.width + Math.floor(rect.startX + 30)) * info.channels
+    return [...data.subarray(offset, offset + 3)]
+  }
+  await setCellValue(page, 'C1', '旁边')
+  // 界面上造一个富文本的长词要逐字键入，这里经 Facade 写
+  await page.evaluate(() => {
+    const api = window.__nerveEditorProbe?.univerAPI as unknown as {
+      readonly newRichText: () => { insertText: (text: string, style?: object) => { insertText: (text: string) => unknown } }
+      readonly getActiveWorkbook: () => { getActiveSheet: () => { setColumnWidth: (column: number, width: number) => void, getRange: (a1: string) => { setWrap: (wrap: boolean) => void, setBackgroundColor: (color: string) => void, setRichTextValueForCell: (value: unknown) => void } } }
+    }
+    const sheet = api.getActiveWorkbook().getActiveSheet()
+    sheet.setColumnWidth(0, 40)
+    sheet.getRange('C1').setBackgroundColor('#ff0000')
+    sheet.getRange('A1').setWrap(true)
+    sheet.getRange('A1').setRichTextValueForCell(api.newRichText().insertText('粗', { bl: 1 }).insertText('b'.repeat(3000)))
+  })
+  await saveAndWait(page)
+  expect(await colorOf(), '旁边的格子画得出来').toEqual([255, 0, 0])
+  await openReader(page, documentId, 'steady')
+  expect(await colorOf(), '阅读时同样').toEqual([255, 0, 0])
 })

@@ -1,9 +1,9 @@
 diff --git a/lib/es/index.js b/lib/es/index.js
-index 995bb43079c1108dc53b36d505ea51049ab85f8d..721fd720d15e6039d8705fa44066017a1e991b50 100644
+index 995bb43079c1108dc53b36d505ea51049ab85f8d..ca13cbba1aef937bc821a70d0dc579e645da031c 100644
 --- a/lib/es/index.js
 +++ b/lib/es/index.js
 @@ -1,3 +1,4 @@
-+// Modified by NerveOffice: restore editor focus before desktop context-menu commands (ADR-022); the ribbon hides each item by its own hidden$, not every item sharing its key (ADR-010, UR-052).
++// Modified by NerveOffice: restore editor focus before desktop context-menu commands (ADR-022); the ribbon hides each item by its own hidden$, not every item sharing its key (ADR-010, UR-052); popups on the canvas follow the last position of a frame (UR-065).
  import { BaselineOffset, BorderStyleTypes, ColorKit, CommandType, DependentOn, Disposable, DocumentDataModel, DocumentFlavor, EDITOR_ACTIVATED, ErrorService, FOCUSING_FX_BAR_EDITOR, FOCUSING_SHEET, FOCUSING_UNIVER_EDITOR, IAuthzIoService, ICommandService, IConfigService, IConfirmService, IContextService, ILocalStorageService, ILogService, IPermissionService, IUndoRedoService, IUniverInstanceService, Inject, Injector, LifecycleService, LifecycleStages, LifecycleUnreachableError, LocaleService, NAMED_STYLE_MAP, NamedStyleType, ObjectPermissionService, Optional, Plugin, Quantity, RedoCommand, SHEET_EDITOR_UNITS, ThemeService, Tools, UndoCommand, UniverInstanceType, UserManagerService, Workbook, createIdentifier, dedupeBy, generateRandomId, getBorderStyleType, isInternalEditorID, isRealNum, merge, mergeOverrideWithDependencies, registerDependencies, remove, throttle, toDisposable, touchDependencies } from "@univerjs/core";
  import { BehaviorSubject, EMPTY, Observable, ReplaySubject, Subject, Subscription, animationFrameScheduler, combineLatest, debounceTime, distinctUntilChanged, filter, first, fromEvent, isObservable, map, merge as merge$1, of, scan, startWith, switchMap, throttleTime } from "rxjs";
  import { Fragment, cloneElement, createContext, createElement, forwardRef, memo, useCallback, useContext, useDeferredValue, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -43,7 +43,37 @@ index 995bb43079c1108dc53b36d505ea51049ab85f8d..721fd720d15e6039d8705fa44066017a
  							var _newItem$children;
  							(_newItem$children = newItem.children) === null || _newItem$children === void 0 || _newItem$children.push(child);
  						}
-@@ -6240,8 +6241,8 @@ function DesktopContextMenu() {
+@@ -3043,8 +3044,14 @@ RectPopup.useDirection = () => useContext(RectPopupDirectionContext);
+ 
+ //#endregion
+ //#region src/views/components/popup/CanvasPopup.tsx
++// Take the last value of a frame as well as the first: with the default only the first one is used, so when the page scrolls the popup keeps
++// the position before the scroll, is judged to be outside the canvas and never shows up (UR-065).
++const EACH_FRAME = {
++	leading: true,
++	trailing: true
++};
+ const SingleCanvasPopup = ({ popup, children }) => {
+-	const anchorRect$ = useMemo(() => popup.anchorRect$.pipe(throttleTime(0, animationFrameScheduler), map((anchorRect) => {
++	const anchorRect$ = useMemo(() => popup.anchorRect$.pipe(throttleTime(0, animationFrameScheduler, EACH_FRAME), map((anchorRect) => {
+ 		const { bottom, left, right, top } = anchorRect;
+ 		const [x = 0, y = 0] = popup.offset ?? [];
+ 		return {
+@@ -3056,11 +3063,11 @@ const SingleCanvasPopup = ({ popup, children }) => {
+ 	})), [popup.anchorRect$, popup.offset]);
+ 	const hiddenRects$ = useMemo(() => {
+ 		var _popup$hiddenRects$;
+-		return ((_popup$hiddenRects$ = popup.hiddenRects$) === null || _popup$hiddenRects$ === void 0 ? void 0 : _popup$hiddenRects$.pipe(throttleTime(0, animationFrameScheduler))) ?? of([]);
++		return ((_popup$hiddenRects$ = popup.hiddenRects$) === null || _popup$hiddenRects$ === void 0 ? void 0 : _popup$hiddenRects$.pipe(throttleTime(0, animationFrameScheduler, EACH_FRAME))) ?? of([]);
+ 	}, [popup.hiddenRects$]);
+ 	const excludeRects$ = useMemo(() => {
+ 		var _popup$excludeRects$;
+-		return (_popup$excludeRects$ = popup.excludeRects$) === null || _popup$excludeRects$ === void 0 ? void 0 : _popup$excludeRects$.pipe(throttleTime(0, animationFrameScheduler));
++		return (_popup$excludeRects$ = popup.excludeRects$) === null || _popup$excludeRects$ === void 0 ? void 0 : _popup$excludeRects$.pipe(throttleTime(0, animationFrameScheduler, EACH_FRAME));
+ 	}, [popup.excludeRects$]);
+ 	const excludeRectsRef = useObservableRef(excludeRects$, popup.excludeRects);
+ 	const { boundaryInsets, canvasElement, constrainToCanvas = false, hideOnInvisible = true, hiddenType = "destroy" } = popup;
+@@ -6240,8 +6247,8 @@ function DesktopContextMenu() {
  			const { label: id, commandId, value } = params;
  			const rawParams = typeof params.params === "function" ? params.params() : params.params;
  			const commandParams = typeof rawParams === "undefined" ? { value } : rawParams;

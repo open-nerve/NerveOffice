@@ -16,7 +16,7 @@ import { docImages, expectImagePainted, imageOperation, watchUploads } from '../
 import { redoByShortcut, undoByShortcut } from '../../support/doc-ime.ts'
 import { docMessages, recordDocMessages } from '../../support/doc-messages.ts'
 import { choosePasteMode, copySelected, fragmentHtml, outline, pasteSample, recordClipboard, switchPasteMode } from '../../support/doc-paste.ts'
-import { docSnapshot, focusDoc, setDocSelection } from '../../support/doc-probe.ts'
+import { docSnapshot, docTextIn, focusDoc, setDocSelection } from '../../support/doc-probe.ts'
 import { pasteIntoDoc } from '../../support/doc-read-only.ts'
 import { convergedTemplate } from '../../support/doc-roundtrip.ts'
 import { caretPointAt } from '../../support/doc-tables.ts'
@@ -34,6 +34,7 @@ const FIRST = 'M0 文字文档样本'
 const LOST = (count: number): string => `有 ${count} 张图片没有带进来，请在原处复制图片再粘贴，或者用“插入图片”。`
 const TABLE_AS_TEXT = '表格里不能再放表格，已换成文字。'
 const NO_CELL_IMAGE = '表格里不能放图片，已去掉图片。'
+const GRID = '<table><tr><td>一</td><td>二</td></tr><tr><td>三</td><td>四</td></tr></table>'
 const UNDONE = '这段内容排不出来，没有粘贴，正文没有变。'
 /** 有的网页这样写懒加载的占位图：SDK 自己拆不开，遇到它整段都不粘贴 */
 const UNREADABLE_IMAGE = `<img src="data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='600' height='400'></svg>" width="600" height="400">`
@@ -424,6 +425,34 @@ async function breakNextPaste(page: Page): Promise<void> {
   })
 }
 
+test('US-M6-11 选中一段文字再粘贴表格：选中的都换掉，一个字也不剩（UR-061）；一步撤销；保存重开一致', { tag: '@test-build' }, async ({ page }) => {
+  const { documentId, at } = await openBlank(page, 'paste-over')
+  const text = '甲乙丙丁戊己庚辛壬癸子丑寅卯辰巳午未申酉'
+  await page.keyboard.insertText(`前${text}后`)
+  await expect.poll(async () => stream(page)).toContain(text)
+  await wait(page, QUIET_MS)
+  const before = await stream(page)
+  await setDocSelection(page, text, 0, text.length)
+  const after = bodyOf(await pasteHtml(page, GRID))
+  expect(outline(after, at)).toEqual(['前', '┆|一', '|二', '┆|三', '|四', '后'])
+  await expectOneStep(page, before, after.dataStream)
+  await expectSavedAndReopened(page, documentId)
+})
+
+test('US-M6-11 一行很长、没有空格的字（一段 base64、压缩过的代码）：贴得进来、画得出来，接着能打字（UR-074）；保存重开一致', { tag: '@test-build' }, async ({ page }) => {
+  const { documentId, at } = await openBlank(page, 'paste-long-word')
+  const word = 'abcdefghij'.repeat(10_000)
+  await pasteIntoDoc(page, { text: word })
+  await expect.poll(async () => (await stream(page)).slice(at), { message: '贴进来了', timeout: 60_000 }).toBe(`${word}\r\n`)
+  await page.keyboard.type('完')
+  await expect.poll(async () => (await stream(page)).slice(at), { timeout: 60_000 }).toBe(`${word}完\r\n`)
+  const view = { x: 0, y: 0, width: 1280, height: 1400 }
+  // 认出语言、词典载好之后，SDK 按断词的规则在行末加连字符，早晚不一定
+  expect((await docTextIn(page, view)).replaceAll('-', ''), '画出来的是最后几行').toMatch(/^[a-j]{1000,}完$/)
+  await expectSavedAndReopened(page, documentId)
+  expect((await docTextIn(page, view)).startsWith(`${FIRST}abcdefghij`), '重开之后画得出来').toBe(true)
+})
+
 test('US-M6-11 SDK 写到一半出错（排不出来）：正文退回粘贴之前并说明，重做也带不回来，接着能编辑、能撤销；保存重开一致', { tag: '@test-build' }, async ({ page }) => {
   const { documentId, base, at } = await openBlank(page, 'paste-broken')
   await breakNextPaste(page)
@@ -487,6 +516,34 @@ test.describe('US-M6-11 纯文本与粘贴选项（M6-P4 S6）', { tag: '@test-b
     expect(outline(bodyOf(again), at)).toEqual(lines)
     expect(looks(again)).toEqual(looks(first))
     expect(offsetOf(bodyOf(again), '小标题')).toBe(at)
+  })
+
+  test('US-M6-11 仅保留文本：格与格之间是制表符，表格下面的文字另起一行（UR-063）', async ({ page }) => {
+    const { at } = await openBlank(page, 'paste-text-only')
+    await pasteHtml(page, `<p>上面</p>${GRID}<p>下面</p>`)
+    await wait(page, QUIET_MS)
+    await switchPasteMode(page, '仅保留文本')
+    // 连空行一起比：表格与下面的文字之间只换一次行；末尾的空段落是网页内容以段落结束时带来的
+    expect(outline(bodyOf(await docSnapshot(page)), at)).toEqual(['上面', '一\t二', '三\t四', '下面', ''])
+    // 表格在最末尾时后面不多出一行
+    await wait(page, QUIET_MS)
+    await undoByShortcut(page)
+    await wait(page, QUIET_MS)
+    await pasteHtml(page, `<p>上面</p>${GRID}`)
+    await wait(page, QUIET_MS)
+    await switchPasteMode(page, '仅保留文本')
+    expect(outline(bodyOf(await docSnapshot(page)), at)).toEqual(['上面', '一\t二', '三\t四'])
+  })
+
+  test('US-M6-11 粘贴之后画面跟着滚动：“粘贴选项”每次都出来（UR-065）', async ({ page }) => {
+    await openBlank(page, 'paste-scroll')
+    await page.setViewportSize({ width: 1280, height: 720 })
+    for (let turn = 1; turn <= 6; turn += 1) {
+      await wait(page, QUIET_MS)
+      // 二十段，光标到了画面下面，画面跟着滚
+      await pasteHtml(page, '<p><b>粗</b>一段</p>'.repeat(20), '文字')
+      await expect(page.locator('[data-u-comp="rect-popup"]').getByRole('button', { name: '粘贴选项' }), `第 ${turn} 次`).toBeVisible()
+    }
   })
 })
 

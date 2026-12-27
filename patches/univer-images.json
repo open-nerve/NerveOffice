@@ -27,9 +27,9 @@
       "entry": "lib/es/index.js",
       "originalEsSha256": "aae5d4cce8efd1af748463cf8cb51ca5f786a3d94780153f13c78ee35db7463c",
       "originalCjsSha256": "af5abe75660e28e5447f93fd486438c6b6c390b650c2d14c914d4a74d94af1d1",
-      "patchedEsSha256": "815391a747e304d6283c38419f3e833790857dacf7725d7ec771519fcb9147c0",
+      "patchedEsSha256": "b77dd77f856c4a0a07b51b9299cbd8dc5f787339b1fe462a581f4ee892c91c9f",
       "patch": "patches/@univerjs__drawing-ui@1.0.1.patch",
-      "patchSha256": "c930f8d9f6faf94dfb0d1c0a5c34f10ad136617ede098792f50179d20f68897b"
+      "patchSha256": "8e17039a2d63a576c57c14d210208d49f50aa5f13e5383ae7d88ed414bc42b4f"
     },
     {
       "package": "@univerjs/engine-render",
@@ -37,9 +37,9 @@
       "entry": "lib/es/index.js",
       "originalEsSha256": "dc320e03d3a2d20453cf47e9f46cdd1317a426a0b62adb283a9e5671d2615da3",
       "originalCjsSha256": "b207f660b32ada04d8aeff67848035bdc6a898eafb2429469f9d17c4f4cd097b",
-      "patchedEsSha256": "41a1bad9f3ebaaa35d4ddb197e547e3cca0b2c0c6d1cf20ba1126a2513d06e92",
+      "patchedEsSha256": "c0f4eb700a993ffa628cb0c654de37e2db5905179c084babbb7d920c4d93e42b",
       "patch": "patches/@univerjs__engine-render@1.0.1.patch",
-      "patchSha256": "f9b620aa599945ffb0616fdfba9c4d5b51e0865453b1369c304492a81f615d4a"
+      "patchSha256": "b6c784dd99426d003969e191cc20d581f964b33758e332ffbed1ca7f5c2659a1"
     },
     {
       "package": "@univerjs/sheets-drawing",
@@ -87,9 +87,9 @@
       "entry": "lib/es/index.js",
       "originalEsSha256": "c7cd8d9902480c0569f25a729ec29ad2d8313c9aaf13ca0045c0e3b6c3e4934e",
       "originalCjsSha256": "04061b654f09c128c21d76e2e93dfdd74a8d4517d0974566dd82d0457d94ccd8",
-      "patchedEsSha256": "1a0f509b1c20c151b479fb76bf4cb8c241e2a5e8cf2ef5c27f20d370fcb89a3f",
+      "patchedEsSha256": "8d0f8d4ea0f8d20d48dc76250e1c0c8ed1739f5f00110689bdb53d5709c14568",
       "patch": "patches/@univerjs__ui@1.0.1.patch",
-      "patchSha256": "c1e9e39152f884ab23c829f4fc6b0fa837c79d6e9302367061034a8add9d9035"
+      "patchSha256": "30a9dde00bbba594525d18dfcf36e060d3adb7c03c9cf7cba3cffbea187c75a2"
     }
   ]
 }

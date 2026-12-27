@@ -16,6 +16,7 @@
 import type { Locator, Page } from '@playwright/test'
 import type { DocBody, DocParagraph } from '../../support/doc-format.ts'
 import { HYPERLINK_RANGE_TYPE } from '@nerve-office/contracts'
+import { clickAt } from '../../support/doc-editing.ts'
 import { bodyOf, docRibbonItem, expectSavedAndReopened } from '../../support/doc-format.ts'
 import { redoByShortcut, undoByShortcut } from '../../support/doc-ime.ts'
 import { docCommandMark, docContentOf, docSnapshot, expectDocUnchanged, focusDoc, setDocSelection, waitForDocCommand } from '../../support/doc-probe.ts'
@@ -25,7 +26,7 @@ import { caretPointAt, chooseFromParagraphMenu, paragraphHandle, ribbonTab, show
 import { expect, test } from '../../support/fixtures.ts'
 import { grantClipboard } from '../../support/read-only-checks.ts'
 import { loginThroughApi } from '../../support/session.ts'
-import { EDITOR_TEST_TIMEOUT, openAndEnterEditing, openReader, saveAndWait, savedContent, saveStatus } from '../../support/sheet.ts'
+import { EDITOR_TEST_TIMEOUT, exitEditButton, openAndEnterEditing, openReader, saveAndWait, savedContent, saveStatus, waitForEditorAccess } from '../../support/sheet.ts'
 
 // 打开编辑器的用例：整份 spec 放宽时限（support/sheet.ts 里有实测数字与理由）
 test.describe.configure({ timeout: EDITOR_TEST_TIMEOUT })
@@ -343,6 +344,16 @@ test.describe('附加能力：分割线、符号与表情、段落把手（M6-P3
       await openReader(page, documentId, 'steady')
       expect(docContentOf(await docSnapshot(page)), '重新打开之后与保存的相同').toEqual(docContentOf(stored.text))
     })
+  })
+
+  test('附加能力 段落把手：显示着时点一下正文，再退出编辑，没有未捕获的异常（UR-062；夹具在用例结束时核对页面错误）', async ({ page }) => {
+    await openSample(page, 'dex-handle-exit')
+    const at = offsetIn(bodyOf(await docSnapshot(page)).dataStream, '居中段落') + 1
+    await showParagraphHandle(page, at)
+    await clickAt(page, at)
+    await exitEditButton(page).click()
+    await waitForEditorAccess(page, 'read', 'steady')
+    await expect(exitEditButton(page), '退出了编辑').toHaveCount(0)
   })
 
   test('附加能力 段落把手：复制（文档不变）、剪切、删除，拖动“拖动块”把一段移到另一段之前；每一步撤销重做；保存重开一致', async ({ page, context, browserName }) => {

@@ -7,7 +7,7 @@ import { DocTableDeleteColumnsCommand, DocTableDeleteRowsCommand, DocTableDelete
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { injectorOf, validateDocBodyStructure } from '../internal-api/common.ts'
 import { canvasStandIn, openLaidOutDoc, UNIT } from '../testing/doc-layout.test-support.ts'
-import { caretCell, caretInto, comparable, drawTable, tableDoc } from '../testing/doc-table.test-support.ts'
+import { caretCell, caretInto, comparable, dice, drawTable, randomTable, tableDoc } from '../testing/doc-table.test-support.ts'
 import { DOC_TABLE_COMMANDS, installDocTables } from './table-policy.ts'
 import '@univerjs/docs/facade'
 
@@ -18,38 +18,6 @@ vi.hoisted(() => {
 
 const TABLES = 60
 const STEPS = 8
-
-/** 固定种子的随机数（mulberry32）：交回 0～limit-1 */
-function dice(seed: number): (limit: number) => number {
-  let state = seed
-  return (limit) => {
-    state = (state + 0x6D2B79F5) | 0
-    let mixed = Math.imul(state ^ (state >>> 15), 1 | state)
-    mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed
-    return ((mixed ^ (mixed >>> 14)) >>> 0) % limit
-  }
-}
-
-/** 随机的一张表格：先填满，再随机挑几处并起来（碰到已经并过的就不并） */
-function randomTable(roll: (limit: number) => number): string[][] {
-  const [rows, columns] = [1 + roll(5), 1 + roll(5)]
-  const table = Array.from({ length: rows }, (_, row) => Array.from({ length: columns }, (_, column) => `字${row}${column}。`))
-  for (let tries = roll(6); tries > 0; tries -= 1) {
-    const [top, left] = [roll(rows), roll(columns)]
-    const [bottom, right] = [Math.min(rows - 1, top + roll(3)), Math.min(columns - 1, left + roll(3))]
-    const area = table.slice(top, bottom + 1).map(row => row.slice(left, right + 1))
-    if (area.flat().some(text => !text.startsWith('字')) || [table[bottom + 1]?.slice(left, right + 1) ?? [], table.map(row => row[right + 1] ?? '').slice(top, bottom + 1)].flat().some(text => text === '←' || text === '↑'))
-      continue
-    for (let row = top; row <= bottom; row += 1) {
-      for (let column = left; column <= right; column += 1) {
-        const line = table[row]
-        if (line !== undefined && (row !== top || column !== left))
-          line[column] = row === top ? '←' : '↑'
-      }
-    }
-  }
-  return table
-}
 
 const opened: LaidOutDoc[] = []
 beforeEach(() => {

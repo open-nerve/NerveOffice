@@ -7,7 +7,7 @@
 import type { ICustomBlock, IDocumentBody, IDocumentData, IParagraph } from '@univerjs/core'
 import { DOC_TABLE_TOKENS, DOC_TEMPLATE } from '@nerve-office/contracts'
 import { CommandType, DocumentDataModel, ICommandService, IUniverInstanceService, ObjectRelativeFromH, PositionedObjectLayoutType, Univer, UniverInstanceType } from '@univerjs/core'
-import { DocSelectionManagerService, DocSkeletonManagerService, UniverDocsPlugin } from '@univerjs/docs'
+import { DocSelectionManagerService, DocSkeletonManagerService, DocStateChangeManagerService, UniverDocsPlugin } from '@univerjs/docs'
 import { UniverDocsDrawingPlugin } from '@univerjs/docs-drawing'
 import { DocRenderController } from '@univerjs/docs-ui'
 import { getDrawingShapeKeyByDrawingSearch, UniverDrawingPlugin } from '@univerjs/drawing'
@@ -134,6 +134,8 @@ export const UNIT = 'doc-1'
 /** 正文画在场景里的位置：换算漏掉它的，用例会差出来 */
 const ORIGIN = { docsLeft: 100, docsTop: 40 }
 const MUTATION = 'doc.mutation.rich-text-editing'
+/** 替用户改正文的命令：历史只收由命令发起的变更 */
+const EDIT = 'test.command.edit-body'
 /** 请 SDK 把图片重画一遍 */
 const REDRAW = 'doc.command.move-inline-drawing'
 
@@ -246,8 +248,9 @@ export function openLaidOutDoc(data: IDocumentData): LaidOutDoc {
   injector.add([IRenderManagerService, { useValue: { getRenderUnitById: (unitId: string) => unitId === UNIT ? render : null, getRenderAll: () => new Map() } as never }])
   const model = univer.createUnit<IDocumentData, DocumentDataModel>(UniverInstanceType.UNIVER_DOC, structuredClone(data))
   injector.get(IUniverInstanceService).focusUnit(UNIT)
-  // 撤销、重做的命令随这个服务登记
+  // 撤销、重做的命令随前一个服务登记；正文的变更由后一个收进历史，真实的页面在插件就绪时创建它
   injector.get(IUndoRedoService)
+  injector.get(DocStateChangeManagerService)
   const viewModel = new DocumentViewModel(model)
   const skeleton = skeletonOf(viewModel)
   const objects = new Map<string, { left: number, top: number, width: number, height: number, angle: number }>()
@@ -315,6 +318,7 @@ export function openLaidOutDoc(data: IDocumentData): LaidOutDoc {
     }
     before = after
   })
+  commands.registerCommand({ id: EDIT, type: CommandType.COMMAND, handler: (_accessor, params) => commands.syncExecuteCommand(MUTATION, params) })
   commands.registerCommand({ id: REDRAW, type: CommandType.COMMAND, handler: () => {
     paint()
     return true
@@ -365,7 +369,7 @@ export function openLaidOutDoc(data: IDocumentData): LaidOutDoc {
     redraw: () => {
       commands.syncExecuteCommand(REDRAW, { unitId: UNIT, needRefreshDrawings: true })
     },
-    mutate: (actions, textRanges = null, debounce = false) => commands.syncExecuteCommand(MUTATION, { unitId: UNIT, segmentId: '', actions, textRanges, debounce }),
+    mutate: (actions, textRanges = null, debounce = false) => commands.syncExecuteCommand(EDIT, { unitId: UNIT, segmentId: '', actions, textRanges, debounce }),
     undo: () => commands.syncExecuteCommand('univer.command.undo'),
     redo: () => commands.syncExecuteCommand('univer.command.redo'),
     select: (start, end = start) => selectRanges([{ startOffset: start, endOffset: end }]),
