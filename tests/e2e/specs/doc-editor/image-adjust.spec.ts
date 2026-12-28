@@ -255,7 +255,7 @@ test.describe('US-M6-05 裁剪图片', { tag: '@test-build' }, () => {
     })
   }
 
-  test('US-M6-05 裁剪框开着时缩放：照点别处那样写进去，是框里的那一块；一步撤销', async ({ page }) => {
+  test('US-M6-05 裁剪框开着时缩放画布：照点别处那样写进去，是框里的那一块；一步撤销、重做', async ({ page }) => {
     await openDoc(page, 'adjust-crop-zoom')
     const before = await docSnapshot(page)
     const zoom = async (zoomRatio: number): Promise<void> => {
@@ -268,9 +268,13 @@ test.describe('US-M6-05 裁剪图片', { tag: '@test-build' }, () => {
     await zoom(1)
     await wait(page, QUIET_MS)
     await expectCropPainted(page, INLINE, '画出来的')
+    const after = await docSnapshot(page)
     await undoByShortcut(page)
     expect(docContentOf(await docSnapshot(page)), '撤销').toEqual(docContentOf(before))
     await expectCropPainted(page, INLINE, '撤销之后画出来的')
+    await redoByShortcut(page)
+    expect(docContentOf(await docSnapshot(page)), '重做').toEqual(docContentOf(after))
+    await expectCropPainted(page, INLINE, '重做之后画出来的')
   })
 
   test('US-M6-05 裁剪框开着时撤销图片的缩放：裁剪框跟着变小，还框着原来的那一块，回车写进去的正是它；撤销重做；保存重开一致', async ({ page }) => {

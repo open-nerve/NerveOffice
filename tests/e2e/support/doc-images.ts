@@ -2,10 +2,12 @@
 // tables.spec.ts）：
 // 选文件、粘贴与拖放文件、上传的个数与扣住上传、页头的一行提示、正文里的图片、画出来的像素，选中图片与之后的浮动工具栏、图片面板
 import type { Locator, Page } from '@playwright/test'
+import type { Color } from './crop-colors.ts'
 import { Buffer } from 'node:buffer'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import sharp from 'sharp'
+import { cropMismatches } from './crop-colors.ts'
 import { clickCanvas, drawingRect, pressPointOf } from './doc-editing.ts'
 import { docDrawingRect, docSnapshot } from './doc-probe.ts'
 import { expect } from './fixtures.ts'
@@ -227,47 +229,38 @@ export function drawingIn(snapshotText: string, drawingId: string): DrawingData 
   return drawing
 }
 
-/** 样本 rgba-text.png 的样子：上面一半从左到右是红（三分之一）、蓝、浅绿（八分之五起），下面一半全蓝。u、v 是横竖的比例 */
-function rgbaTextColor(u: number, v: number): string {
-  if (v > 1 / 2)
-    return '蓝'
-  if (u < 1 / 3)
-    return '红'
-  return u < 5 / 8 ? '蓝' : '绿'
+/** 系统的选中色，照 SDK 的取法（engine-render 的 getSystemHighlightColor）：选中图片时，它铺在图片底下；半透明的先叠在白底上 */
+async function selectionColor(page: Page): Promise<Color> {
+  return page.evaluate(() => {
+    const probe = document.createElement('div')
+    probe.style.backgroundColor = 'highlight'
+    document.body.append(probe)
+    const highlight = getComputedStyle(probe).backgroundColor
+    probe.remove()
+    const context = document.createElement('canvas').getContext('2d')
+    if (context === null)
+      throw new Error('拿不到画布')
+    for (const color of ['white', highlight]) {
+      context.fillStyle = color
+      context.fillRect(0, 0, 1, 1)
+    }
+    const [red = 0, green = 0, blue = 0] = context.getImageData(0, 0, 1, 1).data
+    return [red, green, blue] as const
+  })
 }
 
-/** 离两种颜色的交界多近就不看（像素）：交界处两种颜色混在一起 */
-const COLOR_EDGE = 3
-
-/**
- * 等画出来的正是数据里裁剪之后留下的那一块（图片是 rgba-text.png、没有旋转）：每隔几个像素取一点，按裁剪范围与尺寸算出那里应当是什么颜色，
- * 与真实的截图比
- */
+/** 等画出来的正是数据里裁剪之后留下的那一块（图片是 rgba-text.png、没有旋转）：照裁剪范围与尺寸算出各处应当是什么颜色，与真实的截图比（crop-colors.ts） */
 export async function expectCropPainted(page: Page, drawingId: string, message: string): Promise<void> {
+  const selection = await selectionColor(page)
   await expect.poll(async () => {
     const rect = await docDrawingRect(page, drawingId)
     if (rect === undefined)
       return ['没有画出来']
     const { srcRect, docTransform: { size } } = drawingIn(await docSnapshot(page), drawingId)
     const { left = 0, top = 0, right = 0, bottom = 0 } = srcRect ?? {}
-    const [fullWidth, fullHeight] = [size.width + left + right, size.height + top + bottom]
     const clip = { x: Math.ceil(rect.x) + SELECTION_FRAME, y: Math.ceil(rect.y) + SELECTION_FRAME, width: Math.floor(rect.width) - 2 * SELECTION_FRAME - 1, height: Math.floor(rect.height) - 2 * SELECTION_FRAME - 1 }
     const { data } = await sharp(await page.screenshot({ clip, scale: 'css' })).ensureAlpha().raw().toBuffer({ resolveWithObject: true })
-    const wrong: string[] = []
-    for (let row = 0; row < clip.height; row += 4) {
-      for (let column = 0; column < clip.width; column += 4) {
-        const [x, y] = [clip.x + column + 0.5 - rect.x, clip.y + row + 0.5 - rect.y]
-        const expected = rgbaTextColor((x + left) / fullWidth, (y + top) / fullHeight)
-        const around = [[-COLOR_EDGE, 0], [COLOR_EDGE, 0], [0, -COLOR_EDGE], [0, COLOR_EDGE]] as const
-        if (around.some(([dx, dy]) => rgbaTextColor((x + dx + left) / fullWidth, (y + dy + top) / fullHeight) !== expected))
-          continue
-        const at = (row * clip.width + column) * 4
-        const [r = 0, g = 0, b = 0] = data.subarray(at, at + 3)
-        const painted = r > 150 && g < 80 && b < 100 ? '红' : b > 100 && r < 100 && g < 150 ? '蓝' : g > 170 ? '绿' : `rgb(${r}, ${g}, ${b})`
-        if (painted !== expected)
-          wrong.push(`(${Math.round(x)}, ${Math.round(y)}) 应是${expected}，画的是${painted}`)
-      }
-    }
+    const wrong = cropMismatches({ data, width: clip.width, height: clip.height, x: clip.x - rect.x, y: clip.y - rect.y, left, top, fullWidth: size.width + left + right, fullHeight: size.height + top + bottom }, selection)
     // 差得多时只留几处，报错看得清
     return wrong.length > 3 ? [`${wrong.length} 处不对`, ...wrong.slice(0, 3)] : wrong
   }, { message }).toEqual([])

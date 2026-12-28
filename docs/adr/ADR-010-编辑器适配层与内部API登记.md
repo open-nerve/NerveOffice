@@ -729,5 +729,5 @@ Codex 合并前评审 CX2：文字文档改了“段落设置”的行距之后�
   - 裁剪框是画布上的一个对象，名字是图片的键加 `-crop`。确定时先交出结果，文档当场改写、图片当场重摆，最后才去掉它。所以“正在裁剪”只算到确定的命令执行之前：按裁剪框在不在来认，会把刚裁好的图片又画成整张；
   - 段落菜单服务公开 `activeTarget`（把手对着哪一块），命令执行完才清掉；版面交互服务公开 `isActive`，鼠标进了把手或它的菜单时为真。“搜索功能”列得出同样的命令，靠它分清是从哪里来的；
   - `DocSelectionManagerService.replaceDocRanges` 当场生效。把手菜单里的样式、列表、对齐本来就这样先换选区再执行。
-- **测试**：`doc-image-crop`、`doc-handle`、`doc-menu`（docs-ui 真实的菜单表）、`doc-insert-range` 各一份，`doc-images/image-crop.test.ts`、`doc-block-handle.test.ts` 用真实的 docs 插件；E2E `image-adjust`、`entries`、`extras`、`clipboard-entries`、`feature-search` 五份。`doc-image-crop.test.ts` 用 SDK 真实的画布、把手与裁剪控制器（没有导出，从插件登记的依赖里取）：照它写的替身漏过“确定时先重摆图片、后去掉裁剪框”这一步，是浏览器用例查出来的。
+- **测试**：`doc-image-crop`、`doc-handle`、`doc-menu`（docs-ui 真实的菜单表）、`doc-insert-range` 各一份，`doc-images/image-crop.test.ts`、`doc-block-handle.test.ts` 用真实的 docs 插件；E2E `image-adjust`、`entries`、`extras`、`clipboard-entries`、`feature-search` 五份。核对画出来的颜色见 `tests/e2e/support/crop-colors.ts`。`doc-image-crop.test.ts` 用 SDK 真实的画布、把手与裁剪控制器（没有导出，从插件登记的依赖里取）：照它写的替身漏过“确定时先重摆图片、后去掉裁剪框”这一步，是浏览器用例查出来的。
 - **移除条件**：上游修好对应的一处，去掉这一处之后上述浏览器用例仍通过。裁剪框开着就退出编辑那一处与上游无关，留着。

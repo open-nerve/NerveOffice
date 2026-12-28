@@ -348,7 +348,7 @@ describe('拖动、缩放浮动图片', () => {
       return text.lastIndexOf('\b') + 2
     }
 
-    it.each(ALONE)('前面是%s、环绕 %s、下面一段是%s：横着拖、缩放之后竖直不动，占位也不动；下面的字照样绕开它', (_above, _type, _next, before, after, layoutType) => {
+    it.each(ALONE)('前面是%s、环绕 %s、下面一段是%s：横着拖、缩放之后竖直不动，占位也不动；四周型、上下型的下面没有字', (_above, _type, _next, before, after, layoutType) => {
       const doc = open(docOf(`${before}\b\r${after}`, [alone('a', layoutType)]))
       const { left, top } = doc.painted('a')
       const text = doc.snapshot().body?.dataStream
