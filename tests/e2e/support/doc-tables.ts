@@ -12,6 +12,7 @@ import type { CanvasPoint } from './doc-format.ts'
 import { readFileSync } from 'node:fs'
 import { DOC_TABLE_TOKENS } from '@nerve-office/contracts'
 import { LINE_INSET } from './doc-format.ts'
+import { docViewState } from './doc-probe.ts'
 import { expect } from './fixtures.ts'
 import { nextFrames } from './read-only.ts'
 
@@ -133,14 +134,31 @@ async function settledCaret(page: Page, message: string): Promise<CanvasPoint> {
   return { x, y }
 }
 
+/**
+ * 偏移 at 处的光标位置，量完把光标放回原处（原来没有光标时留在 at）。真实的界面上只是鼠标移过去，光标还在别处：把手的菜单、悬停链接的弹窗要落在
+ * 鼠标指着的那一处，不能因为用例恰好把光标留在那里才对（UR-087 就是这样漏过去的）
+ */
+export async function pointAt(page: Page, at: number): Promise<CanvasPoint> {
+  const before = await docViewState(page)
+  const point = await caretPointAt(page, at)
+  if (before?.selection === undefined)
+    return point
+  const measured = await docViewState(page)
+  await page.evaluate(({ start, end }) => window.__nerveDocProbe?.document.setSelection(start, end), before.selection)
+  await settledCaret(page, '等光标回到原处')
+  const after = await docViewState(page)
+  expect(after?.scroll, '前提：光标回到原处时画面没有滚动，量到的位置还对').toEqual(measured?.scroll)
+  return point
+}
+
 /** 段落把手 */
 export function paragraphHandle(page: Page): Locator {
   return page.locator('[data-u-comp="paragraph-menu"]')
 }
 
-/** 让偏移 at 所在那一段的段落把手出现：光标放到 at，鼠标移到这一行上（分两步移，SDK 按鼠标的移动判定停在哪一段） */
+/** 让偏移 at 所在那一段的段落把手出现：鼠标移到这一行上（分两步移，SDK 按鼠标的移动判定停在哪一段），光标不动 */
 export async function showParagraphHandle(page: Page, at: number): Promise<void> {
-  const point = await caretPointAt(page, at)
+  const point = await pointAt(page, at)
   await page.mouse.move(point.x + 4, point.y + LINE_INSET)
   await page.mouse.move(point.x + 8, point.y + LINE_INSET + 1)
   await expect(paragraphHandle(page), `偏移 ${at} 那一段的段落把手出现`).toBeVisible()
@@ -163,9 +181,9 @@ export async function chooseFromParagraphMenu(page: Page, at: number, path: read
   await chooseFromHandle(page, path)
 }
 
-/** 表格的把手（cell 是它第一格的偏移）：鼠标移到表格的上沿，它出现；点开菜单，依次选 path */
+/** 表格的把手（cell 是它第一格的偏移）：鼠标移到表格的上沿，它出现，光标不动；点开菜单，依次选 path */
 export async function chooseFromTableMenu(page: Page, cell: number, path: readonly string[]): Promise<void> {
-  const point = await caretPointAt(page, cell)
+  const point = await pointAt(page, cell)
   await page.mouse.move(point.x + 300, point.y - 60)
   await page.mouse.move(point.x + 300, point.y - 45, { steps: 4 })
   await expect(paragraphHandle(page).locator('.univerjs-icon-grid-icon'), '表格的把手出现').toBeVisible()

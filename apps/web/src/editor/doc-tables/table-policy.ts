@@ -3,14 +3,13 @@
 // 被删的一行里合并的格子连字一起没了；右方插入列时还把格子的底色、边框挪错一列，Tab 在合并的格子前面停住。
 // 光标在合并的格子里时按它占的全部行、列算；选中了几格时按画出来的范围算。要改哪几处在 table-change.ts，一次变更、一步撤销。
 // 只在编辑时装；阅读时这几条由 SDK 的文档权限与只读防火墙拦下。删除表格仍是 SDK 的。
-// 另管表格把手的“在下方插入”（M6-P6）：三种列表与分割线，SDK 只把光标放到表格后面就执行，插到了表格下面那一段的后面；先把位置定在表格紧下面
 import type { IDocumentData, Univer } from '@univerjs/core'
 import type { FUniver } from '@univerjs/core/facade'
 import type { DocTable, DocTableChange, InsertSide } from './table-change.ts'
 import type { CellArea } from './table-grid.ts'
 import { createCleanupStack } from '../cleanup-stack.ts'
 import { docMainSelection } from '../internal-api/common-ui.ts'
-import { docSelectedCells, editDocTable, flushDocHistory, peekDocInsertPosition, replaceCommand, setDocInsertPosition } from '../internal-api/common.ts'
+import { docSelectedCells, editDocTable, flushDocHistory, replaceCommand } from '../internal-api/common.ts'
 import { insertDocTableColumn, insertDocTableRow, removeFromDocTable } from './table-change.ts'
 import { areaAt, areaAtOffset, closedArea, readDocTable, visibleAreas } from './table-grid.ts'
 
@@ -23,9 +22,6 @@ export const DOC_TABLE_COMMANDS = {
   removeTable: 'doc.table.delete-table',
   tab: 'doc.table.tab-in-table',
 } as const
-
-/** 把手的“在下方插入”里插到一段后面的几条（docs-ui 1.0.1；id 照 SDK 的拼写）。只有把手用它们，段落的把手会先设下插入位置 */
-const INSERT_BELOW: readonly string[] = ['doc.command.insert-order-list-bellow', 'doc.command.insert-bullet-list-bellow', 'doc.command.insert-check-list-bellow', 'doc.command.insert-horizontal-line-bellow']
 
 const MUTATION = 'doc.mutation.rich-text-editing'
 
@@ -126,13 +122,5 @@ export function installDocTables(univer: Univer, univerAPI: FUniver, { unitId, s
     const taken = replaceCommand(univer, { id, type: 'command', handler })
     cleanup.defer(() => taken.dispose())
   }
-  const below = univerAPI.addEvent(univerAPI.Event.BeforeCommandExecute, ({ id }) => {
-    if (!INSERT_BELOW.includes(id) || peekDocInsertPosition(univer, unitId) !== undefined)
-      return
-    const caret = docMainSelection(univer, unitId)
-    if (caret !== undefined && caret.start === caret.end && snapshot()?.body?.tables?.some(({ endIndex }) => endIndex === caret.start) === true)
-      setDocInsertPosition(univer, unitId, caret.start)
-  })
-  cleanup.defer(() => below.dispose())
   return cleanup.run
 }

@@ -709,3 +709,25 @@ Codex 合并前评审 CX2：文字文档改了“段落设置”的行距之后�
 - 分块的根各一个：`sheet-preview.ts` 引用 `index.ts`，`doc-preview.ts` 引用 `doc.ts` 与 `load-errors.ts`，各用各的，不能互引。组装入口、控制器与装配表（`preview-editors.ts`）都不引用编辑器，由 lint 与 `tools/src/lint/doc-editor-closure.test.ts` 核对。
 - “这种失败还能不能预览”由分块的根判定（`isDataFailure`）：组装入口不认识任何一类编辑器的错误。
 - 只读打开用的是同一个 `createDocEditor`、`createSheetEditor`，适配层没有为预览另开接口。
+
+## M6-P6 的补充：裁剪过的图片、把手里的命令、点了没反应的菜单项（2026-12-28）
+
+- **问题**：逐个核对看得见的入口时查出的几处，SDK 1.0.1 的做法不对，而命令、菜单与服务都够得着，不用打补丁：
+  - 裁剪过的图片一改尺寸，裁剪范围对不上（[UR-083](../upstream/UR-083-crop-range-not-scaled-with-size.md)）；裁剪框开着就退出编辑，刚裁的丢掉；裁剪框开着时页面重新居中，框留在原地（[UR-088](../upstream/UR-088-crop-frame-stays-when-page-recenters.md)）；
+  - 把手菜单里的几条命令，没有落在把手对着的那一块上（[UR-085](../upstream/UR-085-table-handle-insert-below-lands-after-next-paragraph.md)、[UR-087](../upstream/UR-087-handle-cut-copy-delete-act-on-caret-paragraph.md)）；
+  - 右键菜单与分割线的把手各有一项点了没有反应（[UR-084](../upstream/UR-084-paste-options-in-context-menu-does-nothing.md)、[UR-086](../upstream/UR-086-divider-handle-colors-do-nothing.md)）；
+  - “搜索功能”列得出把手菜单里的标题与缩进，选了却只抛错：那三条没有登记成命令（[UR-089](../upstream/UR-089-feature-search-lists-unregistered-commands.md)）。
+- **新增登记**（`common-ui.ts`）：
+  - `scaleDocImageCrops`、`keepDocImageCrops`、`docImageCropOpen`（`internal-api/doc-image-crop.ts`）：把裁剪范围接进改尺寸的同一次变更；SDK 摆好图片之后，照数据放回画布上的裁剪范围，正在裁剪的让裁剪框跟着图片走；裁剪框开着没有；
+  - `docHandleBlock`、`moveDocCaret`（`internal-api/doc-handle.ts`）：把手的菜单正用在哪一段、哪一张表格上；挪光标，画面不跟着滚；
+  - `hideDeadDocMenuItems`（`internal-api/doc-menu.ts`）：照菜单的层级只藏一处，别处同一个键的照旧。
+- **新增登记**（`common.ts`）：
+  - `setDocInsertPosition`（`internal-api/doc-insert-range.ts`）：替表格的把手补记插入位置；
+  - `addCommand`（`internal-api/commands.ts`）：补登记一条 SDK 的菜单里有、却没有登记的命令。SDK 自己登记了就抛错，提醒去掉平台的。
+- **依赖的 SDK 行为**：
+  - **先后**：docs-ui 的菜单表、drawing-ui 对图片服务的订阅，都在插件的 `onRendered` 里才有。藏菜单项、放回裁剪范围要排在它们后面，所以装在渲染完成之后（`DocContent.rendered`），早了会被盖回去；
+  - 裁剪框是画布上的一个对象，名字是图片的键加 `-crop`。确定时先交出结果，文档当场改写、图片当场重摆，最后才去掉它。所以“正在裁剪”只算到确定的命令执行之前：按裁剪框在不在来认，会把刚裁好的图片又画成整张；
+  - 段落菜单服务公开 `activeTarget`（把手对着哪一块），命令执行完才清掉；版面交互服务公开 `isActive`，鼠标进了把手或它的菜单时为真。“搜索功能”列得出同样的命令，靠它分清是从哪里来的；
+  - `DocSelectionManagerService.replaceDocRanges` 当场生效。把手菜单里的样式、列表、对齐本来就这样先换选区再执行。
+- **测试**：`doc-image-crop`、`doc-handle`、`doc-menu`（docs-ui 真实的菜单表）、`doc-insert-range` 各一份，`doc-images/image-crop.test.ts`、`doc-block-handle.test.ts` 用真实的 docs 插件；E2E `image-adjust`、`entries`、`extras`、`clipboard-entries`、`feature-search` 五份。`doc-image-crop.test.ts` 用 SDK 真实的画布、把手与裁剪控制器（没有导出，从插件登记的依赖里取）：照它写的替身漏过“确定时先重摆图片、后去掉裁剪框”这一步，是浏览器用例查出来的。
+- **移除条件**：上游修好对应的一处，去掉这一处之后上述浏览器用例仍通过。裁剪框开着就退出编辑那一处与上游无关，留着。

@@ -64,9 +64,14 @@ test.describe('段落把手的菜单', { tag: '@test-build' }, () => {
   /** 正文里 text 那一段的中间 */
   const inside = async (page: Page, text: string): Promise<number> => offsetOf(bodyOf(await docSnapshot(page)), text) + 1
 
-  test('US-M6-02 US-M6-03 段落把手：标题与普通文本、三种列表、四种对齐、缩进、文字颜色与背景色，改的是把手那一段，光标留在别处；撤销重做正确，保存重开一致', async ({ page }) => {
+  test('US-M6-02 US-M6-03 段落把手：标题与普通文本、三种列表、四种对齐、缩进、文字颜色与背景色，改的是把手那一段，不看光标在哪里；撤销重做正确，保存重开一致', async ({ page }) => {
     const documentId = await openSample(page, 'den-handle')
-    const pick = async (text: string, path: readonly string[], icon: string): Promise<void> => pickIconFromParagraphMenu(page, await inside(page, text), path, icon)
+    // 每一次光标都先放在副标题里，把手在别的段落上
+    const pick = async (text: string, path: readonly string[], icon: string): Promise<void> => {
+      const at = await inside(page, text)
+      await setDocSelection(page, '文字文档样本', 1)
+      await pickIconFromParagraphMenu(page, at, path, icon)
+    }
 
     for (const [text, icon, expected] of [
       [DOC_SAMPLE_TEXT.centered, '标题1', heading(1)],
@@ -94,13 +99,23 @@ test.describe('段落把手的菜单', { tag: '@test-build' }, () => {
       ['正文段落', '左对齐', 1],
     ] as const)
       await step(page, { label: `${text}：${icon}`, act: async () => pick(text, ['对齐和缩进'], icon), command: 'doc.command.align-action', check: body => expect(styleOf(body, text).horizontalAlign).toBe(horizontalAlign) })
-    for (const [item, value] of [['增加', 20], ['增加', 40], ['减少', 20]] as const)
-      await step(page, { label: `正文段落：缩进${item}到 ${value}`, act: async () => chooseFromParagraphMenu(page, await inside(page, '正文段落'), ['对齐和缩进', item]), command: 'doc-paragraph-setting.command', check: body => expect(styleOf(body, '正文段落').indentFirstLine).toMatchObject({ v: value }) })
+    for (const [item, value] of [['增加', 20], ['增加', 40], ['减少', 20]] as const) {
+      await step(page, {
+        label: `正文段落：缩进${item}到 ${value}`,
+        act: async () => {
+          const at = await inside(page, '正文段落')
+          await setDocSelection(page, '文字文档样本', 1)
+          await chooseFromParagraphMenu(page, at, ['对齐和缩进', item])
+        },
+        command: 'doc-paragraph-setting.command',
+        check: body => expect(styleOf(body, '正文段落').indentFirstLine).toMatchObject({ v: value }),
+      })
+    }
 
     const { right } = DOC_SAMPLE_TEXT
     const all = (body: DocBody, key: 'cl' | 'bg'): unknown[] => [...new Set(stylesOf(body, right).map(style => (style[key] as { rgb?: string | null } | undefined)?.rgb ?? null))]
     await step(page, { label: '文字颜色', act: async () => pick(right, ['颜色'], 'doc.menu.paragraph-t.text-color.0'), command: 'doc.command.set-inline-format-text-color', check: body => expect(all(body, 'cl'), '整段都是这个颜色').toEqual(['#FE4B4B']) })
-    await step(page, { label: '重置文字颜色', act: async () => pick(right, ['颜色'], '重置颜色'), command: 'doc.command.set-inline-format-text-color', check: body => expect(all(body, 'cl')).not.toContain('#FE4B4B') })
+    await step(page, { label: '重置文字颜色', act: async () => pick(right, ['颜色'], '重置颜色'), command: 'doc.command.set-inline-format-text-color', check: body => expect(all(body, 'cl'), '整段是主题的默认颜色（gray.900）').toEqual(['#1B1C1F']) })
     await step(page, { label: '背景色', act: async () => pick(right, ['颜色'], 'doc.menu.paragraph-t.background-color.0'), command: 'doc.command.set-inline-format-text-background-color', check: body => expect(all(body, 'bg'), '整段都是这个底色').toEqual([expect.stringMatching(/^rgb/)]) })
     await step(page, { label: '无背景色', act: async () => pick(right, ['颜色'], 'doc.command.reset-inline-format-text-background-color'), command: 'doc.command.reset-inline-format-text-background-color', check: body => expect(all(body, 'bg')).toEqual([null]) })
 
@@ -151,7 +166,7 @@ test.describe('段落把手的菜单', { tag: '@test-build' }, () => {
     await expectSavedAndReopened(page, documentId)
   })
 
-  test('US-M6-02 US-M6-03 空段落的把手：一到五级标题、三种列表、水平分割线，改的是这个空段落；撤销重做正确，保存重开一致', async ({ page }) => {
+  test('US-M6-02 US-M6-03 空段落的把手：一到五级标题、三种列表、水平分割线，光标在上面一段，改的是这个空段落；撤销重做正确，保存重开一致', async ({ page }) => {
     const documentId = await openSample(page, 'den-empty')
     const at = (await stream(page)).length - 2
     for (const [icon, command, expected] of [
@@ -164,12 +179,21 @@ test.describe('段落把手的菜单', { tag: '@test-build' }, () => {
       ['无序列表', 'doc.command.bullet-list', { bullet: { listType: 'BULLET_LIST' } }],
       ['任务列表', 'doc.command.check-list', { bullet: { listType: 'CHECK_LIST' } }],
       ['水平分割线', 'doc.command.horizontal-line', { paragraphStyle: { borderBottom: { width: 1 } } }],
-    ] as const)
-      await step(page, { label: `空段落：${icon}`, act: async () => pickIconFromParagraphMenu(page, at, [], icon), command, check: body => expect(paragraphAt(body, at)).toMatchObject(expected) })
+    ] as const) {
+      await step(page, {
+        label: `空段落：${icon}`,
+        act: async () => {
+          await caretPointAt(page, at - 1)
+          await pickIconFromParagraphMenu(page, at, [], icon)
+        },
+        command,
+        check: body => expect(paragraphAt(body, at)).toMatchObject(expected),
+      })
+    }
     await expectSavedAndReopened(page, documentId)
   })
 
-  test('附加能力 分割线的把手：复制不改文档，剪切、删除拿掉这条线，“在下方插入”在它下面另起一段；没有点了没反应的“颜色”；撤销重做正确，保存重开一致', async ({ page }) => {
+  test('附加能力 分割线的把手：复制不改文档，剪切、删除拿掉这条线，不看光标在哪里；“在下方插入”在它下面另起一段；没有点了没反应的“颜色”；撤销重做正确，保存重开一致', async ({ page }) => {
     const documentId = await openSample(page, 'den-divider')
     const first = paragraphOf(bodyOf(await docSnapshot(page)), DOC_SAMPLE_TEXT.centered).startIndex + 1
     for (let count = 0; count < 2; count += 1)
@@ -201,7 +225,16 @@ test.describe('段落把手的菜单', { tag: '@test-build' }, () => {
     // 剪切上面一条之后，原处是刚插入的标题，下面一条跟在它后面
     for (const [item, at, command] of [['剪切', first, 'doc.command.cut-current-paragraph'], ['删除', first + 1, 'doc.command.delete-current-paragraph']] as const) {
       const before = await stream(page)
-      await step(page, { label: `分割线：${item}`, content: comparableDocContent, act: async () => chooseFromParagraphMenu(page, at, [item]), command, check: body => expect(body.dataStream).toBe(`${before.slice(0, at)}${before.slice(at + 1)}`) })
+      await step(page, {
+        label: `光标在标题里，分割线：${item}`,
+        content: comparableDocContent,
+        act: async () => {
+          await setDocSelection(page, DOC_SAMPLE_TEXT.title, 1)
+          await chooseFromParagraphMenu(page, at, [item])
+        },
+        command,
+        check: body => expect(body.dataStream).toBe(`${before.slice(0, at)}${before.slice(at + 1)}`),
+      })
     }
     await expectSavedAndReopened(page, documentId)
   })
@@ -476,7 +509,7 @@ test.describe('功能区下拉里的其余选项', { tag: '@test-build' }, () =>
     const colorOf = (body: DocBody, target: string, key: 'cl' | 'bg'): unknown[] => stylesOf(body, target).map(style => (style[key] as { rgb?: string | null } | undefined)?.rgb ?? null)
     const before = bodyOf(await docSnapshot(page))
     expect([colorOf(before, '红色', 'cl'), colorOf(before, '高亮', 'bg')], '前提：样本里有红色与高亮').toEqual([['#dc2626', '#dc2626'], [expect.stringMatching(/^#/), expect.stringMatching(/^#/)]])
-    await step(page, { label: '文字颜色', act: reset('doc.command.set-inline-format-text-color', '红色'), command: 'doc.command.reset-inline-format-text-color', check: body => expect(colorOf(body, '红色', 'cl')).not.toContain('#dc2626') })
+    await step(page, { label: '文字颜色', act: reset('doc.command.set-inline-format-text-color', '红色'), command: 'doc.command.reset-inline-format-text-color', check: body => expect(colorOf(body, '红色', 'cl'), '不另设颜色，画出来是默认的黑色').toEqual([null, null]) })
     await step(page, { label: '高亮', act: reset('doc.command.set-inline-format-text-background-color', '高亮'), command: 'doc.command.reset-inline-format-text-background-color', check: body => expect(colorOf(body, '高亮', 'bg'), '没有底色').toEqual([null, null]) })
     await expectSavedAndReopened(page, documentId)
   })

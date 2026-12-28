@@ -1,7 +1,7 @@
 // 段落菜单设下的插入位置（M6-P3 S4 spec §4.2；ED/profile/doc-table-guards.ts 用）：段落把手的菜单在点项时把“悬停段落的末尾”存进 docs 的
 // DocContentInsertService，之后的建表格、插入列表与分割线、段落样式、插入图片等命令不带位置参数时先取走它（取走即清）。表格守卫要按命令
 // 真正会用的位置判定（单元格里段落把手的“插入表格”，选区并不在单元格里），取消时还要清掉它，否则留给下一条命令（S4 的诊断）。
-// 表格的把手反过来：它只把光标放到表格后面、不设位置，插入列表与分割线的几条命令就插到了下面那一段的后面，由平台补上（doc-tables/，M6-P6）。
+// 表格的把手反过来：它只把光标放到表格后面、不设位置，插入列表与分割线的几条命令就插到了下面那一段的后面，由平台补上（doc-block-handle.ts，M6-P6）。
 // 服务只有 setInsertRange、consumeInsertRange（取走）与 clearInsertRange，没有只看：只看 = 取走之后原样放回。只交出窄接口，不把服务交出去；
 // 服务不在（没注册 docs 插件）时都不抛出
 import type { Univer } from '@univerjs/core'

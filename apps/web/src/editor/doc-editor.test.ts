@@ -14,6 +14,7 @@ import { DocContentInsertService, DocSelectionManagerService } from '@univerjs/d
 import { FDocument, FDocumentPermission } from '@univerjs/docs/facade'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import M0_DOC_ALL from '../../../../packages/contracts/src/documents/testdata/m0-doc-all.json' with { type: 'json' }
+import { installDocBlockHandle } from './doc-block-handle.ts'
 import { installDocContent } from './doc-content.ts'
 import { DocEditorLoadError } from './doc-editor-error.ts'
 import { createDocEditor } from './doc-editor.ts'
@@ -81,6 +82,9 @@ vi.mock('./doc-tables/table-policy.ts', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./doc-tables/table-policy.ts')>()
   return { ...actual, installDocTables: vi.fn(() => docTables.dispose) }
 })
+// 把手菜单里的命令（doc-block-handle.ts，M6-P6）：同样只核对编排，命令落在哪里在它自己的测试里
+const blockHandle = vi.hoisted(() => ({ dispose: vi.fn() }))
+vi.mock('./doc-block-handle.ts', () => ({ installDocBlockHandle: vi.fn(() => blockHandle.dispose) }))
 // 输入策略（doc-input/input-policy.ts，M6-P3 S2、S3）认的隐藏输入框随文档的渲染单元建立，jsdom 里没有界面插件：这里只核对编排（何时装、装给哪份文档
 // 与哪个窗口、何时接上文档、何时摘）与接上的接口，装配本身在 input-policy.test.ts，归一在 ime-normalize.test.ts，接管在 slash-input.test.ts
 const inputPolicy = vi.hoisted(() => ({ dispose: vi.fn(), connect: vi.fn(), settle: vi.fn() }))
@@ -189,6 +193,8 @@ afterEach(() => {
   docContent.dispose.mockClear()
   vi.mocked(installDocTables).mockClear()
   docTables.dispose.mockClear()
+  vi.mocked(installDocBlockHandle).mockClear()
+  blockHandle.dispose.mockClear()
   vi.mocked(installDocInputPolicy).mockClear()
   inputPolicy.dispose.mockClear()
   inputPolicy.connect.mockClear()
@@ -535,10 +541,27 @@ describe('文字文档编辑器：守卫与粘贴的处理（M6-P2 S5 spec §3�
     expect(orderOf(docTables.dispose)).toBeLessThan(orderOf(univerDispose))
   })
 
-  it('阅读时不接管表格的行列命令', async () => {
+  it('把手菜单里的命令（M6-P6）：编辑时在创建文档之后装给这份文档；销毁时撤掉，先于 Univer', async () => {
+    const createDocument = vi.spyOn(FUniver.prototype, 'createDocument')
+    const { editor, facade } = await open('edit')
+    const univerDispose = vi.spyOn(Univer.prototype, 'dispose')
+    try {
+      expect(installDocBlockHandle).toHaveBeenCalledExactlyOnceWith(facade.univer(), facade.api(), { unitId: 'm0-doc-all', body: expect.any(Function) as unknown })
+      expect(orderOf(vi.mocked(installDocBlockHandle))).toBeGreaterThan(orderOf(createDocument))
+      expect(blockHandle.dispose).not.toHaveBeenCalled()
+    }
+    finally {
+      await editor.dispose()
+    }
+    expect(blockHandle.dispose).toHaveBeenCalledOnce()
+    expect(orderOf(blockHandle.dispose)).toBeLessThan(orderOf(univerDispose))
+  })
+
+  it('阅读时不接管表格的行列命令，也不管把手', async () => {
     const { editor } = await open('read')
     await editor.dispose()
     expect(installDocTables).not.toHaveBeenCalled()
+    expect(installDocBlockHandle).not.toHaveBeenCalled()
   })
 
   // 接管要改 SDK 登记的命令与菜单，插件不在就没有，接管会抛错：文档打不开，用户看不到“没有完整载入、已阻止编辑”的说明（A17，open-check.spec.ts）

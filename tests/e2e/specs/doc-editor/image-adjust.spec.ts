@@ -1,8 +1,8 @@
 // US-M6-05 图片的裁剪、旋转、绕排的细项与删除（M6-P6；独立审查复验 V1：入口一直看得见，之前没有用例）：
 // - 裁剪：浮动工具栏的“裁剪”、侧栏的“开始裁剪”（可以先选比例）；拖裁剪框的边，回车或点别处写进去，Esc 取消。嵌入型的留在原处，浮动的
-//   留下的那一块不挪地方。裁剪框还开着就退出编辑：照点别处那样写进去，不悄悄丢掉；
-// - 裁剪过的图片再缩放、拖动、换环绕方式：留下的还是那一块，存下的与画出来的一致（UR-083：SDK 改尺寸时不管裁剪范围，后来插入的图片
-//   一缩放就跳掉一大块，画布上的又自己多缩一次）；
+//   留下的那一块不挪地方。裁剪框还开着就退出编辑：照点别处那样写进去，不悄悄丢掉；页面重新居中（关上侧栏等）时跟着图片走（UR-088）；
+// - 裁剪过的图片再缩放、拖动、换环绕方式：留下的还是那一块，存下的与画出来的一致（UR-083：SDK 改尺寸时不管裁剪范围，画布上的又自己多缩一次；
+//   文档打开时一张图片也没有的，存下的裁剪范围也是错的，一缩放就跳掉一大块）；
 // - 旋转：拖图片下面的手柄；
 // - 左上角压在表格上的（表格上面的图片改成四周型就是这样）照样能缩放、旋转，往表格里拖仍然不行；
 // - 侧栏“文字环绕”里的“自动换行”与“距正文”（四周型）：字真的跟着排；
@@ -16,7 +16,8 @@ import { expectSavedAndReopened, expectUiStep } from '../../support/doc-format.t
 import { chooseWrapOption, docImages, drawingIn, expectCropPainted, expectImagePainted, imageOperation, imagePanel, imageToolbar, panelWrapOption, pasteFiles, plainImage, selectImage } from '../../support/doc-images.ts'
 import { redoByShortcut, undoByShortcut } from '../../support/doc-ime.ts'
 import { docMessages, recordDocMessages } from '../../support/doc-messages.ts'
-import { docContentOf, docDrawingRect, docSnapshot, docTextIn } from '../../support/doc-probe.ts'
+import { docContentOf, docDrawingRect, docSnapshot, docTextIn, docUnitIdOf, executeDocCommand } from '../../support/doc-probe.ts'
+import { convergedTemplate } from '../../support/doc-roundtrip.ts'
 import { expect, test } from '../../support/fixtures.ts'
 import { EDITOR_TEST_TIMEOUT, exitEditButton, savedContent, waitForEditorAccess } from '../../support/sheet.ts'
 
@@ -66,10 +67,14 @@ async function rotate(page: Page, rect: DocDrawingRect): Promise<void> {
   await drag(page, { x: centerOf(rect).x, y: rect.y + rect.height + 41 }, -40, -10)
 }
 
-/** 打开样本，在“居中段落”前面粘贴一张 rgba-text.png（48×32），放大到与样本里那张一样（120×80） */
+/**
+ * 打开一份没有图片的文档，在第一段的末尾粘贴一张 rgba-text.png（48×32），放大到 120×80。拖完之后由 SDK 的哪一处先写，随文档打开时有没有图片
+ * 而变（UR-083）：没有图片的，改前存下的裁剪范围是错的
+ */
 async function openWithPasted(page: Page): Promise<{ readonly documentId: string, readonly id: string }> {
-  const documentId = await openDoc(page, 'adjust-new')
-  const at = (await stream(page)).indexOf('居中段落')
+  const documentId = await openDoc(page, 'adjust-new', convergedTemplate('minimal'))
+  expect(docImages(await docSnapshot(page)), '前提：打开时没有图片').toEqual([])
+  const at = (await stream(page)).indexOf('\r')
   await clickAt(page, at)
   await pasteFiles(page, ['rgba-text.png'])
   await expect(imageOperation(page)).toHaveText('粘贴已完成。已插入 1/1 张图片。')
@@ -174,6 +179,87 @@ test.describe('US-M6-05 裁剪图片', { tag: '@test-build' }, () => {
     await expectSavedAndReopened(page, documentId)
   })
 
+  // 从侧栏点“开始裁剪”、拖过裁剪框之后，侧栏里就空了，多半会顺手关上它
+  const closePanel = async (page: Page): Promise<void> => {
+    await imagePanel(page).locator('header').getByRole('button').click()
+    await expect(imagePanel(page)).toBeHidden()
+  }
+  const widen = (width: number) => async (page: Page): Promise<void> => page.setViewportSize({ width, height: 1400 })
+  for (const [name, recenter, restore] of [
+    ['关上侧栏', closePanel, async () => {}],
+    ['窗口变窄', widen(1000), widen(1280)],
+  ] as const) {
+    test(`US-M6-05 裁剪框开着时${name}，页面重新居中：裁剪框跟着图片走，回车写进去的还是框里的那一块；按 Esc 取消时图片画在现在该在的地方；撤销重做；保存重开一致`, async ({ page }) => {
+      const documentId = await openDoc(page, 'adjust-crop-recenter')
+      /** 打开侧栏，从那里开始裁剪，左边往里拖 50；裁剪框开着，页面重新居中 */
+      const cropThenRecenter = async (): Promise<void> => {
+        await selectImage(page, INLINE)
+        await toolbarButton(page, '编辑').click()
+        await expect(imagePanel(page)).toBeVisible()
+        await wait(page, QUIET_MS)
+        const { x, y, height } = await drawingRect(page, INLINE)
+        await imagePanel(page).getByRole('button', { name: '开始裁剪' }).click()
+        await drag(page, { x: x + 2, y: y + height / 2 }, 50, 0)
+        const neighbor = await drawingRect(page, FLOAT)
+        await recenter(page)
+        await expect.poll(async () => Math.abs((await drawingRect(page, FLOAT)).x - neighbor.x), { message: '前提：页面重新居中，图片都挪了地方' }).toBeGreaterThan(5)
+        await wait(page, QUIET_MS)
+      }
+      /** 离旁边那张图片多远：旁边那张照排版画，不受裁剪影响 */
+      const fromNeighbor = async (): Promise<number> => (await drawingRect(page, INLINE)).x - (await drawingRect(page, FLOAT)).x
+      const [before, distance] = [await docSnapshot(page), await fromNeighbor()]
+
+      await test.step('按 Esc 取消', async () => {
+        await cropThenRecenter()
+        await page.keyboard.press('Escape')
+        await wait(page, QUIET_MS)
+        expect(docContentOf(await docSnapshot(page)), '什么也没变').toEqual(docContentOf(before))
+        expect(await fromNeighbor(), '图片在排版该在的地方').toBeCloseTo(distance, 0)
+        await restore(page)
+        await wait(page, QUIET_MS)
+        await expectCropPainted(page, INLINE, '画的还是整张')
+      })
+
+      await test.step('按回车写进去', async () => {
+        await cropThenRecenter()
+        await page.keyboard.press('Enter')
+        await expect.poll(async () => drawingIn(await docSnapshot(page), INLINE), { message: '框里的那一块' }).toMatchObject(near({ left: 50 }, 70, 80))
+        await wait(page, QUIET_MS)
+        await restore(page)
+        await wait(page, QUIET_MS)
+        await expectCropPainted(page, INLINE, '画出来的')
+        const after = await docSnapshot(page)
+        await undoByShortcut(page)
+        expect(docContentOf(await docSnapshot(page)), '撤销').toEqual(docContentOf(before))
+        await expectCropPainted(page, INLINE, '撤销之后画出来的')
+        await redoByShortcut(page)
+        expect(docContentOf(await docSnapshot(page)), '重做').toEqual(docContentOf(after))
+        await expectCropPainted(page, INLINE, '重做之后画出来的')
+      })
+
+      await expectSavedAndReopened(page, documentId)
+      await expectCropPainted(page, INLINE, '重开之后画出来的')
+    })
+  }
+
+  test('US-M6-05 裁剪框开着时缩放：照点别处那样写进去，是框里的那一块；一步撤销', async ({ page }) => {
+    await openDoc(page, 'adjust-crop-zoom')
+    const before = await docSnapshot(page)
+    const zoom = async (zoomRatio: number): Promise<void> => {
+      expect(await executeDocCommand(page, 'doc.operation.set-zoom-ratio', { unitId: docUnitIdOf(before), zoomRatio })).toEqual({ result: true })
+    }
+    await openCrop(page, INLINE, { left: 50, top: 10 })
+    await zoom(1.25)
+    await expect.poll(async () => drawingIn(await docSnapshot(page), INLINE), { message: '框里的那一块' }).toMatchObject(near({ left: 50, top: 10 }, 70, 70))
+    await wait(page, QUIET_MS)
+    await zoom(1)
+    await wait(page, QUIET_MS)
+    await expectCropPainted(page, INLINE, '画出来的')
+    await undoByShortcut(page)
+    expect(docContentOf(await docSnapshot(page)), '撤销').toEqual(docContentOf(before))
+    await expectCropPainted(page, INLINE, '撤销之后画出来的')
+  })
+
   test('US-M6-05 裁剪框还开着就退出编辑：照点别处那样写进去，存下的、画出来的都是裁剪过的', async ({ page }) => {
     const documentId = await openDoc(page, 'adjust-crop-exit')
     await openCrop(page, INLINE, { left: 50, top: 10 })
@@ -186,7 +272,7 @@ test.describe('US-M6-05 裁剪图片', { tag: '@test-build' }, () => {
   // 打开时就有的那张在表格上面，改成四周型之后压在表格上：往下拖过表格
   for (const [kind, open, [dx, dy]] of [
     ['打开时就有的图片', async (page: Page) => ({ documentId: await openDoc(page, 'adjust-old'), id: INLINE as string }), [60, 140]],
-    ['刚粘贴进来的图片', openWithPasted, [60, 40]],
+    ['打开时没有图片、粘贴进来的第一张', openWithPasted, [60, 40]],
   ] as const) {
     test(`US-M6-05 裁剪过的图片接着缩放、换环绕方式、拖动、再裁剪（${kind}）：留下的始终是那一块，存下的与画出来的一致；撤销重做；保存重开一致`, async ({ page }) => {
       const { documentId, id } = await open(page)
@@ -214,7 +300,8 @@ test.describe('US-M6-05 裁剪图片', { tag: '@test-build' }, () => {
       await step('横着拉宽一倍', async () => {
         const rect = await drawingRect(page, id)
         await selectImage(page, id)
-        await drag(page, { x: rect.x + rect.width, y: rect.y + rect.height / 2 }, 80, 0)
+        // 右边中间的手柄从边上往外约 6 像素：往外 3 像素抓在它中间
+        await drag(page, { x: rect.x + rect.width + 3, y: rect.y + rect.height / 2 }, 80, 0)
       }, near({ left: 32, top: 16 }, 160, 48))
       await expectSavedAndReopened(page, documentId)
       expect(drawingIn(await docSnapshot(page), id), '重开之后').toMatchObject(near({ left: 32, top: 16 }, 160, 48))

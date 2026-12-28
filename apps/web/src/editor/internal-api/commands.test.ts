@@ -1,7 +1,7 @@
-// 接管 SDK 的一条命令、命令执行完之后通知（commands.ts，M6-P4 S3 spec §2、S10 spec §4.4）：真实的命令服务
-import { CommandType, ICommandService, Univer } from '@univerjs/core'
+// 接管 SDK 的一条命令、补登记一条、命令执行的前后通知（commands.ts，M6-P4 S3 spec §2、S10 spec §4.4；M6-P6）：真实的命令服务
+import { CommandType, CustomCommandExecutionError, ICommandService, Univer } from '@univerjs/core'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { afterCommand, replaceCommand } from './commands.ts'
+import { addCommand, afterCommand, beforeCommand, replaceCommand } from './commands.ts'
 import { injectorOf } from './injector.ts'
 
 const univers: Univer[] = []
@@ -58,6 +58,45 @@ describe('接管 SDK 的命令', () => {
     const { univer, commands } = sdk('sdk.command.link')
     replaceCommand(univer, { id: 'sdk.command.link', type: 'operation', handler: () => true }).dispose()
     expect(commands.hasCommand('sdk.command.link')).toBe(false)
+  })
+})
+
+describe('补登记 SDK 的菜单里有、却没有登记的命令', () => {
+  it('按这个 id 执行得到；撤掉之后不再有', async () => {
+    const { univer, commands } = sdk('sdk.command.other')
+    const handler = vi.fn((params: unknown) => (params as { ok: boolean }).ok)
+    const added = addCommand(univer, { id: 'sdk.menu.item', type: 'command', handler })
+    await expect(commands.executeCommand('sdk.menu.item', { ok: true })).resolves.toBe(true)
+    await expect(commands.executeCommand('sdk.menu.item', { ok: false })).resolves.toBe(false)
+    added.dispose()
+    expect(commands.hasCommand('sdk.menu.item')).toBe(false)
+  })
+
+  it('SDK 自己登记了：抛错，不顶替（升级之后当场就知道，该把补的去掉）', () => {
+    const { univer, commands, original } = sdk('sdk.menu.item')
+    expect(() => addCommand(univer, { id: 'sdk.menu.item', type: 'command', handler: () => false })).toThrow('sdk.menu.item')
+    expect(commands.syncExecuteCommand('sdk.menu.item')).toBe(true)
+    expect(original).toHaveBeenCalledOnce()
+  })
+})
+
+describe('命令执行之前通知', () => {
+  it('只认这条命令，给出它的参数，那时还没有执行；先登记的取消了就不通知；撤掉之后不再通知', () => {
+    const { univer, commands, original } = sdk('sdk.command.link')
+    commands.registerCommand({ id: 'sdk.command.other', type: CommandType.COMMAND, handler: () => true })
+    const seen: unknown[] = []
+    commands.beforeCommandExecuted(({ params }) => {
+      if ((params as { readonly refused?: boolean } | undefined)?.refused === true)
+        throw new CustomCommandExecutionError('不许')
+    })
+    const watched = beforeCommand(univer, 'sdk.command.link', params => seen.push([params, original.mock.calls.length]))
+    commands.syncExecuteCommand('sdk.command.link', { at: 3 })
+    commands.syncExecuteCommand('sdk.command.other')
+    commands.syncExecuteCommand('sdk.command.link', { refused: true })
+    commands.syncExecuteCommand('sdk.command.link')
+    watched.dispose()
+    commands.syncExecuteCommand('sdk.command.link', { at: 4 })
+    expect(seen).toEqual([[{ at: 3 }, 0], [undefined, 1]])
   })
 })
 

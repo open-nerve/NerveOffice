@@ -21,16 +21,8 @@ import { cellOf, clickToEdit, createSheetThroughApi, EDITOR_TEST_TIMEOUT, enterE
 
 test.describe.configure({ timeout: EDITOR_TEST_TIMEOUT })
 
-/** 核实不了时的说明 */
+/** 核实不了时的说明。断着网时读本机草稿的 Worker 脚本也载得到：Playwright 的 WebKit 从 27.2 起才是这样，26.6 说的是“暂时无法读取本机草稿” */
 const UNREACHABLE = '当前无法连接服务器，本机修改仍保留，联网后可以重新检查'
-
-/**
- * 断着网核实时的说明。Playwright 的 WebKit 断着网时，读本机草稿的 Worker 脚本载不载得到随版本不同：26.6 载不到，说的是读不出来；
- * 27.2 载得到，与别的浏览器说的一样
- */
-function offlineReason(browserName: string): string | RegExp {
-  return browserName === 'webkit' ? new RegExp(`^(?:${UNREACHABLE}|暂时无法读取本机草稿，可以稍后重新检查)$`) : UNREACHABLE
-}
 
 async function documentFor(page: Page, prefix: string) {
   const owner = await createUser(prefix)
@@ -333,12 +325,12 @@ test.describe('US-M4-03 手动恢复与冲突处理', { tag: '@test-build' }, ()
   })
 
   // 清掉之前要向服务端核实一次：没有得出结论就不能动原件，也不能从此不管（S9 的独立复核）
-  test('编辑中得知读不到了、核实时断了网：没同步的那一份先留着、说明原因；恢复联网之后当即清掉', async ({ page, context, browserName }) => {
+  test('编辑中得知读不到了、核实时断了网：没同步的那一份先留着、说明原因；恢复联网之后当即清掉', async ({ page, context }) => {
     const h = await goneWhileEditing(page, 'recovery-gone-offline', async (route) => {
       await context.setOffline(true)
       await route.abort('internetdisconnected')
     })
-    await expect(notice(page).getByText(offlineReason(browserName))).toBeVisible()
+    await expect(notice(page).getByText(UNREACHABLE)).toBeVisible()
     expect((await readLocalDisk(page, h.key)).draft, '没有核实就不动').not.toBeNull()
     await h.verification.restore()
     await context.setOffline(false)

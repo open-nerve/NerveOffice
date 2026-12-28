@@ -16,7 +16,7 @@ import { confirmLink, linkDialog, linkFields, linkPopup, linkTexts, popupEdit, p
 import { docMessages, messagesGone, recordDocMessages } from '../../support/doc-messages.ts'
 import { docCommandMark, docSnapshot, expectDocUnchanged, setDocSelection, waitForDocCommand } from '../../support/doc-probe.ts'
 import { docScene } from '../../support/doc-read-only.ts'
-import { caretPointAt, focusInDocInput, ribbonTab } from '../../support/doc-tables.ts'
+import { caretPointAt, focusInDocInput, pointAt, ribbonTab } from '../../support/doc-tables.ts'
 import { expect, test } from '../../support/fixtures.ts'
 import { pressUniverShortcut, univerIsMac } from '../../support/keyboard.ts'
 import { loginThroughApi } from '../../support/session.ts'
@@ -68,9 +68,9 @@ async function expectOneUndoStep(page: Page, before: string, label: string): Pro
   await wait(page, QUIET_MS)
 }
 
-/** 鼠标移到偏移 at 的字上（光标随之挪到那里），等 SDK 的信息弹窗出来。先移开：鼠标一直没有离开这条链接时，SDK 不再弹 */
+/** 鼠标移到偏移 at 的字上（光标不动），等 SDK 的信息弹窗出来。先移开：鼠标一直没有离开这条链接时，SDK 不再弹 */
 async function hoverLink(page: Page, at: number, url: string): Promise<Locator> {
-  const point = await caretPointAt(page, at)
+  const point = await pointAt(page, at)
   await page.mouse.move(point.x, point.y - 200)
   await page.mouse.move(point.x + 3, point.y + LINE_INSET)
   await page.mouse.move(point.x + 5, point.y + LINE_INSET)
@@ -323,7 +323,7 @@ test.describe('US-M6-06 编辑与取消链接（M6-P4 S3）@test-build', () => {
     await expectSavedAndReopened(page, documentId)
   })
 
-  test('US-M6-06 悬停在链接上：信息弹窗的“编辑”改这一条，不看光标原来在哪儿；“取消链接”去掉整条（中间加粗过也一样），文字留着；对话框里的“去掉链接”同样；各一步撤销；保存重开一致', async ({ page }) => {
+  test('US-M6-06 悬停在链接上：信息弹窗的“编辑”改这一条、“取消链接”去掉这一条（中间加粗过也是整条），光标在另一条链接里也一样，文字留着；对话框里的“去掉链接”同样；各一步撤销；保存重开一致', async ({ page }) => {
     const documentId = await openDoc(page, 'links-popup')
     const base = await stream(page)
     await setDocSelection(page, WEB.text, 1, 3)
@@ -333,6 +333,7 @@ test.describe('US-M6-06 编辑与取消链接（M6-P4 S3）@test-build', () => {
     await wait(page, QUIET_MS)
 
     const before = await docSnapshot(page)
+    await setDocSelection(page, WEB.text, 2)
     await popupEdit(await hoverLink(page, base.indexOf(MAIL.text) + 1, MAIL.url)).click()
     const dialog = linkDialog(page, '编辑链接')
     await expect(dialog).toBeVisible()
@@ -343,6 +344,7 @@ test.describe('US-M6-06 编辑与取消链接（M6-P4 S3）@test-build', () => {
     expect(linkTexts(edited)).toEqual([WEB, { text: MAIL.text, url: 'mailto:other@example.com' }])
     await expectOneUndoStep(page, before, '弹窗里的“编辑”')
 
+    await setDocSelection(page, MAIL.text, 1)
     await popupUnlink(await hoverLink(page, base.indexOf(WEB.text) + 2, WEB.url)).click()
     await expect.poll(async () => links(page), { message: '取消链接：整条都去掉' }).toEqual([{ text: MAIL.text, url: 'mailto:other@example.com' }])
     expect(await stream(page), '文字留着').toBe(base)

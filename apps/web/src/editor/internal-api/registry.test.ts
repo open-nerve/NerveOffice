@@ -15,6 +15,7 @@ import docClipboardSource from './doc-clipboard.ts?raw'
 import docDialogSource from './doc-dialog.ts?raw'
 import docDrawingRectSource from './doc-drawing-rect.ts?raw'
 import docFindSource from './doc-find.ts?raw'
+import docHandleSource from './doc-handle.ts?raw'
 import docImageCropSource from './doc-image-crop.ts?raw'
 import docImageEditSource from './doc-image-edit.ts?raw'
 import docImageKeysSource from './doc-image-keys.ts?raw'
@@ -119,6 +120,7 @@ const SOURCES: Readonly<Record<string, string>> = {
   'doc-dialog.ts': docDialogSource,
   'doc-drawing-rect.ts': docDrawingRectSource,
   'doc-find.ts': docFindSource,
+  'doc-handle.ts': docHandleSource,
   'doc-image-edit.ts': docImageEditSource,
   'doc-image-crop.ts': docImageCropSource,
   'doc-image-keys.ts': docImageKeysSource,

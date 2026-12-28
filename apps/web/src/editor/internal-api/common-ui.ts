@@ -6,6 +6,7 @@ export { DOC_FRAGMENT_TYPE, dropDocFragment, hookDocClipboard, interceptDocPaste
 export { openDocDialog } from './doc-dialog.ts'
 export { docDrawingRect, docTextIn, laidOutLines } from './doc-drawing-rect.ts'
 export { keepCaretOnLateFind } from './doc-find.ts'
+export { docHandleBlock, moveDocCaret } from './doc-handle.ts'
 export { docImageCropOpen, keepDocImageCrops, scaleDocImageCrops } from './doc-image-crop.ts'
 export { installDocImageKeys } from './doc-image-keys.ts'
 export { docImageLayout, relayoutChangedImages } from './doc-image-layout.ts'

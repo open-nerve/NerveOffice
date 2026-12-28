@@ -54,6 +54,7 @@ import { withDeadline } from './async-tools.ts'
 import { createChangeCounter } from './change-tracking/change-counter.ts'
 import { createCleanupStack } from './cleanup-stack.ts'
 import { watchComposition } from './composition-watch.ts'
+import { installDocBlockHandle } from './doc-block-handle.ts'
 import { installDocContent } from './doc-content.ts'
 import { DocEditorLoadError } from './doc-editor-error.ts'
 import { installDocInputPolicy } from './doc-input/input-policy.ts'
@@ -379,6 +380,8 @@ async function mount(options: CreateDocEditorOptions, snapshot: DocumentSnapshot
         fDocument.setSelection(start, end)
       },
     }))
+    // 段落与表格左侧的把手（M6-P6）：菜单里选的命令落在把手对着的那一块上，不看光标在哪里
+    cleanup.defer(installDocBlockHandle(univer, univerAPI, { unitId: snapshot.unitId, body }))
   }
   // 输入策略接上文档（S3 spec §6.2）：`/` 的接管现读正文与正文里的主选区，经 Facade 按命令的 id 执行
   // （入口守卫与只读防火墙照常看得到）。选区不折叠时照键入换掉整个选区（S3 独立审查 M-1）：参数按现读的正文、主选区、文档样式与主题算

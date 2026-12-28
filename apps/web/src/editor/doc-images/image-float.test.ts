@@ -9,7 +9,7 @@ import { FUniver } from '@univerjs/core/facade'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { injectorOf } from '../internal-api/common.ts'
 import { canvasStandIn, docOf, openLaidOutDoc, ORDERED, textUnder, UNIT } from '../testing/doc-layout.test-support.ts'
-import { installFloatingImages } from './image-float.ts'
+import { installFloatingImages, landingParagraph } from './image-float.ts'
 
 vi.hoisted(() => {
   // jsdom 没有 Path2D：界面包在模块求值时可能创建它。这里不渲染
@@ -338,6 +338,60 @@ describe('拖动、缩放浮动图片', () => {
     expect(moved.top, '前提：第二段往上了').toBeLessThan(other.top)
     expectAt(doc.painted('b'), { left: 30, top: moved.bottom + 20 }, '另一段')
     expect((doc.snapshot().body?.customBlocks ?? []).map(block => block.blockId)).toEqual(['a', 'c', 'b'])
+  })
+
+  describe('图片单独占一段：这一段压得看不见，SDK 认到下面第一个看得见的段落', () => {
+    const ALONE = [['一段字', ''], ['表格', TABLE]].flatMap(([name = '', above = '']) => [PositionedObjectLayoutType.WRAP_SQUARE, PositionedObjectLayoutType.WRAP_TOP_AND_BOTTOM, PositionedObjectLayoutType.WRAP_NONE].flatMap(layoutType => [['空的', ''], ['有字的', words(30, 4000)]].map(([next, text]) => [name, `${layoutType}`, `${next}`, `${words(20)}\r${above}`, `${text}\r${words(20, 5000)}\r\n`, layoutType] as const)))
+    const alone = (id: string, layoutType: PositionedObjectLayoutType, left = 60): SampleImage => ({ id, width: 120, height: 80, layoutType, positionH: { relativeFrom: MARGIN, posOffset: left }, positionV: { relativeFrom: PARAGRAPH, posOffset: 140 } })
+    const visible = (doc: ReturnType<typeof open>): number => {
+      const text = doc.snapshot().body?.dataStream ?? ''
+      return text.lastIndexOf('\b') + 2
+    }
+
+    it.each(ALONE)('前面是%s、环绕 %s、下面一段是%s：横着拖、缩放之后竖直不动，占位与别的字也不动', (_above, _type, _next, before, after, layoutType) => {
+      const doc = open(docOf(`${before}\b\r${after}`, [alone('a', layoutType)]))
+      const { left, top } = doc.painted('a')
+      const text = doc.snapshot().body?.dataStream
+      for (const [box, action] of [[{ left: left + 80, top }, '横着拖'], [{ left: left + 80, top, right: left + 260, bottom: top + 120 }, '缩放'], [{ left: left + 80, top: top + 30 }, '往下拖一点']] as const) {
+        doc.drop('a', box, visible(doc))
+        expectAt(doc.painted('a'), { left: box.left, top: box.top }, action)
+        expect(doc.snapshot().body?.dataStream, action).toBe(text)
+      }
+    })
+
+    it.each([
+      ['紧挨着的下一段', '前\r\b\r下\r\n', 2],
+      ['隔着另一张单独占一段的浮动图片', '前\r\b\r\b\r下\r\n', 2],
+      ['一段里两张浮动图片', '前\r\b\b\r下\r\n', 2],
+    ])('留在自己的一段：%s', (_name, dataStream, start) => {
+      expect(landingParagraph(docOf(dataStream, ['a', 'b'].map(id => ({ id, width: 9, height: 9 }))), dataStream.indexOf('下'), 'a', () => PositionedObjectLayoutType.WRAP_SQUARE)).toEqual({ start, end: dataStream.indexOf('\r', start) })
+    })
+
+    it.each([
+      ['自己的一段里有字', '前\r\b字\r下\r\n', 'a'],
+      ['隔着一个空段落', '前\r\b\r\r下\r\n', 'a'],
+      ['隔着表格', `前\r\b\r${TABLE.replaceAll('格', '')}下\r\n`, 'a'],
+      ['隔着的一段里是嵌入型的图片', '前\r\b\r\b\r下\r\n', 'inline'],
+      ['在它上面', '前\r下\r\b\r\n', 'a'],
+      ['锚点在最后一格里的旧数据', `前\r${TABLE.replaceAll('格', '\b')}下\r\n`, 'f'],
+      ['找不到这张图片', '前\r\b\r下\r\n', 'z'],
+    ])('跟过去：%s', (_name, dataStream, id) => {
+      const ids = id === 'inline' ? ['a', 'inline'] : ['a', 'b', 'c', 'd', 'e', 'f']
+      const at = dataStream.indexOf('下')
+      const typeOf = (drawingId: string): number => drawingId === 'inline' ? PositionedObjectLayoutType.INLINE : PositionedObjectLayoutType.WRAP_SQUARE
+      expect(landingParagraph(docOf(dataStream, ids.map(item => ({ id: item, width: 9, height: 9 }))), at, id === 'inline' ? 'a' : id, typeOf)).toEqual({ start: at, end: at + 1 })
+    })
+
+    it('两张各占一段：拖前一张，后一张不动；拖到更下面的段落，占位才跟过去', () => {
+      const doc = open(docOf(`${words(20)}\r${TABLE}\b\r\b\r${words(30, 4000)}\r${words(20, 5000)}\r\n`, [alone('a', PositionedObjectLayoutType.WRAP_SQUARE), alone('b', PositionedObjectLayoutType.WRAP_SQUARE, 300)]))
+      const [first, second] = [doc.painted('a'), doc.painted('b')]
+      doc.drop('a', { left: first.left + 20 }, visible(doc))
+      expectAt(doc.painted('a'), { left: first.left + 20, top: first.top }, '拖的一张')
+      expectAt(doc.painted('b'), { left: second.left, top: second.top }, '另一张')
+      const text = doc.snapshot().body?.dataStream ?? ''
+      doc.drop('a', { top: first.top + 60 }, text.indexOf(words(20, 5000)))
+      expect(doc.snapshot().body?.dataStream).toContain(`\b${words(20, 5000)}`)
+    })
   })
 
   it('占位不在段首的（两段并成了一段）：拖一下就回到段首', () => {
