@@ -375,20 +375,23 @@ def lsof_exit_sample(count=3, budget=20.0):
     return samples
 
 
-def path_resolver():
+class PathResolver:
     """结果与 str(Path(name).resolve()) 相同，但同一个目录只解析一次：别的程序（主要是 Docker Desktop）常年开着几万个文件，
     多数在已删除的目录里，逐个从头解析时一次列举要一秒多，一轮运行核对七八次就超过夹具的时限。
     目录解析好之后只剩最后一级，逐个确认：存在且不是链接，或者目录与它都不在，就是它本身；其余（链接、目录在而它不在、
     读不了、“.”“..”与末尾的斜杠）照旧从头解析，失败也照旧抛出。只供一次列举使用，不留到下一次。
     唯一的差别只会多保留：Python 3.12 上，名字里有循环链接、总长又超过系统上限时，原来不报错，现在按解析失败处理。"""
-    directories = {}
-    def resolve(name):
+
+    def __init__(self):
+        self.directories = {}
+
+    def resolve(self, name):
         parent, _, leaf = name.rpartition("/")
         if parent and leaf not in ("", ".", ".."):
-            if parent not in directories:
+            if parent not in self.directories:
                 directory = str(Path(parent).resolve())
-                directories[parent] = directory, os.path.lexists(directory)
-            directory, present = directories[parent]
+                self.directories[parent] = directory, os.path.lexists(directory)
+            directory, present = self.directories[parent]
             candidate = os.path.join(directory, leaf)
             try:
                 os.readlink(candidate)
@@ -396,7 +399,28 @@ def path_resolver():
                 if error.errno == (errno.EINVAL if present else errno.ENOENT):
                     return candidate
         return str(Path(name).resolve())
-    return resolve
+
+    def passes(self):
+        """一次列举里各遍用的解析办法。第一遍按记下的目录；看完再核对目录，这期间改指别处的，它下面的名字从头解析、再看一遍
+        （M6-P6，Codex 评审：外面的一个别名恰好这时改指本轮目录，后面的名字还按旧的指向算，打开着的文件就漏掉了）。
+        通到别处的路径总有一级是链接：每一级只看一次，原来没有、现在也没有链接的就是没有变，不必个个从头解析。"""
+        yield self.resolve
+        links = {}
+        def through_link(path):
+            if path not in links:
+                above = os.path.dirname(path)
+                links[path] = os.path.islink(path) or (above != path and through_link(above))
+            return links[path]
+        def redirected(parent, directory):
+            if parent == directory and not through_link(parent):
+                return False
+            try:
+                return str(Path(parent).resolve()) != directory
+            except (OSError, RuntimeError):
+                return True
+        moved = {parent for parent, (directory, _) in self.directories.items() if redirected(parent, directory)}
+        if moved:
+            yield lambda name: str(Path(name).resolve()) if name.rpartition("/")[0] in moved else name
 
 
 def open_paths(root, owner=None, *, export_only=False):
@@ -489,49 +513,49 @@ def open_paths(root, owner=None, *, export_only=False):
         if name is not None and name.startswith('/'):
             yield pid, descriptor, file_type, name
     found = set()
-    resolve = path_resolver()
-    for pid, descriptor, file_type, name in path_records():
-        if inside(name):
-            found.add(name)
-            continue
-        # UNIX sockets may retain the path used at bind(), including a nested
-        # run's alias. Resolve only absolute pathname candidates; retain lsof's
-        # original text as evidence. Missing/deleted leaves still resolve parents.
-        plain = re.split(r" type=(?:STREAM|DGRAM|SEQPACKET)(?: |$)", name, maxsplit=1)[0]
-        # A semantic lookup failure still contains positive path information.
-        # Strip only the known lsof annotation syntax for conservative matching;
-        # an ambiguous filename may block export, never authorize removal.
-        plain = re.sub(r" \((?:readlink|opendir|stat|lstat):[^\n]*\)$", "", plain)
-        plain = re.sub(r" \(path (?:dev|inode)=[^\n]*\)$", "", plain)
-        plain = re.sub(r" \((?:deleted|revoked)\)$", "", plain)
-        # Check all positive lexical evidence before a foreign lookup can fail.
-        # Candidate order is deterministic; one unknown cannot hide the other.
-        candidates = tuple(dict.fromkeys((plain, name)))
-        if any(inside(candidate) for candidate in candidates):
-            found.add(name)
-            continue
-        first_error = None
-        for candidate in candidates:
-            try:
-                if inside(resolve(candidate)):
-                    found.add(name)
-            except (OSError, RuntimeError) as error:
-                first_error = first_error or error
-                if not export_only:
-                    alias_problem(name, error)
-                    raise incomplete(result.returncode, records=(count, samples), reason='alias-resolution-error') from None
-                # An external alias can already enter our root before an
-                # inaccessible or looping descendant. Such a known prefix must
-                # still block export; failure to resolve it proves no absence.
-                for parent in Path(candidate).parents:
-                    try:
-                        if inside(str(parent.resolve())):
-                            found.add(name)
-                            break
-                    except (OSError, RuntimeError):
-                        continue
-        if first_error is not None:
-            alias_problem(name, first_error)
+    for resolve in PathResolver().passes():
+        for pid, descriptor, file_type, name in path_records():
+            if inside(name):
+                found.add(name)
+                continue
+            # UNIX sockets may retain the path used at bind(), including a nested
+            # run's alias. Resolve only absolute pathname candidates; retain lsof's
+            # original text as evidence. Missing/deleted leaves still resolve parents.
+            plain = re.split(r" type=(?:STREAM|DGRAM|SEQPACKET)(?: |$)", name, maxsplit=1)[0]
+            # A semantic lookup failure still contains positive path information.
+            # Strip only the known lsof annotation syntax for conservative matching;
+            # an ambiguous filename may block export, never authorize removal.
+            plain = re.sub(r" \((?:readlink|opendir|stat|lstat):[^\n]*\)$", "", plain)
+            plain = re.sub(r" \(path (?:dev|inode)=[^\n]*\)$", "", plain)
+            plain = re.sub(r" \((?:deleted|revoked)\)$", "", plain)
+            # Check all positive lexical evidence before a foreign lookup can fail.
+            # Candidate order is deterministic; one unknown cannot hide the other.
+            candidates = tuple(dict.fromkeys((plain, name)))
+            if any(inside(candidate) for candidate in candidates):
+                found.add(name)
+                continue
+            first_error = None
+            for candidate in candidates:
+                try:
+                    if inside(resolve(candidate)):
+                        found.add(name)
+                except (OSError, RuntimeError) as error:
+                    first_error = first_error or error
+                    if not export_only:
+                        alias_problem(name, error)
+                        raise incomplete(result.returncode, records=(count, samples), reason='alias-resolution-error') from None
+                    # An external alias can already enter our root before an
+                    # inaccessible or looping descendant. Such a known prefix must
+                    # still block export; failure to resolve it proves no absence.
+                    for parent in Path(candidate).parents:
+                        try:
+                            if inside(str(parent.resolve())):
+                                found.add(name)
+                                break
+                        except (OSError, RuntimeError):
+                            continue
+            if first_error is not None:
+                alias_problem(name, first_error)
     if export_only:
         owner.update(referenceObservation={"operation": "non-destructive-export", "root": str(root),
                      "incompleteRecordCount": count, "incompleteRecords": samples,

@@ -40,9 +40,28 @@ function reached(manifest: Readonly<Record<string, Chunk>>, from: readonly strin
   return new Set([...keys].map(key => `/${manifest[key]?.file}`))
 }
 
+async function readManifest(): Promise<Readonly<Record<string, Chunk>>> {
+  return JSON.parse(await readFile(MANIFEST, 'utf8')) as Record<string, Chunk>
+}
+
+/** 一个页面的入口脚本的路径 */
+async function entryScript(page: 'editor.html' | 'index.html'): Promise<string> {
+  const entry = (await readManifest())[page]
+  if (entry === undefined)
+    throw new Error(`构建清单里没有 ${page}`)
+  return `/${entry.file}`
+}
+
+/** 浏览器自己报了失败的请求的路径，随到随加。中继掐断之前就记下路径，只凭它分不清浏览器重试之后有没有加载成 */
+function failedPaths(page: Page): readonly string[] {
+  const failed: string[] = []
+  page.on('requestfailed', request => failed.push(new URL(request.url()).pathname))
+  return failed
+}
+
 /** 平台页的后台检查按需加载、编辑器页一开始也要的那些脚本；检查自己与平台页先加载的不算（它们失败时平台页另有处理） */
 async function sharedBackgroundScripts(): Promise<ReadonlySet<string>> {
-  const manifest = JSON.parse(await readFile(MANIFEST, 'utf8')) as Record<string, Chunk>
+  const manifest = await readManifest()
   const first = reached(manifest, ['index.html', MAINTENANCE])
   const editor = reached(manifest, ['editor.html'])
   const later = reached(manifest, manifest[MAINTENANCE]?.dynamicImports ?? [])
@@ -77,8 +96,7 @@ test.describe('首次打开时网络闪断，恢复之后能打开', { tag: '@te
     await loginThroughApi(page, user)
     const shared = await sharedBackgroundScripts()
     // 等浏览器自己报出失败再恢复：WebKit 断线后会重试几次，恢复得早就有一次成功，造不出这个情形
-    const failed: string[] = []
-    page.on('requestfailed', request => failed.push(new URL(request.url()).pathname))
+    const failed = failedPaths(page)
     relay.blip(path => shared.has(path))
     await page.goto('/')
     // 要走完会话确认与后台检查的前两段，再等浏览器自己重试到失败：机器慢时不止默认的 5 秒
@@ -94,9 +112,12 @@ test.describe('首次打开时网络闪断，恢复之后能打开', { tag: '@te
     const user = await createUser('first-load-blip')
     const documentId = await createDocument(user, '直接打开的表')
     await loginThroughApi(page, user)
+    const [entry, failed] = [await entryScript('editor.html'), failedPaths(page)]
     relay.blip(isAsset)
     await page.goto(`/documents/${documentId}`)
-    expect(relay.dropped()).not.toHaveLength(0)
+    // 入口脚本真的没有加载成才算数：只断了样式的，刷新之后照样打得开，说明不了什么
+    expect(relay.dropped()).toContain(entry)
+    await expect.poll(() => failed, { timeout: 30_000 }).toContain(entry)
     relay.recover()
     await page.reload()
     await waitForEditorAccess(page, 'read')
@@ -104,9 +125,11 @@ test.describe('首次打开时网络闪断，恢复之后能打开', { tag: '@te
 
   test('打开平台页时闪断、脚本都没加载成：恢复之后刷新，照常显示', async ({ plainPage: page, relay }) => {
     await loginThroughApi(page, await createUser('first-load-blip'))
+    const [entry, failed] = [await entryScript('index.html'), failedPaths(page)]
     relay.blip(isAsset)
     await page.goto('/')
-    expect(relay.dropped()).not.toHaveLength(0)
+    expect(relay.dropped()).toContain(entry)
+    await expect.poll(() => failed, { timeout: 30_000 }).toContain(entry)
     relay.recover()
     await page.reload()
     await expect(page.getByRole('button', { name: '新建表格', exact: true })).toBeVisible()
