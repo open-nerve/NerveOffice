@@ -1,10 +1,11 @@
 // 一次页面自检的开始与交回里与文档类型无关的部分（selftest-run.ts，M6-P2 S10 spec §3）：表格与文字文档的自检共用。
-// 地址里的场景与 next（next 不是本机的地址时不跑，原因写在页面上）、页面被隐藏的时刻、编辑器页没有就绪的说明、结果的拼装。
+// 地址里的场景与 next（next 不是本机的地址时不跑，原因写在页面上）、页面被隐藏的时刻、整页停住的总数、编辑器页没有就绪的说明、结果的拼装。
 // 表格经它的整体行为另由 selftest.test.ts 核对（开始时已经隐藏、next 不是本机），断言不变
 import type { SelftestPageHost, SelftestRun } from './selftest-session.ts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SELFTEST_REPORT_FORMAT } from './selftest-report.ts'
-import { hiddenFailure, notReadyProblem, selftestReportOf, selftestRunOf, selftestTarget, watchHidden } from './selftest-run.ts'
+import { hiddenFailure, notReadyProblem, selftestReportOf, selftestRunOf, selftestTarget, watchHidden, watchStalls } from './selftest-run.ts'
+import { stallPage } from './stall.test-support.ts'
 
 function host(overrides: Partial<SelftestPageHost> = {}): SelftestPageHost {
   return {
@@ -27,6 +28,7 @@ function host(overrides: Partial<SelftestPageHost> = {}): SelftestPageHost {
 
 afterEach(() => {
   vi.restoreAllMocks()
+  vi.useRealTimers()
   document.body.replaceChildren()
   history.replaceState(null, '', '/')
 })
@@ -107,6 +109,30 @@ describe('一次运行与页面被隐藏的时刻', () => {
     document.dispatchEvent(new Event('visibilitychange'))
     stop()
     expect(run.hiddenAt).toBeUndefined()
+  })
+})
+
+describe('整页停住的总数', () => {
+  it('一次没停、也没有再点过：没有总数，结果里不带', () => {
+    vi.useFakeTimers()
+    const stop = watchStalls(selftestRunOf(host(), 180_000))
+    vi.advanceTimersByTime(30_000)
+    expect(stop()).toBeUndefined()
+  })
+
+  it('停了几次、一共多久，检查里外都算；停住之后又点了几次取自这一次运行；停止之后不再数', () => {
+    vi.useFakeTimers()
+    const run = selftestRunOf(host(), 180_000)
+    const stop = watchStalls(run)
+    vi.advanceTimersByTime(1_000)
+    stallPage(15_600)
+    vi.advanceTimersByTime(500)
+    stallPage(15_700)
+    run.clickedAgain = 1
+    const stalls = stop()
+    expect(stalls).toEqual({ count: 2, ms: 31_300, clickedAgain: 1 })
+    expect(vi.getTimerCount()).toBe(0)
+    expect(selftestReportOf(host(), 'doc-format', { checks: [], timings: [], failure: undefined, stalls }).stalls).toEqual(stalls)
   })
 })
 

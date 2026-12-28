@@ -4,6 +4,7 @@
 // 记一项检查、页头的按钮、等切换、读服务器上的文档——表格与文字文档的自检共用，表格的 SelftestHost、Session 在其上扩展，行为不变。
 // 点之前等那一点落在要点的元素里（hitTarget）与点页头的按钮切换（switchBy）也从 ./selftest.ts 搬来两类共用，行为不变（S10 第二批）。
 // 只在测试构建里（editor/testing/，随自检的分块动态引入）
+import type { AutosaveControl } from './autosave-control.ts'
 import type { EditorProbe, ProbeCommand } from './e2e-probe.ts'
 import type { OutboxReviewApi } from './outbox-review-api.ts'
 import type { EntryApi, EntryRange, EntrySheet, EntryWorkbook } from './read-only-entries.ts'
@@ -12,6 +13,7 @@ import type { LocalSaveSelftest } from './selftest-local-save.ts'
 import type { LocalPauseSelftest } from './selftest-pause.ts'
 import type { SelftestCheck, SelftestFact, SelftestPage, SelftestTimelineEntry, SelftestTiming } from './selftest-report.ts'
 import type { SwitchDirection, SwitchTimingRecorder } from './switch-timing.ts'
+import { AUTOSAVE_CONTROL_GLOBAL } from './autosave-control.ts'
 import { canonicalJson, contentOf } from './content-compare.ts'
 import { byRole, isVisible, pageClock, waitFor } from './selftest-dom.ts'
 import { summarizeSwitch, switchDurations } from './switch-timing.ts'
@@ -190,13 +192,15 @@ export function truncate(text: string, limit = DETAIL_LIMIT): string {
   return text.length <= limit ? text : `${text.slice(0, limit)}…`
 }
 
-/** 等 work 做完，页面最多再跑 timeoutMs（按 clock 算） */
-export async function withTimeout<T>(work: Promise<T>, timeoutMs: number, clock = pageClock()): Promise<T> {
+/** 等 work 做完：页面最多再跑 timeoutMs（按 clock 算），一直停着也不等过 latest（performance.now() 的时刻） */
+export async function withTimeout<T>(work: Promise<T>, timeoutMs: number, clock = pageClock(), latest = Number.POSITIVE_INFINITY): Promise<T> {
   let timer: ReturnType<typeof setInterval> | undefined
   const timeout = new Promise<never>((_resolve, reject) => {
     timer = setInterval(() => {
       if (clock.runningMs() >= timeoutMs)
         reject(new CheckFailure(`${timeoutMs / 1000} 秒内没有做完`))
+      else if (performance.now() >= latest)
+        reject(new CheckFailure('场景的总时限到了，还没有做完'))
     }, CLOCK_POLL_MS)
   })
   try {
@@ -207,46 +211,17 @@ export async function withTimeout<T>(work: Promise<T>, timeoutMs: number, clock 
   }
 }
 
-/** clock 量到停过的话，等页面接着跑满 SETTLE_MS，其间又停住就重新数；没停过不等 */
-async function settleAfterStall(clock: PageClock): Promise<void> {
-  let stalled = clock.stalledMs()
-  if (stalled === 0)
+/** clock 量到停过的话，等页面接着跑满 SETTLE_MS，其间又停住就重新数，最多等到 latest；没停过不等 */
+async function settleAfterStall(clock: PageClock, latest: number): Promise<void> {
+  let stalls = clock.stalls()
+  if (stalls === 0)
     return
   let since = clock.runningMs()
-  while (clock.runningMs() - since < SETTLE_MS) {
+  while (clock.runningMs() - since < SETTLE_MS && performance.now() < latest) {
     await new Promise(resolve => setTimeout(resolve, CLOCK_POLL_MS))
-    if (clock.stalledMs() !== stalled) {
-      stalled = clock.stalledMs()
+    if (clock.stalls() !== stalls) {
+      stalls = clock.stalls()
       since = clock.runningMs()
-    }
-  }
-}
-
-/** 做成的结果，与给说明的一句：又点了几次，一次就成时是空的 */
-export interface Attempted<T> {
-  readonly result: T
-  readonly note: string
-}
-
-/**
- * 点页头的按钮做一件要连着服务器的事（保存、切换阅读与编辑），等它做成（M6-P6）。没做成、而且这一次的途中整页停住过，就再做一次：
- * 停住时在途的心跳到了时限，页面照设计先停住保存、重新核对编辑权，这一次存不上、退不出去不是缺陷，人也是等能按了再点。
- * 没停过就没有第二次。attempt 收到这是第几次（从 1 数）
- */
-export async function againAfterStall<T>(attempt: (times: number) => Promise<T>): Promise<Attempted<T>> {
-  for (let times = 1; ; times += 1) {
-    const clock = pageClock()
-    const timer = setInterval(clock.runningMs, CLOCK_POLL_MS)
-    try {
-      return { result: await attempt(times), note: times === 1 ? '' : `（整页停住那次没做成，又点了 ${times - 1} 次）` }
-    }
-    catch (error) {
-      if (clock.stalledMs() === 0)
-        throw error
-      await settleAfterStall(clock)
-    }
-    finally {
-      clearInterval(timer)
     }
   }
 }
@@ -263,6 +238,8 @@ export interface SelftestRun {
   readonly budgetMs: number
   /** 页面被隐藏的时刻（自检开始之后第一次）：之后的检查不再做 */
   hiddenAt?: string
+  /** 整页停住时没做成、又点了几次（pressChromeButton，M6-P6） */
+  clickedAgain?: number
 }
 
 /** 表格的一次自检：探针、Facade、打开时的快照与几个场景另记的 */
@@ -298,7 +275,8 @@ export async function check(session: SelftestRun, id: string, run: () => Promise
   let pass = true
   let detail: string
   try {
-    detail = await withTimeout(run(), timeoutMs, clock)
+    // 墙上的上限同以前最坏的情形：到总时限才开始的一项，再加它自己的时限
+    detail = await withTimeout(run(), timeoutMs, clock, session.deadline + timeoutMs)
   }
   catch (error) {
     pass = false
@@ -307,7 +285,7 @@ export async function check(session: SelftestRun, id: string, run: () => Promise
   const stalled = clock.stalledMs()
   const note = stalled === 0 ? '' : `（其间整页停住 ${Math.round(stalled / 100) / 10} 秒，没有算进时限）`
   session.checks.push({ id, pass, detail: `${truncate(detail)}${note}`, ms: Math.round(performance.now() - started) })
-  await settleAfterStall(clock)
+  await settleAfterStall(clock, session.deadline)
   return pass
 }
 
@@ -400,6 +378,97 @@ export async function readyChromeButton(session: SelftestRun, name: string): Pro
   return usable() ?? fail(`页头的"${name}" ${CHECK_TIMEOUT_MS / 1000} 秒内一直不能按（${describeView(session)}）`)
 }
 
+/** 点页头的按钮做一件要连着服务器的事 */
+export interface ChromeAction<T> {
+  /** 点之前要等到能按的几个，最后一个是要点的 */
+  readonly buttons: readonly [string, ...string[]]
+  /** 每次点下去之前做的；again 是停住之后再点的那一次 */
+  readonly before?: (again: boolean) => void
+  /** 等它做成；没做成时抛出原因 */
+  readonly done: () => Promise<T>
+}
+
+/** 点一次的结果：做成了，或者没做成的原因与是不是照设计的那一种（点下去之后整页停过、页面停住过保存去重新核对编辑权，自动保存没有真的出错） */
+type Pressed<T> = { readonly result: T } | { readonly error: unknown, readonly designed: boolean }
+
+/**
+ * 页面停住了保存、正在重新核对编辑权时页头的样子（editor-chrome.tsx 的 SaveControls）：“退出编辑”还在（退出途中写的是“正在退出编辑…”），
+ * “保存”是灰的，又不是在确认登录状态（aria-busy）。只看页头，不对照 host.view()：页面的状态先变、页头后画，对着看会把退出途中的灰认成这一种
+ */
+function savingPaused(session: SelftestRun): boolean {
+  const save = chromeButton(session, '保存')
+  return chromeButton(session, '退出编辑') !== undefined && save?.getAttribute('aria-disabled') === 'true' && save.getAttribute('aria-busy') !== 'true'
+}
+
+/** 点下去之后（since 是那一刻的 performance.now()），自动保存真的出过错没有：上传失败、捕获出错。页面停住保存只会是“没做” */
+function savingFailedSince(since: number): boolean {
+  const control = (window as unknown as Record<string, AutosaveControl | undefined>)[AUTOSAVE_CONTROL_GLOBAL]
+  return control?.log().some(entry => entry.at >= since && (entry.kind === 'capture-failed' || (entry.kind === 'upload' && entry.outcome.kind === 'failed'))) === true
+}
+
+/** 等按钮都能按了点下去，等它做成。live 为假时（外层的检查已经记下结果、总时限到了）不点 */
+async function pressOnce<T>(session: SelftestRun, { buttons, done }: ChromeAction<T>, live: () => boolean, before: () => void): Promise<Pressed<T>> {
+  let target: HTMLElement | undefined
+  for (const name of buttons)
+    target = await readyChromeButton(session, name)
+  if (!live())
+    fail('等按钮能按的时候，这一项的时限已经到了')
+  before()
+  // 都从点下去算起。页头要一路看着：连着停两次时，没做成的那一刻编辑权可能已经核对完、“保存”又能按了
+  const clock = pageClock()
+  const timer = setInterval(clock.runningMs, CLOCK_POLL_MS)
+  let paused = false
+  const header = new MutationObserver(() => {
+    paused ||= savingPaused(session)
+  })
+  header.observe(session.host.chrome, { subtree: true, childList: true, characterData: true, attributes: true })
+  const clicked = performance.now()
+  target?.click()
+  try {
+    return { result: await done() }
+  }
+  catch (error) {
+    await settleAfterStall(clock, session.deadline)
+    return { error, designed: clock.stalls() > 0 && paused && !savingFailedSince(clicked) }
+  }
+  finally {
+    clearInterval(timer)
+    header.disconnect()
+  }
+}
+
+/**
+ * 点页头的按钮（保存、切换阅读与编辑），等它做成（M6-P6）。照设计会有一种没做成：点下去之后整页停住，在途的心跳到了时限，页面先停住保存、
+ * 重新核对编辑权，“保存”变灰约 2 秒，这一次存不上、退不出去。认得出是这一种，就等按钮能按了再点一次，人也是这样；第一次的原因写进说明，
+ * 再点仍没做成就不通过。别的没做成（没停过、服务器报错、会话失效）照原样不通过：同 E2E 的 support/connection-click.ts，认不出的不再点
+ */
+export async function pressChromeButton<T>(session: SelftestRun, action: ChromeAction<T>): Promise<{ readonly result: T, readonly note: string }> {
+  const recorded = session.checks.length
+  const live = (): boolean => session.checks.length === recorded && performance.now() <= session.deadline
+  const first = await pressOnce(session, action, live, () => action.before?.(false))
+  if ('result' in first)
+    return { result: first.result, note: '' }
+  if (!first.designed || !live())
+    throw first.error
+  const reason = `整页停住，页面先停住保存、重新核对编辑权，第一次没做成：${truncate(describe(first.error), 80)}`
+  let note = `（${reason}）`
+  let error: unknown
+  try {
+    const second = await pressOnce(session, action, live, () => {
+      session.clickedAgain = (session.clickedAgain ?? 0) + 1
+      note = `（${reason}；等能按了又点了一次）`
+      action.before?.(true)
+    })
+    if ('result' in second)
+      return { result: second.result, note }
+    error = second.error
+  }
+  catch (reasonNotPressed) {
+    error = reasonNotPressed
+  }
+  return fail(`${describe(error)}${note}`)
+}
+
 /** 元素的简短写法（给不通过时的说明） */
 function describeElement(element: Element | null): string {
   if (element === null)
@@ -457,14 +526,11 @@ export async function untilSwitched(session: SelftestRun, target: 'editing' | 'r
  * 调用方在点之前记下旧的）；记下这次切换的耗时（./switch-timing.ts），返回说明
  */
 export async function switchBy(session: SelftestRun, timing: SwitchTimingRecorder, button: string, direction: Extract<SwitchDirection, 'enter' | 'exit'>, adopt: () => void): Promise<string> {
-  const { note } = await againAfterStall(async () => {
+  const { note } = await pressChromeButton(session, {
     // 退出先保存："保存"还是灰的时候（正在重新核对编辑权）存不上，页面照设计留在编辑
-    if (direction === 'exit')
-      await readyChromeButton(session, '保存')
-    const target = await readyChromeButton(session, button)
-    timing.clear()
-    target.click()
-    await untilSwitched(session, direction === 'enter' ? 'editing' : 'reading', direction === 'enter' ? 'entering' : 'exiting')
+    buttons: direction === 'exit' ? ['保存', button] : [button],
+    before: () => timing.clear(),
+    done: async () => untilSwitched(session, direction === 'enter' ? 'editing' : 'reading', direction === 'enter' ? 'entering' : 'exiting'),
   })
   adopt()
   const ms = switchDurations(summarizeSwitch(direction, timing.marks(), timing.resources()))

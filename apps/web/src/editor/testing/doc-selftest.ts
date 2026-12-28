@@ -25,7 +25,7 @@ import type { DocEntryOutcome } from './doc-read-only-entries.ts'
 import type { DocSession } from './doc-selftest-common.ts'
 import type { DocFormatEdit } from './doc-selftest-edits.ts'
 import type { CompositionSpan } from './selftest-autosave.ts'
-import type { DocSelftestScenario, SelftestCheck, SelftestReport, SelftestTiming } from './selftest-report.ts'
+import type { DocSelftestScenario, SelftestCheck, SelftestReport, SelftestStalls, SelftestTiming } from './selftest-report.ts'
 import type { SelftestPageHost } from './selftest-session.ts'
 import type { SwitchTimingRecorder } from './switch-timing.ts'
 import { documentChangeAttemptsIn, documentChangesIn, sameContent } from './content-compare.ts'
@@ -39,7 +39,7 @@ import { compositionOrderOf } from './ime-records.ts'
 import { autosaveControl, capturesIn, compositionCaptures, detectedChanges, holdTimedAutosave, measuredWait, triggerText, untilUploaded } from './selftest-autosave.ts'
 import { byExactText, byRole, centerOf, isShown, isVisible, nextFrames, pageClock, pointerDownAt, pressKeys, rightClickAt, waitFor } from './selftest-dom.ts'
 import { isDocSelftestScenario } from './selftest-report.ts'
-import { deliverReport, hiddenFailure, notReadyProblem, selftestReportOf, selftestRunOf, selftestTarget, watchHidden } from './selftest-run.ts'
+import { deliverReport, hiddenFailure, notReadyProblem, selftestReportOf, selftestRunOf, selftestTarget, watchHidden, watchStalls } from './selftest-run.ts'
 import { check, CHECK_TIMEOUT_MS, chromeButton, describe, describeCommand, describeView, fail, fetchServerContent, fetchServerDocument, has, hitTarget, lastSeq, SCENARIO_BUDGET_MS, seenSince, SIGNAL_TIMEOUT_MS, SWITCH_TIMEOUT_MS, switchBy } from './selftest-session.ts'
 import { DOC_SWITCH_TIMING_OPTIONS, installSwitchTiming } from './switch-timing.ts'
 
@@ -691,6 +691,7 @@ const SCENARIOS: Readonly<Record<DocSelftestScenario, (session: DocSession) => P
 export async function runDocSelftest(host: SelftestPageHost, scenario: string): Promise<SelftestReport> {
   let checks: readonly SelftestCheck[] = []
   let timings: readonly SelftestTiming[] = []
+  let stalls: SelftestStalls | undefined
   const probe = window.__nerveDocProbe
   let failure = !isDocSelftestScenario(scenario)
     ? `不认识的场景 ${scenario}`
@@ -702,6 +703,7 @@ export async function runDocSelftest(host: SelftestPageHost, scenario: string): 
     timings = session.timings
     // 页面中途被隐藏时余下的检查不再做（./selftest-run.ts 的 watchHidden）：文字文档的场景都不要求页面隐藏
     const stopWatchingHidden = watchHidden(session, false)
+    const stopWatchingStalls = watchStalls(session)
     // 定时的自动保存先一律暂停（不依赖打开时的状态）；doc-composition 在准备时放开
     holdTimedAutosave()
     try {
@@ -712,11 +714,12 @@ export async function runDocSelftest(host: SelftestPageHost, scenario: string): 
     }
     finally {
       stopWatchingHidden()
+      stalls = stopWatchingStalls()
       toasts.dispose()
     }
     failure ??= hiddenFailure(session)
   }
-  return selftestReportOf(host, scenario, { checks, timings, failure })
+  return selftestReportOf(host, scenario, { checks, timings, stalls, failure })
 }
 
 /**

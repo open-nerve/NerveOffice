@@ -6,5 +6,7 @@ export function stallPage(ms: number): void {
   const { clock } = globalThis.setTimeout as unknown as { readonly clock?: { readonly jump: (ms: number) => void } }
   if (clock === undefined)
     throw new Error('先换上假时钟：vi.useFakeTimers()')
+  // 一个计时器都没有排过时 jump 会出错：排一个再撤掉
+  clearTimeout(setTimeout(() => {}, 0))
   clock.jump(ms)
 }

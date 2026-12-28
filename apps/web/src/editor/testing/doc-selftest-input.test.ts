@@ -277,11 +277,11 @@ describe('`/` 用到的按键（M6-P3 S7 的 doc-slash）', () => {
 })
 
 describe('光标在页面上的位置对不对：左右两边画的正是目标的两个字', () => {
-  const [TITLE_Y, SUBTITLE_Y, LEFT, CHAR] = [50, 100, 100, 20]
+  const [TITLE_Y, SUBTITLE_Y, COPY_Y, TARGET_Y, LEFT, CHAR] = [50, 100, 150, 200, 100, 20]
 
-  /** 画着两行字的页面，每个字宽 20、行高 30；照探针的 textIn，横向过了中线、竖向碰得到的字才算 */
+  /** 画着几行字的页面，每个字宽 20、行高 30；照探针的 textIn，横向过了中线、竖向碰得到的字才算 */
   function drawn(rect: { readonly x: number, readonly y: number, readonly width: number, readonly height: number }): string {
-    return ([['文档标题', TITLE_Y], ['副标题：M0', SUBTITLE_Y]] as const)
+    return ([['文档标题', TITLE_Y], ['副标题：M0', SUBTITLE_Y], ['副本', COPY_Y], ['目标', TARGET_Y]] as const)
       .filter(([, top]) => top < rect.y + rect.height - 1 && top + 30 > rect.y + 1)
       .flatMap(([text]) => [...text].filter((_, index) => {
         const middle = LEFT + index * CHAR + CHAR / 2
@@ -299,6 +299,11 @@ describe('光标在页面上的位置对不对：左右两边画的正是目标�
     expect(caretStandsAt(drawn, { x: LEFT + 4 * CHAR, y: TITLE_Y }, '副标题：M0', 1)).toBe(false)
     expect(caretStandsAt(drawn, { x: LEFT + 2 * CHAR, y: TITLE_Y }, '副标题：M0', 1)).toBe(false)
     expect(caretStandsAt(drawn, { x: LEFT + 2 * CHAR, y: SUBTITLE_Y }, '副标题：M0', 1)).toBe(false)
+  })
+
+  it('只有左边或者只有右边对得上：不对', () => {
+    expect(caretStandsAt(drawn, { x: LEFT + CHAR, y: COPY_Y }, '副标题：M0', 1), '“副本”里“副”的后面').toBe(false)
+    expect(caretStandsAt(drawn, { x: LEFT + CHAR, y: TARGET_Y }, '副标题：M0', 1), '“目标”里“标”的前面').toBe(false)
   })
 
   it('还没有排好版、读不到画的是什么：不对', () => {

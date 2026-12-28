@@ -36,7 +36,8 @@ const LINE_REACH = 10_000
 
 /**
  * 量到的光标位置（SDK 隐藏输入框的左上角）左右两边画的，是不是 text 的第 offset 个字前后的两个字。正文还在重新排版时，SDK 先记下选区、
- * 排好了才挪输入框（docs-ui 1.0.1 的 DocSelectionRenderService.replaceDocRanges），只看输入框停没停稳，会把没挪走的旧位置当作到了
+ * 排好了才挪输入框（docs-ui 1.0.1 的 DocSelectionRenderService.replaceDocRanges），只看输入框停没停稳，会把没挪走的旧位置当作到了。
+ * 只用在这两个字画在同一行、中间没有不画出来的字符的地方：换行处、链接的两头，左右总有一边对不上
  */
 export function caretStandsAt(textIn: DocEditorProbe['textIn'], caret: { readonly x: number, readonly y: number }, text: string, offset: number): boolean {
   const line = { y: caret.y + LINE_INSET, width: LINE_REACH, height: 2 }

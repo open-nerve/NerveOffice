@@ -3,7 +3,7 @@
 import type { SelftestReport } from './selftest-report.ts'
 import { DOCUMENT_PAGE_PATTERN, documentPagePath } from '@nerve-office/contracts'
 import { describe, expect, it } from 'vitest'
-import { decodeSelftestReport, DOC_SELFTEST_SCENARIOS, encodeSelftestReport, isDocSelftestScenario, isProbeScenario, isSelftestScenario, NEXT_PARAM, nextProblem, parseSelftestReport, PROBE_SCENARIOS, reportUrl, RESULT_PARAM, RUNS_MAX, RUNS_PARAM, runsOfValue, SELFTEST_PARAM, SELFTEST_REPORT_FORMAT, selftestEditorUrl, selftestPassed, SelftestReportError } from './selftest-report.ts'
+import { decodeSelftestReport, DOC_SELFTEST_SCENARIOS, encodeSelftestReport, isDocSelftestScenario, isProbeScenario, isSelftestScenario, NEXT_PARAM, nextProblem, parseSelftestReport, PROBE_SCENARIOS, reportUrl, RESULT_PARAM, RUNS_MAX, RUNS_PARAM, runsOfValue, SELFTEST_PARAM, SELFTEST_REPORT_FORMAT, selftestEditorUrl, selftestPassed, SelftestReportError, stallText } from './selftest-report.ts'
 
 function report(overrides: Partial<SelftestReport> = {}): SelftestReport {
   return {
@@ -84,8 +84,23 @@ describe('页面自检的结果：编码与解开', () => {
     ['事实的值是对象', { facts: { 'persist.after': { granted: true } } }],
     ['事实的值是数组', { facts: { 'idb.databases': ['a'] } }],
     ['事实的值不是有限的数', { facts: { 'quota.bytes': Number.NaN } }],
+    ['stalls 不是对象', { stalls: 2 }],
+    ['stalls 缺了一项', { stalls: { count: 1, ms: 15_600 } }],
+    ['stalls 里有不是有限的数', { stalls: { count: 1, ms: Number.NaN, clickedAgain: 0 } }],
   ])('字段不对时拒绝：%s', (_case, overrides) => {
     expect(() => parseSelftestReport({ ...report(), ...overrides })).toThrow(SelftestReportError)
+  })
+
+  it('整页停住过的总数（M6-P6）：编码再解开不变，检查照样算通过', async () => {
+    const original = report({ stalls: { count: 2, ms: 31_300, clickedAgain: 1 } })
+    expect(await decodeSelftestReport(await encodeSelftestReport(original))).toEqual(original)
+    expect(selftestPassed(original)).toBe(true)
+  })
+
+  it('整页停住过的说法：停了几次、共几秒，停住时没做成又点过的另写；没停过时没有', () => {
+    expect(stallText(undefined)).toBeUndefined()
+    expect(stallText({ count: 1, ms: 15_533, clickedAgain: 0 })).toBe('整页停住过 1 次，共 15.5 秒')
+    expect(stallText({ count: 2, ms: 31_300, clickedAgain: 1 })).toBe('整页停住过 2 次，共 31.3 秒；停住时没做成、等能按了又点了 1 次')
   })
 
   it('真实浏览器的复核交回的事实（M4-P1）：字符串、有限的数、真假与 null 都可以，编码再解开不变', async () => {

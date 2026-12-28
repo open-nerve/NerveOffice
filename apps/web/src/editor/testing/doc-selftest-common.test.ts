@@ -1,7 +1,7 @@
 // 文字文档页面自检共用的“点保存”（doc-selftest-common.ts 的 checkSaveButton，M6-P3 S9）：托管 Mac #23 的真实 Safari 上，页面主线程停了
 // 十几秒，心跳到了 10 秒的时限，页面照设计先停住保存、约 2 秒之后重新核对编辑权。这一会儿“保存”是灰的（aria-disabled），自检的合成点击
 // 照样送到页面，得到一次“没做（stopped）”，被当成保存失败。人按不了灰的按钮：自检同样等它能按了再点；真的存不上照常不通过。
-// 停顿正好落在点下去之后的（M6-P6），这一次存不上，等能按了再点一次；只有真的停住过才有第二次。
+// 停顿正好落在点下去之后、页面正在重新核对编辑权的（M6-P6），这一次存不上，等能按了再点一次；别的没存上照实不通过。
 // 其余的检查由 E2E 的校准覆盖（tests/e2e/specs/doc-editor/selftest.spec.ts）。
 import type { AutosaveLogEntry } from './autosave-control.ts'
 import type { DocSession } from './doc-selftest-common.ts'
@@ -16,22 +16,29 @@ const SNAPSHOT = '{"id":"doc-1","body":{"dataStream":"正文\\r\\n"}}'
 const LIMITS = { captureQuietMs: 1000, captureMaxMs: 3000, captureSpacingFactor: 10, uploadQuietMs: 2000, uploadMaxMs: 15_000, retryInitialMs: 2000, retryMaxMs: 60_000 }
 const SAVED_CONTENT = { problems: () => [], wrong: '服务器上存下的内容不对', right: '正文是预期的' }
 
+/** 页头的一个按钮。jsdom 不做布局：给它一个布局的方框 */
+function headerButton(name: string, disabled: boolean): HTMLButtonElement {
+  const button = document.createElement('button')
+  button.textContent = name
+  button.setAttribute('aria-disabled', String(disabled))
+  vi.spyOn(button as Element, 'getClientRects').mockReturnValue([{ x: 0, y: 0, width: 10, height: 10 }] as unknown as DOMRectList)
+  return button
+}
+
 /**
- * 一份假的编辑器页：页头只有“保存”，点它时同真实的页面——灰的时候照样收到点击，得到一次没做；能按时发一次保存。
- * heartbeatLost 时第一次点下去正赶上在途的心跳到了 10 秒的时限：这一次没做，“保存”灰 2 秒，重新核对完编辑权再恢复
+ * 一份假的编辑器页：页头有“保存”与“退出编辑”，点“保存”时同真实的页面——灰的时候照样收到点击，得到一次没做；能按时发一次保存。
+ * lateFirst 时第一次点下去 10 秒之后才有结果：rechecking 是在途的心跳到了时限，这一次没做，页面当作连不上，两个按钮都灰，2 秒之后重新核对完
+ * 编辑权再恢复；server-error 是服务器报错，按钮照样能按；both 是两样凑在一起：服务器报错，心跳也到了时限
  */
-function editingPage(options: { readonly disabled: boolean, readonly status?: number, readonly heartbeatLost?: true }) {
+function editingPage(options: { readonly disabled: boolean, readonly status?: number, readonly lateFirst?: 'rechecking' | 'server-error' | 'both' }) {
   let revision = 1
   let save = 'dirty'
-  const button = document.createElement('button')
-  button.textContent = '保存'
-  button.setAttribute('aria-disabled', String(options.disabled))
-  // jsdom 不做布局：让按钮有一个布局的方框
-  vi.spyOn(button as Element, 'getClientRects').mockReturnValue([{ x: 0, y: 0, width: 10, height: 10 }] as unknown as DOMRectList)
+  const button = headerButton('保存', options.disabled)
+  const exit = headerButton('退出编辑', false)
   const chrome = document.createElement('div')
   const surface = document.createElement('div')
   surface.setAttribute('data-editor-access', 'edit')
-  chrome.append(button)
+  chrome.append(button, exit)
   document.body.append(chrome, surface)
 
   // 服务器：保存、读内容、读修订号
@@ -59,11 +66,16 @@ function editingPage(options: { readonly disabled: boolean, readonly status?: nu
       uploaded({ kind: 'skipped', reason: 'stopped' }, undefined)
       return
     }
-    if (options.heartbeatLost === true && clicks === 1) {
+    if (options.lateFirst !== undefined && clicks === 1) {
+      const refused = options.lateFirst !== 'rechecking'
+      const disabled = (value: boolean): void => {
+        for (const each of [button, exit])
+          each.setAttribute('aria-disabled', String(value))
+      }
       setTimeout(() => {
-        button.setAttribute('aria-disabled', 'true')
-        uploaded({ kind: 'skipped', reason: 'stopped' }, 1)
-        setTimeout(() => button.setAttribute('aria-disabled', 'false'), 2_000)
+        disabled(options.lateFirst !== 'server-error')
+        uploaded(refused ? { kind: 'failed', failure: { kind: 'retry' } } : { kind: 'skipped', reason: 'stopped' }, 1)
+        setTimeout(disabled, 2_000, false)
       }, 10_000)
       return
     }
@@ -86,7 +98,7 @@ function editingPage(options: { readonly disabled: boolean, readonly status?: nu
     deadline: Number.POSITIVE_INFINITY,
     budgetMs: 180_000,
   } as unknown as DocSession
-  return { session, button, clicks: () => clicks }
+  return { session, button, clicks: () => clicks, observe: installed.observe }
 }
 
 afterEach(() => {
@@ -110,26 +122,63 @@ describe('文字文档的页面自检点“保存”', () => {
     expect(page.clicks()).toBe(1)
   })
 
-  it('点下去之后整页停住，在途的心跳到了时限、这一次没做：等能按了再点一次，存上，说明里写停过', async () => {
+  it('点下去之后整页停住，在途的心跳到了时限、这一次没做：等能按了再点一次，存上；说明里写第一次的原因与停了多久', async () => {
     vi.useFakeTimers()
-    const page = editingPage({ disabled: false, heartbeatLost: true })
+    const page = editingPage({ disabled: false, lateFirst: 'rechecking' })
     const checking = checkSaveButton(page.session, SAVED_CONTENT)
     await vi.advanceTimersByTimeAsync(10)
     stallPage(15_600)
     await vi.advanceTimersByTimeAsync(3_000)
     expect(await checking).toBe(true)
-    expect(page.session.checks[0]?.detail).toBe('点“保存”（整页停住那次没做成，又点了 1 次）之后上传存上（保存按钮，序号 1），保存状态 clean；服务器上的内容与内存里的相同，正文是预期的，修订号 2（其间整页停住 15.6 秒，没有算进时限）')
+    expect(page.session.checks[0]?.detail).toMatch(/^点“保存”（整页停住，页面先停住保存、重新核对编辑权，第一次没做成：自动保存出了问题：上传（保存按钮，序号 1，没做（stopped）.*；等能按了又点了一次）之后上传存上（保存按钮，序号 1），保存状态 clean；.*修订号 2（其间整页停住 15.6 秒，没有算进时限）$/)
     expect(page.clicks()).toBe(2)
+  })
+
+  it.each([20, 400])('连着停两次，中间页面只跑了 %i 毫秒，第二次醒来编辑权已经核对完：见过“保存”变灰，照样再点一次', async (between) => {
+    vi.useFakeTimers()
+    const page = editingPage({ disabled: false, lateFirst: 'rechecking' })
+    const checking = checkSaveButton(page.session, SAVED_CONTENT)
+    await vi.advanceTimersByTimeAsync(10)
+    stallPage(15_600)
+    await vi.advanceTimersByTimeAsync(between)
+    expect(page.button.getAttribute('aria-disabled')).toBe('true')
+    stallPage(15_600)
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(await checking).toBe(true)
+    expect(page.clicks()).toBe(2)
+    expect(page.session.clickedAgain).toBe(1)
+  })
+
+  it.each([
+    { lateFirst: 'server-error', why: '服务器报错' },
+    { lateFirst: 'both', why: '服务器报错，页面同时也停住了保存' },
+  ] as const)('整页停住过，醒来得到的是$why：照常不通过，不再点', async ({ lateFirst }) => {
+    vi.useFakeTimers()
+    const page = editingPage({ disabled: false, lateFirst })
+    const checking = checkSaveButton(page.session, SAVED_CONTENT)
+    await vi.advanceTimersByTimeAsync(10)
+    stallPage(15_600)
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect(await checking).toBe(false)
+    expect(page.session.checks[0]?.detail).toMatch(/^自动保存出了问题：上传（保存按钮，序号 1，失败（retry））；.*（其间整页停住 15.6 秒，没有算进时限）$/)
+    expect(page.clicks()).toBe(1)
   })
 
   it('页面一直在跑、心跳没有回应：这一次没做，照常不通过，不再点', async () => {
     vi.useFakeTimers()
-    const page = editingPage({ disabled: false, heartbeatLost: true })
+    const page = editingPage({ disabled: false, lateFirst: 'rechecking' })
     const checking = checkSaveButton(page.session, SAVED_CONTENT)
     await vi.advanceTimersByTimeAsync(13_000)
     expect(await checking).toBe(false)
     expect(page.session.checks[0]?.detail).toMatch(/^自动保存出了问题：上传（保存按钮，序号 1，没做（stopped））；/)
     expect(page.clicks()).toBe(1)
+  })
+
+  it('点之前就有没存上、捕获出错的记录：照常不通过，不在第一次点之前清掉', async () => {
+    const page = editingPage({ disabled: false })
+    page.observe({ kind: 'capture-failed', trigger: 'quiet', at: performance.now() })
+    expect(await checkSaveButton(page.session, SAVED_CONTENT)).toBe(false)
+    expect(page.session.checks[0]?.detail).toMatch(/^自动保存出了问题：捕获/)
   })
 
   it('能按、真的没存上：照常不通过，说明是哪一次上传', async () => {

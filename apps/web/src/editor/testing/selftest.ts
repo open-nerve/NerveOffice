@@ -37,7 +37,7 @@ import { HANDOVER_EXPECTS_HIDDEN, HANDOVER_SCENARIO_RUNNERS } from './selftest-h
 import { OUTBOX_SCENARIO_RUNNERS } from './selftest-outbox.ts'
 import { ENTER_EXIT_EDIT, isSelftestScenario, RUNS_MAX, RUNS_PARAM, runsOfValue } from './selftest-report.ts'
 import { REQUEST_EXPECTS_HIDDEN, REQUEST_SCENARIO_RUNNERS } from './selftest-request.ts'
-import { deliverReport, hiddenFailure, notReadyProblem, selftestReportOf, selftestTarget, watchHidden } from './selftest-run.ts'
+import { deliverReport, hiddenFailure, notReadyProblem, selftestReportOf, selftestTarget, watchHidden, watchStalls } from './selftest-run.ts'
 import { adoptEditor, check, CHECK_TIMEOUT_MS, chromeButton, describe, describeCommand, describeView, differences, fail, fetchServerContent, has, hitTarget, lastSeq, SCENARIO_BUDGET_MS, seenSince, SIGNAL_TIMEOUT_MS, SWITCH_TIMEOUT_MS, switchBy, truncate } from './selftest-session.ts'
 import { productionStallBudgetMs, STALL_SCENARIO_RUNNERS, stallBudgetMs } from './selftest-stall.ts'
 import { STORAGE_SCENARIO_RUNNERS } from './selftest-storage.ts'
@@ -678,6 +678,7 @@ export async function runEditorSelftest(host: SelftestHost, scenario: string, ru
   let path: string | undefined
   let timeline: SelftestTimelineEntry[] | undefined
   let facts: SelftestReport['facts']
+  let stalls: SelftestReport['stalls']
   const probe = window.__nerveEditorProbe
   if (!isSelftestScenario(scenario))
     failure = `不认识的场景 ${scenario}`
@@ -691,6 +692,7 @@ export async function runEditorSelftest(host: SelftestHost, scenario: string, ru
     const session: Session = { host, probe, api, unitId: api.getActiveWorkbook().getId(), opened: probe.snapshot(), checks, timings, deadline: performance.now() + budgetMs, budgetMs, facts: {}, runs: runs ?? undefined }
     // 页面中途被隐藏时余下的检查不再做（./selftest-run.ts 的 watchHidden）；hidden-save 本来就要页面在中途变成隐藏（EXPECTS_HIDDEN），不按这一条处理
     const stopWatchingHidden = watchHidden(session, EXPECTS_HIDDEN.has(scenario))
+    const stopWatchingStalls = watchStalls(session)
     // 定时的自动保存先一律暂停（不依赖打开时的状态，审查 B1）；捕获时机的场景按需要放开（./selftest-autosave.ts）
     holdTimedAutosave()
     try {
@@ -701,6 +703,7 @@ export async function runEditorSelftest(host: SelftestHost, scenario: string, ru
     }
     finally {
       stopWatchingHidden()
+      stalls = stopWatchingStalls()
     }
     failure ??= hiddenFailure(session)
     formulaValues = session.formulaValues
@@ -708,7 +711,7 @@ export async function runEditorSelftest(host: SelftestHost, scenario: string, ru
     timeline = session.timeline
     facts = Object.keys(session.facts).length === 0 ? undefined : session.facts
   }
-  return selftestReportOf(host, scenario, { checks, timings, failure, formulaValues, path, timeline, facts })
+  return selftestReportOf(host, scenario, { checks, timings, failure, formulaValues, path, timeline, facts, stalls })
 }
 
 /**

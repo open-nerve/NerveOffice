@@ -6,13 +6,13 @@
 // - 这次跑哪几步（runStepsFor：不带 --steps 是表格的 29 步，带了从 STEP_CHOICES 里选，文字文档的几步排在最前，M6-P2 S10，M6-P4 S8 起六步）；
 // - 收集端收到的请求（parseReportRequest）；
 // - 每一步的结论与退出码（outcomeOf、exitCodeOf；hidden-save 与交接的几步按库里的证据判定，serverJudgedOutcome；作废的一次另有退出码），没有通过时
-//   写给 GitHub 的注解（failureAnnotations）；结果文件的名字（./result-file.ts）；计时的说明（timingLines：切换的耗时，与捕获时机的时间线）；
+//   写给 GitHub 的注解（failureAnnotations）；整页停住过的，通过时也写一条提示（stallAnnotations，M6-P6）；结果文件的名字（./result-file.ts）；计时的说明（timingLines：切换的耗时，与捕获时机的时间线）；
 // - 真实浏览器的前置复核（M4-P1 S1）的几步交回的结果交给判定（probeReportsOf → support/probe-verdicts.ts）：第一步由上一步带过去的那一页是这次运行里
 //   第一次打开编辑器页（首屏的冷），之后的是热的。
 import type { SelftestReport, SelftestTiming } from '../../../apps/web/src/editor/testing/selftest-report.ts'
 import type { ProbeReport } from '../support/probe-verdicts.ts'
 import type { SelftestStep, SelftestStepDefinition } from '../support/selftest-plan.ts'
-import { HANDOVER_SCENARIOS, isProbeScenario, REQUEST_SCENARIOS, RESULT_PARAM } from '../../../apps/web/src/editor/testing/selftest-report.ts'
+import { HANDOVER_SCENARIOS, isProbeScenario, REQUEST_SCENARIOS, RESULT_PARAM, stallText } from '../../../apps/web/src/editor/testing/selftest-report.ts'
 import { DOC_SELFTEST_STEPS, problemsOf, S3_WAITER_STEPS, SELFTEST_STEPS, selftestPageUrl } from '../support/selftest-plan.ts'
 import { annotationLine } from './github-annotation.ts'
 
@@ -222,6 +222,14 @@ export function failureAnnotations(outcomes: readonly StepOutcome[], serverProbl
       annotationLine('error', `${title}（${outcome.id}）`, `${STATUS_TEXT[outcome.status]}（${passedText(outcome)}）：${outcome.problems.join('\n')}`)),
     ...(serverProblems.length === 0 ? [] : [annotationLine('error', `${title}（服务器上的核对）`, serverProblems.join('\n'))]),
   ]
+}
+
+/** 整页停住过、停住之后又点过的步骤，各写一条提示（M6-P6）：检查照样通过，公开的运行页面上也看得到停了几次、多久 */
+export function stallAnnotations(outcomes: readonly StepOutcome[]): string[] {
+  return outcomes.flatMap((outcome) => {
+    const text = stallText(outcome.report?.stalls)
+    return text === undefined ? [] : [annotationLine('notice', `真实 Safari 自检（${outcome.id}）`, text)]
+  })
 }
 
 function milliseconds(value: number | null | undefined): string {

@@ -1,7 +1,7 @@
 // 页面自检在页面上的操作（selftest-dom.ts）：合成的按键带上 SDK 换算绑定要的 keyCode 与按平台取的修饰键；点击与右键的事件顺序；
 // 按角色与名称找元素（不用 SDK 的 DOM 标记）；关上之后透明的弹出层不算显示出来；等待的时限只数页面在跑的时间（M6-P6）。
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { accessibleName, byExactText, byRole, clickAt, dialogTitled, isShown, keyboardTarget, nextFrames, pointerDownAt, pressKeys, rightClickAt, sheetTab, univerIsMac, waitFor } from './selftest-dom.ts'
+import { accessibleName, byExactText, byRole, clickAt, dialogTitled, isShown, keyboardTarget, nextFrames, pageClock, pointerDownAt, pressKeys, rightClickAt, sheetTab, univerIsMac, waitFor } from './selftest-dom.ts'
 import { stallPage } from './stall.test-support.ts'
 
 afterEach(() => {
@@ -170,6 +170,31 @@ describe('等待', () => {
     expect(ended, '页面还没有跑满 5 秒').toBe(false)
     await vi.advanceTimersByTimeAsync(200)
     expect(await never).toBe(false)
+  })
+
+  it('两次读钟隔了 10 秒才算整页停住，不到的照算；数得出停了几次、多久', () => {
+    vi.useFakeTimers()
+    const clock = pageClock()
+    const read = (): number[] => [clock.runningMs(), clock.stalledMs(), clock.stalls()]
+    stallPage(9_900)
+    expect(read()).toEqual([9_900, 0, 0])
+    stallPage(10_000)
+    expect(read()).toEqual([9_900, 10_000, 1])
+    stallPage(15_600)
+    expect(read()).toEqual([9_900, 25_600, 2])
+  })
+
+  it('页面隐藏着、或者正从隐藏回来：浏览器本来就少给计时器，照算，不当作停住', () => {
+    vi.useFakeTimers()
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    const clock = pageClock()
+    stallPage(13_000)
+    expect([clock.runningMs(), clock.stalls()]).toEqual([13_000, 0])
+    visibility.mockReturnValue('visible')
+    stallPage(60_000)
+    expect([clock.runningMs(), clock.stalls()]).toEqual([73_000, 0])
+    stallPage(15_600)
+    expect([clock.runningMs(), clock.stalls()]).toEqual([73_000, 1])
   })
 
   it('等两个动画帧：整页停住、醒来，还是等到真的画了两帧', async () => {

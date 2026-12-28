@@ -14,7 +14,7 @@ import { insertedAt, paragraphEndOf, streamDifference, uniqueOffset } from './do
 import { DOC_KEYS, docCanvas, docInputOf } from './doc-selftest-input.ts'
 import { autosaveControl, prepareAutosave, triggerText, untilUploaded } from './selftest-autosave.ts'
 import { clickAt, pressKeys, waitFor } from './selftest-dom.ts'
-import { againAfterStall, check, CHECK_TIMEOUT_MS, chromeButton, fail, fetchServerContent, fetchServerDocument, has, hitTarget, lastSeq, readyChromeButton, seenSince, SIGNAL_TIMEOUT_MS } from './selftest-session.ts'
+import { check, CHECK_TIMEOUT_MS, chromeButton, fail, fetchServerContent, fetchServerDocument, has, hitTarget, lastSeq, pressChromeButton, seenSince, SIGNAL_TIMEOUT_MS } from './selftest-session.ts'
 
 /** 文字文档的一次自检：当前编辑器的探针、打开时的快照与弹出的消息 */
 export interface DocSession extends SelftestRun {
@@ -186,14 +186,16 @@ export interface SavedContentCheck {
 export async function checkSaveButton(session: DocSession, content: SavedContentCheck): Promise<boolean> {
   return check(session, 'save.button', async () => {
     const { probe } = session
-    const { result: { upload }, note } = await againAfterStall(async (times) => {
-      const button = await readyChromeButton(session, '保存')
-      const seq = probe.changeSeq()
-      // 停住那次没存上的记录不再看：等上传时日志里有没存上的就判不通过
-      if (times > 1)
-        autosaveControl().clearLog()
-      button.click()
-      return untilUploaded(session, seq, { timeoutMs: SAVE_UPLOAD_MS })
+    let seq = 0
+    const { result: { upload }, note } = await pressChromeButton(session, {
+      buttons: ['保存'],
+      before: (again) => {
+        seq = probe.changeSeq()
+        // 停住那次没存上的记录不再看：等上传时日志里有没存上的就判不通过
+        if (again)
+          autosaveControl().clearLog()
+      },
+      done: async () => untilUploaded(session, seq, { timeoutMs: SAVE_UPLOAD_MS }),
     })
     if (!await waitFor(() => session.host.view().save === 'clean', SIGNAL_TIMEOUT_MS))
       fail(`存上之后保存状态是 ${session.host.view().save ?? '没有'}（应当是 clean）`)
