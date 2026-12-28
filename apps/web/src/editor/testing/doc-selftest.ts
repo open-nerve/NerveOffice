@@ -32,12 +32,12 @@ import { documentChangeAttemptsIn, documentChangesIn, sameContent } from './cont
 import { DOC_FACADE_ENTRIES, DOC_PROTECTION_WORDING, DOC_READ_ONLY_TEXT, DOC_UI_OUTCOMES, DOC_UI_SPOTS } from './doc-read-only-entries.ts'
 import { bodyOf, checkDocEditing, checkSaveButton, docDifferences, expectRevision, focusDoc, scopeOf, select, streamOf } from './doc-selftest-common.ts'
 import { DOC_COMPOSITION, DOC_ENTER_EXIT_TYPING, DOC_FORMAT_EDITS, docFormatProblem, docFormatProblems, insertedBefore, streamDifference, uniqueOffset } from './doc-selftest-edits.ts'
-import { compositionCommitEvents, compositionStartEvents, compositionStepEvents, dispatchInputSteps, DOC_KEYS, docInputOf, pasteText, ribbonItem, ribbonSplitMain, typeText, watchToasts } from './doc-selftest-input.ts'
+import { caretStandsAt, compositionCommitEvents, compositionStartEvents, compositionStepEvents, dispatchInputSteps, DOC_KEYS, docInputOf, LINE_INSET, pasteText, ribbonItem, ribbonSplitMain, typeText, watchToasts } from './doc-selftest-input.ts'
 import { pasteScenario } from './doc-selftest-paste.ts'
 import { slashScenario } from './doc-selftest-slash.ts'
 import { compositionOrderOf } from './ime-records.ts'
 import { autosaveControl, capturesIn, compositionCaptures, detectedChanges, holdTimedAutosave, measuredWait, triggerText, untilUploaded } from './selftest-autosave.ts'
-import { byExactText, byRole, centerOf, isShown, isVisible, nextFrames, pointerDownAt, pressKeys, rightClickAt, waitFor } from './selftest-dom.ts'
+import { byExactText, byRole, centerOf, isShown, isVisible, nextFrames, pageClock, pointerDownAt, pressKeys, rightClickAt, waitFor } from './selftest-dom.ts'
 import { isDocSelftestScenario } from './selftest-report.ts'
 import { deliverReport, hiddenFailure, notReadyProblem, selftestReportOf, selftestRunOf, selftestTarget, watchHidden } from './selftest-run.ts'
 import { check, CHECK_TIMEOUT_MS, chromeButton, describe, describeCommand, describeView, fail, fetchServerContent, fetchServerDocument, has, hitTarget, lastSeq, SCENARIO_BUDGET_MS, seenSince, SIGNAL_TIMEOUT_MS, SWITCH_TIMEOUT_MS, switchBy } from './selftest-session.ts'
@@ -47,9 +47,6 @@ export type { SelftestPageHost } from './selftest-session.ts'
 
 /** 正文右键菜单的宿主（ui 的 DesktopContextMenu 登记的 hostId）：只读档案（contextMenu: false）不挂，能编辑时挂上 */
 const DOC_CONTEXT_MENU_HOST = 'desktop-context-menu'
-
-/** 光标左上角往下几像素：落在这一行的文字上（行高总比它大；同 E2E 的 support/doc-format.ts 的 LINE_INSET） */
-const LINE_INSET = 6
 
 /** 一项格式（设、撤销、重做，侧栏那一项另有打开、重建与关上）最多用多久：里面最多等六七个信号 */
 const FORMAT_CHECK_MS = 30_000
@@ -97,32 +94,29 @@ async function switchDocBy(session: DocSession, timing: SwitchTimingRecorder, bu
 
 // ---- 正文上的操作 ----
 
-/** SDK 隐藏输入框的位置（它的容器挪到光标的左上角，docs-ui 的 _updateInputPosition）："x,y"；读不到时 undefined */
-function inputCorner(session: DocSession): string | undefined {
+/** SDK 隐藏输入框的位置（它的容器挪到光标的左上角，docs-ui 的 _updateInputPosition）；读不到时 undefined */
+function inputCorner(session: DocSession): { readonly x: number, readonly y: number } | undefined {
   const box = docInputOf(session.host.surface, session.unitId)?.parentElement?.getBoundingClientRect()
-  return box === undefined ? undefined : `${box.left},${box.top}`
+  return box === undefined ? undefined : { x: box.left, y: box.top }
 }
 
 /**
  * text 的第 offset 个字之前的光标位置（视口坐标，光标的左上角；同 E2E 的 support/doc-format.ts 的 caretPoint）：经 Facade 放光标，
- * 等 SDK 把隐藏的输入框挪过去（隔两帧读两次相同才算挪好）
+ * 等 SDK 把隐藏的输入框挪过去：隔两帧读两次相同，而且左右两边画的就是那里的字（caretStandsAt）
  */
 async function caretPoint(session: DocSession, text: string, offset: number): Promise<{ readonly x: number, readonly y: number }> {
   await select(session, text, offset)
-  const deadline = performance.now() + SIGNAL_TIMEOUT_MS
-  let last: string | undefined
-  let settled: string | undefined
-  while (settled === undefined) {
+  const clock = pageClock()
+  let last: ReturnType<typeof inputCorner>
+  for (;;) {
     await nextFrames()
     const current = inputCorner(session)
-    if (current !== undefined && current === last)
-      settled = current
-    else if (performance.now() > deadline)
-      fail(`SDK 没有把输入框挪到“${text}”的第 ${offset} 个字之前（最后读到 ${current ?? '没有'}）`)
+    if (current !== undefined && current.x === last?.x && current.y === last.y && caretStandsAt(session.probe.textIn, current, text, offset))
+      return current
+    if (clock.runningMs() > SIGNAL_TIMEOUT_MS)
+      fail(`SDK 没有把输入框挪到“${text}”的第 ${offset} 个字之前（最后读到 ${current === undefined ? '没有' : `${current.x},${current.y}`}）`)
     last = current
   }
-  const [x = Number.NaN, y = Number.NaN] = settled.split(',').map(Number)
-  return { x, y }
 }
 
 /** 右键正文里 text 的第 offset 个字（光标所在的那一行的文字上） */

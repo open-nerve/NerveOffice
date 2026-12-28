@@ -10,6 +10,7 @@
 // - SDK 的消息（ui 的消息与通知都是 sonner 的 toast，每条一个元素，与 E2E 的 support/shortcut-sweep.ts 的 TOAST 相同）：按弹出的先后记下文字；
 // - 功能区的项按 data-u-command（ui 的工具栏项带它，值是菜单项的 id；表格的自检已经这样用），只在看得见的工具栏里找（功能区放不下时
 //   收进“更多”的项看不见），不用 SDK 的 DOM 标记 data-u-comp（它只在 internal-api 登记，lint 拦下）。
+import type { DocEditorProbe } from './doc-probe.ts'
 import type { CompositionOrder } from './ime-records.ts'
 import type { KeyCombo } from './selftest-dom.ts'
 import { byRole, dispatchKey, isVisible } from './selftest-dom.ts'
@@ -25,6 +26,25 @@ export function docCanvas(surface: HTMLElement): HTMLCanvasElement | null {
 export function docInputOf(surface: HTMLElement, unitId: string): HTMLElement | null {
   const input = document.getElementById(`__editor_${unitId}`)
   return input !== null && surface.contains(input) ? input : null
+}
+
+/** 光标左上角往下几像素：落在这一行的文字上（行高总比它大；同 E2E 的 support/doc-format.ts 的 LINE_INSET） */
+export const LINE_INSET = 6
+
+/** 看这一行时往左右各看多远（像素）：比页面宽就行 */
+const LINE_REACH = 10_000
+
+/**
+ * 量到的光标位置（SDK 隐藏输入框的左上角）左右两边画的，是不是 text 的第 offset 个字前后的两个字。正文还在重新排版时，SDK 先记下选区、
+ * 排好了才挪输入框（docs-ui 1.0.1 的 DocSelectionRenderService.replaceDocRanges），只看输入框停没停稳，会把没挪走的旧位置当作到了
+ */
+export function caretStandsAt(textIn: DocEditorProbe['textIn'], caret: { readonly x: number, readonly y: number }, text: string, offset: number): boolean {
+  const line = { y: caret.y + LINE_INSET, width: LINE_REACH, height: 2 }
+  const after = textIn({ ...line, x: caret.x })
+  const before = textIn({ ...line, x: caret.x - LINE_REACH })
+  if (after === undefined || before === undefined)
+    return false
+  return after.startsWith(text.charAt(offset)) && (offset === 0 || before.endsWith(text.charAt(offset - 1)))
 }
 
 /** 用到的组合键（主修饰键按 Univer 对平台的判断取，./selftest-dom.ts 的 pressKeys）。重做按两种平台都有的 Ctrl/Cmd+Y：Cmd+Shift+Z 只注册在苹果的平台 */

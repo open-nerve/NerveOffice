@@ -12,9 +12,9 @@ import type { SelftestRun } from './selftest-session.ts'
 import { canonicalJson, contentOf, sameContent } from './content-compare.ts'
 import { insertedAt, paragraphEndOf, streamDifference, uniqueOffset } from './doc-selftest-edits.ts'
 import { DOC_KEYS, docCanvas, docInputOf } from './doc-selftest-input.ts'
-import { prepareAutosave, triggerText, untilUploaded } from './selftest-autosave.ts'
+import { autosaveControl, prepareAutosave, triggerText, untilUploaded } from './selftest-autosave.ts'
 import { clickAt, pressKeys, waitFor } from './selftest-dom.ts'
-import { check, CHECK_TIMEOUT_MS, chromeButton, fail, fetchServerContent, fetchServerDocument, has, hitTarget, lastSeq, readyChromeButton, seenSince, SIGNAL_TIMEOUT_MS } from './selftest-session.ts'
+import { againAfterStall, check, CHECK_TIMEOUT_MS, chromeButton, fail, fetchServerContent, fetchServerDocument, has, hitTarget, lastSeq, readyChromeButton, seenSince, SIGNAL_TIMEOUT_MS } from './selftest-session.ts'
 
 /** 文字文档的一次自检：当前编辑器的探针、打开时的快照与弹出的消息 */
 export interface DocSession extends SelftestRun {
@@ -186,10 +186,15 @@ export interface SavedContentCheck {
 export async function checkSaveButton(session: DocSession, content: SavedContentCheck): Promise<boolean> {
   return check(session, 'save.button', async () => {
     const { probe } = session
-    const button = await readyChromeButton(session, '保存')
-    const seq = probe.changeSeq()
-    button.click()
-    const { upload } = await untilUploaded(session, seq, { timeoutMs: SAVE_UPLOAD_MS })
+    const { result: { upload }, note } = await againAfterStall(async (times) => {
+      const button = await readyChromeButton(session, '保存')
+      const seq = probe.changeSeq()
+      // 停住那次没存上的记录不再看：等上传时日志里有没存上的就判不通过
+      if (times > 1)
+        autosaveControl().clearLog()
+      button.click()
+      return untilUploaded(session, seq, { timeoutMs: SAVE_UPLOAD_MS })
+    })
     if (!await waitFor(() => session.host.view().save === 'clean', SIGNAL_TIMEOUT_MS))
       fail(`存上之后保存状态是 ${session.host.view().save ?? '没有'}（应当是 clean）`)
     const stored = await fetchServerContent(session.host.documentId)
@@ -199,6 +204,6 @@ export async function checkSaveButton(session: DocSession, content: SavedContent
     if (problems.length > 0)
       fail(`${content.wrong}：${problems.join('；')}`)
     const revision = await expectRevision(session, 1, '保存之后')
-    return `点“保存”之后上传存上（${triggerText(upload.trigger)}，序号 ${upload.seq ?? '—'}），保存状态 clean；服务器上的内容与内存里的相同，${content.right}，修订号 ${revision}`
+    return `点“保存”${note}之后上传存上（${triggerText(upload.trigger)}，序号 ${upload.seq ?? '—'}），保存状态 clean；服务器上的内容与内存里的相同，${content.right}，修订号 ${revision}`
   }, SAVE_UPLOAD_MS + CHECK_TIMEOUT_MS)
 }

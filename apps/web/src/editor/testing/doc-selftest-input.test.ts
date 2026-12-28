@@ -1,8 +1,8 @@
 // 文字文档页面自检在正文上的操作（doc-selftest-input.ts，M6-P2 S10 spec §3）：组字的事件序列按浏览器选（Chromium 系与 WebKit 的提交顺序不同），
 // 依次派发时每个事件之后清空微任务、之间不让出宏任务；打字是 beforeinput 与 input（beforeinput 被取消时不插入）；粘贴交回页面有没有处理它；
-// SDK 的消息按弹出的先后记下；功能区的项只在看得见的工具栏里找。
+// SDK 的消息按弹出的先后记下；功能区的项只在看得见的工具栏里找；量到的光标位置核对左右画的是不是目标的字（M6-P6）。
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { compositionCommitEvents, compositionStartEvents, compositionStepEvents, dispatchInputSteps, DOC_KEYS, docInputOf, letterKey, pasteContent, pasteText, ribbonItem, ribbonSplitMain, safariPunctuation, typeKey, typeText, watchToasts } from './doc-selftest-input.ts'
+import { caretStandsAt, compositionCommitEvents, compositionStartEvents, compositionStepEvents, dispatchInputSteps, DOC_KEYS, docInputOf, letterKey, pasteContent, pasteText, ribbonItem, ribbonSplitMain, safariPunctuation, typeKey, typeText, watchToasts } from './doc-selftest-input.ts'
 
 afterEach(() => {
   document.body.innerHTML = ''
@@ -273,5 +273,35 @@ describe('`/` 用到的按键（M6-P3 S7 的 doc-slash）', () => {
     input.addEventListener('beforeinput', event => event.preventDefault(), { once: true })
     expect(await safariPunctuation(input, '/', DOC_KEYS.slash)).toBe(true)
     expect(seen).toEqual(['beforeinput insertText///true', 'keydown //229/false', 'keyup //191/false'])
+  })
+})
+
+describe('光标在页面上的位置对不对：左右两边画的正是目标的两个字', () => {
+  const [TITLE_Y, SUBTITLE_Y, LEFT, CHAR] = [50, 100, 100, 20]
+
+  /** 画着两行字的页面，每个字宽 20、行高 30；照探针的 textIn，横向过了中线、竖向碰得到的字才算 */
+  function drawn(rect: { readonly x: number, readonly y: number, readonly width: number, readonly height: number }): string {
+    return ([['文档标题', TITLE_Y], ['副标题：M0', SUBTITLE_Y]] as const)
+      .filter(([, top]) => top < rect.y + rect.height - 1 && top + 30 > rect.y + 1)
+      .flatMap(([text]) => [...text].filter((_, index) => {
+        const middle = LEFT + index * CHAR + CHAR / 2
+        return middle > rect.x && middle < rect.x + rect.width
+      }))
+      .join('')
+  }
+
+  it('在“副”与“标”之间：对；第 0 个字之前只看右边', () => {
+    expect(caretStandsAt(drawn, { x: LEFT + CHAR, y: SUBTITLE_Y }, '副标题：M0', 1)).toBe(true)
+    expect(caretStandsAt(drawn, { x: LEFT, y: SUBTITLE_Y }, '副标题：M0', 0)).toBe(true)
+  })
+
+  it('正文还在重新排版，SDK 没有把输入框挪过去：停在标题的末尾、标题里同一个字之前、副标题的别处，都不对', () => {
+    expect(caretStandsAt(drawn, { x: LEFT + 4 * CHAR, y: TITLE_Y }, '副标题：M0', 1)).toBe(false)
+    expect(caretStandsAt(drawn, { x: LEFT + 2 * CHAR, y: TITLE_Y }, '副标题：M0', 1)).toBe(false)
+    expect(caretStandsAt(drawn, { x: LEFT + 2 * CHAR, y: SUBTITLE_Y }, '副标题：M0', 1)).toBe(false)
+  })
+
+  it('还没有排好版、读不到画的是什么：不对', () => {
+    expect(caretStandsAt(() => undefined, { x: LEFT + CHAR, y: SUBTITLE_Y }, '副标题：M0', 1)).toBe(false)
   })
 })

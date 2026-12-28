@@ -7,7 +7,7 @@ import { Buffer } from 'node:buffer'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import sharp from 'sharp'
-import { cropMismatches } from './crop-colors.ts'
+import { cropMismatches, selectionOnWhite } from './crop-colors.ts'
 import { clickCanvas, drawingRect, pressPointOf } from './doc-editing.ts'
 import { docDrawingRect, docSnapshot } from './doc-probe.ts'
 import { expect } from './fixtures.ts'
@@ -229,24 +229,16 @@ export function drawingIn(snapshotText: string, drawingId: string): DrawingData 
   return drawing
 }
 
-/** 系统的选中色，照 SDK 的取法（engine-render 的 getSystemHighlightColor）：选中图片时，它铺在图片底下；半透明的先叠在白底上 */
+/** 选中的图片底下铺的颜色：照 SDK 的取法（engine-render 的 getSystemHighlightColor）在页面里读系统的选中色 */
 async function selectionColor(page: Page): Promise<Color> {
-  return page.evaluate(() => {
+  return selectionOnWhite(await page.evaluate(() => {
     const probe = document.createElement('div')
     probe.style.backgroundColor = 'highlight'
     document.body.append(probe)
-    const highlight = getComputedStyle(probe).backgroundColor
+    const { backgroundColor } = getComputedStyle(probe)
     probe.remove()
-    const context = document.createElement('canvas').getContext('2d')
-    if (context === null)
-      throw new Error('拿不到画布')
-    for (const color of ['white', highlight]) {
-      context.fillStyle = color
-      context.fillRect(0, 0, 1, 1)
-    }
-    const [red = 0, green = 0, blue = 0] = context.getImageData(0, 0, 1, 1).data
-    return [red, green, blue] as const
-  })
+    return backgroundColor
+  }))
 }
 
 /** 等画出来的正是数据里裁剪之后留下的那一块（图片是 rgba-text.png、没有旋转）：照裁剪范围与尺寸算出各处应当是什么颜色，与真实的截图比（crop-colors.ts） */

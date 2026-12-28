@@ -7,12 +7,13 @@
 import type { EditorProbe, ProbeCommand } from './e2e-probe.ts'
 import type { OutboxReviewApi } from './outbox-review-api.ts'
 import type { EntryApi, EntryRange, EntrySheet, EntryWorkbook } from './read-only-entries.ts'
+import type { PageClock } from './selftest-dom.ts'
 import type { LocalSaveSelftest } from './selftest-local-save.ts'
 import type { LocalPauseSelftest } from './selftest-pause.ts'
 import type { SelftestCheck, SelftestFact, SelftestPage, SelftestTimelineEntry, SelftestTiming } from './selftest-report.ts'
 import type { SwitchDirection, SwitchTimingRecorder } from './switch-timing.ts'
 import { canonicalJson, contentOf } from './content-compare.ts'
-import { byRole, isVisible, waitFor } from './selftest-dom.ts'
+import { byRole, isVisible, pageClock, waitFor } from './selftest-dom.ts'
 import { summarizeSwitch, switchDurations } from './switch-timing.ts'
 
 /**
@@ -115,8 +116,17 @@ export interface SelftestHost extends SelftestPageHost {
  */
 export const SIGNAL_TIMEOUT_MS = 5_000
 
-/** 一项检查最多用多久：超时记为不通过（它的后续可能还在进行，下一项照常开始）。一项里最多等两三个信号 */
+/**
+ * 一项检查最多用多久：超时记为不通过（它的后续可能还在进行，下一项照常开始）。一项里最多等两三个信号。
+ * 与各处等信号一样只数页面在跑的时间（./selftest-dom.ts 的 pageClock）：整页停住的不算，写在这一项的说明里
+ */
 export const CHECK_TIMEOUT_MS = 15_000
+
+/** 隔多久看一次时限到了没有、整页停住过没有（毫秒） */
+const CLOCK_POLL_MS = 100
+
+/** 停过之后等页面再跑多久（毫秒）：停住时到点的计时器都轮到，页面照着变过样子 */
+const SETTLE_MS = 500
 
 /**
  * 一个场景的检查一共最多用多久：超过之后余下的检查不再做、记为不通过，结果照样交回（真实 Safari 里一项接一项地超时，
@@ -180,16 +190,64 @@ export function truncate(text: string, limit = DETAIL_LIMIT): string {
   return text.length <= limit ? text : `${text.slice(0, limit)}…`
 }
 
-export async function withTimeout<T>(work: Promise<T>, timeoutMs: number): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined
+/** 等 work 做完，页面最多再跑 timeoutMs（按 clock 算） */
+export async function withTimeout<T>(work: Promise<T>, timeoutMs: number, clock = pageClock()): Promise<T> {
+  let timer: ReturnType<typeof setInterval> | undefined
   const timeout = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(() => reject(new CheckFailure(`${timeoutMs / 1000} 秒内没有做完`)), timeoutMs)
+    timer = setInterval(() => {
+      if (clock.runningMs() >= timeoutMs)
+        reject(new CheckFailure(`${timeoutMs / 1000} 秒内没有做完`))
+    }, CLOCK_POLL_MS)
   })
   try {
     return await Promise.race([work, timeout])
   }
   finally {
-    clearTimeout(timer)
+    clearInterval(timer)
+  }
+}
+
+/** clock 量到停过的话，等页面接着跑满 SETTLE_MS，其间又停住就重新数；没停过不等 */
+async function settleAfterStall(clock: PageClock): Promise<void> {
+  let stalled = clock.stalledMs()
+  if (stalled === 0)
+    return
+  let since = clock.runningMs()
+  while (clock.runningMs() - since < SETTLE_MS) {
+    await new Promise(resolve => setTimeout(resolve, CLOCK_POLL_MS))
+    if (clock.stalledMs() !== stalled) {
+      stalled = clock.stalledMs()
+      since = clock.runningMs()
+    }
+  }
+}
+
+/** 做成的结果，与给说明的一句：又点了几次，一次就成时是空的 */
+export interface Attempted<T> {
+  readonly result: T
+  readonly note: string
+}
+
+/**
+ * 点页头的按钮做一件要连着服务器的事（保存、切换阅读与编辑），等它做成（M6-P6）。没做成、而且这一次的途中整页停住过，就再做一次：
+ * 停住时在途的心跳到了时限，页面照设计先停住保存、重新核对编辑权，这一次存不上、退不出去不是缺陷，人也是等能按了再点。
+ * 没停过就没有第二次。attempt 收到这是第几次（从 1 数）
+ */
+export async function againAfterStall<T>(attempt: (times: number) => Promise<T>): Promise<Attempted<T>> {
+  for (let times = 1; ; times += 1) {
+    const clock = pageClock()
+    const timer = setInterval(clock.runningMs, CLOCK_POLL_MS)
+    try {
+      return { result: await attempt(times), note: times === 1 ? '' : `（整页停住那次没做成，又点了 ${times - 1} 次）` }
+    }
+    catch (error) {
+      if (clock.stalledMs() === 0)
+        throw error
+      await settleAfterStall(clock)
+    }
+    finally {
+      clearInterval(timer)
+    }
   }
 }
 
@@ -236,16 +294,20 @@ export async function check(session: SelftestRun, id: string, run: () => Promise
     session.checks.push({ id, pass: false, detail: `没有做：页面在 ${session.hiddenAt} 被隐藏（浏览器暂停隐藏页面的动画帧与计时器），之后的结果不可信，让浏览器的窗口露出来再跑`, ms: 0 })
     return false
   }
+  const clock = pageClock()
   let pass = true
   let detail: string
   try {
-    detail = await withTimeout(run(), timeoutMs)
+    detail = await withTimeout(run(), timeoutMs, clock)
   }
   catch (error) {
     pass = false
     detail = describe(error)
   }
-  session.checks.push({ id, pass, detail: truncate(detail), ms: Math.round(performance.now() - started) })
+  const stalled = clock.stalledMs()
+  const note = stalled === 0 ? '' : `（其间整页停住 ${Math.round(stalled / 100) / 10} 秒，没有算进时限）`
+  session.checks.push({ id, pass, detail: `${truncate(detail)}${note}`, ms: Math.round(performance.now() - started) })
+  await settleAfterStall(clock)
   return pass
 }
 
@@ -395,18 +457,20 @@ export async function untilSwitched(session: SelftestRun, target: 'editing' | 'r
  * 调用方在点之前记下旧的）；记下这次切换的耗时（./switch-timing.ts），返回说明
  */
 export async function switchBy(session: SelftestRun, timing: SwitchTimingRecorder, button: string, direction: Extract<SwitchDirection, 'enter' | 'exit'>, adopt: () => void): Promise<string> {
-  // 退出先保存："保存"还是灰的时候（正在重新核对编辑权）存不上，页面照设计留在编辑
-  if (direction === 'exit')
-    await readyChromeButton(session, '保存')
-  const target = await readyChromeButton(session, button)
-  timing.clear()
-  target.click()
-  await untilSwitched(session, direction === 'enter' ? 'editing' : 'reading', direction === 'enter' ? 'entering' : 'exiting')
+  const { note } = await againAfterStall(async () => {
+    // 退出先保存："保存"还是灰的时候（正在重新核对编辑权）存不上，页面照设计留在编辑
+    if (direction === 'exit')
+      await readyChromeButton(session, '保存')
+    const target = await readyChromeButton(session, button)
+    timing.clear()
+    target.click()
+    await untilSwitched(session, direction === 'enter' ? 'editing' : 'reading', direction === 'enter' ? 'entering' : 'exiting')
+  })
   adopt()
   const ms = switchDurations(summarizeSwitch(direction, timing.marks(), timing.resources()))
   session.timings.push({ id: `switch.${direction}`, ms })
   const network = direction === 'enter' ? `申请编辑权 ${ms.acquire ?? '—'} ms` : `保存 ${ms.save ?? '—'} ms、释放 ${ms.release ?? '—'} ms`
-  return `点击到可以操作 ${ms.ready ?? '—'} ms（页头 ${ms.header ?? '—'} ms；${network}；重建 ${ms.rebuild ?? '—'} ms），到 steady ${ms.steady ?? '—'} ms`
+  return `点击到可以操作 ${ms.ready ?? '—'} ms（页头 ${ms.header ?? '—'} ms；${network}；重建 ${ms.rebuild ?? '—'} ms），到 steady ${ms.steady ?? '—'} ms${note}`
 }
 
 /** 切换之后换上新的编辑器：探针随编辑器重建（旧的销毁时撤掉，新的就绪时装上） */

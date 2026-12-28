@@ -1,6 +1,7 @@
 // 文字文档页面自检共用的“点保存”（doc-selftest-common.ts 的 checkSaveButton，M6-P3 S9）：托管 Mac #23 的真实 Safari 上，页面主线程停了
 // 十几秒，心跳到了 10 秒的时限，页面照设计先停住保存、约 2 秒之后重新核对编辑权。这一会儿“保存”是灰的（aria-disabled），自检的合成点击
 // 照样送到页面，得到一次“没做（stopped）”，被当成保存失败。人按不了灰的按钮：自检同样等它能按了再点；真的存不上照常不通过。
+// 停顿正好落在点下去之后的（M6-P6），这一次存不上，等能按了再点一次；只有真的停住过才有第二次。
 // 其余的检查由 E2E 的校准覆盖（tests/e2e/specs/doc-editor/selftest.spec.ts）。
 import type { AutosaveLogEntry } from './autosave-control.ts'
 import type { DocSession } from './doc-selftest-common.ts'
@@ -8,14 +9,18 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AUTOSAVE_CONTROL_GLOBAL, installAutosaveControl } from './autosave-control.ts'
 import { checkSaveButton } from './doc-selftest-common.ts'
 import { prepareAutosave } from './selftest-autosave.ts'
+import { stallPage } from './stall.test-support.ts'
 
 const DOCUMENT_ID = '01a0fb60-a504-7c95-8bdf-8aeaec893aaf'
 const SNAPSHOT = '{"id":"doc-1","body":{"dataStream":"正文\\r\\n"}}'
 const LIMITS = { captureQuietMs: 1000, captureMaxMs: 3000, captureSpacingFactor: 10, uploadQuietMs: 2000, uploadMaxMs: 15_000, retryInitialMs: 2000, retryMaxMs: 60_000 }
 const SAVED_CONTENT = { problems: () => [], wrong: '服务器上存下的内容不对', right: '正文是预期的' }
 
-/** 一份假的编辑器页：页头只有“保存”，点它时同真实的页面——灰的时候照样收到点击，得到一次没做；能按时发一次保存 */
-function editingPage(options: { readonly disabled: boolean, readonly status?: number }) {
+/**
+ * 一份假的编辑器页：页头只有“保存”，点它时同真实的页面——灰的时候照样收到点击，得到一次没做；能按时发一次保存。
+ * heartbeatLost 时第一次点下去正赶上在途的心跳到了 10 秒的时限：这一次没做，“保存”灰 2 秒，重新核对完编辑权再恢复
+ */
+function editingPage(options: { readonly disabled: boolean, readonly status?: number, readonly heartbeatLost?: true }) {
   let revision = 1
   let save = 'dirty'
   const button = document.createElement('button')
@@ -54,6 +59,14 @@ function editingPage(options: { readonly disabled: boolean, readonly status?: nu
       uploaded({ kind: 'skipped', reason: 'stopped' }, undefined)
       return
     }
+    if (options.heartbeatLost === true && clicks === 1) {
+      setTimeout(() => {
+        button.setAttribute('aria-disabled', 'true')
+        uploaded({ kind: 'skipped', reason: 'stopped' }, 1)
+        setTimeout(() => button.setAttribute('aria-disabled', 'false'), 2_000)
+      }, 10_000)
+      return
+    }
     void window.fetch(`/api/documents/${DOCUMENT_ID}/content?requestId=request-1&localSeq=1&formulasPending=false`, { method: 'PUT' }).then((response) => {
       if (!response.ok) {
         uploaded({ kind: 'failed', failure: { kind: 'retry' } }, 1)
@@ -82,6 +95,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
   delete (window as unknown as Record<string, unknown>)[AUTOSAVE_CONTROL_GLOBAL]
   vi.restoreAllMocks()
+  vi.useRealTimers()
 })
 
 describe('文字文档的页面自检点“保存”', () => {
@@ -93,6 +107,28 @@ describe('文字文档的页面自检点“保存”', () => {
     page.button.setAttribute('aria-disabled', 'false')
     await checking
     expect(page.session.checks).toEqual([{ id: 'save.button', pass: true, detail: '点“保存”之后上传存上（保存按钮，序号 1），保存状态 clean；服务器上的内容与内存里的相同，正文是预期的，修订号 2', ms: expect.any(Number) as number }])
+    expect(page.clicks()).toBe(1)
+  })
+
+  it('点下去之后整页停住，在途的心跳到了时限、这一次没做：等能按了再点一次，存上，说明里写停过', async () => {
+    vi.useFakeTimers()
+    const page = editingPage({ disabled: false, heartbeatLost: true })
+    const checking = checkSaveButton(page.session, SAVED_CONTENT)
+    await vi.advanceTimersByTimeAsync(10)
+    stallPage(15_600)
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect(await checking).toBe(true)
+    expect(page.session.checks[0]?.detail).toBe('点“保存”（整页停住那次没做成，又点了 1 次）之后上传存上（保存按钮，序号 1），保存状态 clean；服务器上的内容与内存里的相同，正文是预期的，修订号 2（其间整页停住 15.6 秒，没有算进时限）')
+    expect(page.clicks()).toBe(2)
+  })
+
+  it('页面一直在跑、心跳没有回应：这一次没做，照常不通过，不再点', async () => {
+    vi.useFakeTimers()
+    const page = editingPage({ disabled: false, heartbeatLost: true })
+    const checking = checkSaveButton(page.session, SAVED_CONTENT)
+    await vi.advanceTimersByTimeAsync(13_000)
+    expect(await checking).toBe(false)
+    expect(page.session.checks[0]?.detail).toMatch(/^自动保存出了问题：上传（保存按钮，序号 1，没做（stopped））；/)
     expect(page.clicks()).toBe(1)
   })
 

@@ -1,12 +1,15 @@
 // 页面自检一次运行里两类共用的两个操作（selftest-session.ts，M6-P2 S10 从表格的 selftest.ts 搬来，行为不变）：
 // - 点到页面上一点之前等它落在要点的元素里（关掉的对话框淡出时遮罩还挡一会儿），一直挡着时说明是谁挡着；
 // - 点页头的按钮切换阅读与编辑：等到目标的 steady、换上新的编辑器（两类各自的探针），记下这次切换的耗时，没有按钮时不点；
-// - 点页头的按钮之前等它能按（M6-P3 S9）：页面停顿之后重新核对编辑权的一会儿里按钮是灰的（aria-disabled），合成的点击照样送得到，人却按不了。
+//   途中整页停住过、没做成时等能按了再点一次，没停过就没有第二次（M6-P6）；
+// - 点页头的按钮之前等它能按（M6-P3 S9）：页面停顿之后重新核对编辑权的一会儿里按钮是灰的（aria-disabled），合成的点击照样送得到，人却按不了；
+// - 一项检查的时限只数页面在跑的时间（M6-P6）：整页停住的那一段不算，说明里写停了多久。
 // 表格经它们的整体行为另由 E2E 的校准核对（selftest.spec.ts）
 import type { SelftestPageHost, SelftestPageView, SelftestRun } from './selftest-session.ts'
 import type { SwitchTimingRecorder } from './switch-timing.ts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { CHECK_TIMEOUT_MS, hitTarget, readyChromeButton, SWITCH_TIMEOUT_MS, switchBy } from './selftest-session.ts'
+import { check, CHECK_TIMEOUT_MS, hitTarget, readyChromeButton, SWITCH_TIMEOUT_MS, switchBy } from './selftest-session.ts'
+import { stallPage } from './stall.test-support.ts'
 
 afterEach(() => {
   document.body.replaceChildren()
@@ -153,6 +156,71 @@ describe('点页头的按钮切换阅读与编辑', () => {
     expect(recorder.cleared()).toBe(1)
   })
 
+  describe('点“退出编辑”没存上，页面照设计留在编辑、停住保存，2 秒之后重新核对完编辑权', () => {
+    /** 前 failures 次点下去都这样，之后的照常退出 */
+    function exitingRun(failures: number) {
+      const { run, clicked } = runWith(['保存', '退出编辑'], { mode: 'reading', passing: 'exiting', access: 'read' })
+      const [save, exit] = run.host.chrome.querySelectorAll('button')
+      let left = failures
+      let view: SelftestPageView | undefined
+      const stay = (event: Event): void => {
+        if (left === 0) {
+          view = undefined
+          return
+        }
+        left -= 1
+        event.stopImmediatePropagation()
+        clicked.push('退出编辑')
+        view = { mode: 'exiting', surface: 'steady' }
+        setTimeout(() => {
+          view = { mode: 'editing', surface: 'steady' }
+          save?.setAttribute('aria-disabled', 'true')
+          setTimeout(() => save?.setAttribute('aria-disabled', 'false'), 2_000)
+        }, 10_000)
+      }
+      // 捕获阶段先于 runWith 装的处理
+      exit?.addEventListener('click', stay, { capture: true })
+      const viewOf = run.host.view
+      return { run: { ...run, host: { ...run.host, view: () => view ?? viewOf() } }, clicked }
+    }
+
+    it('途中整页停住过：不是缺陷，等“保存”能按了再点一次，到阅读；耗时只记后一次', async () => {
+      vi.useFakeTimers()
+      const { run, clicked } = exitingRun(1)
+      const recorder = timing('退出编辑')
+      const switching = switchBy(run, recorder, '退出编辑', 'exit', () => {})
+      await vi.advanceTimersByTimeAsync(10)
+      stallPage(15_600)
+      await vi.advanceTimersByTimeAsync(1_900)
+      expect(clicked).toEqual(['退出编辑'])
+      await vi.advanceTimersByTimeAsync(500)
+      expect(await switching).toMatch(/（整页停住那次没做成，又点了 1 次）$/)
+      expect(clicked).toEqual(['退出编辑', '退出编辑'])
+      expect(recorder.cleared()).toBe(2)
+      expect(run.timings.map(entry => entry.id)).toEqual(['switch.exit'])
+    })
+
+    it('页面一直在跑：照旧不通过，不再点', async () => {
+      vi.useFakeTimers()
+      const { run, clicked } = exitingRun(1)
+      const failed = expect(switchBy(run, timing('退出编辑'), '退出编辑', 'exit', () => {})).rejects.toThrow('没有到阅读（页面 editing，编辑器 steady，容器上是 edit）')
+      await vi.advanceTimersByTimeAsync(15_000)
+      await failed
+      expect(clicked).toEqual(['退出编辑'])
+    })
+
+    it('停过一次、再点的那一次没停也没做成：不通过，不点第三次', async () => {
+      vi.useFakeTimers()
+      const { run, clicked } = exitingRun(2)
+      const failed = expect(switchBy(run, timing('退出编辑'), '退出编辑', 'exit', () => {})).rejects.toThrow('没有到阅读')
+      await vi.advanceTimersByTimeAsync(10)
+      stallPage(15_600)
+      await vi.advanceTimersByTimeAsync(15_000)
+      await failed
+      expect(clicked).toEqual(['退出编辑', '退出编辑'])
+    })
+  })
+
   it('切换的时限是 60 秒', () => {
     expect(SWITCH_TIMEOUT_MS).toBe(60_000)
   })
@@ -208,5 +276,94 @@ describe('点页头的按钮之前等它能按', () => {
   it('页头没有这个按钮：不等，当即说明', async () => {
     const { run } = editingRun(['退出编辑'], false)
     await expect(readyChromeButton(run, '保存')).rejects.toThrow('页头没有"保存"（页面 editing，编辑器 steady，容器上是 edit）')
+  })
+})
+
+describe('一项检查的时限只数页面在跑的时间', () => {
+  function freshRun(): SelftestRun {
+    return { host: {} as SelftestPageHost, checks: [], timings: [], deadline: Number.POSITIVE_INFINITY, budgetMs: 180_000 }
+  }
+
+  /** 开始一项检查：做到 finishAt 毫秒时有结果，不给就一直没有。交回这一次运行与它做完了没有 */
+  function started(finishAt?: number): { readonly run: SelftestRun, readonly passed: Promise<boolean>, readonly ended: () => boolean } {
+    vi.useFakeTimers()
+    const run = freshRun()
+    let done = false
+    const passed = check(run, 'page.editing', async () => new Promise<string>((resolve) => {
+      if (finishAt !== undefined)
+        setTimeout(resolve, finishAt, '编辑中')
+    })).then((result) => {
+      done = true
+      return result
+    })
+    return { run, passed, ended: () => done }
+  }
+
+  it('做得完：通过，说明照写', async () => {
+    const { run, passed } = started(3_500)
+    await vi.advanceTimersByTimeAsync(3_600)
+    expect(await passed).toBe(true)
+    expect(run.checks).toEqual([{ id: 'page.editing', pass: true, detail: '编辑中', ms: 3_500 }])
+  })
+
+  it('一直做不完：15 秒为止，不通过', async () => {
+    const { run, passed, ended } = started()
+    await vi.advanceTimersByTimeAsync(CHECK_TIMEOUT_MS - 200)
+    expect(ended()).toBe(false)
+    await vi.advanceTimersByTimeAsync(400)
+    expect(await passed).toBe(false)
+    expect(run.checks).toMatchObject([{ pass: false, detail: '15 秒内没有做完' }])
+  })
+
+  it('整页停住 15 秒多，醒来才轮到服务器的回应（托管 Mac #26）：停住的不算，照常通过，说明里写停了多久', async () => {
+    const { run, passed } = started(15_600)
+    await vi.advanceTimersByTimeAsync(10)
+    stallPage(15_533)
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(await passed).toBe(true)
+    expect(run.checks).toEqual([{ id: 'page.editing', pass: true, detail: '编辑中（其间整页停住 15.5 秒，没有算进时限）', ms: 15_600 }])
+  })
+
+  it('停住过、页面跑满 15 秒还是没有做完：不通过，说明里也写停了多久', async () => {
+    const { run, passed, ended } = started()
+    await vi.advanceTimersByTimeAsync(5_000)
+    stallPage(16_000)
+    await vi.advanceTimersByTimeAsync(9_800)
+    expect(ended()).toBe(false)
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(await passed).toBe(false)
+    expect(run.checks).toMatchObject([{ pass: false, detail: '15 秒内没有做完（其间整页停住 16 秒，没有算进时限）' }])
+  })
+
+  it('停过的一项做完，等页面再跑半秒才交回：停住时到点的计时器都轮到、页面变过样子，再做下一项', async () => {
+    const { passed } = started(10_000)
+    let paused = false
+    // 在途的心跳到时限，页面随后把“保存”变灰
+    setTimeout(() => setTimeout(() => {
+      paused = true
+    }, 300), 12_000)
+    let seen: boolean | undefined
+    void passed.then(() => {
+      seen = paused
+    })
+    stallPage(15_600)
+    await vi.advanceTimersByTimeAsync(400)
+    expect(seen, '页面还没有跑满半秒').toBeUndefined()
+    // 醒来又停一次：重新数
+    stallPage(15_600)
+    await vi.advanceTimersByTimeAsync(400)
+    expect(seen, '第二次醒来之后也要跑满半秒').toBeUndefined()
+    await vi.advanceTimersByTimeAsync(300)
+    expect(seen).toBe(true)
+  })
+
+  it('页面自己忙、一次占住几秒：不是停住，照算', async () => {
+    const { run, passed } = started(20_000)
+    for (let time = 0; time < 5; time += 1) {
+      stallPage(3_100)
+      await vi.advanceTimersByTimeAsync(0)
+    }
+    expect(await passed).toBe(false)
+    expect(run.checks).toMatchObject([{ pass: false, detail: '15 秒内没有做完' }])
   })
 })

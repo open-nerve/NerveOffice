@@ -1,6 +1,6 @@
 // 裁剪用例怎么核对画出来的颜色（doc-images.ts 的 expectCropPainted 用）：图片是样本 rgba-text.png，截图里隔几个像素取一点，照裁剪范围与尺寸算出那里应当
 // 是什么颜色，与画出来的比。右上那一块是半透明的：没选中时底下是白的，选中时底下铺着系统的选中色，macOS 上是浅蓝，Linux 的 Chromium 上是深蓝，透出来的
-// 不一样，所以照叠出来的颜色比，不看“像不像绿”。纯计算；系统的选中色由 doc-images.ts 在页面里读
+// 不一样，所以照叠出来的颜色比，不看“像不像绿”。纯计算；浏览器报的选中色由 doc-images.ts 在页面里读
 import type { Buffer } from 'node:buffer'
 
 /** 红、绿、蓝 */
@@ -17,6 +17,22 @@ const SAME = 24
 const STEP = 4
 /** 离两种颜色的交界多近就不看（像素）：交界处两种颜色混在一起 */
 const EDGE = 3
+
+/** SDK 拿到不带透明度的选中色时按几成画（docs-ui 1.0.1 的 _setSystemHighlightColorToStyle） */
+const OPAQUE_HIGHLIGHT_ALPHA = 0.3
+
+/**
+ * 选中的图片底下铺的颜色（纸是白的）。highlight 是浏览器报的系统选中色（background-color: highlight 的计算值）：
+ * 带透明度的 SDK 照着画，macOS 的浏览器与 Linux 的 Chromium 是这样；不带的按三成画，Linux 的 WebKit 是这样
+ */
+export function selectionOnWhite(highlight: string): Color {
+  const [, red, green, blue, alpha] = /^rgba?\((\d+), (\d+), (\d+)(?:, ([\d.]+))?\)$/.exec(highlight) ?? []
+  if (red === undefined || green === undefined || blue === undefined)
+    throw new Error(`认不出系统的选中色：${highlight}`)
+  const opacity = alpha === undefined ? OPAQUE_HIGHLIGHT_ALPHA : Number(alpha)
+  const onWhite = (channel: string): number => Math.round(Number(channel) * opacity + 255 * (1 - opacity))
+  return [onWhite(red), onWhite(green), onWhite(blue)]
+}
 
 /** 图片的一块截图（RGBA），与图片裁掉了多少 */
 export interface CropShot {
@@ -48,7 +64,7 @@ function over(name: Name, under: Color): Color {
   return [red * alpha + under[0] * (1 - alpha), green * alpha + under[1] * (1 - alpha), blue * alpha + under[2] * (1 - alpha)]
 }
 
-/** 画得不对的地方，对的为空；selection 是系统的选中色 */
+/** 画得不对的地方，对的为空；selection 是选中的图片底下铺的颜色（selectionOnWhite） */
 export function cropMismatches({ data, width, height, ...shot }: CropShot, selection: Color): string[] {
   const wrong: string[] = []
   for (let row = 0; row < height; row += STEP) {
