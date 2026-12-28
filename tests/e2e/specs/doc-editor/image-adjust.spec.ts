@@ -7,7 +7,7 @@
 //   文档打开时一张图片也没有的，存下的裁剪范围也是错的，一缩放就跳掉一大块）；
 // - 旋转：拖图片下面的手柄；
 // - 左上角压在表格上的（表格上面的图片改成四周型就是这样）照样能缩放、旋转，往表格里拖仍然不行；
-// - 左边的把手拖过页面左边线：停在边线上，右边不动（UR-095）；
+// - 左边的把手拖过页面左边线：停在边线上，右边不动；整张已经在页面外面的，照拖到的地方，宽度不成负数（UR-095）；
 // - 侧栏“文字环绕”里的“自动换行”与“距正文”（四周型）：字真的跟着排；
 // - 浮动工具栏的“删除”。
 // 每一样都核对撤销、重做，保存、重新打开之后一致。文档是回归样本 doc-all 的收敛形态，视口 1280×1400。用到探针与测试构建：标签 @test-build
@@ -520,6 +520,25 @@ test.describe('US-M6-05 旋转图片、绕排的细项与工具栏的删除', { 
       expect(drawingIn(await docSnapshot(page), INLINE).docTransform.size.width, '重开之后').toBeCloseTo(width, 0)
     })
   }
+
+  test('US-M6-05 用方向键把图片整张挪到页面左边外面，再拖右边的把手：照拖到的地方变宽，不会变成负的，图片还点得中；撤销重做；保存重开一致（DEF-120）', async ({ page }) => {
+    const documentId = await openDoc(page, 'adjust-outside')
+    const start = await drawingRect(page, FLOAT)
+    await selectImage(page, FLOAT)
+    // 样本里 64×64 的浮动图片紧贴着页面的左边；方向键一次挪 2 像素
+    for (let index = 0; index < 40; index++)
+      await page.keyboard.press('ArrowLeft')
+    const outside = { x: start.x - 80, y: start.y }
+    await expectDrawingAt(page, FLOAT, outside, '前提：整张在页面左边外面')
+    await expectImageStep(page, FLOAT, '拖右边的把手', async () => {
+      await selectImage(page, FLOAT)
+      await drag(page, { x: outside.x + start.width + 3, y: outside.y + start.height / 2 }, 10, 0)
+    }, { docTransform: { size: { width: expect.closeTo(start.width + 10, 0), height: expect.closeTo(start.height, 0) } } }, async () => expectImagePainted(page, FLOAT))
+    await selectImage(page, FLOAT)
+    await expectSavedAndReopened(page, documentId)
+    expect(drawingIn(await docSnapshot(page), FLOAT).docTransform.size.width, '重开之后').toBeCloseTo(start.width + 10, 0)
+    await expectImagePainted(page, FLOAT)
+  })
 
   test('US-M6-05 左上角压在表格上的四周型图片照样能缩放、旋转，占位留在原处；往表格里拖仍然不行并说明；撤销重做；保存重开一致', async ({ page }) => {
     const documentId = await openDoc(page, 'adjust-over-table')

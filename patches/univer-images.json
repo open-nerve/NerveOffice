@@ -37,9 +37,9 @@
       "entry": "lib/es/index.js",
       "originalEsSha256": "dc320e03d3a2d20453cf47e9f46cdd1317a426a0b62adb283a9e5671d2615da3",
       "originalCjsSha256": "b207f660b32ada04d8aeff67848035bdc6a898eafb2429469f9d17c4f4cd097b",
-      "patchedEsSha256": "ae03d49e9176ac36da70f4e87103c114a15555b86b149907c18de117eca37b8e",
+      "patchedEsSha256": "dde89e2c8d41d09f5192ef49ed3f499fd7779d5e91bf0afa1b882d39a00b33b8",
       "patch": "patches/@univerjs__engine-render@1.0.1.patch",
-      "patchSha256": "52abcd74381c2f7e93f3ad22b2845e51b330e82af0970e15d7a990453b110df2"
+      "patchSha256": "8e29e7fe9b83b3c1c982990b3d275f751dce0050c03b8121b593416bb05d92e6"
     },
     {
       "package": "@univerjs/sheets-drawing",

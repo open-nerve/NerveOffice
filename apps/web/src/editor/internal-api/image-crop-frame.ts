@@ -2,7 +2,11 @@
 // 缩放，页面重新居中；撤销、重做图片自己的缩放、挪动、旋转与翻转。SDK 1.0.1 只照数据重摆图片，裁剪框留在原地，接着确定（缩放画布时 SDK 自己确定），裁出来的
 // 就不是框里的那一块。这里让图片仍画整张，裁剪框跟着它，始终框着图片上的同一块；按 Esc 取消时 SDK 把图片放回打开裁剪时的地方，重摆过的改放到重摆之后
 // 该在的地方。
-// 图片重摆成什么样由 SDK 定，这里只看画布上的结果：宽高变了，画布上的裁剪范围按同样的倍数跟着变（engine-render 的 Image 自己做），所以不读各自的数据。
+// 图片重摆成什么样由 SDK 定，这里只看画布上的结果。只有裁剪范围要照数据放回去：宽高一变，画布上的 Image 按前后之比把自己的裁剪范围也乘一次
+// （engine-render 的 _updateSrcRectByTransform），与数据里的常常对不上，下一次缩放、裁剪又从对不上的算起——
+// - 文字文档里 SDK 先摆成插入时记下的尺寸、放上数据里的，再摆成排版的尺寸，多乘了一次；
+// - 表格里横跨的行列全隐藏过，宽高到过 0，再也乘不回来；
+// - 裁剪框开着时选过比例的，画布上已经换成了新的，数据里还没有。
 //
 // 裁剪框开着时也可以拖图片自己：裁剪框只认边上的 8 像素，在框里按下去点中的是图片；图片自己的把手也还在。这样拖是要换一换框里露出哪一块。SDK 1.0.1 一
 // 松手就把画布上的写进数据，而这时画的是整张：数据一变又照它重摆图片，裁剪过的每拖一次就宽一截。这里不让松手的那一次写：图片只在画面上挪动、缩放，裁剪框
@@ -11,8 +15,9 @@
 //
 // 确定之后 SDK 靠“数据变了”来把图片摆成框里的那一块。数据没有变时（打开之后什么也没动，挪过去又挪回来，只转了直角），表格里没有人重摆它，这里补上
 import type { IDisposable, IDrawingSearch, Univer } from '@univerjs/core'
+import type { IImageData } from '@univerjs/drawing'
 import type { Observable, Subscription } from 'rxjs'
-import { DisposableCollection, DrawingTypeEnum, toDisposable } from '@univerjs/core'
+import { DisposableCollection, DrawingTypeEnum, ICommandService, toDisposable } from '@univerjs/core'
 import { getDrawingShapeKeyByDrawingSearch, IDrawingManagerService } from '@univerjs/drawing'
 import { BaseObject, Image as DrawingImage, IRenderManagerService } from '@univerjs/engine-render'
 import { afterCommand, beforeCommand, cancelCommands } from './commands.ts'
@@ -108,9 +113,9 @@ export function imageOnCanvas(univer: Univer, search: IDrawingSearch): { readonl
 }
 
 /**
- * 裁剪框开着时，图片重摆之后让裁剪框跟着它；拖图片自己只在画面上动。notices 是这类编辑器里 SDK 重摆图片之后的通知；turn 是怎么把角度写进数据，不给时像
- * SDK 的侧栏那样通知（表格，文字文档不收只带角度的）。要在渲染完成之后装上：drawing-ui 那时才订阅同样的通知、监听裁剪的操作，排在它后面才是“摆好之后”
- * “打开之后”。交回撤掉
+ * 图片重摆之后，画布上的裁剪范围照数据放回去；裁剪框开着时跟着图片走，图片看不见了就收起来；拖图片自己只在画面上动。notices 是这类编辑器里 SDK 重摆图片
+ * 之后的通知；turn 是怎么把角度写进数据，不给时像 SDK 的侧栏那样通知（表格，文字文档不收只带角度的）。要在渲染完成之后装上：drawing-ui 那时才订阅同样的
+ * 通知、监听裁剪的操作，排在它后面才是“摆好之后”“打开之后”。交回撤掉
  */
 export function keepCropFrame(univer: Univer, unitId: string, notices: readonly PlacementNotice[], turn?: TurnImage): IDisposable {
   const injector = injectorOf(univer)
@@ -219,15 +224,22 @@ export function keepCropFrame(univer: Univer, unitId: string, notices: readonly 
     // SDK 关裁剪框时已经画好选中框，那时图片还在原来的地方
     sceneOf(univer, unitId)?.getTransformer()?.refreshControls()
   }))
-  const follow = (placed: readonly IDrawingSearch[]): void => {
-    for (const drawing of placed.filter(item => item.unitId === unitId)) {
+  const follow = (images: readonly IDrawingSearch[]): void => {
+    for (const drawing of images.filter(item => item.unitId === unitId)) {
       if (confirming?.search.drawingId === drawing.drawingId && confirming.search.subUnitId === drawing.subUnitId)
         confirming = undefined
       const { image, frame } = imageOnCanvas(univer, drawing)
+      const { srcRect } = (drawings.getDrawingByParam(drawing) ?? {}) as Partial<IImageData>
+      image?.setSrcRect(srcRect)
       if (cropping === undefined || image === undefined || frame === undefined)
         continue
-      const { srcRect } = image
-      const state = image.getState()
+      const placed: Placed = { state: image.getState(), srcRect }
+      // 横跨的行列全隐藏了，图片看不见了，没有东西可框：像按了 Esc 那样收起裁剪框。留着的话，照 0 倍跟着变，再显示时框就算不出来了
+      if (image.width <= 0 || image.height <= 0) {
+        cropping = { ...cropping, placed }
+        injector.get(ICommandService).syncExecuteCommand(CLOSE_CROP, { isCancel: true })
+        continue
+      }
       image.openRenderByCropper()
       const base = poseOf(image)
       // 拖图片自己挪过、放大过的，跟着重摆的一起走；没有拖过的就在重摆成的地方
@@ -237,7 +249,7 @@ export function keepCropFrame(univer: Univer, unitId: string, notices: readonly 
       const transformer = sceneOf(univer, unitId)?.getTransformer()
       transformer?.clearCopperControl()
       transformer?.createControlForCopper(frame)
-      cropping = { ...cropping, base, whole, placed: { state, srcRect } }
+      cropping = { ...cropping, base, whole, placed }
     }
   }
   for (const notice of notices) {

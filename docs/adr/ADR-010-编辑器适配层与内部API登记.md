@@ -738,7 +738,7 @@ Codex 合并前评审 CX2：文字文档改了“段落设置”的行距之后�
 
 - **design（UR-048 的补充，DEF-111）**：对话框打开之前的焦点元素，改在渲染“由关变开”的那一刻记。原来只在 Radix 的 `onOpenAutoFocus` 里记，里面有输入框自己取走焦点的对话框（两类编辑器的“搜索功能”）不会通知它，关上之后接着打的字丢了。还给谁、什么时候不还照旧。说明文件 `patches/univer-dialog-focus.json`。
 - **docs-ui（UR-091，DEF-114）**：`disableMenuWhenNoDocRange` 一订阅就按现在的选区先算一次。说明文件 `patches/univer-native-focus.json`。
-- **不打补丁的一处**：`keepCropFrame`（`internal-api/image-crop-frame.ts`，经 `common-ui.ts`）从 `doc-image-crop.ts` 里分出来，两类编辑器共用。它只看画布上的结果，不读各自的数据；由调用处说明这类编辑器里 SDK 重摆图片之后的通知是哪几种。表格退出编辑之前先关上裁剪框、写进去（DEF-113）。
+- **不打补丁的一处**：`keepCropFrame`（`internal-api/image-crop-frame.ts`，经 `common-ui.ts`）从 `doc-image-crop.ts` 里分出来，两类编辑器共用。图片摆在哪里、多大只看画布上的结果，裁剪范围照数据放回画布；由调用处说明这类编辑器里 SDK 重摆图片之后的通知是哪几种。表格退出编辑之前先关上裁剪框、写进去（DEF-113）。
 - **拖图片自己**（产品代码的复验 N1）：裁剪框开着时，SDK 一松手就把画着的整张写进数据。`keepCropFrame` 另听画布把手的 `changeStart$`、`changeEnd$`，这期间写位置与尺寸的四条命令不让执行（`cancelCommands`，`internal-api/commands.ts`：命令执行之前先问，与 Facade 的取消一样抛 `CanceledError`）；转图片时只把角度写进数据，怎么写由调用处给。`changeEnd$` 在按下之后才订阅：SDK 各处的订阅都更早，轮到平台时它们已经写过了。
 - **跨模块**：design、docs-ui 两类编辑器共用，表格的对话框、查找、面板编辑框、图片用例一起回归（Chromium 159 条）。
 - **测试**：`design-dialog-focus.test.tsx` 加 4 条、`doc-format-menu-disabled.test.ts`、`image-crop-frame.test.ts`；浏览器 `doc-editor/feature-search`、`editor/dialog-focus`、`editor/image-crop`。都先看到失败。
@@ -751,10 +751,10 @@ Codex 合并前评审 CX2：文字文档改了“段落设置”的行距之后�
 - **find-replace（UR-092，DEF-116）**：`FindReplaceModel` 记下上次搜索用的条件，面板上现在的与它不同就作废。ES 与 CJS，说明文件 `patches/univer-find-replace-focus.json`。
 - **docs-ui 与 ui（UR-093，DEF-117）**：浏览器没有让写剪贴板时，`IClipboardInterfaceService.write` 交回 `false`；剪切据此不删，等写的时候正文变了也不删。`write` 的声明没有改，只有剪切看它。docs-ui 是 ES 与 CJS（`patches/univer-native-focus.json`），ui 照 ADR-022 只改 ES（`patches/univer-images.json`）。
 - **drawing-ui 与 engine-render（UR-094，DEF-118）**：图片的裁剪范围记的是图片自己的上下左右；`Image` 加 `shownSrcRect`，给出画面上的，裁剪框的打开与写回按它换算。照 ADR-022 只改 ES。平台的 `keepCropFrame` 另认翻转。
-- **engine-render（UR-095，DEF-120）**：图片的把手拖过边线之后，宽高从边线量起，照上游 1.7.0 的公式。
-- **不打补丁的一处（DEF-119）**：`scaleSheetImageCrops`（`internal-api/sheet-image-crop.ts`，经 `ui.ts`）让表格里裁剪过的图片在不拖把手改大小时，裁剪范围跟着变。换算与文字文档共用（`crop-range.ts`）；随单元格改大小的一条用 SDK 留的扩展口 `SheetDrawingTransformPlanService`。
+- **engine-render（UR-095，DEF-120）**：图片的把手拖过边线之后，宽高从边线量起，照上游 1.7.0 的公式；整张已经在边线外面的不夹，1.7.0 没有这个条件。
+- **不打补丁的一处（DEF-119）**：`scaleSheetImageCrops`（`internal-api/sheet-image-crop.ts`，经 `ui.ts`）让表格里裁剪过的图片在不拖把手改大小时，裁剪范围跟着变。换算与文字文档共用（`crop-range.ts`），横竖各算各的；随单元格改大小的一条用 SDK 留的扩展口 `SheetDrawingTransformPlanService`。横跨的行列全隐藏时 SDK 把尺寸算成 0，裁剪范围不动，再显示时同最近一次看得见的尺寸比。
 - **跨模块**：五个包两类编辑器共用，查找替换、剪切、裁剪的用例两边一起回归。
-- **测试**：`find-replace-conditions.test.ts`、`doc-cut.test.ts`、`image-crop-frame.test.ts`；浏览器 `doc-editor/find-replace`、`doc-editor/clipboard-entries`、`editor/features`、`editor/capabilities-formatting`、`editor/image-crop`。都先看到失败。
+- **测试**：`find-replace-conditions.test.ts`、`doc-cut.test.ts`、`image-crop-frame.test.ts`、`sheet-image-crop.test.ts`、`engine-render-page-edge.test.ts`；浏览器 `doc-editor/find-replace`、`doc-editor/clipboard-entries`、`doc-editor/image-adjust`、`editor/features`、`editor/capabilities-formatting`、`editor/image-crop`。都先看到失败。
 - **移除条件**：同各自的 UR。
 
 ### Codex 评审（P3、P4）之后的改动（2026-12-28）

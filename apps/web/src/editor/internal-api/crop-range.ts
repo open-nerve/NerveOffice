@@ -2,16 +2,27 @@
 // 各裁掉多少像素，随图片现在的尺寸算：尺寸变成几倍，它也要变成几倍，不然裁掉的又露出一截
 import type { ISrcRect, Nullable } from '@univerjs/core'
 
-/** 图片现在的尺寸，算不出倍数的一边没有 */
+/** 图片的尺寸；不知道多大的一边没有 */
 export interface ImageSize {
   readonly width?: Nullable<number>
   readonly height?: Nullable<number>
 }
 
-/** 尺寸由 before 变成 after，裁剪范围是多少；没有裁剪过、缺了尺寸的为 undefined */
+/** 看得见的一边有多长；没有写的、算成 0 或者负的（横跨的行列都隐藏了，SDK 就这样算）都不算 */
+export function visibleLength(length: Nullable<number>): number | undefined {
+  return length !== undefined && length !== null && length > 0 ? length : undefined
+}
+
+/** 一边由 before 变成 after 是几倍；有一头不知道时照旧 */
+function times(before: Nullable<number>, after: Nullable<number>): number {
+  const [was, now] = [visibleLength(before), visibleLength(after)]
+  return was === undefined || now === undefined ? 1 : now / was
+}
+
+/** 尺寸由 before 变成 after，裁剪范围是多少，横竖各算各的；没有裁剪过、用不着改的为 undefined */
 export function scaledCrop(srcRect: Nullable<ISrcRect>, before: Nullable<ImageSize>, after: Nullable<ImageSize>): ISrcRect | undefined {
-  const [x, y] = [(after?.width ?? Number.NaN) / (before?.width ?? 0), (after?.height ?? Number.NaN) / (before?.height ?? 0)]
-  if (srcRect === undefined || srcRect === null || !Number.isFinite(x) || !Number.isFinite(y))
+  const [x, y] = [times(before?.width, after?.width), times(before?.height, after?.height)]
+  if (srcRect === undefined || srcRect === null || (x === 1 && y === 1))
     return undefined
   const { left = 0, top = 0, right = 0, bottom = 0 } = srcRect
   return { ...srcRect, left: left * x, top: top * y, right: right * x, bottom: bottom * y }

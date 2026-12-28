@@ -4,7 +4,7 @@ import type { ISheetImage } from '@univerjs/sheets-drawing'
 import { DrawingTypeEnum, ICommandService, ImageSourceType, IUniverInstanceService, LocaleType, RANGE_TYPE, RedoCommand, UndoCommand, Univer, UniverInstanceType } from '@univerjs/core'
 import { IDrawingManagerService, UniverDrawingPlugin } from '@univerjs/drawing'
 import { UniverRenderEnginePlugin } from '@univerjs/engine-render'
-import { InsertColByRangeCommand, RemoveColByRangeCommand, SetColWidthCommand, SetRowHeightCommand, SetWorksheetRowAutoHeightMutation, SheetSkeletonService, UniverSheetsPlugin } from '@univerjs/sheets'
+import { InsertColByRangeCommand, INTERCEPTOR_POINT, RemoveColByRangeCommand, SetColHiddenCommand, SetColWidthCommand, SetRowHeightCommand, SetRowHiddenCommand, SetSpecificColsVisibleCommand, SetSpecificRowsVisibleCommand, SetWorksheetRowAutoHeightMutation, SheetInterceptorService, SheetSkeletonService, UniverSheetsPlugin } from '@univerjs/sheets'
 import { drawingPositionToTransform, ISheetDrawingService, SetSheetDrawingCommand, SheetDrawingAnchorType, UniverSheetsDrawingPlugin } from '@univerjs/sheets-drawing'
 import { afterEach, describe, expect, it } from 'vitest'
 import { editorIdentityOverride } from '../identity/editor-authz-io.service.ts'
@@ -75,7 +75,11 @@ function setup(placement: SheetDrawingAnchorType, { srcRect = CROP, scaled = tru
     expect(second).toMatchObject({ srcRect: cut, transform })
     return { width: transform?.width, height: transform?.height, crop: cut }
   }
-  return { run, image }
+  /** 筛掉这几行：筛选插件就是这样告诉表格的，不经过命令 */
+  const filterOut = (rows: ReadonlySet<number>): void => {
+    opened.unshift(injector.get(SheetInterceptorService).intercept(INTERCEPTOR_POINT.ROW_FILTERED, { handler: (filtered, { row }) => filtered === true || rows.has(row) }))
+  }
+  return { run, image, filterOut }
 }
 
 const kept = (width: number, height: number) => ({ width, height, crop: { left: expect.closeTo(24 * width / 120) as number, top: expect.closeTo(8 * height / 80) as number, right: 0, bottom: 0 } })
@@ -105,6 +109,57 @@ describe('裁剪过的图片，不拖把手改了大小：裁剪范围按同样�
     const autoHeight = (height: number) => ({ ...TARGET, rowsAutoHeightInfo: [{ row: 3, autoHeight: height }] })
     await run(SetWorksheetRowAutoHeightMutation.id, autoHeight(60))
     expect(image()).toEqual(kept(120, 120))
+    await run(SetWorksheetRowAutoHeightMutation.id, autoHeight(20))
+    expect(image()).toEqual(kept(120, 80))
+  })
+
+  /** 图片横跨的几列、几行 */
+  const COLUMNS = { ...TARGET, ranges: [{ ...ALL, startColumn: 2, endColumn: 4 }] }
+  const ROWS = { ...TARGET, ranges: [{ ...ALL, startRow: 2, endRow: 6 }] }
+  const hidden = (size: { readonly width?: number, readonly height?: number }) => ({ ...kept(120, 80), ...size })
+
+  it.each([
+    ['几列', SetColHiddenCommand.id, SetSpecificColsVisibleCommand.id, COLUMNS, { width: 0 }],
+    ['几行', SetRowHiddenCommand.id, SetSpecificRowsVisibleCommand.id, ROWS, { height: 0 }],
+  ] as const)('随单元格：横跨的%s全隐藏了，尺寸算成 0，裁剪范围不动；再显示、撤销隐藏之后都是原来的', async (_name, hide, show, params, size) => {
+    const { run, image } = setup(SheetDrawingAnchorType.Both)
+    await run(hide, params)
+    expect(image()).toEqual(hidden(size))
+    await run(show, params)
+    expect(image()).toEqual(kept(120, 80))
+    await run(hide, params)
+    await run(UndoCommand.id)
+    expect(image()).toEqual(kept(120, 80))
+  })
+
+  const MIDDLE = { ...TARGET, range: { ...ALL, startColumn: 3, endColumn: 3, rangeType: RANGE_TYPE.COLUMN } }
+
+  it('随单元格：隐藏着的时候删掉中间一列，再显示出来，裁剪范围照新的宽度', async () => {
+    const { run, image } = setup(SheetDrawingAnchorType.Both)
+    await run(SetColHiddenCommand.id, COLUMNS)
+    await run(RemoveColByRangeCommand.id, MIDDLE)
+    expect(image()).toEqual(hidden({ width: 0 }))
+    await run(SetSpecificColsVisibleCommand.id, { ...TARGET, ranges: [{ ...ALL, startColumn: 2, endColumn: 3 }] })
+    expect(image()).toEqual(kept(70, 80))
+  })
+
+  it('随单元格：行全隐藏着，删掉中间一列：左右照新的宽度，上下不动；行再显示出来，都对', async () => {
+    const { run, image } = setup(SheetDrawingAnchorType.Both)
+    await run(SetRowHiddenCommand.id, ROWS)
+    await run(RemoveColByRangeCommand.id, MIDDLE)
+    expect(image()).toEqual({ ...kept(70, 80), height: 0 })
+    await run(SetSpecificRowsVisibleCommand.id, ROWS)
+    expect(image()).toEqual(kept(70, 80))
+  })
+
+  it('随单元格：横跨的行全被筛掉，别处的自动行高才让 SDK 重算；不筛了，行高再变一次，裁剪范围还是原来的', async () => {
+    const { run, image, filterOut } = setup(SheetDrawingAnchorType.Both)
+    const rows = new Set([2, 3, 4, 5, 6])
+    const autoHeight = (height: number) => ({ ...TARGET, rowsAutoHeightInfo: [{ row: 0, autoHeight: height }] })
+    filterOut(rows)
+    await run(SetWorksheetRowAutoHeightMutation.id, autoHeight(30))
+    expect(image()).toEqual(hidden({ height: 0 }))
+    rows.clear()
     await run(SetWorksheetRowAutoHeightMutation.id, autoHeight(20))
     expect(image()).toEqual(kept(120, 80))
   })

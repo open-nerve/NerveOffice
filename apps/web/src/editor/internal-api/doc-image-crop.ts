@@ -3,14 +3,11 @@
 // - 缩放时 docs-drawing-ui 写进文档的只有尺寸；裁剪范围由 drawing-ui 另写一次，从画布上的图片读。两边各按文档登记一次，谁先看打开时有没有图片：
 //   有图片时 drawing-ui 在前，读到的是对的；一张也没有时（新文档）它在后，读到的已经被改过，裁剪范围跳掉一大块。scaleDocImageCrops 把裁剪范围
 //   接进改尺寸的同一次变更；
-// - 照数据摆放图片时，画布上的 Image 按前后尺寸之比再缩一次自己的裁剪范围（engine-render 的 _updateSrcRectByTransform）。每改一次图片，SDK 先摆成
-//   插入时记下的尺寸（数据里的 transform，之后不再更新）、放上数据里的裁剪范围，再摆成排版的尺寸，画出来的就偏了，下一次缩放、裁剪又从偏了的算起。
-//   keepDocImageCrops 在摆好之后照数据放回去。
-// 裁剪框开着时重新排版、撤销图片自己的缩放：裁剪框跟着图片走；拖图片自己：只在画面上动（image-crop-frame.ts，UR-088，与表格共用）
+// - 照数据摆放图片时，画布上的 Image 按前后尺寸之比再缩一次自己的裁剪范围。每改一次图片，SDK 先摆成插入时记下的尺寸（数据里的 transform，之后不再
+//   更新）、放上数据里的裁剪范围，再摆成排版的尺寸，画出来的就偏了。摆好之后照数据放回去。
+// 后一样，与裁剪框开着时重新排版、撤销图片自己的缩放、拖图片自己，都在 image-crop-frame.ts（UR-088，与表格共用），由 keepDocImageCrops 装上
 import type { IDisposable, IDocumentData, ISrcRect, JSONXActions, Nullable, Univer } from '@univerjs/core'
-import type { IImageData } from '@univerjs/drawing'
-import { DisposableCollection, ICommandService, JSON1, JSONX, toDisposable } from '@univerjs/core'
-import { IDrawingManagerService } from '@univerjs/drawing'
+import { ICommandService, JSON1, JSONX } from '@univerjs/core'
 import { scaledCrop } from './crop-range.ts'
 import { imageOnCanvas, keepCropFrame } from './image-crop-frame.ts'
 import { injectorOf } from './injector.ts'
@@ -59,24 +56,12 @@ export function scaleDocImageCrops(drawings: IDocumentData['drawings'], actions:
 }
 
 /**
- * SDK 每次照数据摆放图片之后，把画布上的裁剪范围放回数据里的那一份；正在裁剪的，裁剪框跟着图片走。要在渲染完成之后装上：drawing-ui 那时才订阅同一个
- * 通知，排在它后面才是“摆好之后”。交回撤掉
+ * SDK 每次照数据摆放图片之后，把画布上的裁剪范围放回数据里的那一份；正在裁剪的，裁剪框跟着图片走。要在渲染完成之后装上（keepCropFrame）。交回撤掉
  */
 export function keepDocImageCrops(univer: Univer, unitId: string): IDisposable {
-  const injector = injectorOf(univer)
-  if (!injector.has(IDrawingManagerService))
-    return toDisposable(() => {})
-  const drawings = injector.get(IDrawingManagerService)
-  const kept = new DisposableCollection()
-  kept.add(toDisposable(drawings.refreshTransform$.subscribe((placed) => {
-    for (const drawing of placed.filter(item => item.unitId === unitId))
-      imageOnCanvas(univer, drawing).image?.setSrcRect((drawings.getDrawingByParam(drawing) as Nullable<Partial<IImageData>>)?.srcRect)
-  })))
-  // 裁剪框按画布上的裁剪范围算整张画在哪里：排在上面放回去之后
-  kept.add(keepCropFrame(univer, unitId, ['refreshTransform$'], ({ drawingId }, angle) => {
-    injector.get(ICommandService).syncExecuteCommand(TRANSFORM, { unitId, subUnitId: unitId, drawings: [{ drawingId, key: 'angle', value: angle }] })
-  }))
-  return kept
+  return keepCropFrame(univer, unitId, ['refreshTransform$'], ({ drawingId }, angle) => {
+    injectorOf(univer).get(ICommandService).syncExecuteCommand(TRANSFORM, { unitId, subUnitId: unitId, drawings: [{ drawingId, key: 'angle', value: angle }] })
+  })
 }
 
 /** 这几张图片里有没有正在裁剪的 */

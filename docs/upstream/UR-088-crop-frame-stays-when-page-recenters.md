@@ -55,7 +55,9 @@
 
 - 单元测试 `internal-api/doc-image-crop.test.ts`：SDK 真实的画布、图片、把手与裁剪控制器，没有裁剪过、裁剪过、裁剪过又转过 30 度、锚点在单元格里的各一遍；处理之前失败。
 - 浏览器用例 `specs/doc-editor/image-adjust.spec.ts`：关上侧栏、窗口变窄、裁剪时撤销图片的缩放、锚点在单元格里的旧图片各一条，撤销、重做、保存重开都核对；缩放画布一条，核对到撤销、重做。处理之前失败。
-- 表格：`internal-api/image-crop-frame.test.ts`（SDK 真实的三个控制器、画布与把手），浏览器用例 `specs/editor/image-crop.spec.ts` 的撤销放大、撤销挪动各一条，回车与 Esc 都核对。处理之前失败。只动画布上的图片与框，不照数据放回裁剪范围：表格的图片可以随单元格缩放，那时 SDK 只改画布、不改数据。
+- 表格：`internal-api/image-crop-frame.test.ts`（SDK 真实的三个控制器、画布与把手），浏览器用例 `specs/editor/image-crop.spec.ts` 的撤销放大、撤销挪动各一条，回车与 Esc 都核对。处理之前失败。
+- 重摆之后先照数据放回画布上的裁剪范围，再算整张画在哪里（[UR-083](UR-083-crop-range-not-scaled-with-size.md)）：选过裁剪比例的，画布上已经换成了新的，数据里还没有，这时别处的自动行高才到，照画布上的算会把图片横着拉宽三倍多。单元测试一条，处理之前失败。
+- 裁剪框开着时图片横跨的行列全隐藏了（按快捷键撤销“取消隐藏”就会这样），图片看不见了，没有东西可框：像按了 Esc 那样收起裁剪框。留着的话照 0 倍跟着变，再显示时框就算不出来。单元测试两条，处理之前失败。
 - 拖图片自己：上面两份单元测试各加一组，图片的拖动、把手与旋转手柄都用 SDK 真实的 `Transformer`，文字文档另用真实的 `DocDrawingTransformerController`；`doc-table-guards.test.ts` 一条。处理之前失败。浏览器用例 `specs/editor/image-crop.spec.ts` 一条，`specs/doc-editor/image-adjust.spec.ts` 嵌入型、四周型各一条：挪动、拖把手、旋转，回车与 Esc，撤销、重做、保存重开。
 - 数据没有变、整张伸在边线外面、还没确定又重摆：两份单元测试另加几组，处理之前失败。写数据的替身照 SDK 改真：表格的由真实的图片服务算改了哪几张，没有变化就不通知；文字文档的，嵌入型只写裁剪范围与尺寸，浮动的只写挪了多少。浏览器用例 `specs/editor/image-crop.spec.ts` 两条（什么也不动就回车，接着拖；紧贴第一行的），`specs/doc-editor/image-adjust.spec.ts` 两条（放大之后关上侧栏；裁掉的左边伸到页面外面的）。
 - 上游修好之后，去掉这一处，上面的用例仍须通过。

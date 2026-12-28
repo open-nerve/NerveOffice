@@ -5,7 +5,7 @@
 // - 裁剪框开着时拖图片自己（在框里按住图片，或者图片自己的把手）：换的是框里露出哪一块，松手时什么也不写，图片不变形；整张伸到表格边线外面时也一样；
 // - 打开裁剪框什么也不动就按回车：画面上还是裁好的样子，接着拖动不变形；
 // - 翻转过的图片（UR-094、DEF-118）：框着哪一块就留下哪一块，按截图核对留下的那一块画面没有变。
-// 裁剪过的图片不拖把手改大小（右侧面板里填宽度，随单元格改大小），裁掉的也不再露出来（DEF-119）。
+// 裁剪过的图片不拖把手改大小（右侧面板里填宽度，随单元格改大小），裁掉的也不再露出来；横跨的几列隐藏过再显示，裁剪范围还在（DEF-119）。
 // 用到探针（只在测试构建里）：标签 @test-build
 import type { Page } from '@playwright/test'
 import type { Buffer } from 'node:buffer'
@@ -331,6 +331,48 @@ test.describe('US-M5-05 裁剪浮动图片', { tag: '@test-build' }, () => {
     await saveAndWait(page)
     await reloadAndEnterEditing(page, 'steady')
     expect((await firstImage(page)).data).toEqual(cropped(40, 200, 120))
+  })
+
+  test('US-M5-05 裁剪过的图片设成随单元格改大小：横跨的几列隐藏再显示、隐藏再撤销，裁剪范围都还在；接着挪动，尺寸与裁剪范围都不变；保存重开一致（DEF-119）', async ({ page }) => {
+    const { documentId } = await prepareImageDocument(page)
+    await openAndEnterEditing(page, documentId, 'steady')
+    await openCrop(page, 20)
+    await page.keyboard.press('Enter')
+    await expect.poll(async () => (await firstImage(page)).data, { message: '前提：裁掉左边 20，剩下 100×80' }).toEqual(cropped(20, 100, 80))
+    await chooseFromImageMenu(page, '编辑')
+    await page.locator('[data-u-comp="sidebar"]').getByText('与单元格一起移动和调整大小', { exact: true }).click()
+    await expect.poll(async () => (await firstImage(page)).data, { message: '前提：随单元格改大小' }).toMatchObject({ anchorType: '1' })
+    const { from, to } = (await firstImage(page)).data.sheetTransform
+    const execute = async (command: string, params: object = {}): Promise<void> => {
+      expect(await page.evaluate(async ([id, given]) => {
+        const api = window.__nerveEditorProbe?.univerAPI
+        const workbook = api?.getActiveWorkbook()
+        return api?.executeCommand(id, { unitId: workbook?.getId(), subUnitId: workbook?.getActiveSheet().getSheetId(), ...given })
+      }, [command, params] as const)).toBe(true)
+    }
+    const columns = { ranges: [{ startRow: 0, endRow: 0, startColumn: from.column, endColumn: to.column }] }
+    for (const [name, back] of [
+      ['再显示', async () => execute('sheet.command.set-col-visible-on-cols', columns)],
+      ['撤销隐藏', async () => execute('univer.command.undo')],
+    ] as const) {
+      await test.step(`横跨的几列隐藏，${name}`, async () => {
+        await execute('sheet.command.set-col-hidden', columns)
+        await expect.poll(async () => (await firstImage(page)).data, { message: '隐藏了，裁剪范围不动' }).toEqual(cropped(20, 0, 80))
+        await back()
+        await expect.poll(async () => (await firstImage(page)).data, { message: name }).toEqual(cropped(20, 100, 80))
+      })
+    }
+
+    // 拖完 SDK 从画布上读尺寸与裁剪范围写进数据
+    await deselect(page)
+    const before = await firstImage(page)
+    await selectAt(page, centerOf(before.rect))
+    await drag(page, centerOf(before.rect), 40, 30)
+    await expect.poll(async () => (await firstImage(page)).data.transform.left, { message: '挪动了' }).toBeCloseTo(before.data.transform.left + 40, 0)
+    expect((await firstImage(page)).data).toEqual(cropped(20, 100, 80))
+    await saveAndWait(page)
+    await reloadAndEnterEditing(page, 'steady')
+    expect((await firstImage(page)).data).toEqual(cropped(20, 100, 80))
   })
 
   for (const { name, change, grab } of [

@@ -250,6 +250,77 @@ describe('表格里裁剪框开着时，撤销图片自己的缩放、挪动与�
   })
 })
 
+describe('别处的行列一变，图片的位置、尺寸当即写进数据，SDK 只通知重摆（refreshTransform$）', () => {
+  const AT = { left: 300, top: 200, width: 100, height: 80, angle: 0 }
+  const CUT = { left: 20, top: 10, right: 0, bottom: 0 }
+  /** sheets-drawing 1.0.1 只写位置与尺寸，裁剪范围由 sheet-image-crop.ts 写：没有给的不变 */
+  const place = ({ drawings }: ReturnType<typeof crop>, transform: Placement, srcRect: Crop | null = CUT): void => {
+    Object.assign(drawings.getDrawingByParam(SEARCH) ?? {}, { srcRect })
+    drawings.refreshTransform([{ ...SEARCH, transform }] as never)
+  }
+
+  it('随单元格变宽：裁剪框也跟着，确定之后正是框里的那一块', () => {
+    const opened = crop({ srcRect: CUT })
+    const { frame, image, dragLeftEdge, close } = opened
+    dragLeftEdge(40)
+    place(opened, { ...AT, width: 200 }, { ...CUT, left: 40 })
+    expect([frame.width, frame.height]).toEqual(closely([120, 80]))
+    const chosen = box(frame)
+    close()
+    expect(box(image)).toEqual(near(chosen))
+    expect(sides(image.srcRect as Crop)).toEqual(closely([120, 10, 0, 0]))
+  })
+
+  it('选了 1:1，这时自动行高才到：整张与裁剪框一起往下挪，都没有变形；回车写进去的正是框里的那一块', () => {
+    const opened = crop({ srcRect: CUT })
+    const { image, scene, cropToSquare, close, saved } = opened
+    cropToSquare()
+    const frame = scene.getObject(`${KEY}-crop`) as ImageCropperObject
+    const [whole, chosen] = [box(image), box(frame)]
+    expect([whole.width, whole.height, chosen.width, chosen.height], '前提：整张 120×90，框是正方形').toEqual(closely([120, 90, 90, 90]))
+    place(opened, { ...AT, top: 230 })
+    expect(box(image)).toEqual(near({ ...whole, top: whole.top + 30 }))
+    expect(box(frame)).toEqual(near({ ...chosen, top: chosen.top + 30 }))
+    close()
+    expect(box(saved().transform)).toEqual(near({ ...chosen, top: chosen.top + 30 }))
+    expect(sides(saved().srcRect)).toEqual(closely([15, 0, 15, 0]))
+  })
+
+  it.each([
+    ['横跨的列隐藏了', { width: 0 }],
+    ['横跨的行隐藏了', { height: 0 }],
+  ])('%s，再显示出来：画布上的裁剪范围还是数据里的，接着挪一下写进去的也是', (_name, hidden) => {
+    const opened = crop({ srcRect: CUT })
+    const { image, close, dragImage, saved } = opened
+    close({ isCancel: true })
+    place(opened, { ...AT, ...hidden })
+    place(opened, AT)
+    expect(sides(image.srcRect as Crop)).toEqual(sides(CUT))
+    dragImage(20, 0)
+    expect([box(saved().transform), sides(saved().srcRect)]).toEqual([{ left: 320, top: 200, width: 100, height: 80 }, sides(CUT)])
+  })
+
+  // 快捷键撤销“取消隐藏”就会这样
+  it.each([
+    ['没有裁剪过', null],
+    ['裁剪过', CUT],
+  ])('裁剪框开着时横跨的列隐藏了（%s）：图片看不见了，裁剪框收起来，一样也不写；再显示出来还是原来的样子，照常裁剪', (_name, srcRect) => {
+    const opened = crop({ srcRect })
+    const { image, scene, dragLeftEdge, open, close, saved, writes } = opened
+    dragLeftEdge(40)
+    place(opened, { ...AT, width: 0 }, srcRect)
+    expect(scene.getObject(`${KEY}-crop`)).toBeUndefined()
+    expect(writes).toEqual([])
+    place(opened, AT, srcRect)
+    expect([box(image), image.srcRect]).toEqual([{ left: 300, top: 200, width: 100, height: 80 }, srcRect])
+    open()
+    const frame = scene.getObject(`${KEY}-crop`) as ImageCropperObject
+    frame.transformByState({ left: frame.left + 40, width: frame.width - 40 })
+    close()
+    expect([box(saved().transform), sides(saved().srcRect)]).toEqual([{ left: 340, top: 200, width: 60, height: 80 }, [(srcRect?.left ?? 0) + 40, srcRect?.top ?? 0, 0, 0]])
+  })
+})
+
 describe('裁剪框开着时拖图片自己', () => {
   it('前提（不装的时候）：SDK 一松手就把整张的位置与尺寸写进数据', () => {
     const { dragImage, saved, writes } = crop({ srcRect: { left: 20, top: 10, right: 0, bottom: 0 }, keep: false })
@@ -561,17 +632,6 @@ describe('不该动的时候不动', () => {
     close({ isCancel: true })
     expect(box(image)).toEqual({ left: 300, top: 200, width: 200, height: 80 })
     expect(image.srcRect).toEqual({ left: 40, top: 10, right: 0, bottom: 0 })
-  })
-
-  it('随单元格变宽（refreshTransform$）：裁剪框也跟着，确定之后正是框里的那一块', () => {
-    const { drawings, frame, image, dragLeftEdge, close } = crop({ srcRect: { left: 20, top: 10, right: 0, bottom: 0 } })
-    dragLeftEdge(40)
-    drawings.refreshTransform([{ ...SEARCH, transform: { left: 300, top: 200, width: 200, height: 80, angle: 0 } }] as never)
-    expect([frame.width, frame.height]).toEqual([120, 80].map(value => expect.closeTo(value) as number))
-    const chosen = box(frame)
-    close()
-    expect(box(image)).toEqual(near(chosen))
-    expect(image.srcRect).toEqual({ left: expect.closeTo(120) as number, top: expect.closeTo(10) as number, right: expect.closeTo(0) as number, bottom: expect.closeTo(0) as number })
   })
 
   it('裁完之后照旧：撤销裁剪，图片照数据放，没有留下把手', () => {
