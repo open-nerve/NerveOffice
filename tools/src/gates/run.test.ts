@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { z } from 'zod'
-import { readJson, REPO_ROOT } from '../shared/repo.ts'
+import { listFiles, readJson, readText, REPO_ROOT } from '../shared/repo.ts'
 import { parseRegistry } from '../stories/stories.ts'
 import { readFixture } from './fixtures.ts'
 import { ARTIFACT_POLICY, AUDIT_EXCEPTIONS } from './policy.ts'
@@ -26,8 +26,8 @@ function sampleInputs(overrides: Partial<GateInputs> = {}): GateInputs {
   }
 }
 
-// 故事对照（stories）不在这一组：它要列举仓库里的全部用例，慢在 vitest list --json（本机单独 16.8 秒；playwright --list 只要 0.5 秒），
-// 覆盖率那一轮里与全部单元测试抢 CPU 时要 34 秒。pnpm verify 与 --fast 的 static-gates 一步本来就执行它（tools/src/verify/plan.ts），
+// 故事对照（stories）不在这一组：它要列举仓库里带故事编号的用例，慢在 vitest list --json（playwright --list 只要 0.5 秒），
+// 覆盖率那一轮里与全部单元测试抢 CPU 时更慢。pnpm verify 与 --fast 的 static-gates 一步本来就执行它（tools/src/verify/plan.ts），
 // 这里再跑一遍是重复（M2-P6 第 6 片复核 M1）；它的装配由下面的"故事对照门禁的装配"用样例核对，对照规则本身在 stories.test.ts
 describe('US-M1-11 门禁对仓库现状通过', () => {
   it.each(['pins', 'config', 'migrations', 'schema', 'deps', 'licenses'] as const)('%s', (name) => {
@@ -68,9 +68,22 @@ describe('US-M1-11 故事对照门禁的装配', () => {
   it('执行 vitest list 与 e2e 包的 list 脚本两条列举；登记表与它列出的各份总设计一致、每个 active 的故事都有对应的测试时通过', () => {
     const { run, commands } = listing()
     const outcome = storiesGate(run)
-    expect(commands).toEqual(['pnpm exec vitest list --json', 'pnpm --silent --filter @nerve-office/e2e run list'])
+    // --json 在最后：它后面跟着文件名时，vitest 会把结果写进那个文件
+    expect(commands).toEqual([expect.stringMatching(/^pnpm exec vitest list \S.* --json$/), 'pnpm --silent --filter @nerve-office/e2e run list'])
     expect(outcome.violations).toEqual([])
     expect(outcome.notes.join('\n')).toMatch(/列举出 \d+ 个会执行的测试/)
+  })
+
+  it('Vitest 只载入写着故事编号的测试文件：别的测试标题里不会有编号，载入全部几百份要好几倍的时间', () => {
+    const { run, commands } = listing()
+    storiesGate(run)
+    const files = (commands[0] ?? '').split(' ').slice(4, -1)
+    const mentions = (path: string): boolean => /US-M\d+-\d+/.test(readText(path))
+    expect(files.length).toBeGreaterThan(100)
+    expect(files.filter(path => !/\.test\.tsx?$/.test(path) || !mentions(path))).toEqual([])
+    // 一份也不漏：照各个工作区目录自己数一遍
+    const all = ['apps', 'packages', 'tests', 'tools'].flatMap(dir => listFiles(dir, path => /\.test\.tsx?$/.test(path) && !/(?:^|\/)(?:node_modules|dist[\w-]*)\//.test(path)))
+    expect(files.toSorted()).toEqual(all.filter(mentions).toSorted())
   })
 
   it('列举的结果确实交给了对照：少了某个 active 故事的 E2E，报出这一条', () => {
@@ -87,7 +100,7 @@ describe('US-M1-11 故事对照门禁的装配', () => {
   it('runGate 的 stories 就是这个门禁：用注入的执行器列举两次，对照的结果原样交出（复核第二批 M-1）', () => {
     const { run, commands } = listing()
     const outcome = runGate('stories', sampleInputs({ run }))
-    expect(commands).toEqual(['pnpm exec vitest list --json', 'pnpm --silent --filter @nerve-office/e2e run list'])
+    expect(commands).toHaveLength(2)
     expect(outcome).toEqual(storiesGate(listing().run))
     const [id] = Object.entries(registry.stories).find(([, story]) => story.status === 'active' && story.verification.includes('e2e')) ?? []
     const missing = runGate('stories', sampleInputs({ run: listing({ id: id ?? '', verification: 'e2e' }).run }))

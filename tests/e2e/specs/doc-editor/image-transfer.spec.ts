@@ -341,6 +341,8 @@ test.describe('US-M6-05 拖图片进来（M6-P4 S5）', { tag: '@test-build' }, 
     const base = await stream(page)
     const link = 'https://example.com/elsewhere'
     const topLeft = async (target: Locator): Promise<{ readonly x: number, readonly y: number }> => {
+      // SDK 的弹出层先挂在屏幕外（-9999, -9999），下一个动画帧才挪过来（托管 Mac #26 上读到的就是屏幕外的位置）
+      await expect(target).toBeInViewport()
       const box = await target.boundingBox()
       return { x: (box?.x ?? Number.NaN) + 6, y: (box?.y ?? Number.NaN) + 6 }
     }

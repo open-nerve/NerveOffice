@@ -43,12 +43,72 @@ function fixture() {
   return { root, data, text, input, output, cache }
 }
 
+/** 再试之前不真的等：记下等了几次、每次多久，与写进构建日志的话 */
+function retries() {
+  const waits: number[] = []
+  const notes: string[] = []
+  return {
+    waits,
+    notes,
+    pause: async (ms: number): Promise<void> => {
+      waits.push(ms)
+    },
+    note: (text: string): void => {
+      notes.push(text)
+    },
+  }
+}
+
+/** 传了两个字节就断的回应 */
+function brokenResponse(data: Uint8Array): Response {
+  return new Response(new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(data.subarray(0, 2))
+    },
+    pull(controller) {
+      controller.error(new Error('connection closed during body'))
+    },
+  }))
+}
+
 describe('原生图片源码的有界收集与离线复核', () => {
   it('下载失败保留具体材料路径与原始原因，构建日志能定位哪份原件失败', async () => {
     const f = fixture()
     const cause = new Error('download timed out')
     const fetcher = vi.fn<typeof fetch>().mockRejectedValue(cause)
-    await expect(bundleNativeImages(f.input, { output: f.output, cache: f.cache, fetcher })).rejects.toMatchObject({ message: '材料收集失败（native/source）：download timed out', cause })
+    await expect(bundleNativeImages(f.input, { output: f.output, cache: f.cache, fetcher, pause: retries().pause })).rejects.toMatchObject({ message: '材料收集失败（native/source）：download timed out', cause })
+  })
+
+  it.each([
+    {
+      why: '连不上',
+      failure: async () => {
+        throw new TypeError('fetch failed', { cause: Object.assign(new Error('connect'), { code: 'ECONNRESET' }) })
+      },
+      reason: 'fetch failed（ECONNRESET）',
+    },
+    { why: '服务器一时出错', failure: async () => new Response('busy', { status: 503 }), reason: '材料下载失败：native/source HTTP 503' },
+    { why: '传到一半断开', failure: async (data: Uint8Array) => brokenResponse(data), reason: 'connection closed during body' },
+  ])('$why：隔一会儿再试，成了就照常核对、缓存；构建日志里写哪一份、为什么', async ({ failure, reason }) => {
+    const f = fixture()
+    const { waits, notes, ...again } = retries()
+    const fetcher = vi.fn<typeof fetch>().mockImplementationOnce(async () => failure(f.data)).mockResolvedValueOnce(new Response(f.data))
+    await bundleNativeImages(f.input, { output: f.output, cache: f.cache, fetcher, ...again })
+    expect(fetcher).toHaveBeenCalledTimes(2)
+    expect(waits).toEqual([2_000])
+    expect(notes).toEqual([`材料下载没成，2 秒之后再试（native/source，第 1 次）：${reason}`])
+    expect(readFileSync(join(f.cache, 'native/source'))).toEqual(f.data)
+    await verifyNativeImageBundle(f.output)
+  })
+
+  it('一直连不上：一共试三次，等 2 秒、4 秒，再不成就照原样报出', async () => {
+    const f = fixture()
+    const { waits, notes, ...again } = retries()
+    const fetcher = vi.fn<typeof fetch>().mockRejectedValue(new Error('network interrupted'))
+    await expect(bundleNativeImages(f.input, { output: f.output, cache: f.cache, fetcher, ...again })).rejects.toThrow(new Error('材料收集失败（native/source）：network interrupted'))
+    expect(fetcher).toHaveBeenCalledTimes(3)
+    expect(waits).toEqual([2_000, 4_000])
+    expect(notes).toHaveLength(2)
   })
 
   it('缺失或损坏仓库补件、缺少构建说明时，在收集前拒绝', async () => {
@@ -81,16 +141,15 @@ describe('原生图片源码的有界收集与离线复核', () => {
     await verifyNativeImageBundle(f.output)
   })
 
-  it.each(['过长', '过短', '同长度坏摘要', '网络失败', '响应失败'] as const)('%s：拒绝下载，不产生可验收成品', async (failure) => {
+  it.each(['过长', '过短', '同长度坏摘要', '没有这份原件'] as const)('%s：当场拒绝，不再试，不产生可验收成品', async (failure) => {
     const f = fixture()
     const changed = Buffer.from(f.data)
     changed[0] = changed[0]! ^ 1
-    const fetcher = vi.fn<typeof fetch>()
-    if (failure === '网络失败')
-      fetcher.mockRejectedValue(new Error('network interrupted'))
-    else
-      fetcher.mockResolvedValue(new Response(failure === '过长' ? Buffer.concat([f.data, f.data]) : failure === '过短' ? f.data.subarray(1) : changed, { status: failure === '响应失败' ? 503 : 200 }))
-    await expect(bundleNativeImages(f.input, { output: f.output, cache: f.cache, fetcher })).rejects.toThrow()
+    const { waits, notes, ...again } = retries()
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(failure === '过长' ? Buffer.concat([f.data, f.data]) : failure === '过短' ? f.data.subarray(1) : changed, { status: failure === '没有这份原件' ? 404 : 200 }))
+    await expect(bundleNativeImages(f.input, { output: f.output, cache: f.cache, fetcher, ...again })).rejects.toThrow(failure === '没有这份原件' ? /HTTP 404/u : /大小|摘要/u)
+    expect(fetcher).toHaveBeenCalledTimes(1)
+    expect([waits, notes]).toEqual([[], []])
     await expect(verifyNativeImageBundle(f.output)).rejects.toThrow()
   })
 
@@ -123,15 +182,8 @@ describe('原生图片源码的有界收集与离线复核', () => {
     await expect(bundleNativeImages(f.input, { output: f.output, cache: f.cache, fetcher: redirects })).rejects.toThrow(/重定向次数/u)
     expect(redirects).toHaveBeenCalledTimes(9)
     const another = fixture()
-    const body = new ReadableStream<Uint8Array>({
-      start(controller) {
-        controller.enqueue(another.data.subarray(0, 2))
-      },
-      pull(controller) {
-        controller.error(new Error('connection closed during body'))
-      },
-    })
-    await expect(bundleNativeImages(another.input, { output: another.output, cache: another.cache, fetcher: vi.fn<typeof fetch>().mockResolvedValue(new Response(body)) })).rejects.toThrow(/connection closed/u)
+    const broken = vi.fn<typeof fetch>().mockImplementation(async () => brokenResponse(another.data))
+    await expect(bundleNativeImages(another.input, { output: another.output, cache: another.cache, fetcher: broken, pause: retries().pause })).rejects.toThrow(/connection closed/u)
     await expect(verifyNativeImageBundle(another.output)).rejects.toThrow()
   })
 

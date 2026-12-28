@@ -33,7 +33,7 @@ docker build -f deploy/Dockerfile -t nerve-office:test \
 `VERSION` 与 `REVISION` 写进镜像的 OCI 标签，可以不传。`REVISION` 是十六进制的提交号时，还附在页面的构建版本之后（例如 `0.1.0+1a2b3c4`）：
 页面保存时上报它，修订记录里看得到是哪一次构建写的；服务端按 `NERVE_MIN_CLIENT_BUILD` 比较时不看 `+` 之后的部分。镜像里带着服务端依赖的第三方许可清单（`/app/licenses/`）。
 
-Sharp/libvips 的完整对应源码、补丁、许可正文、构建与替换说明放在 `/app/licenses/native-images`，不在 Web 根中。构建会下载并逐文件核对 `native-images/sources.json` 的大小与 SHA-256，使用独立 BuildKit 缓存；缓存命中同样复核。首次需要获取约 193 MiB 原件，缺件、错误摘要或实际原生版本不符时构建失败。应用运行不需要联网下载，也不执行这些材料里的脚本。
+Sharp/libvips 的完整对应源码、补丁、许可正文、构建与替换说明放在 `/app/licenses/native-images`，不在 Web 根中。构建会下载并逐文件核对 `native-images/sources.json` 的大小与 SHA-256，使用独立 BuildKit 缓存；缓存命中同样复核。首次需要获取约 193 MiB 原件；连不上、传到一半断开或对方服务器报错时隔几秒再试，一份最多下三次。缺件、错误摘要或实际原生版本不符时构建失败。应用运行不需要联网下载，也不执行这些材料里的脚本。
 
 可在运行容器内离线复核，命令会检查实际文件、全部声明、数量和已加载的三个版本，并输出 JSON 回执：
 

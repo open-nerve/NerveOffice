@@ -1,5 +1,5 @@
 // 按名称执行门禁：从仓库读取输入（执行 pnpm、vitest、playwright 的列举命令），交给各检查模块（纯函数）判断。
-// Vitest 列举全部项目，新增项目时不会漏掉。
+// Vitest 列举全部项目，新增项目时不会漏掉；故事对照只载入写着故事编号的文件（storyTestFiles）。
 // 读取外部输入的方式（执行命令、产物目录、当天日期）可以注入（GateInputs），门禁表按注入的输入装配：
 // 单元测试经 runGate 走一遍装配，确认每个名字接的就是对应的门禁（M2-P6 第 6 片复核第二批 M-1）。
 import type { CollectedGraph } from './dependency-graph.ts'
@@ -12,6 +12,7 @@ import { gzipSync } from 'node:zlib'
 import { z } from 'zod'
 import { loadNativeMaterials, nativePackageProblems, validateNativeMaterials } from '../deploy/native-image-materials.ts'
 import { API_PACKAGE, SERVER_LICENSE_SUPPLEMENT, serverLicenseViolations, serverPackages } from '../deploy/server-licenses.ts'
+import { gitInDirectory } from '../shared/git-directory.ts'
 import { commandJson, listFiles, packageName, readJson, readText, readWorkspaceConfig, REPO_ROOT, workspacePackageDirs } from '../shared/repo.ts'
 import { checkStories, parseDesignStoryIds, parseRegistry, testsFromPlaywrightList, testsFromVitestList } from '../stories/stories.ts'
 import { checkFileTypes, checkTestOnlyArtifacts, checkTestOnlySources, classifyArtifact, scanArtifacts } from './artifacts.ts'
@@ -115,11 +116,20 @@ function config(): GateOutcome {
  * 故事对照：读登记表与它列出的各份总设计，列举会执行的测试，交给 checkStories。
  * run 执行两条列举命令；单元测试注入样例（真的列举全部用例要十几秒，慢在 vitest list：仓库现状由 static-gates 一步核对）
  */
+/**
+ * 写着故事编号的测试文件（含还没有 git add 的）。只让 Vitest 载入它们（M6-P6）：标题里的编号都照字面写在文件里，别的文件列出来也用不上，
+ * 载入全部约九百份本机要一分多钟、线上四五分钟
+ */
+function storyTestFiles(): string[] {
+  return gitInDirectory(REPO_ROOT, ['grep', '--untracked', '-lzE', 'US-M[0-9]+-[0-9]+', '--', '*.test.ts', '*.test.tsx']).split('\0').filter(path => path !== '')
+}
+
 export function storiesGate(run: CommandRunner): GateOutcome {
   const registry = parseRegistry(readJson(STORY_REGISTRY))
   const designIds = registry.designs.flatMap(design => parseDesignStoryIds(readText(design)))
   const tests = [
-    ...testsFromVitestList(run('pnpm', ['exec', 'vitest', 'list', '--json']), REPO_ROOT),
+    // --json 放在最后：它后面跟着的会被当成输出文件，写坏那一份测试
+    ...testsFromVitestList(run('pnpm', ['exec', 'vitest', 'list', ...storyTestFiles(), '--json']), REPO_ROOT),
     // 经 e2e 包的 list 脚本：它按 @nerve-office/source 条件解析工作区的包，用例引用的 contracts 不必先构建（静态检查在构建之前执行）
     ...testsFromPlaywrightList(run('pnpm', ['--silent', '--filter', '@nerve-office/e2e', 'run', 'list']), E2E_SPECS),
   ]
