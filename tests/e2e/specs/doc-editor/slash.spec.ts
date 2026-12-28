@@ -29,7 +29,7 @@ import { expect, test } from '../../support/fixtures.ts'
 import { pressUniverShortcut } from '../../support/keyboard.ts'
 import { nextFrames } from '../../support/read-only.ts'
 import { loginThroughApi } from '../../support/session.ts'
-import { EDITOR_TEST_TIMEOUT, editorSurface, enterEditButton, enterEditing, holdLeaseRelease, openAndEnterEditing, saveStatus, startExitInPlace, waitForEditorAccess } from '../../support/sheet.ts'
+import { createDocumentThroughApi, EDITOR_TEST_TIMEOUT, editorSurface, enterEditButton, enterEditing, holdLeaseRelease, openAndEnterEditing, saveStatus, startExitInPlace, waitForEditorAccess } from '../../support/sheet.ts'
 
 // 打开编辑器的用例：整份 spec 放宽时限（support/sheet.ts 里有实测数字与理由）
 test.describe.configure({ timeout: EDITOR_TEST_TIMEOUT })
@@ -933,6 +933,19 @@ test.describe('US-M6-09 `/` 不吞字与平台菜单（装着输入策略）', {
     expect(await sdkMenu(page)).toEqual(NO_SDK_MENU)
   })
 
+  test('US-M6-09 菜单开着时下一个字只有 input（听写等不经按键与组字的输入）：进正文，菜单随之关上；接着按回车照常换段', async ({ page }) => {
+    await openDocAll(page, 'slash-input-only')
+    const at = await emptyParagraphAfter(page, '正文段落')
+    const before = await stream(page)
+    await page.keyboard.type('/')
+    await expect(slashMenu(page)).toBeVisible()
+    await dispatchImeGroups(page, [[{ type: 'input', inputType: 'insertText', data: 'a', isComposing: false }]])
+    await expect.poll(async () => stream(page), { message: '字进了正文' }).toBe(inserted(before, at, '/a'))
+    await expect(slashMenu(page), '菜单随第二个字关上').toHaveCount(0)
+    await page.keyboard.press('Enter')
+    await expect.poll(async () => stream(page), { message: '回车换段' }).toBe(inserted(before, at, '/a\r'))
+  })
+
   test('US-M6-09 先键入 `/` 再组字，与先键入 a 再组字相比（两种提交顺序）：逐次撤销、重做的样子相同', async ({ page }) => {
     await openDocAll(page, 'slash-menu-undo')
     for (const order of ['chrome', 'webkit'] as const) {
@@ -983,6 +996,31 @@ test.describe('US-M6-09 `/` 不吞字与平台菜单（装着输入策略）', {
         }
       })
     }
+  })
+
+  test('US-M6-09 全选几个空段落再键入 `/`（SDK 给每一段一个长度为零的选区，当前的那一个看上去只是光标）：与键入 a 一样换掉整篇，两种菜单都不开，撤销一次复原', async ({ page }) => {
+    await loginThroughApi(page, await createUser('slash-empty-all', '作者'))
+    await openAndEnterEditing(page, await createDocumentThroughApi(page, 'doc'), 'steady')
+    await focusDoc(page)
+    await page.keyboard.press('Enter')
+    await page.keyboard.press('Enter')
+    await expect.poll(async () => stream(page), { message: '前提：三个空段落' }).toBe('\r\r\r\n')
+    for (const key of ['a', '/']) {
+      await test.step(key, async () => {
+        await wait(page, QUIET_MS)
+        await pressUniverShortcut(page, 'A')
+        await wait(page, 150)
+        await pressUniverShortcut(page, 'A')
+        await wait(page, 150)
+        await page.keyboard.type(key)
+        await expect.poll(async () => stream(page), { message: '换掉整篇' }).toBe(`${key}\r\n`)
+        await expect(slashMenu(page)).toHaveCount(0)
+        await wait(page, QUIET_MS)
+        await undoByShortcut(page)
+        await expect.poll(async () => stream(page), { message: '撤销一次复原' }).toBe('\r\r\r\n')
+      })
+    }
+    expect(await sdkMenu(page)).toEqual(NO_SDK_MENU)
   })
 
   test('US-M6-09 快速连打：空段落里 `/a`，非空段落里 `a/b`、`x//y`、`/q/`，顺序不乱', async ({ page }) => {

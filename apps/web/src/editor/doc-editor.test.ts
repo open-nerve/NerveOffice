@@ -827,7 +827,14 @@ describe('文字文档编辑器：输入策略（M6-P3 S2 spec §2、§5.1，S3 
       expect(port.dataStream()?.startsWith('Q')).toBe(true)
       // 选区：经选区服务现读，页眉页脚里的不算（docMainSelection）
       const ranges = vi.spyOn(DocSelectionManagerService.prototype, 'getTextRanges').mockReturnValue([{ startOffset: 4, endOffset: 4, collapsed: true, isActive: true, segmentId: '' }] as never)
-      expect(port.selection()).toEqual({ start: 4, end: 4 })
+      expect(port.selection()).toEqual({ start: 4, end: 4, more: false })
+      // 另外还选着别的：几段文字、几个单元格
+      ranges.mockReturnValue([{ startOffset: 0, endOffset: 0, collapsed: true, segmentId: '' }, { startOffset: 1, endOffset: 1, collapsed: true, isActive: true, segmentId: '' }] as never)
+      expect(port.selection()).toEqual({ start: 1, end: 1, more: true })
+      ranges.mockReturnValue([{ startOffset: 4, endOffset: 4, collapsed: true, isActive: true, segmentId: '' }] as never)
+      const cells = vi.spyOn(DocSelectionManagerService.prototype, 'getRectRanges').mockReturnValue([{}] as never)
+      expect(port.selection()).toEqual({ start: 4, end: 4, more: true })
+      cells.mockRestore()
       ranges.mockReturnValue([] as never)
       expect(port.selection()).toBeUndefined()
       // 执行：交给 Facade 的 executeCommand，交回它的结果

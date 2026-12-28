@@ -66,8 +66,8 @@ import { parseDocumentSnapshot } from './document-snapshot.ts'
 import { createEditorUniver, EDITOR_ACCESS_ATTRIBUTE, READY_TIMEOUT_MS } from './editor-instance.ts'
 import { liveAssetPaths } from './images/live-asset-paths.ts'
 import { createPlatformImageIo } from './images/platform-image-io.ts'
-import { closeImagePreview, docLayoutFailed, docMainSelection, docMainViewport, invalidateImageRendering, isDocHiddenInput, keepCaretOnLateFind } from './internal-api/common-ui.ts'
-import { clearDocInsertPosition, createResourceLoadGuard, peekDocInsertPosition } from './internal-api/common.ts'
+import { closeImagePreview, docLayoutFailed, docMainSelection, docMainViewport, docTextSelections, invalidateImageRendering, isDocHiddenInput, keepCaretOnLateFind } from './internal-api/common-ui.ts'
+import { clearDocInsertPosition, createResourceLoadGuard, docCellsSelected, peekDocInsertPosition } from './internal-api/common.ts'
 import { watchLifecycle } from './lifecycle-watch.ts'
 import { watchPanelDebounces } from './panel-debounce-watch.ts'
 import { installDocAnchorDelete } from './profile/doc-anchor-delete.ts'
@@ -384,11 +384,14 @@ async function mount(options: CreateDocEditorOptions, snapshot: DocumentSnapshot
     cleanup.defer(installDocBlockHandle(univer, univerAPI, { unitId: snapshot.unitId, body }))
   }
   // 输入策略接上文档（S3 spec §6.2）：`/` 的接管现读正文与正文里的主选区，经 Facade 按命令的 id 执行
-  // （入口守卫与只读防火墙照常看得到）。选区不折叠时照键入换掉整个选区（S3 独立审查 M-1）：参数按现读的正文、主选区、文档样式与主题算
+  // （入口守卫与只读防火墙照常看得到）。选中了内容时照键入换掉整个选区（S3 独立审查 M-1）：参数按现读的正文、主选区、文档样式与主题算
   // （replace-selection.ts），同样经 Facade 执行
   inputPolicy?.connect({
     dataStream: () => body()?.dataStream,
-    selection: () => docMainSelection(univer, snapshot.unitId),
+    selection: () => {
+      const selection = docMainSelection(univer, snapshot.unitId)
+      return selection === undefined ? undefined : { ...selection, more: docTextSelections(univer, snapshot.unitId).length > 1 || docCellsSelected(univer, snapshot.unitId) }
+    },
     execute: async (id, params) => univerAPI.executeCommand(id, params),
     replaceSelection: async (text) => {
       const selection = docMainSelection(univer, snapshot.unitId)

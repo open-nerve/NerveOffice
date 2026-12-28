@@ -129,7 +129,7 @@ function createTableVerdict(scene: DocTableGuardScene): DocTableGuardVerdict | u
 /** 这一次挪动会把图片的锚点挪进单元格：交回原来的锚点；不会时交回 undefined */
 function anchorMovedIntoTable(params: Params, scene: DocTableGuardScene): number | undefined {
   const offset = integer(params.offset)
-  if (params.needRefreshDrawings === true || params.unitId !== scene.unitId || (params.segmentId ?? '') !== '' || offset === undefined)
+  if (params.unitId !== scene.unitId || (params.segmentId ?? '') !== '' || offset === undefined)
     return undefined
   const body = scene.body()
   if (body === undefined)
@@ -139,7 +139,10 @@ function anchorMovedIntoTable(params: Params, scene: DocTableGuardScene): number
   return anchor === undefined || target === anchor || target === anchor + 1 || !inTable(body, target) ? undefined : anchor
 }
 
-function moveDrawingVerdict(params: Params, scene: DocTableGuardScene): DocTableGuardVerdict | undefined {
+/** “只要重画”只有内联的那一条认得；浮动图片的带着它也照样移动 */
+function moveDrawingVerdict(commandId: string, params: Params, scene: DocTableGuardScene): DocTableGuardVerdict | undefined {
+  if (commandId === DOC_REDRAW_DRAWINGS_COMMAND && params.needRefreshDrawings === true)
+    return undefined
   return anchorMovedIntoTable(params, scene) === undefined ? undefined : cancel(DOC_IMAGE_IN_TABLE_MESSAGE, { redrawDrawings: true })
 }
 
@@ -178,7 +181,9 @@ function moveBlockVerdict(params: Params, scene: DocTableGuardScene): DocTableGu
   const from = integer(source?.startOffset)
   const to = integer(source?.endOffset)
   const targetOffset = integer(params.targetOffset)
-  if ((params.unitId !== undefined && params.unitId !== scene.unitId) || from === undefined || to === undefined || targetOffset === undefined)
+  // 没有 unitId、写成空串的，SDK 都取当前文档
+  const elsewhere = params.unitId !== undefined && params.unitId !== '' && params.unitId !== scene.unitId
+  if (elsewhere || from === undefined || to === undefined || targetOffset === undefined)
     return undefined
   const body = scene.body()
   if (body === undefined)
@@ -204,7 +209,7 @@ export function docTableGuardVerdict(commandId: string, params: unknown, scene: 
   if (values === undefined)
     return undefined
   if (MOVE_DRAWING.has(commandId))
-    return moveDrawingVerdict(values, scene)
+    return moveDrawingVerdict(commandId, values, scene)
   if (commandId === WRAPPING_STYLE)
     return wrappingStyleVerdict(values, scene)
   if (commandId === MOVE_BLOCK)

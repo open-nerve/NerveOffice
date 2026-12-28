@@ -171,6 +171,12 @@ describe('缩放、旋转左上角压在表格上的浮动图片', () => {
     }
   })
 
+  it('只有内联的那一条认得“只要重画”：浮动图片的带着它也照样移动，照样取消', () => {
+    const params = change(12, size(120, 80), { needRefreshDrawings: true })
+    expect(docTableGuardVerdict(TRANSFORM, params, scene())).toEqual(IMAGE_MOVED_IN)
+    expect(docTableGuardVerdict('doc.command.move-inline-drawing', params, scene())).toBeUndefined()
+  })
+
   it('没有认进单元格的照 SDK 的来；别的命令、别的文档、找不到这张图片、参数不全也不管', () => {
     expect(keptImageAnchor(TRANSFORM, change(0, size(60, 40)), scene())).toBeUndefined()
     expect(keptImageAnchor(TRANSFORM, change(21, size(60, 40)), scene())).toBeUndefined()
@@ -206,7 +212,7 @@ describe('改环绕方式（doc.command.update-doc-drawing-wrapping-style）', (
 
 describe('段落拖动（doc.command.move-block）', () => {
   const ID = 'doc.command.move-block'
-  const block = (startOffset: number, endOffset: number, targetOffset: number, unitId: string | undefined = UNIT): Record<string, unknown> => ({ unitId, sourceRange: { startOffset, endOffset }, targetOffset })
+  const block = (startOffset: number, endOffset: number, targetOffset: number, unitId = UNIT): Record<string, unknown> => ({ unitId, sourceRange: { startOffset, endOffset }, targetOffset })
 
   it('把表格移进单元格：取消，说表格里不能再插入表格（不碰插入位置）', () => {
     const twoTables: DocTableGuardBody = { dataStream: `${BODY.dataStream.slice(0, 17)}${BODY.dataStream.slice(4, 17)}\r\n` }
@@ -226,8 +232,10 @@ describe('段落拖动（doc.command.move-block）', () => {
     expect(docTableGuardVerdict(ID, block(5, 5, 7), scene())).toBeUndefined()
   })
 
-  it('没有 unitId 的按当前文档判定；别的文档放行；参数不全放行', () => {
-    expect(docTableGuardVerdict(ID, block(18, 21, 7, undefined), scene())).toEqual(IMAGE_IN_TABLE)
+  it('没有 unitId、写成空串的都按当前文档判定（SDK 也这样取文档）；别的文档放行；参数不全放行', () => {
+    const { unitId: _omitted, ...omitted } = block(18, 21, 7)
+    expect(docTableGuardVerdict(ID, omitted, scene())).toEqual(IMAGE_IN_TABLE)
+    expect(docTableGuardVerdict(ID, block(18, 21, 7, ''), scene())).toEqual(IMAGE_IN_TABLE)
     expect(docTableGuardVerdict(ID, block(18, 21, 7, 'other'), scene())).toBeUndefined()
     expect(docTableGuardVerdict(ID, { unitId: UNIT, targetOffset: 7 }, scene())).toBeUndefined()
   })

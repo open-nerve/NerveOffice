@@ -4,8 +4,9 @@
 // 1. 平台的 `/` 菜单（slash-menu.ts，样式进 head）；
 // 2. `/` 的接管（slash-input.ts）；
 // 3. 输入法事件的归一（../ime/ime-normalize.ts，与表格编辑器页共用），带上 `/` 的接管点，先注册它的监听；
-// 4. 策略自己的监听，固定先后：keydown 菜单开着时先交给菜单、菜单处理了就到此为止，再交给 `/` 的接管；beforeinput 先关菜单、再交给接管；
-//    input 交给接管；compositionstart 先关菜单、再记组字开始；compositionend 记组字结束；paste、cut、drop 关菜单。
+// 4. 策略自己的监听，固定先后：keydown 菜单开着时先交给菜单、菜单处理了就到此为止，再交给 `/` 的接管；beforeinput、input 先关菜单、再交给接管
+//    （平台写进 `/` 的那一次，浏览器的 input 已经拦下，不会关掉刚开的菜单）；compositionstart 先关菜单、再记组字开始；compositionend 记组字结束；
+//    paste、cut、drop 关菜单。
 // 归一的监听在前、策略的在后，都在 Univer 之前：待发的 compositionend 先补发，再判定、接管；菜单的按键与 `/` 的接管都早于 SDK 的快捷键服务
 // （ui 的 ShortcutService 在构造时于窗口的捕获阶段监听 keydown，S3 spec §1.3）。每个监听都接住异常并上报，原事件照常放行（设计 §3.12）。
 // 只引用不连带表格的出口（common-ui.ts）与两类编辑器共用的 ime/，不引用 React、会话层与表格的包
@@ -64,7 +65,11 @@ export function installDocInputPolicy({ unitId, view, report = error => reportEr
       menu.close()
       slash.beforeinput(event)
     })],
-    ['input', guarded(event => slash.input(event))],
+    // 听写等输入不经按键与组字，只有 input：菜单不关的话，字进了正文，接下来的回车还会被它吃掉
+    ['input', guarded((event) => {
+      menu.close()
+      slash.input(event)
+    })],
     ['compositionstart', guarded<CompositionEvent>((event) => {
       menu.close()
       slash.compositionstart(event)

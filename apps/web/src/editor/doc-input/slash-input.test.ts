@@ -154,6 +154,19 @@ describe('keydown（S3 spec §3.1）', () => {
     expect(doc.calls).toEqual([])
   })
 
+  it.each([
+    ['按键', () => keydown('/').defaultPrevented],
+    ['beforeinput', () => beforeinput({ inputType: 'insertText', data: '/' }).defaultPrevented],
+    ['input', () => inputEvent('/').defaultPrevented || input.childNodes.length === 0],
+  ])('全选几个空段落（每一段都是长度为零的选区，当前的那一段看上去只是光标）：%s同样接管，照键入换掉整个选区，不开菜单；放给 SDK 的话，它当成光标、开自己的菜单', (_name, press) => {
+    const doc = connected(EMPTY_PARAGRAPH)
+    doc.range = { start: 3, end: 3, more: true }
+    expect(press()).toBe(true)
+    expect(sdkSeen).toEqual([])
+    expect(doc.calls).toEqual([REPLACE_SLASH])
+    expect(menu.isOpen()).toBe(false)
+  })
+
   it('取不到选区：不接管', () => {
     const doc = connected(IN_TEXT)
     doc.range = undefined
@@ -325,6 +338,14 @@ describe('组字里的 `/`：归一的接管点（S3 spec §3.4）', () => {
     slash.takeover.commit('/', input)
     expect(doc.calls).toEqual([REPLACE_SLASH])
     expect(doc.stream).toBe('/\r\n')
+    expect(menu.isOpen()).toBe(false)
+  })
+
+  it('commit：当前的那一段折叠着、另外还选着别的，同样换掉整个选区', () => {
+    const doc = connected(EMPTY_PARAGRAPH)
+    doc.range = { start: 3, end: 3, more: true }
+    slash.takeover.commit('/', input)
+    expect(doc.calls).toEqual([REPLACE_SLASH])
     expect(menu.isOpen()).toBe(false)
   })
 })

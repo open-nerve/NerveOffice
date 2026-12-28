@@ -1,10 +1,10 @@
-// 选区不折叠时照 SDK 键入的做法把整个选区换成一段文字（M6-P3 S3 spec §3.5，S3 独立审查 M-1）。组字以 `/` 提交、选区不折叠时由平台写进 `/`
+// 选中了内容时照 SDK 键入的做法把整个选区换成一段文字（M6-P3 S3 spec §3.5，S3 独立审查 M-1）。组字以 `/` 提交、全选几个空段落再键入 `/` 时由平台写进 `/`
 // （slash-input.ts）：SDK 撤回组字时连同多段、表格里的矩形选区与整篇的标记一起恢复选区（docs-ui 1.0.1 的 IMEInputCommand，:9885-9998），
 // 插入特殊字符的命令只换掉活动的那一段（它执行 insert-text，range 是活动选区，:16312-16357），其余各段原样留着。
 // SDK 键入时选区不折叠、又是多段、带矩形选区或正文里有表格等结构，执行 replace-selection（DocInputController._initialNormalInput，:25100-25145）：
 // 它按选区服务里的全部选区与整篇的标记换掉、只算一步撤销（:1097-1140）；只有一段的普通选区它与 insert-text 一样只换这一段。这里对不折叠的选区
 // 一律用它，参数照键入的取法，按活动选区算（SDK 没有导出这几个辅助函数，照抄、注明出处）：
-// - 样式：getTextRunForSelection 取 startOffset + 1 处键入的样式（:229-231），即 getTextRunAtPosition（:172-211）——默认颜色并上覆盖取样处的
+// - 样式：getTextRunForSelection 取 startOffset + 1 处键入的样式（:229-231；活动的那一段折叠着时就在它那里取），即 getTextRunAtPosition（:172-211）——默认颜色并上覆盖取样处的
 //   文字段；取样处在段落内容的起点时往后再取一个字，空段落另并上段落的文字样式与段落标记的样式。样式缓存（工具栏在光标处设的样式）在选区
 //   变化时清空（DocMenuStyleService._listenDocRangeChange，:410-414），撤回组字恢复选区之后没有；主文档没有编辑器的运行配置（getEditorRuntimeConfig，:1281-1284），
 //   不继承段落开头的样式；
@@ -42,7 +42,7 @@ export interface ReplaceSelectionInput {
   readonly unitId: string
   /** 现在的正文 */
   readonly body: TypingBody
-  /** 活动的选区（不折叠） */
+  /** 活动的那一段；全选几个空段落时两端相同 */
   readonly selection: { readonly start: number, readonly end: number }
   readonly text: string
   /** SDK 键入时给文字加的默认颜色（typingDefaultColor）；没有时为 undefined */
@@ -108,7 +108,7 @@ export function typingStyleAt(body: TypingBody, position: number, defaultColor: 
 
 /** 照键入的取法，把整个选区换成 text 的 replace-selection 参数 */
 export function replaceSelectionParams({ unitId, body, selection, text, defaultColor }: ReplaceSelectionInput): ReplaceSelectionParams {
-  const { end } = selection
+  const { start, end } = selection
   const range = body.customRanges?.find(item => end > item.startIndex && end <= item.endIndex)
   const decorations = body.customDecorations?.filter(item => end > item.startIndex && end <= item.endIndex) ?? []
   const last = text.length - 1
@@ -117,7 +117,7 @@ export function replaceSelectionParams({ unitId, body, selection, text, defaultC
     segmentId: '',
     body: {
       dataStream: text,
-      textRuns: [{ st: 0, ed: text.length, ts: typingStyleAt(body, selection.start + 1, defaultColor) }],
+      textRuns: [{ st: 0, ed: text.length, ts: typingStyleAt(body, start === end ? end : start + 1, defaultColor) }],
       customRanges: range === undefined || range.wholeEntity === true ? [] : [{ ...range, startIndex: 0, endIndex: last }],
       customDecorations: decorations.map(item => ({ ...item, startIndex: 0, endIndex: last })),
     },
