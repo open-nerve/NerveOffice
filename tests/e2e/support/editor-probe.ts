@@ -202,7 +202,7 @@ const NO_PROBE = '页面里没有编辑器的探针：要跑测试构建（web �
 
 /** 页面里的探针；没有时（不是测试构建）直接失败 */
 async function probeIn(page: Page): Promise<void> {
-  await expect.poll(async () => page.evaluate(() => window.__nerveEditorProbe !== undefined), { message: NO_PROBE }).toBe(true)
+  await readProbe(async () => page.evaluate(() => window.__nerveEditorProbe === undefined ? undefined : true), NO_PROBE)
 }
 
 /** 内存里的快照（与编辑器的捕获相同：JSON.stringify(save())） */

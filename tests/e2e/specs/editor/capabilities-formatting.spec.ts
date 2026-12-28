@@ -31,7 +31,7 @@ async function clickVisible(target: Locator): Promise<void> {
   await target.click()
 }
 
-test('US-M5-01 在单元格里剪切选中的字，浏览器不让写剪贴板：字都留着，提示无法访问剪贴板（UR-093）', async ({ page }) => {
+test('US-M5-01 在单元格里剪切选中的字，浏览器不让写剪贴板：字都留着，提示无法访问剪贴板（UR-093）', { tag: '@test-build' }, async ({ page }) => {
   const { documentId } = await openCapabilitySheet(page, 'cap-cut-refused')
   await typeAddress(page, 'A1', 'abcdef')
   await liveClipboard(page)

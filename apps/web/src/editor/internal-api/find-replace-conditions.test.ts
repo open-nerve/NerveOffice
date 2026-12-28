@@ -3,10 +3,12 @@
 // 匹配按要找的字给，替换时记下用的是哪个字。真实的面板与正文在 E2E（doc-editor/find-replace.spec.ts、editor/features.spec.ts）
 import type { IFindMatch, IFindQuery, IFindReplaceProvider } from '@univerjs/find-replace'
 import { IUniverInstanceService, Univer, UniverInstanceType } from '@univerjs/core'
+import { FUniver } from '@univerjs/core/facade'
 import { FindModel, FindReplaceService, IFindReplaceService } from '@univerjs/find-replace'
 import { Subject } from 'rxjs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { injectorOf } from './injector.ts'
+import '@univerjs/sheets-find-replace/facade'
 
 const UNIT = 'doc-1'
 /** 各个字找得到几处 */
@@ -104,7 +106,7 @@ function setUp({ replace }: { replace: boolean }) {
     replaceable = matches.length
   })
   expect(service.start(replace)).toBe(true)
-  return { service, replaced, searched, matches: () => ({ count, replaceable }) }
+  return { univer, service, replaced, searched, matches: () => ({ count, replaceable }) }
 }
 
 /** 替换面板开着，已经找到 cat 的四处 */
@@ -268,5 +270,42 @@ describe('查找面板', () => {
     await settle()
     expect(f.searched).toEqual(['cat'])
     expect(f.matches()).toEqual({ count: 0, replaceable: 0 })
+  })
+})
+
+describe('经接口查找替换（Facade 的 createTextFinderAsync）：没有面板，只设查找词，从来不设“正在输入的词”', () => {
+  /** 真的 Facade：自己建一份状态与模型，提供者同上 */
+  async function textFinder(text: string) {
+    const f = setUp({ replace: false })
+    return { ...f, finder: await FUniver.newAPI(f.univer).createTextFinderAsync(text) }
+  }
+
+  it.each([
+    ['找到之后马上', false],
+    ['找到之后过了一个窗口再', true],
+  ])('%s全部替换：四处都换掉', async (_name, later) => {
+    const f = await textFinder('cat')
+    if (later)
+      await settle()
+    expect(await f.finder?.replaceAllWithAsync('new')).toBe(4)
+    expect(f.replaced).toEqual(['全部 cat → new'])
+  })
+
+  it('逐处替换：换的是当前这一处，过了窗口接着换', async () => {
+    const f = await textFinder('cat')
+    await f.finder?.replaceWithAsync('new')
+    await settle()
+    await f.finder?.replaceWithAsync('newer')
+    expect(f.replaced).toEqual(['cat → new', 'cat → newer'])
+  })
+
+  it('改了条件：照新条件找过再替换', async () => {
+    const f = await textFinder('cat')
+    const changed = f.finder?.matchCaseAsync(true)
+    await settle()
+    await changed
+    expect(f.searched.at(-1)).toBe('cat（区分大小写）')
+    expect(await f.finder?.replaceAllWithAsync('new')).toBe(4)
+    expect(f.replaced).toEqual(['全部 cat → new'])
   })
 })

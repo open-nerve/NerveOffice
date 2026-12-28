@@ -25,6 +25,9 @@
 
 在 find-replace 已有的补丁里照上面的建议改：记下上次搜索用的查找词与各项条件，每次更新都拿面板上现在的去比，不同就作废；替换、全部替换、跳到下一处之前也比一次。ES 与 CJS 对称修改，说明文件 `patches/univer-find-replace-focus.json`。两类编辑器共用。
 
-- 单元测试 `apps/web/src/editor/internal-api/find-replace-conditions.test.ts`：真实的查找服务、状态与节流，提供者是替身。13 条里 9 条在原来的补丁上失败；另外 4 条是原有的行为（慢慢来的照旧、清空、展开与收起替换、全部替换之后不自己重查），改前改后都通过。
+展开“替换”时比的是框里正在输入的词（`inputtingFindString`）。经接口查找（Facade 的 `createTextFinderAsync`）没有面板，只设查找词，从来不设这个词，这时比查找词本身。第一版漏了这种：经接口替换，每次都判成过期，一处也不换（线上 #138 拦下，见 [P6 实施记录](../v0.1/M6-文字文档/reviews/P6-实施记录.md)）。界面上清空查找框时两个词一起清空，不会混淆。
+
+- 单元测试 `apps/web/src/editor/internal-api/find-replace-conditions.test.ts`：真实的查找服务、状态与节流，提供者是替身。17 条里 9 条在原来的补丁上失败；4 条是原有的行为（慢慢来的照旧、清空、展开与收起替换、全部替换之后不自己重查），改前改后都通过；另外 4 条走真实的 Facade，在漏了接口的第一版上失败。
 - 浏览器用例 `specs/doc-editor/find-replace.spec.ts`、`specs/editor/features.spec.ts` 各一条，时间停住再按，几下都落在同一个 200 毫秒里；原来的补丁上失败。
+- 经接口替换的浏览器用例：`specs/editor/read-only.spec.ts`、`specs/editor/edit-mode.spec.ts` 的“全部替换”，`specs/editor/selftest.spec.ts` 的三步。
 - 上游修好之后，去掉这一处，上面的用例仍须通过。

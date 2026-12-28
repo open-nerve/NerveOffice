@@ -748,7 +748,7 @@ Codex 合并前评审 CX2：文字文档改了“段落设置”的行距之后�
 
 打补丁的包仍是 18 个，都在已有的补丁里加。
 
-- **find-replace（UR-092，DEF-116）**：`FindReplaceModel` 记下上次搜索用的条件，面板上现在的与它不同就作废。ES 与 CJS，说明文件 `patches/univer-find-replace-focus.json`。
+- **find-replace（UR-092，DEF-116）**：`FindReplaceModel` 记下上次搜索用的条件，面板上现在的与它不同就作废；经 Facade 查找没有面板，比查找词本身。ES 与 CJS，说明文件 `patches/univer-find-replace-focus.json`。
 - **docs-ui 与 ui（UR-093，DEF-117）**：浏览器没有让写剪贴板时，`IClipboardInterfaceService.write` 交回 `false`；剪切据此不删，等写的时候正文变了也不删。`write` 的声明没有改，只有剪切看它。docs-ui 是 ES 与 CJS（`patches/univer-native-focus.json`），ui 照 ADR-022 只改 ES（`patches/univer-images.json`）。
 - **drawing-ui 与 engine-render（UR-094，DEF-118）**：图片的裁剪范围记的是图片自己的上下左右；`Image` 加 `shownSrcRect`，给出画面上的，裁剪框的打开与写回按它换算。照 ADR-022 只改 ES。平台的 `keepCropFrame` 另认翻转。
 - **engine-render（UR-095，DEF-120）**：图片的把手拖过边线之后，宽高从边线量起，照上游 1.7.0 的公式；整张已经在边线外面的不夹，1.7.0 没有这个条件。

@@ -1,8 +1,8 @@
 diff --git a/lib/cjs/index.js b/lib/cjs/index.js
-index 77339b1f4cbf9d3288c34ff56c25cef2aed7b46a..b0828dc7b212f200b0fc863f912b91f18c56275c 100644
+index 77339b1f4cbf9d3288c34ff56c25cef2aed7b46a..3cb61b5d88ab988097ce94f69ee1561d2172649b 100644
 --- a/lib/cjs/index.js
 +++ b/lib/cjs/index.js
-@@ -114,10 +114,26 @@ function shouldStateUpdateTriggerResearch(statusUpdate) {
+@@ -114,10 +114,30 @@ function shouldStateUpdateTriggerResearch(statusUpdate) {
  	if (typeof statusUpdate.findBy !== "undefined") return true;
  	return false;
  }
@@ -22,14 +22,18 @@ index 77339b1f4cbf9d3288c34ff56c25cef2aed7b46a..b0828dc7b212f200b0fc863f912b91f1
  	get searched() {
  		return this._findModels.length > 0;
  	}
-+	/** The panel no longer shows what the matches on hand were found with. The replace panel searches on demand, so there it is the word being typed that counts (UR-092). */
++	/**
++	* The panel no longer shows what the matches on hand were found with. The replace panel searches on demand, so there it is the word being
++	* typed that counts; clearing it there clears `findString` as well. The facade's text finder has no panel and only sets `findString` (UR-092).
++	*/
 +	get outdated() {
-+		return this._searchedConditions !== null && this._searchedConditions !== findConditionsOf(this._state, this._state.replaceRevealed ? this._state.inputtingFindString : this._state.findString);
++		const { findString, inputtingFindString, replaceRevealed } = this._state;
++		return this._searchedConditions !== null && this._searchedConditions !== findConditionsOf(this._state, replaceRevealed && inputtingFindString ? inputtingFindString : findString);
 +	}
  	constructor(_state, _providers, _univerInstanceService, _commandService) {
  		super();
  		this._state = _state;
-@@ -126,6 +142,7 @@ let FindReplaceModel = class FindReplaceModel extends _univerjs_core.Disposable
+@@ -126,6 +146,7 @@ let FindReplaceModel = class FindReplaceModel extends _univerjs_core.Disposable
  		this._commandService = _commandService;
  		_defineProperty(this, "currentMatch$", new rxjs.BehaviorSubject(null));
  		_defineProperty(this, "replaceables$", new rxjs.BehaviorSubject([]));
@@ -37,7 +41,7 @@ index 77339b1f4cbf9d3288c34ff56c25cef2aed7b46a..b0828dc7b212f200b0fc863f912b91f1
  		_defineProperty(this, "_findModels", []);
  		_defineProperty(this, "_matchingModel", null);
  		_defineProperty(this, "_matches", []);
-@@ -135,11 +152,14 @@ let FindReplaceModel = class FindReplaceModel extends _univerjs_core.Disposable
+@@ -135,11 +156,14 @@ let FindReplaceModel = class FindReplaceModel extends _univerjs_core.Disposable
  			trailing: true
  		})).subscribe(async (stateUpdate) => {
  			const state = this._state.state;
@@ -54,7 +58,7 @@ index 77339b1f4cbf9d3288c34ff56c25cef2aed7b46a..b0828dc7b212f200b0fc863f912b91f1
  			}
  		}));
  	}
-@@ -166,6 +186,7 @@ let FindReplaceModel = class FindReplaceModel extends _univerjs_core.Disposable
+@@ -166,6 +190,7 @@ let FindReplaceModel = class FindReplaceModel extends _univerjs_core.Disposable
  	/** Call this method to start a `searching`. */
  	async _startSearching() {
  		if (!this._state.findString) return { results: [] };
@@ -62,7 +66,7 @@ index 77339b1f4cbf9d3288c34ff56c25cef2aed7b46a..b0828dc7b212f200b0fc863f912b91f1
  		const providers = Array.from(this._providers);
  		const findModels = this._findModels = (await Promise.all(providers.map((provider) => provider.find({
  			findString: this._state.findString,
-@@ -195,6 +216,7 @@ let FindReplaceModel = class FindReplaceModel extends _univerjs_core.Disposable
+@@ -195,6 +220,7 @@ let FindReplaceModel = class FindReplaceModel extends _univerjs_core.Disposable
  	_stopSearching() {
  		var _this$_currentSearchi;
  		this._providers.forEach((provider) => provider.terminate());
@@ -70,7 +74,7 @@ index 77339b1f4cbf9d3288c34ff56c25cef2aed7b46a..b0828dc7b212f200b0fc863f912b91f1
  		this._findModels = [];
  		this._matches = [];
  		this._matchingModel = null;
-@@ -231,10 +253,12 @@ let FindReplaceModel = class FindReplaceModel extends _univerjs_core.Disposable
+@@ -231,10 +257,12 @@ let FindReplaceModel = class FindReplaceModel extends _univerjs_core.Disposable
  		disposables.add((0, _univerjs_core.toDisposable)(matchesUpdateSubscription));
  	}
  	async replace() {
@@ -83,7 +87,7 @@ index 77339b1f4cbf9d3288c34ff56c25cef2aed7b46a..b0828dc7b212f200b0fc863f912b91f1
  		const result = await Promise.all(this._findModels.map((m) => m.replaceAll(this._state.replaceString))).then((results) => results.reduce((acc, cur) => {
  			acc.success += cur.success;
  			acc.failure += cur.failure;
-@@ -621,7 +645,7 @@ let FindReplaceService = class FindReplaceService extends _univerjs_core.Disposa
+@@ -621,7 +649,7 @@ let FindReplaceService = class FindReplaceService extends _univerjs_core.Disposa
  	}
  	moveToNextMatch() {
  		if (!this._model) return;
@@ -92,7 +96,7 @@ index 77339b1f4cbf9d3288c34ff56c25cef2aed7b46a..b0828dc7b212f200b0fc863f912b91f1
  			this._state.changeState({ findString: this._state.inputtingFindString });
  			this._model.start();
  		} else this._model.moveToNextMatch();
-@@ -629,7 +653,7 @@ let FindReplaceService = class FindReplaceService extends _univerjs_core.Disposa
+@@ -629,7 +657,7 @@ let FindReplaceService = class FindReplaceService extends _univerjs_core.Disposa
  	}
  	moveToPreviousMatch() {
  		if (!this._model) return;
@@ -101,7 +105,7 @@ index 77339b1f4cbf9d3288c34ff56c25cef2aed7b46a..b0828dc7b212f200b0fc863f912b91f1
  			this._state.changeState({ findString: this._state.inputtingFindString });
  			this._model.start();
  		} else this._model.moveToPreviousMatch();
-@@ -1813,7 +1837,9 @@ function FindReplaceDialog() {
+@@ -1813,7 +1841,9 @@ function FindReplaceDialog() {
  			var _dialogContainerRef$c;
  			if (event.target && ((_dialogContainerRef$c = dialogContainerRef.current) === null || _dialogContainerRef$c === void 0 ? void 0 : _dialogContainerRef$c.contains(event.target))) setDialogContainerFocus(true);
  			else setDialogContainerFocus(false);
@@ -113,10 +117,10 @@ index 77339b1f4cbf9d3288c34ff56c25cef2aed7b46a..b0828dc7b212f200b0fc863f912b91f1
  		});
  		(_focusRef$current = focusRef.current) === null || _focusRef$current === void 0 || _focusRef$current.focus();
 diff --git a/lib/es/index.js b/lib/es/index.js
-index b261e7b0c7ee4a95bf2c62d380cc08a2ab0101e9..9fb3526d6a4a09a08aef4f8151e2f170a977feeb 100644
+index b261e7b0c7ee4a95bf2c62d380cc08a2ab0101e9..c765ff0f39a187dd95fad8a4186410ed64245486 100644
 --- a/lib/es/index.js
 +++ b/lib/es/index.js
-@@ -113,10 +113,26 @@ function shouldStateUpdateTriggerResearch(statusUpdate) {
+@@ -113,10 +113,30 @@ function shouldStateUpdateTriggerResearch(statusUpdate) {
  	if (typeof statusUpdate.findBy !== "undefined") return true;
  	return false;
  }
@@ -136,14 +140,18 @@ index b261e7b0c7ee4a95bf2c62d380cc08a2ab0101e9..9fb3526d6a4a09a08aef4f8151e2f170
  	get searched() {
  		return this._findModels.length > 0;
  	}
-+	/** The panel no longer shows what the matches on hand were found with. The replace panel searches on demand, so there it is the word being typed that counts (UR-092). */
++	/**
++	* The panel no longer shows what the matches on hand were found with. The replace panel searches on demand, so there it is the word being
++	* typed that counts; clearing it there clears `findString` as well. The facade's text finder has no panel and only sets `findString` (UR-092).
++	*/
 +	get outdated() {
-+		return this._searchedConditions !== null && this._searchedConditions !== findConditionsOf(this._state, this._state.replaceRevealed ? this._state.inputtingFindString : this._state.findString);
++		const { findString, inputtingFindString, replaceRevealed } = this._state;
++		return this._searchedConditions !== null && this._searchedConditions !== findConditionsOf(this._state, replaceRevealed && inputtingFindString ? inputtingFindString : findString);
 +	}
  	constructor(_state, _providers, _univerInstanceService, _commandService) {
  		super();
  		this._state = _state;
-@@ -125,6 +141,7 @@ let FindReplaceModel = class FindReplaceModel extends Disposable {
+@@ -125,6 +145,7 @@ let FindReplaceModel = class FindReplaceModel extends Disposable {
  		this._commandService = _commandService;
  		_defineProperty(this, "currentMatch$", new BehaviorSubject(null));
  		_defineProperty(this, "replaceables$", new BehaviorSubject([]));
@@ -151,7 +159,7 @@ index b261e7b0c7ee4a95bf2c62d380cc08a2ab0101e9..9fb3526d6a4a09a08aef4f8151e2f170
  		_defineProperty(this, "_findModels", []);
  		_defineProperty(this, "_matchingModel", null);
  		_defineProperty(this, "_matches", []);
-@@ -134,11 +151,14 @@ let FindReplaceModel = class FindReplaceModel extends Disposable {
+@@ -134,11 +155,14 @@ let FindReplaceModel = class FindReplaceModel extends Disposable {
  			trailing: true
  		})).subscribe(async (stateUpdate) => {
  			const state = this._state.state;
@@ -168,7 +176,7 @@ index b261e7b0c7ee4a95bf2c62d380cc08a2ab0101e9..9fb3526d6a4a09a08aef4f8151e2f170
  			}
  		}));
  	}
-@@ -165,6 +185,7 @@ let FindReplaceModel = class FindReplaceModel extends Disposable {
+@@ -165,6 +189,7 @@ let FindReplaceModel = class FindReplaceModel extends Disposable {
  	/** Call this method to start a `searching`. */
  	async _startSearching() {
  		if (!this._state.findString) return { results: [] };
@@ -176,7 +184,7 @@ index b261e7b0c7ee4a95bf2c62d380cc08a2ab0101e9..9fb3526d6a4a09a08aef4f8151e2f170
  		const providers = Array.from(this._providers);
  		const findModels = this._findModels = (await Promise.all(providers.map((provider) => provider.find({
  			findString: this._state.findString,
-@@ -194,6 +215,7 @@ let FindReplaceModel = class FindReplaceModel extends Disposable {
+@@ -194,6 +219,7 @@ let FindReplaceModel = class FindReplaceModel extends Disposable {
  	_stopSearching() {
  		var _this$_currentSearchi;
  		this._providers.forEach((provider) => provider.terminate());
@@ -184,7 +192,7 @@ index b261e7b0c7ee4a95bf2c62d380cc08a2ab0101e9..9fb3526d6a4a09a08aef4f8151e2f170
  		this._findModels = [];
  		this._matches = [];
  		this._matchingModel = null;
-@@ -230,10 +252,12 @@ let FindReplaceModel = class FindReplaceModel extends Disposable {
+@@ -230,10 +256,12 @@ let FindReplaceModel = class FindReplaceModel extends Disposable {
  		disposables.add(toDisposable(matchesUpdateSubscription));
  	}
  	async replace() {
@@ -197,7 +205,7 @@ index b261e7b0c7ee4a95bf2c62d380cc08a2ab0101e9..9fb3526d6a4a09a08aef4f8151e2f170
  		const result = await Promise.all(this._findModels.map((m) => m.replaceAll(this._state.replaceString))).then((results) => results.reduce((acc, cur) => {
  			acc.success += cur.success;
  			acc.failure += cur.failure;
-@@ -620,7 +644,7 @@ let FindReplaceService = class FindReplaceService extends Disposable {
+@@ -620,7 +648,7 @@ let FindReplaceService = class FindReplaceService extends Disposable {
  	}
  	moveToNextMatch() {
  		if (!this._model) return;
@@ -206,7 +214,7 @@ index b261e7b0c7ee4a95bf2c62d380cc08a2ab0101e9..9fb3526d6a4a09a08aef4f8151e2f170
  			this._state.changeState({ findString: this._state.inputtingFindString });
  			this._model.start();
  		} else this._model.moveToNextMatch();
-@@ -628,7 +652,7 @@ let FindReplaceService = class FindReplaceService extends Disposable {
+@@ -628,7 +656,7 @@ let FindReplaceService = class FindReplaceService extends Disposable {
  	}
  	moveToPreviousMatch() {
  		if (!this._model) return;
@@ -215,7 +223,7 @@ index b261e7b0c7ee4a95bf2c62d380cc08a2ab0101e9..9fb3526d6a4a09a08aef4f8151e2f170
  			this._state.changeState({ findString: this._state.inputtingFindString });
  			this._model.start();
  		} else this._model.moveToPreviousMatch();
-@@ -1812,7 +1836,9 @@ function FindReplaceDialog() {
+@@ -1812,7 +1840,9 @@ function FindReplaceDialog() {
  			var _dialogContainerRef$c;
  			if (event.target && ((_dialogContainerRef$c = dialogContainerRef.current) === null || _dialogContainerRef$c === void 0 ? void 0 : _dialogContainerRef$c.contains(event.target))) setDialogContainerFocus(true);
  			else setDialogContainerFocus(false);
