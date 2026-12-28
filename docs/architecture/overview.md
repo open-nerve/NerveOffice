@@ -1051,3 +1051,24 @@ M5 整体独立审查（[报告](../v0.1/M5-表格能力与资源/reviews/P6-M5�
 
 **审查（S7，[审查报告](../v0.1/M6-文字文档/reviews/P5-审查报告.md)）**
 - 三位同模型只读审查员分三片看 S1～S6，24 条：阻断 1、重要 1、一般 22，都已处理。阻断的一条是测试里漏登记新接口；重要的一条是查找只修了一半。DEF-107、DEF-108 是核对时查出、早就有的问题，需求方 2026-12-27 决定当时就修（S8、S9）；改好之后两位审查员各看一处并复验，18 条：重要 3、一般 15，都已处理。
+
+## M6-P6 M6 收尾（2026-12-28 起）
+
+依据 [P6 设计](../v0.1/M6-文字文档/06-P6-M6收尾.md)；经过见 [P6 实施记录](../v0.1/M6-文字文档/reviews/P6-实施记录.md)，逐项的验收见 [能力验收报告](../v0.1/M6-文字文档/reviews/P6-能力验收报告.md)。不加功能，没有数据库迁移。
+
+**验收的缺口**
+- 正文里已经有外站图片地址的文字文档（写库造出来，保存接口拒收）：打开、编辑、换环绕方式、重新加载、看历史都不向第三方发请求，画的是占位，删掉之后才存得上（A19，`doc-editor/foreign-image.spec.ts`）。
+- 共用编辑会话层的 A04～A08、A15、A16 在文字文档上各有用例；哪些仍由表格的用例代表，写在能力验收报告 §4。
+- 性能实测 `measure:doc`：2 万字与 1 MiB 两份样本由纯函数生成（`support/doc-perf-sample.ts`），计划书 §12.2 的四个目标都达到，数字与前提见能力验收报告 §7。
+
+**逐个核对入口时查出的产品缺陷**（都只改文字文档编辑器的适配层，没有动 SDK 补丁与会话层；经过见实施记录 S3）
+- 裁剪过的图片接着缩放、换环绕方式、撤销，存下的与画出来的都是留下的那一块（`doc-images/image-crop.ts`、`internal-api/doc-image-crop.ts`，[UR-083](../upstream/UR-083-crop-range-not-scaled-with-size.md)）：裁剪范围按同样的倍数接进改尺寸的同一次变更，SDK 每次摆好图片之后照数据放回画布。
+- 离开编辑之前先关上还开着的裁剪框、写进文档。`DocContent` 的收尾由 `cancel` 改名 `settle`；另加 `rendered`，SDK 的界面渲染完成才登记菜单、订阅图片的通知，要排在它后面的留到这一步装。
+- 表格把手的“在下方插入”紧接在表格下面（`doc-tables/table-policy.ts`，[UR-085](../upstream/UR-085-table-handle-insert-below-lands-after-next-paragraph.md)）；点了没有反应的两处藏掉（`internal-api/doc-menu.ts`）：右键菜单里的“粘贴选项”（[UR-084](../upstream/UR-084-paste-options-in-context-menu-does-nothing.md)）、分割线把手里的“颜色”（[UR-086](../upstream/UR-086-divider-handle-colors-do-nothing.md)）。
+- 左上角压在表格上的浮动图片照样能缩放、旋转：锚点留在原处（`profile/doc-table-guards.ts`）。
+
+**测试与工具**
+- Playwright 升到 1.64.1（Chromium 156、WebKit 27.2）：1.63.0 的 Linux WebKit 带着 libsoup 3.6.5，连接读出错之后网络进程会崩溃，表现为打不开页面（[ADR-002](../adr/ADR-002-工具链与依赖的版本基线.md)）。隔离运行器的镜像、取证与协议记录的版本随之更新。
+- 页面自检判定组字中的捕获，照自动保存自己的规则核对（`editor/testing/selftest-autosave.ts` 的 `compositionCaptures`）：组字中只许满 3 秒上限的那一次，其余按上一次捕获之后的第一处修改、最后一处修改或组字结束推算。真实 Safari 在托管虚拟机上整页停十几秒时，原来会误判。
+- CSP 的测试夹具认 WebKit 离开页面时对 blob 图片的误报，改按浏览器自己的请求记录抵消：一条取消的 `ping` 图片请求抵一条，抵不掉的照样算违规（`support/csp-violations.ts`）。原来按“早于任何脚本”认，网络进程回得晚时认不出。
+- 线上 E2E 每个浏览器拆三段并行：浏览器项目两片、崩溃与重启一段（`E2E_PART`，[ADR-026](../adr/ADR-026-M5阶段接续与集中验收.md) 的 M6 附录）。原来一片跑完要 90 分钟上下，碰到了整批的时限。
