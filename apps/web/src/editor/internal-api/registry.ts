@@ -820,12 +820,12 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
     regression: `单元测试 internal-api/doc-menu.test.ts、${DOC_LINK_REGRESSION}；${DOC_IMAGE_REGRESSION}`,
   },
   {
-    name: 'hideDocQuickMenuItem',
-    origin: '平台对菜单服务（@univerjs/ui 的 IMenuManagerService）的窄封装：按层级换掉右键菜单最上面一组里的一项（经不连带表格的界面出口 common-ui.ts）',
+    name: 'hideDeadDocMenuItems',
+    origin: '平台对菜单服务（@univerjs/ui 的 IMenuManagerService）的窄封装：按层级换掉菜单里的一处（经不连带表格的界面出口 common-ui.ts）',
     sdk: DOC_MENU_SDK,
-    purpose: '右键菜单里的“粘贴选项”（M6-P6，UR-084）：SDK 把这个下拉画成普通的图标，点下去不带选的是哪一种，什么也不做。只藏这一处；菜单配置按键藏，会连功能区里能用的那一个一起藏掉（mergeMenuConfigs 不分位置）',
-    evidence: '1.0.1 docs-ui 的 lib/es/index.js：菜单表的功能区（开始）与右键菜单的 contextMenu.quick 各有一项 doc.command.paste-special，同一个工厂，type 是 SELECTOR；命令没有 value 时直接交回 false；菜单表由 DocUIController 登记，它在插件的 onRendered 里才创建，所以要在渲染完成之后藏。ui 的 mergeMenu 给到的层级写到哪里就换哪里',
-    regression: '单元测试 internal-api/doc-menu.test.ts（docs-ui 真实的菜单表）、doc-paste/paste-policy.test.ts；E2E tests/e2e/specs/doc-editor/clipboard-entries.spec.ts（US-M6-11）',
+    purpose: '点了没有反应的两处（M6-P6）。右键菜单里的“粘贴选项”（UR-084）：SDK 把这个下拉画成普通的图标，点下去不带选的是哪一种，什么也不做。分割线把手里的“颜色”（UR-086）：改的是这一段的文字，分割线那一段没有字。只藏这两处；菜单配置按键藏，会连别处能用的一起藏掉（mergeMenuConfigs 不分位置）',
+    evidence: '1.0.1 docs-ui 的 lib/es/index.js：菜单表的功能区（开始）与右键菜单的 contextMenu.quick 各有一项 doc.command.paste-special，同一个工厂，type 是 SELECTOR；命令没有 value 时直接交回 false。段落菜单的 doc.menu.paragraph-t.divider 与 .edit 各有一项 doc.menu.paragraph-t.colors，同一个工厂；分割线认的是没有字的段落（isHorizontalLineParagraph），改颜色的命令对空的范围只记下样式、不改文档。菜单表由 DocUIController 登记，它在插件的 onRendered 里才创建，所以要在渲染完成之后藏。ui 的 mergeMenu 给到的层级写到哪里就换哪里',
+    regression: '单元测试 internal-api/doc-menu.test.ts（docs-ui 真实的菜单表）；E2E tests/e2e/specs/doc-editor/clipboard-entries.spec.ts（US-M6-11）、entries.spec.ts（分割线的把手）',
   },
   {
     name: 'hideDrawingArrange',

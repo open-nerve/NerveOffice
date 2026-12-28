@@ -9,7 +9,7 @@ import { DocsUIMenuSchema, FLOAT_TOOLBAR_MENU_POSITION } from '@univerjs/docs-ui
 import { ContextMenuGroup, ContextMenuPosition, IMenuManagerService, MenuItemType, MenuManagerService, RibbonInsertGroup, RibbonPosition } from '@univerjs/ui'
 import { BehaviorSubject, of, Subject } from 'rxjs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { hideDocQuickMenuItem, replaceDocMenuButton } from './doc-menu.ts'
+import { hideDeadDocMenuItems, replaceDocMenuButton } from './doc-menu.ts'
 
 vi.hoisted(() => {
   // jsdom 没有 Path2D：界面包在模块求值时可能创建它。这里不渲染
@@ -141,14 +141,17 @@ describe('换掉一个菜单按钮', () => {
   })
 })
 
-describe('藏掉右键菜单最上面一组里的一项', () => {
+describe('藏掉点了没有反应的菜单项', () => {
   const PASTE_OPTIONS = 'doc.command.paste-special'
+  const DIVIDER = 'doc.menu.paragraph-t.divider'
+  const EDIT = 'doc.menu.paragraph-t.edit'
+  const COLORS = 'doc.menu.paragraph-t.colors'
+  // docs-ui 真实的菜单表
+  const schema = DocsUIMenuSchema as Record<string, Record<string, Record<string, Record<string, unknown>>>>
 
   it('“粘贴选项”：SDK 在功能区与右键菜单各放了一个；只藏右键菜单里的，功能区的照旧，同一组里别的项不动', () => {
     const { univer, menus, find } = scene()
-    // docs-ui 真实的菜单表里有这一项的两处
-    const schema = DocsUIMenuSchema as Record<string, Record<string, unknown>>
-    const quick = (schema[ContextMenuPosition.MAIN_AREA] ?? {})[ContextMenuGroup.QUICK] as Record<string, object>
+    const quick = (schema[ContextMenuPosition.MAIN_AREA] ?? {})[ContextMenuGroup.QUICK] ?? {}
     const ribbon = Object.entries(schema).find(([key, group]) => key !== ContextMenuPosition.MAIN_AREA && PASTE_OPTIONS in group)
     expect(ribbon, '前提：功能区里有').toBeDefined()
     expect(quick, '前提：右键菜单里有').toHaveProperty([PASTE_OPTIONS])
@@ -156,10 +159,29 @@ describe('藏掉右键菜单最上面一组里的一项', () => {
     menus.mergeMenu({ [ContextMenuPosition.MAIN_AREA]: { [ContextMenuGroup.QUICK]: { [OTHER]: { order: 9, menuItemFactory: () => ({ id: OTHER, type: MenuItemType.BUTTON, title: 'other' }) } } } })
     const place = (position: string) => find(position, PASTE_OPTIONS).map(({ order }) => order)
     const before = [place(RibbonPosition.START), place(ContextMenuPosition.MAIN_AREA)]
-    hideDocQuickMenuItem(univer, PASTE_OPTIONS)
+    hideDeadDocMenuItems(univer)
     expect(find(ContextMenuPosition.MAIN_AREA, PASTE_OPTIONS).map(({ item }) => valueOf(item?.hidden$))).toEqual([true])
     expect(find(RibbonPosition.START, PASTE_OPTIONS).map(({ item }) => [item?.type, valueOf(item?.hidden$)])).toEqual([[MenuItemType.SELECTOR, false]])
     expect(find(ContextMenuPosition.MAIN_AREA, OTHER).map(({ item }) => item?.title)).toEqual(['other'])
     expect([place(RibbonPosition.START), place(ContextMenuPosition.MAIN_AREA)]).toEqual(before)
+  })
+
+  it('分割线把手的“颜色”：只藏分割线的，普通段落的照旧', () => {
+    const { univer, menus, find } = scene()
+    const layout = (menu: string) => ((schema[ContextMenuPosition.PARAGRAPH] ?? {})[menu] ?? {}).layout ?? {}
+    for (const menu of [DIVIDER, EDIT]) {
+      expect(layout(menu), `前提：${menu} 里有`).toHaveProperty([COLORS])
+      menus.mergeMenu({ [ContextMenuPosition.PARAGRAPH]: { [menu]: { layout: { [COLORS]: layout(menu)[COLORS] } } } })
+    }
+    /** 某一个把手菜单里的“颜色”：什么种类、藏没藏 */
+    const colors = (menu: string): unknown[] => {
+      const [handle] = find(ContextMenuPosition.PARAGRAPH, menu)
+      const items = handle?.children?.flatMap(group => group.children ?? []).filter(({ key }) => key === COLORS) ?? []
+      return items.map(({ item }) => [item?.type, valueOf(item?.hidden$)])
+    }
+    expect([colors(DIVIDER), colors(EDIT)], '之前两处都看得见').toEqual([[[MenuItemType.SUBITEMS, false]], [[MenuItemType.SUBITEMS, false]]])
+    hideDeadDocMenuItems(univer)
+    expect(colors(DIVIDER)).toEqual([[MenuItemType.BUTTON, true]])
+    expect(colors(EDIT)).toEqual([[MenuItemType.SUBITEMS, false]])
   })
 })

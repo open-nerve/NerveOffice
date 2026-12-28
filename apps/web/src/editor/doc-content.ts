@@ -17,8 +17,8 @@ import { createCleanupStack } from './cleanup-stack.ts'
 import { installDocImages } from './doc-images/image-policy.ts'
 import { watchDocImageTransfer } from './doc-images/image-transfer.ts'
 import { installDocLinks } from './doc-links/link-policy.ts'
-import { hideDocPasteOptions, installDocPaste } from './doc-paste/paste-policy.ts'
-import { keepDocImageCrops } from './internal-api/common-ui.ts'
+import { installDocPaste } from './doc-paste/paste-policy.ts'
+import { hideDeadDocMenuItems, keepDocImageCrops } from './internal-api/common-ui.ts'
 import { DOC_READ_ONLY_MESSAGE, DOC_UNSUPPORTED_MESSAGE } from './profile/doc-locale.ts'
 
 export interface DocContentOptions extends DocImagesOptions {
@@ -67,7 +67,7 @@ export function installDocContent(univer: Univer, univerAPI: FUniver, options: D
       const crops = keepDocImageCrops(univer, unitId)
       cleanup.defer(() => crops.dispose())
       if (access === 'edit')
-        hideDocPasteOptions(univer)
+        hideDeadDocMenuItems(univer)
     },
     settle: () => images?.settle(),
     dispose: cleanup.run,

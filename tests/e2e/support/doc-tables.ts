@@ -147,8 +147,14 @@ export async function showParagraphHandle(page: Page, at: number): Promise<void>
 }
 
 /** 段落把手的菜单里看得见的一项 */
-function paragraphMenuItem(page: Page, label: string): Locator {
+export function paragraphMenuItem(page: Page, label: string): Locator {
   return page.getByText(label, { exact: true }).filter({ visible: true })
+}
+
+/** 点开偏移 at 那一段的段落把手，菜单留着 */
+export async function openParagraphMenu(page: Page, at: number): Promise<void> {
+  await showParagraphHandle(page, at)
+  await openHandleMenu(page, [])
 }
 
 /** 偏移 at 那一段的段落把手：点开菜单，依次选 path（中间各级悬停展开子菜单，最后一级点击） */

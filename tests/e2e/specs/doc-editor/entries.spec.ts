@@ -14,10 +14,10 @@ import { DOC_TABLE_TOKENS } from '@nerve-office/contracts'
 import { cellAt, inserted, openDoc, QUIET_MS, stream, wait } from '../../support/doc-editing.ts'
 import { bodyOf, docRibbonItem, expectSavedAndReopened, expectUiStep, LINE_INSET, offsetOf, paragraphOf, stylesOf } from '../../support/doc-format.ts'
 import { comparableDocContent, contentWithoutParagraphIds, redoByShortcut, undoByShortcut } from '../../support/doc-ime.ts'
-import { docCommandMark, docContentOf, docSnapshot, focusDoc, setDocSelection, waitForDocCommand } from '../../support/doc-probe.ts'
+import { docCommandMark, docContentOf, docSnapshot, expectDocUnchanged, focusDoc, setDocSelection, waitForDocCommand } from '../../support/doc-probe.ts'
 import { docScene } from '../../support/doc-read-only.ts'
 import { DOC_SAMPLE_TEXT } from '../../support/doc-samples.ts'
-import { caretPointAt, chooseFromParagraphMenu, chooseFromTableMenu, emptyTableStream, pickIconFromParagraphMenu } from '../../support/doc-tables.ts'
+import { caretPointAt, chooseFromParagraphMenu, chooseFromTableMenu, emptyTableStream, openParagraphMenu, paragraphMenuItem, pickIconFromParagraphMenu } from '../../support/doc-tables.ts'
 import { expect, test } from '../../support/fixtures.ts'
 import { pressUniverShortcut } from '../../support/keyboard.ts'
 import { loginThroughApi } from '../../support/session.ts'
@@ -138,6 +138,16 @@ test.describe('段落把手的菜单', { tag: '@test-build' }, () => {
         },
       })
     }
+    // 三条命令各一种。分割线的光标也在那一段里（SDK 的做法），接着打的字在线的上面
+    for (const icon of ['标题1', '有序列表', '水平分割线']) {
+      await test.step(`${icon}：插入之后接着键入`, async () => {
+        await wait(page, QUIET_MS)
+        const { at, before } = await below(icon)
+        await expect.poll(async () => stream(page)).toBe(inserted(before, at, '\r'))
+        await page.keyboard.insertText('接着写')
+        await expect.poll(async () => stream(page), { message: '字在新的那一段里' }).toBe(inserted(before, at, '接着写\r'))
+      })
+    }
     await expectSavedAndReopened(page, documentId)
   })
 
@@ -159,12 +169,30 @@ test.describe('段落把手的菜单', { tag: '@test-build' }, () => {
     await expectSavedAndReopened(page, documentId)
   })
 
-  test('附加能力 分割线的把手：剪切、删除拿掉这条线，“在下方插入”在它下面另起一段；撤销重做正确，保存重开一致', async ({ page }) => {
+  test('附加能力 分割线的把手：复制不改文档，剪切、删除拿掉这条线，“在下方插入”在它下面另起一段；没有点了没反应的“颜色”；撤销重做正确，保存重开一致', async ({ page }) => {
     const documentId = await openSample(page, 'den-divider')
     const first = paragraphOf(bodyOf(await docSnapshot(page)), DOC_SAMPLE_TEXT.centered).startIndex + 1
     for (let count = 0; count < 2; count += 1)
       await step(page, { label: '在“居中段落”下方插入分割线', act: async () => pickIconFromParagraphMenu(page, first - 2, ['在下方插入'], '水平分割线'), command: 'doc.command.horizontal-line', check: body => expect(paragraphAt(body, first)?.paragraphStyle).toMatchObject({ borderBottom: { width: 1 } }) })
     const divided = await stream(page)
+
+    await test.step('菜单里没有“颜色”：分割线那一段没有字，改了也看不出；普通段落的照样有', async () => {
+      for (const [at, colors] of [[first, 0], [first - 2, 1]] as const) {
+        await openParagraphMenu(page, at)
+        await expect(paragraphMenuItem(page, '剪切'), '菜单打开').toBeVisible()
+        await expect(paragraphMenuItem(page, '颜色')).toHaveCount(colors)
+        await page.mouse.move(1200, 1300)
+        await expect(paragraphMenuItem(page, '剪切'), '鼠标移开，菜单收起').toHaveCount(0)
+      }
+    })
+
+    await test.step('复制：文档不变', async () => {
+      const [before, mark] = [await docSnapshot(page), await docCommandMark(page)]
+      await chooseFromParagraphMenu(page, first, ['复制'])
+      await waitForDocCommand(page, mark, { phase: 'executed', id: 'doc.command.copy-current-paragraph' })
+      await expectDocUnchanged(page, before, mark, '复制：')
+    })
+
     // 分割线那一段的文字样式从中间断成两截、样式相同，按逐字的样式比
     await step(page, { label: '分割线：在下方插入标题2', content: comparableDocContent, act: async () => pickIconFromParagraphMenu(page, first, ['在下方插入'], '标题2'), command: NAMED_STYLE, check: (body) => {
       expect(body.dataStream).toBe(inserted(divided, first + 1, '\r'))
@@ -482,6 +510,15 @@ test.describe('表格的把手', { tag: '@test-build' }, () => {
         },
       })
     }
+
+    await test.step('有序列表：插入之后接着键入', async () => {
+      const before = await stream(page)
+      await wait(page, QUIET_MS)
+      await chooseFromTableMenu(page, cellAt(before, 0), ['在下方插入', '有序列表'])
+      await expect.poll(async () => stream(page)).toBe(inserted(before, after, '\r'))
+      await page.keyboard.insertText('接着写')
+      await expect.poll(async () => stream(page), { message: '字在新的那一段里' }).toBe(inserted(before, after, '接着写\r'))
+    })
 
     await test.step('表格下方插入：插入表格', async () => {
       const before = await stream(page)
