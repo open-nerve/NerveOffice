@@ -388,22 +388,17 @@ export interface ChromeAction<T> {
   readonly done: () => Promise<T>
 }
 
-/** 点一次的结果：做成了，或者没做成的原因与是不是照设计的那一种（点下去之后整页停过、页面停住过保存去重新核对编辑权，自动保存没有真的出错） */
+/** 点一次的结果：做成了，或者没做成的原因与是不是照设计的那一种（点下去之后整页停过，自动保存记的是“没做（stopped）”） */
 type Pressed<T> = { readonly result: T } | { readonly error: unknown, readonly designed: boolean }
 
 /**
- * 页面停住了保存、正在重新核对编辑权时页头的样子（editor-chrome.tsx 的 SaveControls）：“退出编辑”还在（退出途中写的是“正在退出编辑…”），
- * “保存”是灰的，又不是在确认登录状态（aria-busy）。只看页头，不对照 host.view()：页面的状态先变、页头后画，对着看会把退出途中的灰认成这一种
+ * 点下去之后（since 是那一刻的 performance.now()），自动保存记下的是不是页面先停住了保存、这一次没做：有过上传，结果都是“没做（stopped）”，
+ * 没有捕获出错。只认这一种，不去排除别的：失败、没有结果、别的原因没做、存上了却没退出去，都不算
  */
-function savingPaused(session: SelftestRun): boolean {
-  const save = chromeButton(session, '保存')
-  return chromeButton(session, '退出编辑') !== undefined && save?.getAttribute('aria-disabled') === 'true' && save.getAttribute('aria-busy') !== 'true'
-}
-
-/** 点下去之后（since 是那一刻的 performance.now()），自动保存真的出过错没有：上传失败、捕获出错。页面停住保存只会是“没做” */
-function savingFailedSince(since: number): boolean {
+function onlyStoppedSince(since: number): boolean {
   const control = (window as unknown as Record<string, AutosaveControl | undefined>)[AUTOSAVE_CONTROL_GLOBAL]
-  return control?.log().some(entry => entry.at >= since && (entry.kind === 'capture-failed' || (entry.kind === 'upload' && entry.outcome.kind === 'failed'))) === true
+  const results = control?.log().filter(entry => entry.at >= since && entry.kind !== 'capture') ?? []
+  return results.length > 0 && results.every(entry => entry.kind === 'upload' && entry.outcome.kind === 'skipped' && entry.outcome.reason === 'stopped')
 }
 
 /** 等按钮都能按了点下去，等它做成。live 为假时（外层的检查已经记下结果、总时限到了）不点 */
@@ -414,14 +409,9 @@ async function pressOnce<T>(session: SelftestRun, { buttons, done }: ChromeActio
   if (!live())
     fail('等按钮能按的时候，这一项的时限已经到了')
   before()
-  // 都从点下去算起。页头要一路看着：连着停两次时，没做成的那一刻编辑权可能已经核对完、“保存”又能按了
+  // 停没停过、自动保存记了什么，都从点下去算起
   const clock = pageClock()
   const timer = setInterval(clock.runningMs, CLOCK_POLL_MS)
-  let paused = false
-  const header = new MutationObserver(() => {
-    paused ||= savingPaused(session)
-  })
-  header.observe(session.host.chrome, { subtree: true, childList: true, characterData: true, attributes: true })
   const clicked = performance.now()
   target?.click()
   try {
@@ -429,18 +419,17 @@ async function pressOnce<T>(session: SelftestRun, { buttons, done }: ChromeActio
   }
   catch (error) {
     await settleAfterStall(clock, session.deadline)
-    return { error, designed: clock.stalls() > 0 && paused && !savingFailedSince(clicked) }
+    return { error, designed: clock.stalls() > 0 && onlyStoppedSince(clicked) }
   }
   finally {
     clearInterval(timer)
-    header.disconnect()
   }
 }
 
 /**
  * 点页头的按钮（保存、切换阅读与编辑），等它做成（M6-P6）。照设计会有一种没做成：点下去之后整页停住，在途的心跳到了时限，页面先停住保存、
  * 重新核对编辑权，“保存”变灰约 2 秒，这一次存不上、退不出去。认得出是这一种，就等按钮能按了再点一次，人也是这样；第一次的原因写进说明，
- * 再点仍没做成就不通过。别的没做成（没停过、服务器报错、会话失效）照原样不通过：同 E2E 的 support/connection-click.ts，认不出的不再点
+ * 再点仍没做成就不通过。别的没做成照原样不通过：同 E2E 的 support/connection-click.ts，认不出的不再点
  */
 export async function pressChromeButton<T>(session: SelftestRun, action: ChromeAction<T>): Promise<{ readonly result: T, readonly note: string }> {
   const recorded = session.checks.length
@@ -450,7 +439,7 @@ export async function pressChromeButton<T>(session: SelftestRun, action: ChromeA
     return { result: first.result, note: '' }
   if (!first.designed || !live())
     throw first.error
-  const reason = `整页停住，页面先停住保存、重新核对编辑权，第一次没做成：${truncate(describe(first.error), 80)}`
+  const reason = `整页停住，页面先停住保存、重新核对编辑权，第一次没做（stopped）：${truncate(describe(first.error), 80)}`
   let note = `（${reason}）`
   let error: unknown
   try {

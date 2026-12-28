@@ -28,9 +28,10 @@ function headerButton(name: string, disabled: boolean): HTMLButtonElement {
 /**
  * 一份假的编辑器页：页头有“保存”与“退出编辑”，点“保存”时同真实的页面——灰的时候照样收到点击，得到一次没做；能按时发一次保存。
  * lateFirst 时第一次点下去 10 秒之后才有结果：rechecking 是在途的心跳到了时限，这一次没做，页面当作连不上，两个按钮都灰，2 秒之后重新核对完
- * 编辑权再恢复；server-error 是服务器报错，按钮照样能按；both 是两样凑在一起：服务器报错，心跳也到了时限
+ * 编辑权再恢复；server-error 是服务器报错，按钮照样能按。另几种都是心跳也到了时限、按钮灰过，可是这一次没存上是因为别的：
+ * both 是服务器报错，superseded 是被别的保存取代，silent 是一直没有结果
  */
-function editingPage(options: { readonly disabled: boolean, readonly status?: number, readonly lateFirst?: 'rechecking' | 'server-error' | 'both' }) {
+function editingPage(options: { readonly disabled: boolean, readonly status?: number, readonly lateFirst?: 'rechecking' | 'server-error' | 'both' | 'superseded' | 'silent' }) {
   let revision = 1
   let save = 'dirty'
   const button = headerButton('保存', options.disabled)
@@ -67,14 +68,21 @@ function editingPage(options: { readonly disabled: boolean, readonly status?: nu
       return
     }
     if (options.lateFirst !== undefined && clicks === 1) {
-      const refused = options.lateFirst !== 'rechecking'
+      const outcome = {
+        'rechecking': { kind: 'skipped', reason: 'stopped' },
+        'server-error': { kind: 'failed', failure: { kind: 'retry' } },
+        'both': { kind: 'failed', failure: { kind: 'retry' } },
+        'superseded': { kind: 'skipped', reason: 'superseded' },
+        'silent': undefined,
+      }[options.lateFirst]
       const disabled = (value: boolean): void => {
         for (const each of [button, exit])
           each.setAttribute('aria-disabled', String(value))
       }
       setTimeout(() => {
         disabled(options.lateFirst !== 'server-error')
-        uploaded(refused ? { kind: 'failed', failure: { kind: 'retry' } } : { kind: 'skipped', reason: 'stopped' }, 1)
+        if (outcome !== undefined)
+          uploaded(outcome, 1)
         setTimeout(disabled, 2_000, false)
       }, 10_000)
       return
@@ -130,7 +138,7 @@ describe('文字文档的页面自检点“保存”', () => {
     stallPage(15_600)
     await vi.advanceTimersByTimeAsync(3_000)
     expect(await checking).toBe(true)
-    expect(page.session.checks[0]?.detail).toMatch(/^点“保存”（整页停住，页面先停住保存、重新核对编辑权，第一次没做成：自动保存出了问题：上传（保存按钮，序号 1，没做（stopped）.*；等能按了又点了一次）之后上传存上（保存按钮，序号 1），保存状态 clean；.*修订号 2（其间整页停住 15.6 秒，没有算进时限）$/)
+    expect(page.session.checks[0]?.detail).toMatch(/^点“保存”（整页停住，页面先停住保存、重新核对编辑权，第一次没做（stopped）：自动保存出了问题：上传（保存按钮，序号 1，没做（stopped）.*；等能按了又点了一次）之后上传存上（保存按钮，序号 1），保存状态 clean；.*修订号 2（其间整页停住 15.6 秒，没有算进时限）$/)
     expect(page.clicks()).toBe(2)
   })
 
@@ -161,6 +169,21 @@ describe('文字文档的页面自检点“保存”', () => {
     await vi.advanceTimersByTimeAsync(3_000)
     expect(await checking).toBe(false)
     expect(page.session.checks[0]?.detail).toMatch(/^自动保存出了问题：上传（保存按钮，序号 1，失败（retry））；.*（其间整页停住 15.6 秒，没有算进时限）$/)
+    expect(page.clicks()).toBe(1)
+  })
+
+  it.each([
+    { lateFirst: 'superseded', why: '没做，是因为被别的保存取代', detail: /^自动保存出了问题：上传（保存按钮，序号 1，没做（superseded））；/ },
+    { lateFirst: 'silent', why: '一直没有结果', detail: /^20 秒内自动保存没有把序号 1 之前的修改上传/ },
+  ] as const)('整页停住过，页面也停住过保存，可是这一次$why：照常不通过，不再点', async ({ lateFirst, detail }) => {
+    vi.useFakeTimers()
+    const page = editingPage({ disabled: false, lateFirst })
+    const checking = checkSaveButton(page.session, SAVED_CONTENT)
+    await vi.advanceTimersByTimeAsync(10)
+    stallPage(15_600)
+    await vi.advanceTimersByTimeAsync(25_000)
+    expect(await checking).toBe(false)
+    expect(page.session.checks[0]?.detail).toMatch(detail)
     expect(page.clicks()).toBe(1)
   })
 

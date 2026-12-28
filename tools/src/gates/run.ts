@@ -113,17 +113,17 @@ function config(): GateOutcome {
 }
 
 /**
- * 故事对照：读登记表与它列出的各份总设计，列举会执行的测试，交给 checkStories。
- * run 执行两条列举命令；单元测试注入样例（真的列举全部用例要十几秒，慢在 vitest list：仓库现状由 static-gates 一步核对）
- */
-/**
  * 写着故事编号的测试文件（含还没有 git add 的）。只让 Vitest 载入它们（M6-P6）：标题里的编号都照字面写在文件里，别的文件列出来也用不上，
- * 载入全部约九百份本机要一分多钟、线上四五分钟
+ * 载入全部约九百份，线上的静态检查一步因此要 5～8 分钟
  */
 function storyTestFiles(): string[] {
   return gitInDirectory(REPO_ROOT, ['grep', '--untracked', '-lzE', 'US-M[0-9]+-[0-9]+', '--', '*.test.ts', '*.test.tsx']).split('\0').filter(path => path !== '')
 }
 
+/**
+ * 故事对照：读登记表与它列出的各份总设计，列举会执行的测试，交给 checkStories。
+ * run 执行两条列举命令；单元测试注入样例（真的列举要二十几秒，慢在 vitest list：仓库现状由 static-gates 一步核对）
+ */
 export function storiesGate(run: CommandRunner): GateOutcome {
   const registry = parseRegistry(readJson(STORY_REGISTRY))
   const designIds = registry.designs.flatMap(design => parseDesignStoryIds(readText(design)))

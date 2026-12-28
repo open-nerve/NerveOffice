@@ -160,56 +160,79 @@ describe('点页头的按钮切换阅读与编辑', () => {
   })
 
   describe('点“退出编辑”之后没存上，页面留在编辑', () => {
+    type Outcome = Extract<AutosaveLogEntry, { kind: 'upload' }>['outcome']
+
+    /** 点一次“退出编辑”、没退出去：自动保存记下了什么，按钮灰没灰 */
+    interface Stay {
+      /** 依次记下的上传的结果；capture-failed 是捕获出错 */
+      readonly results: readonly (Outcome | 'capture-failed')[]
+      /** 在途的心跳也到了时限：页面当作连不上，两个按钮都灰，2 秒之后重新核对完；late 晚 300 毫秒才变灰 */
+      readonly paused?: 'now' | 'late'
+      /** 点了没有反应，没有开始切换 */
+      readonly ignored?: true
+    }
+
+    const STOPPED: Outcome = { kind: 'skipped', reason: 'stopped' }
+    const FAILED: Outcome = { kind: 'failed', failure: { kind: 'retry' } }
+    /** 照设计的那一种：页面先停住保存、重新核对编辑权，这一次没做 */
+    const RECHECKING: Stay = { results: [STOPPED], paused: 'now' }
+
     /**
-     * 每点一次用掉一种：rechecking 是心跳到了时限，页面当作连不上，两个按钮都灰，2 秒之后重新核对完；rechecking-late 晚 300 毫秒才变灰；
-     * server-error 是服务器报错，两个按钮都能按；confirming 是正在确认登录状态，“保存”也是灰的，另标着 aria-busy。
-     * 都在点下去 10 秒之后有结果，这之前页头是退出途中的样子（editor-chrome.tsx 的 SaveControls）。用完了就照常退出
+     * 每点一次用掉一种，都在点下去 10 秒之后有结果，这之前页头是退出途中的样子（editor-chrome.tsx 的 SaveControls）。用完了就照常退出
      */
-    function exitingRun(outcomes: readonly ('rechecking' | 'rechecking-late' | 'server-error' | 'confirming')[]) {
+    function exitingRun(stays: readonly Stay[]) {
       const { run, clicked } = runWith(['保存', '退出编辑'], { mode: 'reading', passing: 'exiting', access: 'read' })
+      const { observe } = installAutosaveControl(window, {} as AutosaveControlLimits)
       const [save, exit] = run.host.chrome.querySelectorAll('button')
-      const left = [...outcomes]
+      const left = [...stays]
       const disabled = (value: boolean): void => {
         save?.setAttribute('aria-disabled', String(value))
         exit?.setAttribute('aria-disabled', String(value))
       }
       let view: SelftestPageView | undefined
       const stay = (event: Event): void => {
-        const outcome = left.shift()
-        if (outcome === undefined) {
+        const next = left.shift()
+        if (next === undefined) {
           view = undefined
           return
         }
         event.stopImmediatePropagation()
         clicked.push('退出编辑')
-        view = { mode: 'exiting', surface: 'steady' }
-        exit?.replaceChildren('正在退出编辑…')
-        disabled(true)
+        if (next.ignored !== true) {
+          view = { mode: 'exiting', surface: 'steady' }
+          exit?.replaceChildren('正在退出编辑…')
+          disabled(true)
+        }
         setTimeout(() => {
+          const at = performance.now()
+          for (const result of next.results)
+            observe(result === 'capture-failed' ? { kind: 'capture-failed', trigger: 'exit', at } : { kind: 'upload', trigger: 'exit', startedAt: at, at, seq: 1, outcome: result })
           view = { mode: 'editing', surface: 'steady' }
           // 页面的状态先变，页头隔一会儿才画
           setTimeout(() => {
             exit?.replaceChildren('退出编辑')
-            save?.setAttribute('aria-busy', String(outcome === 'confirming'))
-            disabled(outcome === 'rechecking' || outcome === 'confirming')
+            disabled(next.paused === 'now')
           }, 5)
-          if (outcome === 'rechecking-late')
+          if (next.paused === 'late')
             setTimeout(disabled, 300, true)
           setTimeout(disabled, 2_000, false)
-        }, 10_000)
+        }, next.ignored === true ? 1_000 : 10_000)
       }
       // 捕获阶段先于 runWith 装的处理
       exit?.addEventListener('click', stay, { capture: true })
       const viewOf = run.host.view
-      return { run: { ...run, host: { ...run.host, view: () => view ?? viewOf() } }, clicked, disabled }
+      return { run: { ...run, host: { ...run.host, view: () => view ?? viewOf() } }, clicked, disabled, observe }
     }
 
     const STAYED = '没有到阅读（页面 editing，编辑器 steady，容器上是 edit）'
-    const AGAIN = `（整页停住，页面先停住保存、重新核对编辑权，第一次没做成：${STAYED}；等能按了又点了一次）`
+    const AGAIN = `（整页停住，页面先停住保存、重新核对编辑权，第一次没做（stopped）：${STAYED}；等能按了又点了一次）`
 
-    it.each(['rechecking', 'rechecking-late'] as const)('整页停住、页面正在重新核对编辑权（%s）：等“保存”能按了再点一次，到阅读；说明里写第一次的原因，耗时只记后一次', async (outcome) => {
+    it.each([
+      { stay: RECHECKING, when: '醒来就变灰' },
+      { stay: { ...RECHECKING, paused: 'late' as const }, when: '晚一点才变灰' },
+    ])('整页停住、页面正在重新核对编辑权（$when）：等“保存”能按了再点一次，到阅读；说明里写第一次的原因，耗时只记后一次', async ({ stay }) => {
       vi.useFakeTimers()
-      const { run, clicked } = exitingRun([outcome])
+      const { run, clicked } = exitingRun([stay])
       const recorder = timing('退出编辑')
       const switching = switchBy(run, recorder, '退出编辑', 'exit', () => {})
       await vi.advanceTimersByTimeAsync(10)
@@ -226,7 +249,7 @@ describe('点页头的按钮切换阅读与编辑', () => {
 
     it('页面一直在跑：照旧不通过，不再点', async () => {
       vi.useFakeTimers()
-      const { run, clicked } = exitingRun(['rechecking'])
+      const { run, clicked } = exitingRun([RECHECKING])
       const failed = expect(switchBy(run, timing('退出编辑'), '退出编辑', 'exit', () => {})).rejects.toMatchObject({ message: STAYED })
       await vi.advanceTimersByTimeAsync(15_000)
       await failed
@@ -236,7 +259,7 @@ describe('点页头的按钮切换阅读与编辑', () => {
 
     it.each([20, 400])('连着停两次，中间页面只跑了 %i 毫秒，第二次醒来编辑权已经核对完：见过“保存”变灰，照样再点一次', async (between) => {
       vi.useFakeTimers()
-      const { run, clicked } = exitingRun(['rechecking'])
+      const { run, clicked } = exitingRun([RECHECKING])
       const switching = switchBy(run, timing('退出编辑'), '退出编辑', 'exit', () => {})
       await vi.advanceTimersByTimeAsync(10)
       stallPage(15_600)
@@ -249,11 +272,16 @@ describe('点页头的按钮切换阅读与编辑', () => {
     })
 
     it.each([
-      { outcome: 'server-error', why: '服务器报错，“保存”照样能按' },
-      { outcome: 'confirming', why: '正在确认登录状态，“保存”也是灰的' },
-    ] as const)('整页停住过，醒来得到的是别的：$why。照实不通过，不再点', async ({ outcome }) => {
+      { why: '服务器报错，“保存”照样能按', stay: { results: [FAILED] } },
+      { why: '没做，是因为正在确认登录状态', stay: { results: [{ kind: 'skipped', reason: 'session' }], paused: 'now' } },
+      { why: '页面停住了保存，可是上传真的失败了', stay: { results: [FAILED], paused: 'now' } },
+      { why: '页面停住了保存，可是之前还有一次真的失败了', stay: { results: [FAILED, STOPPED], paused: 'now' } },
+      { why: '页面停住了保存，可是捕获出错', stay: { results: ['capture-failed', STOPPED], paused: 'now' } },
+      { why: '页面停住了保存，可是已经存上了，人却留在编辑', stay: { results: [{ kind: 'saved' }], paused: 'now' } },
+      { why: '页面停住了保存，可是自动保存什么也没记', stay: { results: [], paused: 'now' } },
+    ] satisfies { why: string, stay: Stay }[])('整页停住过，醒来得到的是别的：$why。照实不通过，不再点', async ({ stay }) => {
       vi.useFakeTimers()
-      const { run, clicked } = exitingRun([outcome])
+      const { run, clicked } = exitingRun([stay])
       const failed = expect(switchBy(run, timing('退出编辑'), '退出编辑', 'exit', () => {})).rejects.toMatchObject({ message: STAYED })
       await vi.advanceTimersByTimeAsync(10)
       stallPage(15_600)
@@ -262,27 +290,21 @@ describe('点页头的按钮切换阅读与编辑', () => {
       expect(clicked).toEqual(['退出编辑'])
     })
 
-    it.each([
-      { why: '上传真的失败了', entry: { kind: 'upload', trigger: 'exit', seq: 1, outcome: { kind: 'failed', failure: { kind: 'retry' } } } },
-      { why: '捕获出错', entry: { kind: 'capture-failed', trigger: 'exit' } },
-    ] as const)('整页停住、页面也停住了保存，可是这一次$why：照实不通过，不再点', async ({ entry }) => {
+    it('整页停住过，点了却没有开始切换：照实不通过，不再点', async () => {
       vi.useFakeTimers()
-      const { run, clicked } = exitingRun(['rechecking'])
-      const { observe } = installAutosaveControl(window, {} as AutosaveControlLimits)
-      setTimeout(() => observe({ ...entry, startedAt: performance.now(), at: performance.now() } as AutosaveLogEntry), 9_000)
-      const failed = expect(switchBy(run, timing('退出编辑'), '退出编辑', 'exit', () => {})).rejects.toMatchObject({ message: STAYED })
+      const { run, clicked } = exitingRun([{ results: [], paused: 'now', ignored: true }])
+      const failed = expect(switchBy(run, timing('退出编辑'), '退出编辑', 'exit', () => {})).rejects.toMatchObject({ message: '点了之后没有开始切换（页面 editing，编辑器 steady，容器上是 edit）' })
       await vi.advanceTimersByTimeAsync(10)
       stallPage(15_600)
-      await vi.advanceTimersByTimeAsync(3_000)
+      await vi.advanceTimersByTimeAsync(8_000)
       await failed
       expect(clicked).toEqual(['退出编辑'])
     })
 
     it('没存上是点下去之前的事：不碍着照设计的那一种，照样再点一次', async () => {
       vi.useFakeTimers()
-      const { run, clicked } = exitingRun(['rechecking'])
-      const { observe } = installAutosaveControl(window, {} as AutosaveControlLimits)
-      observe({ kind: 'upload', trigger: 'quiet', startedAt: performance.now(), at: performance.now(), seq: 1, outcome: { kind: 'failed', failure: { kind: 'retry' } } })
+      const { run, clicked, observe } = exitingRun([RECHECKING])
+      observe({ kind: 'upload', trigger: 'quiet', startedAt: performance.now(), at: performance.now(), seq: 1, outcome: FAILED })
       await vi.advanceTimersByTimeAsync(50)
       const switching = switchBy(run, timing('退出编辑'), '退出编辑', 'exit', () => {})
       await vi.advanceTimersByTimeAsync(10)
@@ -294,7 +316,7 @@ describe('点页头的按钮切换阅读与编辑', () => {
 
     it('停在等按钮能按的时候，点下去之后页面一直在跑：没做成就不通过，不再点', async () => {
       vi.useFakeTimers()
-      const { run, clicked, disabled } = exitingRun(['rechecking'])
+      const { run, clicked, disabled } = exitingRun([RECHECKING])
       disabled(true)
       const failed = expect(switchBy(run, timing('退出编辑'), '退出编辑', 'exit', () => {})).rejects.toMatchObject({ message: STAYED })
       await vi.advanceTimersByTimeAsync(100)
@@ -307,7 +329,7 @@ describe('点页头的按钮切换阅读与编辑', () => {
 
     it('再点的那一次也没做成：不通过，说明里两次的原因都写，不点第三次', async () => {
       vi.useFakeTimers()
-      const { run, clicked } = exitingRun(['rechecking', 'server-error'])
+      const { run, clicked } = exitingRun([RECHECKING, { results: [FAILED] }])
       const failed = expect(switchBy(run, timing('退出编辑'), '退出编辑', 'exit', () => {})).rejects.toMatchObject({ message: `${STAYED}${AGAIN}` })
       await vi.advanceTimersByTimeAsync(10)
       stallPage(15_600)
@@ -320,7 +342,7 @@ describe('点页头的按钮切换阅读与编辑', () => {
 
     it('等着再点的时候，外层的检查已经到时限、记下了结果：不再点，免得影响后面的检查', async () => {
       vi.useFakeTimers()
-      const { run, clicked } = exitingRun(['rechecking'])
+      const { run, clicked } = exitingRun([RECHECKING])
       const failed = expect(switchBy(run, timing('退出编辑'), '退出编辑', 'exit', () => {})).rejects.toMatchObject({ message: `等按钮能按的时候，这一项的时限已经到了${AGAIN.replace('；等能按了又点了一次', '')}` })
       await vi.advanceTimersByTimeAsync(10)
       stallPage(15_600)

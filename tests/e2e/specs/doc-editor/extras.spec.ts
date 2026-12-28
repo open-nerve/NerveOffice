@@ -200,6 +200,8 @@ async function dragParagraph(page: Page, from: number, to: number): Promise<void
   await showParagraphHandle(page, from)
   const grip = paragraphHandle(page).getByRole('button', { name: '拖动块', exact: true })
   await expect(grip, '段落把手上有“拖动块”').toBeVisible()
+  // SDK 的弹出层先挂在屏幕外，下一个动画帧才挪过来
+  await expect(grip).toBeInViewport()
   const box = await grip.boundingBox()
   if (box === null)
     throw new Error('看不到“拖动块”')
