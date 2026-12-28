@@ -108,16 +108,19 @@ const PLAYWRIGHT_CLI = fileURLToPath(new URL('../node_modules/@playwright/test/c
 
 const listedSuiteSchema: z.ZodType<ListedSuite> = z.lazy(() => z.object({
   title: z.string(),
-  specs: z.array(z.object({ title: z.string(), file: z.string(), line: z.number(), column: z.number(), tests: z.array(z.object({ projectName: z.string() }).loose()) }).loose()).default([]),
+  specs: z.array(z.object({ title: z.string(), file: z.string(), tests: z.array(z.object({ projectName: z.string() }).loose()) }).loose()).default([]),
   suites: z.array(listedSuiteSchema).default([]),
 }).loose())
 interface ListedSuite {
   readonly title: string
-  readonly specs: readonly { readonly title: string, readonly file: string, readonly line: number, readonly column: number, readonly tests: readonly { readonly projectName: string }[] }[]
+  readonly specs: readonly { readonly title: string, readonly file: string, readonly tests: readonly { readonly projectName: string }[] }[]
   readonly suites: readonly ListedSuite[]
 }
 
-/** Playwright 实际会跑的用例（只读列举 --list，不起浏览器与服务）：每条写成“项目 文件:行:列 标题路径” */
+/**
+ * Playwright 实际会跑的用例（只读列举 --list，不起浏览器与服务）：每条写成“项目 文件 标题路径”，一个文件里标题不许重复。不比行号：用例文件在另一个
+ * 线程里转译，行号对照表单向发给主线程，机器忙时晚到，那个文件报的就是转译之后的行号（M6-P6，本机门禁里两次列举有两个文件对不上）
+ */
 function listed(browsers: string, part?: string): string[] {
   const output = execFileSync(process.execPath, [PLAYWRIGHT_CLI, 'test', '--list', '--reporter=json'], {
     cwd: E2E_DIRECTORY,
@@ -131,7 +134,7 @@ function listed(browsers: string, part?: string): string[] {
   const walk = (suite: ListedSuite, path: readonly string[]): void => {
     for (const spec of suite.specs) {
       for (const test of spec.tests)
-        tests.push(`${test.projectName} ${spec.file}:${spec.line}:${spec.column} ${[...path, spec.title].join(' › ')}`)
+        tests.push(`${test.projectName} ${spec.file} ${[...path, spec.title].join(' › ')}`)
     }
     for (const child of suite.suites)
       walk(child, [...path, child.title])
