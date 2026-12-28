@@ -1069,7 +1069,7 @@ M5 整体独立审查（[报告](../v0.1/M5-表格能力与资源/reviews/P6-M5�
 - 左上角压在表格上的浮动图片照样能缩放、旋转：锚点留在原处（`profile/doc-table-guards.ts`）。单独占一段的浮动图片横着拖、缩放之后不再往下跳（`doc-images/image-float.ts`，[UR-090](../upstream/UR-090-lone-floating-image-jumps-down.md)）。
 
 **需求方 12-28 定下的几处**
-- 表格里图片的裁剪框：开着就退出编辑，先写进去（DEF-113）；撤销图片的缩放、挪动时跟着图片走（DEF-115）。跟着走的一段两类编辑器共用（`internal-api/image-crop-frame.ts` 的 `keepCropFrame`）。
+- 表格里图片的裁剪框：开着就退出编辑，先写进去（DEF-113）；撤销图片的缩放、挪动时跟着图片走（DEF-115）。跟着走的一段两类编辑器共用（`internal-api/image-crop-frame.ts` 的 `keepCropFrame`）；裁剪框开着时拖图片自己，换的是框里露出哪一块，松手时不写，回车时一次写进去。
 - “搜索功能”：关上之后键盘焦点回到原来的地方（DEF-111，design 的补丁，两类编辑器都有）；文字文档里点一下正文再打开也列得全（DEF-114，docs-ui 的补丁）。打补丁的包仍是 18 个。
 
 **Codex 评审之后修的**（逐条见 [P3](../v0.1/M6-文字文档/reviews/P3-收官前评审-Codex.md)、[P4](../v0.1/M6-文字文档/reviews/P4-收官前评审-Codex.md) 两份报告）
@@ -1080,7 +1080,7 @@ M5 整体独立审查（[报告](../v0.1/M5-表格能力与资源/reviews/P6-M5�
 **测试与工具**
 - Playwright 升到 1.64.1（Chromium 156、WebKit 27.2）：1.63.0 的 Linux WebKit 带着 libsoup 3.6.5，连接读出错之后网络进程会崩溃，表现为打不开页面（[ADR-002](../adr/ADR-002-工具链与依赖的版本基线.md)）。隔离运行器的镜像、取证与协议记录的版本随之更新。
 - 页面自检判定组字中的捕获，照自动保存自己的规则核对（`editor/testing/selftest-autosave.ts` 的 `compositionCaptures`）：组字中只许满 3 秒上限的那一次，其余按上一次捕获之后的第一处修改、最后一处修改或组字结束推算。真实 Safari 在托管虚拟机上整页停十几秒时，原来会误判。
-- CSP 的测试夹具认 WebKit 离开页面时对 blob 图片的误报，改按浏览器自己的请求记录抵消：一条取消的 `ping` 图片请求抵一条，抵不掉的照样算违规（`support/csp-violations.ts`）。原来按“早于任何脚本”认，网络进程回得晚时认不出。
+- CSP 的测试夹具认 WebKit 离开页面时对 blob 图片的误报，改按浏览器自己的请求记录抵消：一条取消的 `ping` 图片请求抵同一个页面的一条，抵不掉的照样算违规（`support/csp-violations.ts`）。原来按“早于任何脚本”认，网络进程回得晚时认不出。
 - Linux 的 WebKit 上，夹具让每个新页面先打开一个小页面，卡住时再打开一次（DEF-073，`tests/e2e/support/first-navigation.ts`）；产品的页面一次也不重试。
 - 测试资源工具按 Codex 评审收紧：核对打开的文件时，中途改指别处的目录重新解析；Chrome 的程序克隆多于一份时都留着；托管 Mac 固定地址超过 60 秒才恢复算失败，同一秒里更早的断网不当对照；全套 Linux 的报告核对片号。
 - 线上 E2E 每个浏览器拆三段并行：浏览器项目两片、崩溃与重启一段（`E2E_PART`，[ADR-026](../adr/ADR-026-M5阶段接续与集中验收.md) 的 M6 附录）。原来一片跑完要 90 分钟上下，碰到了整批的时限。

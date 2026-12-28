@@ -798,7 +798,7 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
   {
     name: 'replaceCommand',
     origin: '平台对命令服务（@univerjs/core 的 ICommandService）的窄封装：撤掉 SDK 登记的一条命令，用同一个 id 登记平台的（经不连带表格的出口 common.ts）',
-    sdk: { '@univerjs/core': ['CommandType', 'ICommandService', 'IDisposable', 'Injector', 'Univer'] },
+    sdk: { '@univerjs/core': ['CanceledError', 'CommandType', 'ICommandService', 'IDisposable', 'Injector', 'Univer'] },
     purpose: '接管文字文档的链接命令（M6-P4 S3 spec §2）、插入图片的两条命令（S4 spec §2）、改图片环绕方式的一条（S10 spec §4.2）与表格的行列命令（S11 spec §2）：功能区、浮动工具栏、右键、快捷键、悬停弹窗、段落把手与 `/` 菜单都按命令的 id 执行，换掉处理函数就都走平台的流程。做法同表格接管插入图片的两条命令（image-input.ts）。SDK 里没有这条命令时抛错：多半是升级之后改了名，不能悄悄登记成没人执行的命令',
     evidence: '1.0.1 core 的 lib/es/index.js：CommandService 有 hasCommand、registerCommand、unregisterCommand；docs-hyper-link-ui 的插件在 onStarting 时登记链接的几条（DocHyperLinkUIController._initCommands），docs-drawing-ui 的界面控制器登记开始插入图片的一条、docs-drawing 登记写进文档的与改环绕方式的（UpdateDocDrawingWrappingStyleCommand）；文字文档的插件在创建文档时启动，所以创建文档之后接管',
     regression: `单元测试 internal-api/commands.test.ts、${DOC_LINK_REGRESSION}；${DOC_IMAGE_REGRESSION}；${DOC_IMAGE_FLOAT_REGRESSION}；${DOC_TABLE_REGRESSION}`,
@@ -806,7 +806,7 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
   {
     name: 'addCommand',
     origin: '平台对命令服务（@univerjs/core 的 ICommandService）的窄封装：补登记一条 SDK 的菜单里有、却没有登记的命令（经不连带表格的出口 common.ts）',
-    sdk: { '@univerjs/core': ['CommandType', 'ICommandService', 'IDisposable', 'Injector', 'Univer'] },
+    sdk: { '@univerjs/core': ['CanceledError', 'CommandType', 'ICommandService', 'IDisposable', 'Injector', 'Univer'] },
     purpose: '文字文档的“搜索功能”（M6-P6，UR-089）：把手菜单里“在下方插入”的一到五级标题与缩进的“增加”“减少”，它都列得出，选上却只抛一个错。平台按同样的 id 补登记（ED/doc-block-handle.ts），做法照把手。SDK 已经登记了时抛错，不顶替：多半是升级之后它补上了，平台的就该去掉',
     evidence: '1.0.1 docs-ui 的 lib/es/index.js：doc.menu.paragraph-t.insert-below.command、.indent.increase、.indent.decrease 三个 id 只在把手的菜单组件里认（INSERT_BELOW_COMMAND_ID、INCREASE_INDENT_COMMAND_ID、DECREASE_INDENT_COMMAND_ID），没有对应的命令；ui 的 FeatureSearch 把整棵 contextMenu 都收进去，按 commandId 执行；core 的 executeCommand 找不到时抛 “command … is not registered”，registerCommand 遇到已有的 id 自己抛错',
     regression: '单元测试 internal-api/commands.test.ts、doc-block-handle.test.ts；E2E tests/e2e/specs/doc-editor/feature-search.spec.ts（US-M6-02：列出的每一项都有命令接着）',
@@ -814,7 +814,7 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
   {
     name: 'afterCommand',
     origin: '平台对命令服务（@univerjs/core 的 ICommandService）执行完之后的监听的窄封装（经不连带表格的出口 common.ts）',
-    sdk: { '@univerjs/core': ['ICommandService', 'IDisposable', 'Injector', 'Univer'] },
+    sdk: { '@univerjs/core': ['CanceledError', 'ICommandService', 'IDisposable', 'Injector', 'Univer'] },
     purpose: '文字文档的图片数据比排版新时补排一次（M6-P4 S10 spec §4.4，doc-images/image-float.ts）：要排在 SDK 自己的监听后面，才看得出它排过没有。不用 Facade 的 CommandExecuted：它在第一个订阅者出现时就登记（创建文档之前），排在 SDK 重新排版的前面',
     evidence: '1.0.1 core 的 lib/es/index.js：CommandService.onCommandExecuted 按登记的先后存下监听、依次通知（_commandExecutedListeners）；Facade 的 registerEventHandler 在第一次 addEvent 时登记；docs-ui 的 DocRenderController 在渲染单元建好时登记（_initCommandListener），变更之后要不要重排由它判断',
     regression: `单元测试 internal-api/commands.test.ts、${DOC_IMAGE_FLOAT_REGRESSION}`,
@@ -867,13 +867,13 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
   ...['scaleDocImageCrops', 'keepDocImageCrops', 'docImageCropOpen'].map(name => ({
     name,
     origin: '平台对图片服务（@univerjs/drawing 的 IDrawingManagerService）、画布上的图片（@univerjs/engine-render 的 Image，经渲染服务取这份文档的场景）与正文变更的写法（@univerjs/core 的 JSON1、JSONX）的窄封装（经不连带表格的界面出口 common-ui.ts）',
-    // commands.ts：裁剪框打开、关上的前后通知
+    // commands.ts：裁剪框打开、关上的前后通知，拦下拖图片自己时的写入
     sdk: {
-      '@univerjs/core': ['CommandType', 'DisposableCollection', 'ICommandService', 'IDisposable', 'IDocumentData', 'IDrawingSearch', 'Injector', 'ISrcRect', 'JSON1', 'JSONX', 'JSONXActions', 'Nullable', 'toDisposable', 'Univer'],
+      '@univerjs/core': ['CanceledError', 'CommandType', 'DisposableCollection', 'DrawingTypeEnum', 'ICommandService', 'IDisposable', 'IDocumentData', 'IDrawingSearch', 'Injector', 'ISrcRect', 'JSON1', 'JSONX', 'JSONXActions', 'Nullable', 'toDisposable', 'Univer'],
       '@univerjs/drawing': ['getDrawingShapeKeyByDrawingSearch', 'IDrawingManagerService', 'IImageData'],
       '@univerjs/engine-render': ['BaseObject', 'Image', 'IRenderManagerService'],
     },
-    purpose: '文字文档里裁剪过的图片（M6-P6，UR-083、UR-088）：裁剪范围 srcRect 随图片现在的尺寸算，SDK 改尺寸时不一起写，照数据摆放图片时画布上的又自己缩一次，画出来的偏了，接着缩放还把偏了的写进数据。scaleDocImageCrops 把裁剪范围按同样的倍数接进改尺寸的同一次变更（ED/doc-images/image-crop.ts）；keepDocImageCrops 在 SDK 摆好图片之后照数据放回去（ED/doc-content.ts，渲染完成之后装，阅读时也装），裁剪框开着时经 keepCropFrame 让它还框着图片上的同一块；docImageCropOpen 看裁剪框开着没有，分出用户裁的与拖完图片时 drawing-ui 另写的那一次',
+    purpose: '文字文档里裁剪过的图片（M6-P6，UR-083、UR-088）：裁剪范围 srcRect 随图片现在的尺寸算，SDK 改尺寸时不一起写，照数据摆放图片时画布上的又自己缩一次，画出来的偏了，接着缩放还把偏了的写进数据。scaleDocImageCrops 把裁剪范围按同样的倍数接进改尺寸的同一次变更（ED/doc-images/image-crop.ts）；keepDocImageCrops 在 SDK 摆好图片之后照数据放回去（ED/doc-content.ts，渲染完成之后装，阅读时也装），裁剪框开着时经 keepCropFrame 让它还框着图片上的同一块，拖图片自己时不写文档；docImageCropOpen 看裁剪框开着没有，分出用户裁的与拖完图片时 drawing-ui 另写的那一次',
     evidence: [
       '1.0.1 engine-render 的 lib/es/index.js：Image 订阅自己的 onTransformChange$，宽高变了就按前后之比改自己的 srcRect（_updateSrcRectByTransform）；Transformer 的 createControlForCopper 照裁剪框当时的位置画一组把手，之后不跟着它挪；',
       'drawing-ui 的 lib/es/index.js：ImageUpdateController 收到 update$ 时先按数据里的 transform 摆放、再 setSrcRect；DrawingUpdateController 收到 refreshTransform$ 时只摆放。这几个控制器在插件的 onRendered 里才创建；拖完之后 getUpdateParams 从画布上的图片读尺寸、位置与 srcRect，经 featurePluginUpdate$ 交出去；ImageCropperController 开裁剪框时在场景里放一个“图片的键加 -crop”的对象（ImageCropperObject），图片画整张（openRenderByCropper）；关上时先交出结果（docs-drawing-ui 同一步里写进文档、重摆图片），再去掉它，取消时照打开时记下的位置放回去、当场画好图片的选中框；图片重摆时它不跟着变；',
@@ -884,17 +884,18 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
   {
     name: 'keepCropFrame',
     origin: '平台对图片服务（@univerjs/drawing 的 IDrawingManagerService）与画布上的图片、裁剪框、控制点（@univerjs/engine-render，经渲染服务取这份文档的场景）的窄封装（经不连带表格的界面出口 common-ui.ts，两类编辑器共用）',
-    // commands.ts：裁剪框打开、关上的前后通知
+    // commands.ts：裁剪框打开、关上的前后通知，拦下拖图片自己时的写入
     sdk: {
-      '@univerjs/core': ['CommandType', 'DisposableCollection', 'ICommandService', 'IDisposable', 'IDrawingSearch', 'Injector', 'toDisposable', 'Univer'],
+      '@univerjs/core': ['CanceledError', 'CommandType', 'DisposableCollection', 'DrawingTypeEnum', 'ICommandService', 'IDisposable', 'IDrawingSearch', 'Injector', 'toDisposable', 'Univer'],
       '@univerjs/drawing': ['getDrawingShapeKeyByDrawingSearch', 'IDrawingManagerService'],
       '@univerjs/engine-render': ['BaseObject', 'Image', 'IRenderManagerService'],
     },
-    purpose: '图片的裁剪框开着时，图片被重摆（文字文档的页面重新居中，撤销、重做图片自己的缩放、挪动与旋转），SDK 不管裁剪框，接着确定就裁错（M6-P6，UR-088、DEF-115）。让裁剪框始终框着图片上的同一块，取消时放回重摆之后该在的地方。表格在 ED/sheet-editor.ts 就绪之后装；文字文档经 keepDocImageCrops',
+    purpose: '图片的裁剪框开着时，图片被重摆（文字文档的页面重新居中，撤销、重做图片自己的缩放、挪动与旋转），SDK 不管裁剪框，接着确定就裁错（M6-P6，UR-088、DEF-115）。让裁剪框始终框着图片上的同一块，取消时放回重摆之后该在的地方。裁剪框开着时拖图片自己（在框里按住图片，或者图片自己的把手），SDK 一松手就把整张的位置与尺寸写进数据，照它重摆之后越拖越宽：松手的那一次不让写，确定时由 SDK 按两者的相对位置一次写对；转图片自己只写角度。表格在 ED/sheet-editor.ts 就绪之后装；文字文档经 keepDocImageCrops',
     evidence: [
       '1.0.1 sheets-drawing 的 lib/es/index.js：SetDrawingApplyMutation 改了图片的数据（撤销与重做也是它）就发 update$，行高列宽变了发 refreshTransform$；',
       'drawing-ui 的 lib/es/index.js：DrawingUpdateController、ImageUpdateController 收到之后照数据摆图片、放裁剪范围；ImageCropperController 只在开、关时管裁剪框，确定时按它与图片的相对位置算裁掉多少（getImageCropRect）；取消时放回打开时记下的样子（_restoreCropSnapshot）；',
-      'engine-render 的 lib/es/index.js：Image 的宽高变了，按同样的倍数改自己的 srcRect（_updateSrcRectByTransform），画整张时也是；所以重摆之后画布上的裁剪范围总是对的，不必读数据',
+      '它的 ImageCropperObject 只有边上的 8 像素算点中（isHit、_dragPadding），打开裁剪框时又给图片自己画了一圈把手（refreshControls）。拖完之后（changeEnd$）DrawingUpdateController 从画布上读位置、尺寸、角度与裁剪范围（getUpdateParams），变过就通知 featurePluginUpdate$，sheets-drawing-ui 收到之后执行 sheet.command.set-sheet-image；文字文档另有 docs-drawing-ui 的 DocDrawingTransformerController，也在 changeEnd$ 里执行三条命令；',
+      'engine-render 的 lib/es/index.js：Image 的宽高变了，按同样的倍数改自己的 srcRect（_updateSrcRectByTransform），画整张时也是；所以重摆之后画布上的裁剪范围总是对的，不必读数据。Transformer 按下时发 changeStart$，松开、取消、被下一次拖动顶掉时都发 changeEnd$（_bindGestureEnd）',
     ].join(''),
     regression: `internal-api/image-crop-frame.test.ts（SDK 真实的三个控制器、画布与控制点）；E2E tests/e2e/specs/editor/image-crop.spec.ts（US-M5-05）；文字文档的见 ${DOC_IMAGE_CROP_REGRESSION}`,
   },

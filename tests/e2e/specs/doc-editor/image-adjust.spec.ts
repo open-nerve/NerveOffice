@@ -1,7 +1,7 @@
 // US-M6-05 图片的裁剪、旋转、绕排的细项与删除（M6-P6；独立审查复验 V1：入口一直看得见，之前没有用例）：
 // - 裁剪：浮动工具栏的“裁剪”、侧栏的“开始裁剪”（可以先选比例）；拖裁剪框的边，回车或点别处写进去，Esc 取消。嵌入型的留在原处，浮动的
 //   留下的那一块不挪地方。裁剪框还开着就退出编辑：照点别处那样写进去，不悄悄丢掉；页面重新居中（关上侧栏等）、撤销图片自己的缩放时，
-//   裁剪框始终框着图片上的同一块（UR-088）。锚点在单元格里的旧图片照样能裁剪；
+//   裁剪框始终框着图片上的同一块（UR-088）；拖图片自己换的是框里露出哪一块，松手时什么也不写。锚点在单元格里的旧图片照样能裁剪；
 // - 裁剪过的图片再缩放、拖动、换环绕方式：留下的还是那一块，存下的与画出来的一致（UR-083：SDK 改尺寸时不管裁剪范围，画布上的又自己多缩一次；
 //   文档打开时一张图片也没有的，存下的裁剪范围也是错的，一缩放就跳掉一大块）；
 // - 旋转：拖图片下面的手柄；
@@ -329,6 +329,78 @@ test.describe('US-M6-05 裁剪图片', { tag: '@test-build' }, () => {
     expect(drawingIn((await savedContent(page, documentId)).text, INLINE), '服务器上的图片').toMatchObject(near({ left: 50, top: 10 }, 70, 70))
     await expectCropPainted(page, INLINE, '阅读时画出来的')
   })
+
+  for (const { kind, id, cut, width, height, grow, expectPainted } of [
+    { kind: '嵌入型', id: INLINE, cut: { left: 50, top: 10 }, width: 70, height: 70, grow: { width: 60, height: 40 }, expectPainted: expectCropPainted },
+    { kind: '四周型', id: FLOAT, cut: { left: 20, top: 16 }, width: 44, height: 48, grow: { width: 16, height: 16 }, expectPainted: async (page: Page, id: string) => expectImagePainted(page, id) },
+  ]) {
+    test(`US-M6-05 裁剪过的${kind}图片再打开裁剪框，拖图片自己：框留在原地，松手时什么也不写；按 Esc 不变，回车写进去的正是框里露出的那一块，没有变形；转图片自己，裁剪框跟着转；撤销重做；保存重开一致`, async ({ page }) => {
+      const documentId = await openDoc(page, 'adjust-crop-pan')
+      const painted = async (message: string): Promise<void> => expectPainted(page, id, message)
+      await recordDocMessages(page)
+      await expectImageStep(page, id, '先裁一次', async () => {
+        await openCrop(page, id, cut)
+        await page.keyboard.press('Enter')
+      }, near(cut, width, height), painted)
+      const rect = await drawingRect(page, id)
+      // 框里、离边上的把手远一点
+      const inFrame = { x: rect.x + width * 3 / 4, y: rect.y + height / 2 }
+      const reopenCrop = async (): Promise<void> => {
+        await selectImage(page, id)
+        await toolbarButton(page, '裁剪').click()
+        await expect(imageToolbar(page), '裁剪时浮动工具栏收起').toHaveCount(0)
+      }
+
+      await test.step('在框里按住图片往下拖过下面的表格，再按 Esc：什么也不写，也不说表格里不能放图片', async () => {
+        const before = await docSnapshot(page)
+        await reopenCrop()
+        await drag(page, inFrame, 0, 60)
+        await wait(page, QUIET_MS)
+        expect(docContentOf(await docSnapshot(page)), '松手时什么也不写').toEqual(docContentOf(before))
+        await page.keyboard.press('Escape')
+        await wait(page, QUIET_MS)
+        expect(docContentOf(await docSnapshot(page)), 'Esc 之后').toEqual(docContentOf(before))
+        await expectDrawingAt(page, id, rect, 'Esc 之后画在原处')
+        await painted('Esc 之后画出来的')
+        expect(await docMessages(page)).toEqual([])
+      })
+
+      const panned = { left: cut.left - 12, top: cut.top - 6, right: 12, bottom: 6 }
+      await expectImageStep(page, id, '在框里拖图片', async () => {
+        await reopenCrop()
+        await drag(page, inFrame, 12, 6)
+        await page.keyboard.press('Enter')
+      }, near(panned, width, height), painted)
+      await expectDrawingAt(page, id, rect, '留下的那一块在原来的地方')
+
+      const grown = { ...panned, right: panned.right + grow.width, bottom: panned.bottom + grow.height }
+      await expectImageStep(page, id, '拖图片自己右下角的把手放大', async () => {
+        await reopenCrop()
+        await drag(page, { x: rect.x + width + panned.right + 1, y: rect.y + height + panned.bottom + 1 }, grow.width, grow.height)
+        await page.keyboard.press('Enter')
+      }, near(grown, width, height), painted)
+      await expectDrawingAt(page, id, rect, '留下的那一块在原来的地方')
+
+      await test.step('转图片自己：当即写进数据，回车之后还是那一块', async () => {
+        await reopenCrop()
+        const whole = { x: rect.x - grown.left, y: rect.y - grown.top, width: width + grown.left + grown.right, height: height + grown.top + grown.bottom }
+        await rotate(page, whole)
+        const angle = async (): Promise<number> => drawingIn(await docSnapshot(page), id).docTransform.angle ?? 0
+        await expect.poll(angle, { message: '当即写进数据' }).toBeGreaterThan(10)
+        const turned = await angle()
+        await page.keyboard.press('Enter')
+        await wait(page, QUIET_MS)
+        expect(drawingIn(await docSnapshot(page), id)).toMatchObject(near(grown, width, height))
+        expect(await angle()).toBeCloseTo(turned, 1)
+        await expectImagePainted(page, id)
+      })
+
+      const after = drawingIn(await docSnapshot(page), id)
+      await expectSavedAndReopened(page, documentId)
+      expect(drawingIn(await docSnapshot(page), id), '重开之后').toEqual(after)
+      await expectImagePainted(page, id)
+    })
+  }
 
   // 打开时就有的那张在表格上面，改成四周型之后压在表格上：往下拖过表格
   for (const [kind, open, [dx, dy]] of [

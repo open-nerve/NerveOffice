@@ -1661,10 +1661,22 @@ export function createEditMode<Editor extends ModeEditor<View, Stage>, View, Sta
     }
   }
 
-  /** 先捕获本次旧锁的证据工作，再并行问服务端；迟到定位从不触碰新会话的资源。 */
-  async function locateTakeover(loss: LeaseLoss): Promise<LeaseLoss> {
+  /** 先捕获本次旧锁的证据工作，再并行问服务端；迟到定位从不触碰新会话的资源。问的时候读不到了，告诉 unreadable */
+  async function locateTakeover(loss: LeaseLoss, unreadable?: () => void): Promise<LeaseLoss> {
     const local = editing.locateTakeover(loss, TAKEOVER_STEAL_WAIT_MS)
-    return resolveTakeoverLoss(loss, async () => api.editStatus(documentId), local)
+    return resolveTakeoverLoss(loss, async () => statusAfterLoss(unreadable), local)
+  }
+
+  /** 失去编辑权之后补查现在谁在编辑：得到 404 时告诉 unreadable，照旧抛出（原因仍照原来的说） */
+  async function statusAfterLoss(unreadable: (() => void) | undefined): Promise<FetchedEditStatus> {
+    try {
+      return await api.editStatus(documentId)
+    }
+    catch (error) {
+      if (isNotFoundError(error))
+        unreadable?.()
+      throw error
+    }
   }
 
   /**
@@ -2184,8 +2196,27 @@ export function createEditMode<Editor extends ModeEditor<View, Stage>, View, Sta
     const writeEpoch = editing.lease?.credentials().writeEpoch
     editing.suspendDraft()
     editing.detachLease()
+    /** 读不到了：原因就是它，或者之后补查现在谁在编辑、核对保存结果时才得知 */
+    let gone = loss.kind === 'not-found'
+    /** 旧宿主关上时兑现；还没走到这一步时没有 */
+    let closed: Promise<void> | undefined
+    /** 读不到了的，本机的那一份随之清掉：等旧宿主关上，在途的写入不会晚到 */
+    const cleanUpIfGone = async (): Promise<void> => {
+      if (!gone)
+        return
+      await closed
+      checkUnreadable()
+    }
+    /** 补查时才得知读不到了。说明已经给出来的随之改、清理；还没有给出来的、正在核对保存结果的，走到那一步时照它说、照它清理 */
+    const foundGone = (): void => {
+      gone = true
+      if (disposed || mode.kind !== 'lost' || mode.loss !== loss || mode.reload.kind !== 'idle' || mode.checking)
+        return
+      setMode({ ...mode, readable: false })
+      void cleanUpIfGone()
+    }
     // 本机证据收集负责旧锁的收尾；位置优先取服务端 sameSession，查询与保留内容同时进行。
-    const location = locateTakeover(loss)
+    const location = locateTakeover(loss, foundGone)
     // 离开编辑的途中失去编辑权：等着接手的标签页以锁空了为信号（放下了、或者留着等的那一会儿之后），不再另外告诉它们
     tabs.forget()
     stopWatchingIdle()
@@ -2195,7 +2226,7 @@ export function createEditMode<Editor extends ModeEditor<View, Stage>, View, Sta
     // 强制接管的人、连接复核先得知 replaced 时的当前持有者，都只读编辑状态补充；不重新申请，不阻塞捕获与副本就绪。
     // 失效说明出来之后才读到仍可补上（保存副本期间也一样）；开始重载或离开本次失效后，旧查询不再更新页面。
     let shownLoss = loss
-    void describeLostEditor(loss).then((described) => {
+    void describeLostEditor(loss, foundGone).then((described) => {
       if (described === loss || disposed)
         return
       if (mode.kind === 'losing' && still(token))
@@ -2214,26 +2245,19 @@ export function createEditMode<Editor extends ModeEditor<View, Stage>, View, Sta
     const { ref, inputLeft } = await captureLostContent(page, draft, options.reportError)
     if (!still(token))
       return
-    const readable = loss.kind !== 'not-found'
-    const lostMode: LostMode = { kind: 'lost', loss, unsaved: true, readable, checking: false, captureFailed: false, inputLeft, reopenFailed: false, copy: { kind: 'idle' }, reload: { kind: 'idle' } }
-    /** 读不到了：本机的那一份随之清掉，等旧宿主关上（closed），在途的写入不会晚到 */
-    const checkAfter = async (closed: Promise<void> | undefined, gone = !readable): Promise<void> => {
-      if (!gone)
-        return
-      await closed
-      checkUnreadable()
-    }
+    /** 给出说明：读不读得到照这一刻得知的 */
+    const lostAs = (more: Partial<LostMode>): LostMode => ({ kind: 'lost', loss: shownLoss, unsaved: true, readable: !gone, checking: false, captureFailed: false, inputLeft, reopenFailed: false, copy: { kind: 'idle' }, reload: { kind: 'idle' }, ...more })
     if (ref === undefined || draft === undefined) {
       // 捕获失败：编辑器留着（用户还能复制出来），不自动重建，不给副本（P2 设计 §7 的风险表）。有没有没保存的修改照保存的状态机说
       // （离开提示随之）
-      const closed = draft?.discardKey()
+      closed = draft?.discardKey()
       const located = await location
       if (loss.kind === 'taken-over')
         shownLoss = located
       if (!still(token))
         return
-      begin({ ...lostMode, loss: shownLoss, unsaved: saver?.hasUnsavedWork() ?? false, captureFailed: true })
-      await checkAfter(closed)
+      begin(lostAs({ unsaved: saver?.hasUnsavedWork() ?? false, captureFailed: true }))
+      await cleanUpIfGone()
       return
     }
     // 在途的保存先有结果：它可能正好把本页的内容存上了
@@ -2257,7 +2281,7 @@ export function createEditMode<Editor extends ModeEditor<View, Stage>, View, Sta
     if (!still(token))
       return
     // 结果未知的保存：还读得到时先原样重发它，核对它其实提交了没有（读不到了时核对不了：重放也要求能访问）
-    const checkFirst = readable && saver?.hasUnknownOutcome() === true
+    const checkFirst = !gone && saver?.hasUnknownOutcome() === true
     /** 正文转到内存里，关上旧宿主。交回的在它关上时兑现 */
     const handOff = async (): Promise<void> => {
       const owned = editing.takeDraft()
@@ -2266,7 +2290,7 @@ export function createEditMode<Editor extends ModeEditor<View, Stage>, View, Sta
       if (owned === undefined)
         return
       // 失效后只需要保留正文。结束密钥与旧宿主的生命周期，不删除原文档的持久记录（读不到了的另行清理）。
-      const closed = owned.discardKey()
+      const discarded = owned.discardKey()
       lostCopy = {
         ...createLostCopyFlow({ documentId, draft: owned, ref, lostAt, title: options.title, newId: options.newId, conflictCopy: api.conflictCopy, onSessionProblem: hooks.writeProblem }),
         cleanup: async () => {
@@ -2274,31 +2298,31 @@ export function createEditMode<Editor extends ModeEditor<View, Stage>, View, Sta
             await options.recovery?.cleanupCurrentCopy({ writeEpoch, draftSeq: ref.draftSeq })
         },
       }
-      await closed
+      await discarded
     }
-    const closed = checkFirst ? undefined : handOff()
-    const checkToken = begin({ ...lostMode, loss: shownLoss, unsaved, checking: checkFirst, reopenFailed: created === undefined })
+    closed = checkFirst ? undefined : handOff()
+    const checkToken = begin(lostAs({ unsaved, checking: checkFirst, reopenFailed: created === undefined }))
     if (!checkFirst || saver === undefined) {
-      await checkAfter(closed)
+      await cleanUpIfGone()
       return
     }
     const outcome = await saver.replayUnknownOutcome()
     if (still(checkToken) && mode.kind === 'lost') {
       const remaining = mode.inputLeft || saver.hasUnsavedWork()
       // 失去编辑权时还读得到（例如只能查看了），核对时才读不到：从这时起同一开始就读不到的
-      const gone = outcome === 'unreadable'
-      const handedOff = handOff()
+      gone ||= outcome === 'unreadable'
+      closed = handOff()
       setMode({ ...mode, checking: false, unsaved: remaining, readable: !gone })
-      await checkAfter(handedOff, gone)
+      await cleanUpIfGone()
     }
   }
 
-  /** 只补服务端当前持有者的事实；replaced 本身不能推断强制接管、本人接管或新版本。查询失败时保留原原因。 */
-  async function describeLostEditor(loss: LeaseLoss): Promise<LeaseLoss> {
+  /** 只补服务端当前持有者的事实；replaced 本身不能推断强制接管、本人接管或新版本。查询失败时保留原原因，读不到了另外告诉 unreadable。 */
+  async function describeLostEditor(loss: LeaseLoss, unreadable: () => void): Promise<LeaseLoss> {
     if (!(loss.kind === 'forced' && loss.by === undefined) && !(loss.kind === 'lease' && loss.reason === 'replaced'))
       return loss
     try {
-      const { status, serverTime } = await api.editStatus(documentId)
+      const { status, serverTime } = await statusAfterLoss(unreadable)
       if (status.editor === null)
         return loss
       if (loss.kind === 'forced')

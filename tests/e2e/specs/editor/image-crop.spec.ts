@@ -1,7 +1,8 @@
 // US-M5-05 表格里裁剪浮动图片（M6-P6，DEF-113、DEF-115）：图片的菜单“裁剪”，拖裁剪框的左边。原来没有用例。
 // - 回车写进去；接着放大，裁剪范围跟着变，撤销、重做各一步，保存重开一致；
 // - 裁剪框还开着就退出编辑：照按回车那样写进去，不悄悄丢掉；
-// - 裁剪框开着时撤销图片自己的缩放、挪动：裁剪框跟着图片走，回车裁出来的正是框里的那一块；按 Esc 则图片在撤销之后该在的地方。
+// - 裁剪框开着时撤销图片自己的缩放、挪动：裁剪框跟着图片走，回车裁出来的正是框里的那一块；按 Esc 则图片在撤销之后该在的地方；
+// - 裁剪框开着时拖图片自己（在框里按住图片，或者图片自己的把手）：换的是框里露出哪一块，松手时什么也不写，图片不变形。
 // 用到探针（只在测试构建里）：标签 @test-build
 import type { Page } from '@playwright/test'
 import { activeImageCount, probeSnapshot } from '../../support/editor-probe.ts'
@@ -14,7 +15,7 @@ import { EDITOR_TEST_TIMEOUT, exitEditButton, openAndEnterEditing, reloadAndEnte
 // 打开编辑器的用例：整份 spec 放宽时限（support/sheet.ts 里有实测数字与理由）
 test.describe.configure({ timeout: EDITOR_TEST_TIMEOUT })
 
-interface Crop { readonly srcRect?: { readonly left?: number } | null }
+interface Crop { readonly srcRect?: { readonly left?: number, readonly top?: number, readonly right?: number, readonly bottom?: number } | null }
 interface Rect { readonly x: number, readonly y: number, readonly width: number, readonly height: number }
 
 const centerOf = ({ x, y, width, height }: Rect) => ({ x: x + width / 2, y: y + height / 2 })
@@ -44,15 +45,19 @@ async function selectAt(page: Page, center: { readonly x: number, readonly y: nu
   await expect.poll(async () => activeImageCount(page), { message: '等图片被选中' }).toBe(1)
 }
 
+/** 选中图片，点它菜单里的一项 */
+async function chooseFromImageMenu(page: Page, item: string): Promise<void> {
+  await selectAt(page, centerOf((await firstImage(page)).rect))
+  await page.locator('[data-u-comp="rect-popup"] [aria-haspopup="menu"]').click()
+  await page.getByRole('menuitem', { name: item, exact: true }).click()
+}
+
 /** 选中图片，从它的菜单打开裁剪框，把左边往里拖 left 像素；裁剪框留着 */
 async function openCrop(page: Page, left: number): Promise<void> {
   const { rect } = await firstImage(page)
-  const center = centerOf(rect)
-  await selectAt(page, center)
-  await page.locator('[data-u-comp="rect-popup"] [aria-haspopup="menu"]').click()
-  await page.getByRole('menuitem', { name: '裁剪', exact: true }).click()
+  await chooseFromImageMenu(page, '裁剪')
   // 抓在左边的中间、往里 2 像素：裁剪框的把手压在边上
-  await drag(page, { x: rect.x + 2, y: center.y }, left, 0)
+  await drag(page, { x: rect.x + 2, y: centerOf(rect).y }, left, 0)
 }
 
 /** 裁掉左边 left 之后，图片宽、高是这么多 */
@@ -90,6 +95,67 @@ test.describe('US-M5-05 裁剪浮动图片', { tag: '@test-build' }, () => {
     await exitEditButton(page).click()
     await waitForEditorAccess(page, 'read', 'steady')
     expect(drawingsIn((await savedContent(page, documentId)).text).first, '服务器上的图片').toEqual(cropped(20, 100, 80))
+  })
+
+  test('US-M5-05 裁剪过的图片再打开裁剪框，拖图片自己：框留在原地，松手时什么也不写；按 Esc 不变，回车写进去的正是框里露出的那一块，没有变形；转图片自己，裁剪框跟着转；撤销、重做各一步；保存重开一致', async ({ page }) => {
+    const { documentId } = await prepareImageDocument(page)
+    await openAndEnterEditing(page, documentId, 'steady')
+    await openCrop(page, 20)
+    await page.keyboard.press('Enter')
+    await expect.poll(async () => (await firstImage(page)).data, { message: '前提：裁掉过左边 20，整张 120×80' }).toEqual(cropped(20, 100, 80))
+    const { data: before, rect } = await firstImage(page)
+    // 框里、离边上的把手远一点
+    const inFrame = { x: rect.x + rect.width * 3 / 4, y: rect.y + rect.height / 2 }
+    const kept = (srcRect: Required<NonNullable<Crop['srcRect']>>): unknown => expect.objectContaining({
+      srcRect: Object.fromEntries(Object.entries(srcRect).map(([side, cut]) => [side, expect.closeTo(cut, 0)])),
+      transform: expect.objectContaining({ left: expect.closeTo(before.transform.left, 0), top: expect.closeTo(before.transform.top, 0), width: expect.closeTo(100, 0), height: expect.closeTo(80, 0) }),
+    })
+
+    await test.step('在框里按住图片往右拖，再按 Esc', async () => {
+      await chooseFromImageMenu(page, '裁剪')
+      await drag(page, inFrame, 15, 0)
+      expect((await firstImage(page)).data, '松手时什么也不写').toEqual(before)
+      await page.keyboard.press('Escape')
+      await expectImageAt(page, { x: rect.x + 4, y: rect.y + 4 })
+      expect((await firstImage(page)).data, 'Esc 之后').toEqual(before)
+    })
+
+    await test.step('同样拖过去，按回车；撤销、重做', async () => {
+      await chooseFromImageMenu(page, '裁剪')
+      await drag(page, inFrame, 15, 0)
+      await page.keyboard.press('Enter')
+      const panned = kept({ left: 5, top: 0, right: 15, bottom: 0 })
+      await expect.poll(async () => (await firstImage(page)).data, { message: '左边多露出 15，右边少 15' }).toEqual(panned)
+      for (const [name, expected] of [['undo', before], ['redo', panned]] as const) {
+        expect(await page.evaluate(async command => window.__nerveEditorProbe?.univerAPI.executeCommand(`univer.command.${command}`), name)).toBe(true)
+        await expect.poll(async () => (await firstImage(page)).data, { message: name }).toEqual(expected)
+      }
+    })
+
+    await test.step('拖图片自己左上角的把手，整张放大到 1.5 倍', async () => {
+      await chooseFromImageMenu(page, '裁剪')
+      await drag(page, { x: rect.x - 5 - 1, y: rect.y - 1 }, -60, -40)
+      expect((await firstImage(page)).data, '松手时什么也不写').toEqual(kept({ left: 5, top: 0, right: 15, bottom: 0 }))
+      await page.keyboard.press('Enter')
+      await expect.poll(async () => (await firstImage(page)).data, { message: '横竖都放大了 1.5 倍，框没有动' }).toEqual(kept({ left: 65, top: 40, right: 15, bottom: 0 }))
+    })
+
+    await test.step('转图片自己', async () => {
+      await chooseFromImageMenu(page, '裁剪')
+      // 旋转的手柄在整张图片下面约 41 像素，往左拖顺时针转
+      await drag(page, { x: rect.x - 65 + 90, y: rect.y + rect.height + 41 }, -40, -10)
+      const angle = async (): Promise<number> => ((await firstImage(page)).data.transform as { readonly angle?: number }).angle ?? 0
+      await expect.poll(angle, { message: '当即写进数据' }).toBeGreaterThan(10)
+      const turned = await angle()
+      await page.keyboard.press('Enter')
+      await expect.poll(async () => (await firstImage(page)).data, { message: '还是原来的那一块' }).toEqual(kept({ left: 65, top: 40, right: 15, bottom: 0 }))
+      expect(await angle()).toBeCloseTo(turned, 1)
+    })
+
+    const { data: after } = await firstImage(page)
+    await saveAndWait(page)
+    await reloadAndEnterEditing(page, 'steady')
+    expect((await firstImage(page)).data).toEqual(after)
   })
 
   for (const { name, change, grab } of [

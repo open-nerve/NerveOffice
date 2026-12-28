@@ -25,7 +25,7 @@ import { normalizeDocSnapshot } from './doc-normalize.ts'
 import { installDocTables } from './doc-tables/table-policy.ts'
 import { readDocViewState, restoreDocViewStateWhenReady } from './doc-view-state.ts'
 import { createEditorUniver, EDITOR_ACCESS_ATTRIBUTE, READY_TIMEOUT_MS } from './editor-instance.ts'
-import { docLayoutFailed, keepCaretOnLateFind } from './internal-api/common-ui.ts'
+import { docImageCropOpen, docLayoutFailed, keepCaretOnLateFind } from './internal-api/common-ui.ts'
 import { injectorOf } from './internal-api/common.ts'
 import { installDocEntryGuards } from './profile/doc-entry-guards.ts'
 import { DOC_READ_ONLY_MESSAGE, DOC_UNSUPPORTED_MESSAGE } from './profile/doc-locale.ts'
@@ -97,7 +97,7 @@ vi.mock('./doc-input/input-policy.ts', async (importOriginal) => {
 const lateFind = vi.hoisted(() => ({ dispose: vi.fn() }))
 vi.mock('./internal-api/common-ui.ts', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./internal-api/common-ui.ts')>()
-  return { ...actual, docLayoutFailed: vi.fn(actual.docLayoutFailed), keepCaretOnLateFind: vi.fn(() => lateFind) }
+  return { ...actual, docImageCropOpen: vi.fn(actual.docImageCropOpen), docLayoutFailed: vi.fn(actual.docLayoutFailed), keepCaretOnLateFind: vi.fn(() => lateFind) }
 })
 // 建 Univer 照常，只是记下调用（输入策略要装在它之前，S3 spec §6.2）
 vi.mock('./editor-instance.ts', async (importOriginal) => {
@@ -637,7 +637,7 @@ describe('文字文档编辑器：守卫与粘贴的处理（M6-P2 S5 spec §3�
     await editor.dispose()
   })
 
-  it('表格守卫判定时现读这份文档：正文、正文里的主选区、段落菜单设下的插入位置（只看不取，清掉之后没有）；说明经 Facade 的提示', async () => {
+  it('表格守卫判定时现读这份文档：正文、正文里的主选区、段落菜单设下的插入位置（只看不取，清掉之后没有）、图片的裁剪框；说明经 Facade 的提示', async () => {
     const shown = vi.spyOn(FUniver.prototype, 'showMessage').mockImplementation(function (this: FUniver) {
       return this
     })
@@ -653,6 +653,10 @@ describe('文字文档编辑器：守卫与粘贴的处理（M6-P2 S5 spec §3�
       expect(options?.insertPosition.peek()).toEqual({ start: 7, segmentId: '' })
       options?.insertPosition.clear()
       expect(options?.insertPosition.peek()).toBeUndefined()
+      expect(options?.cropping('a')).toBe(false)
+      vi.mocked(docImageCropOpen).mockReturnValueOnce(true)
+      expect(options?.cropping('a')).toBe(true)
+      expect(docImageCropOpen).toHaveBeenLastCalledWith(facade.univer(), 'm0-doc-all', ['a'])
       options?.notify('说明')
       expect(shown.mock.calls).toEqual([[{ content: '说明' }]])
     }

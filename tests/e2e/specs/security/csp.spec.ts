@@ -9,6 +9,7 @@ import { inertHandlerReports } from '../../support/csp-violations.ts'
 import { createUser } from '../../support/database.ts'
 import { e2eOrigin } from '../../support/environment.ts'
 import { watchExternalRequests } from '../../support/external-requests.ts'
+import { FIRST_PAGE_PATH } from '../../support/first-navigation.ts'
 import { expect, test } from '../../support/fixtures.ts'
 import { startControlServer, startTargetServer } from '../../support/servers.ts'
 import { loginThroughApi } from '../../support/session.ts'
@@ -192,7 +193,9 @@ test.describe('US-M1-09 CSP 与安全头', () => {
       })
     })
 
-    test('US-M5-14 对照：无 CSP 探针有效且请求观察覆盖页面、Worker 与新页', async ({ page, context }, testInfo) => {
+    test('US-M5-14 对照：无 CSP 探针有效且请求观察覆盖页面、Worker 与新页', async ({ page, context, baseURL }, testInfo) => {
+      // Linux 的 WebKit 上，夹具让新页面先打开被测站点的这个小页面（DEF-073）：不在控制服务上，观察器一样记得到，只去掉这一个地址
+      const firstPage = new URL(FIRST_PAGE_PATH, baseURL).href
       const control = await startControlServer()
       const watcher = watchExternalRequests(context, control.origin)
       try {
@@ -203,7 +206,7 @@ test.describe('US-M1-09 CSP 与安全头', () => {
         const another = await context.newPage()
         try {
           await another.goto(`${target.origin}/new-page`)
-          expect(watcher.list()).toEqual([`${target.origin}/probe`, `${target.origin}/probe`, `${target.origin}/new-page`])
+          expect(watcher.list().filter(url => url !== firstPage)).toEqual([`${target.origin}/probe`, `${target.origin}/probe`, `${target.origin}/new-page`])
           expect(target.hits()).toBe(3)
         }
         finally {

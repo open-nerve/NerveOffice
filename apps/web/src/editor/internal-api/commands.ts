@@ -3,10 +3,11 @@
 //   不必逐处改菜单。做法同表格接管插入图片的两条命令（image-input.ts 的 installCommands）：先撤掉 SDK 登记的，再用同一个 id 登记平台的。
 //   处理函数里执行的 mutation 照常带上这条命令作 trigger（core 的 _attachMutationTrigger），进撤销栈、设选区都靠它；
 // - 补登记一条命令（M6-P6）：SDK 的菜单里有、却没有登记，按 id 执行就抛错；
+// - 命令执行之前先问，可以不让它执行（M6-P6）；
 // - 命令执行之前、执行完之后通知（S10 spec §4.4）：先后要紧时用。Facade 的 CommandExecuted 在第一个订阅者出现时就登记（创建文档之前），排在 SDK 自己的
 //   监听（例如变更之后重新排版）前面
 import type { IDisposable, Univer } from '@univerjs/core'
-import { CommandType, ICommandService } from '@univerjs/core'
+import { CanceledError, CommandType, ICommandService } from '@univerjs/core'
 import { injectorOf } from './injector.ts'
 
 export interface PlatformCommand {
@@ -43,6 +44,17 @@ export function addCommand(univer: Univer, { id, type, handler }: PlatformComman
     id,
     type: type === 'command' ? CommandType.COMMAND : CommandType.OPERATION,
     handler: (_accessor, params): boolean | Promise<boolean> => handler(params),
+  })
+}
+
+/**
+ * ids 这几条命令执行之前先问，cancelled 交回 true 就不执行，调用方拿到 false，与 Facade 的 BeforeCommandExecute 取消一样。排在此前登记的监听后面；
+ * cancelled 可以改参数，执行的就是改过的
+ */
+export function cancelCommands(univer: Univer, ids: readonly string[], cancelled: (params: unknown) => boolean): IDisposable {
+  return injectorOf(univer).get(ICommandService).beforeCommandExecuted(({ id, params }) => {
+    if (ids.includes(id) && cancelled(params))
+      throw new CanceledError()
   })
 }
 

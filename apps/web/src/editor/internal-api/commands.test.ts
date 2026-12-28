@@ -1,7 +1,7 @@
 // 接管 SDK 的一条命令、补登记一条、命令执行的前后通知（commands.ts，M6-P4 S3 spec §2、S10 spec §4.4；M6-P6）：真实的命令服务
 import { CommandType, CustomCommandExecutionError, ICommandService, Univer } from '@univerjs/core'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { addCommand, afterCommand, beforeCommand, replaceCommand } from './commands.ts'
+import { addCommand, afterCommand, beforeCommand, cancelCommands, replaceCommand } from './commands.ts'
 import { injectorOf } from './injector.ts'
 
 const univers: Univer[] = []
@@ -77,6 +77,27 @@ describe('补登记 SDK 的菜单里有、却没有登记的命令', () => {
     expect(() => addCommand(univer, { id: 'sdk.menu.item', type: 'command', handler: () => false })).toThrow('sdk.menu.item')
     expect(commands.syncExecuteCommand('sdk.menu.item')).toBe(true)
     expect(original).toHaveBeenCalledOnce()
+  })
+})
+
+describe('命令执行之前先问', () => {
+  it('只问列出的几条，给出参数；答应取消的不执行、交回 false，也不通知执行过；没有取消的照改过的参数执行；撤掉之后不再问', () => {
+    const { univer, commands, original } = sdk('sdk.command.link')
+    commands.registerCommand({ id: 'sdk.command.other', type: CommandType.COMMAND, handler: () => true })
+    const executed: unknown[] = []
+    commands.onCommandExecuted(({ id, params }) => executed.push([id, params]))
+    const asked = cancelCommands(univer, ['sdk.command.link'], (params) => {
+      const edit = params as { at: number }
+      edit.at += 1
+      return edit.at === 4
+    })
+    expect(commands.syncExecuteCommand('sdk.command.link', { at: 3 })).toBe(false)
+    expect(commands.syncExecuteCommand('sdk.command.link', { at: 5 })).toBe(true)
+    expect(commands.syncExecuteCommand('sdk.command.other', { at: 3 })).toBe(true)
+    expect(executed).toEqual([['sdk.command.link', { at: 6 }], ['sdk.command.other', { at: 3 }]])
+    asked.dispose()
+    expect(commands.syncExecuteCommand('sdk.command.link', { at: 3 })).toBe(true)
+    expect(original).toHaveBeenCalledTimes(2)
   })
 })
 

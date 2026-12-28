@@ -11,6 +11,7 @@
 //   同一条命令、只带 needRefreshDrawings，那一路不改文档）；
 // - 浮动图片的缩放、旋转与拖动是同一条命令，SDK 每次都按左上角落在哪里重新认锚点（docs-drawing-ui 的 _getDrawingAnchor，:3381）。图片会压在表格上：
 //   表格上面的图片改成四周型就是这样，缩放、旋转时认进了单元格。那不是往表格里放，锚点留在原处，不取消（M6-P6）；
+// - 正在裁剪的图片，拖它是换框里露出哪一块，不挪锚点，也执行同样的两条命令：不判，由 internal-api/image-crop-frame.ts 不让它写（M6-P6）；
 // - 改为内联：只改版式，锚点不动（docs-drawing 的 update-doc-drawing-wrapping-style，:528）；
 // - 段落拖动：范围与目标夹到正文之内，目标落在范围之内时 SDK 什么也不做（docs-ui 的 MoveDocBlockCommand 与 buildMoveDocBlockActions，:9250 起）。
 //   界面上的拖动有校验、拖不进单元格，命令这一层不查（S4 spec §4.5）。
@@ -226,6 +227,8 @@ export interface DocTableGuardOptions {
   readonly selectionStart: () => number | undefined
   /** 段落菜单设下的插入位置：只看与清掉 */
   readonly insertPosition: { readonly peek: () => DocTableGuardInsertPosition | undefined, readonly clear: () => void }
+  /** 这张图片的裁剪框开着没有 */
+  readonly cropping: (drawingId: string) => boolean
   /** 取消之后说明原因（调用处显示：doc-editor.ts 经 Facade 的 showMessage） */
   readonly notify: (message: string) => void
   /** 请 SDK 重画这份文档的图片（调用处执行 doc.command.move-inline-drawing，只带 needRefreshDrawings） */
@@ -242,6 +245,9 @@ export function installDocTableGuards(univerAPI: FUniver, options: DocTableGuard
   }
   return univerAPI.addEvent(univerAPI.Event.BeforeCommandExecute, (event) => {
     if (event.cancel === true || !GUARDED_IDS.has(event.id))
+      return
+    const drawingId = record(record(event.params)?.drawing)?.drawingId
+    if (MOVE_DRAWING.has(event.id) && typeof drawingId === 'string' && options.cropping(drawingId))
       return
     const anchor = keptImageAnchor(event.id, event.params, scene)
     if (anchor !== undefined) {

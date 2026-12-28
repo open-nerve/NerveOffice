@@ -739,6 +739,7 @@ Codex 合并前评审 CX2：文字文档改了“段落设置”的行距之后�
 - **design（UR-048 的补充，DEF-111）**：对话框打开之前的焦点元素，改在渲染“由关变开”的那一刻记。原来只在 Radix 的 `onOpenAutoFocus` 里记，里面有输入框自己取走焦点的对话框（两类编辑器的“搜索功能”）不会通知它，关上之后接着打的字丢了。还给谁、什么时候不还照旧。说明文件 `patches/univer-dialog-focus.json`。
 - **docs-ui（UR-091，DEF-114）**：`disableMenuWhenNoDocRange` 一订阅就按现在的选区先算一次。说明文件 `patches/univer-native-focus.json`。
 - **不打补丁的一处**：`keepCropFrame`（`internal-api/image-crop-frame.ts`，经 `common-ui.ts`）从 `doc-image-crop.ts` 里分出来，两类编辑器共用。它只看画布上的结果，不读各自的数据；由调用处说明这类编辑器里 SDK 重摆图片之后的通知是哪几种。表格退出编辑之前先关上裁剪框、写进去（DEF-113）。
+- **拖图片自己**（产品代码的复验 N1）：裁剪框开着时，SDK 一松手就把画着的整张写进数据。`keepCropFrame` 另听画布把手的 `changeStart$`、`changeEnd$`，这期间写位置与尺寸的四条命令不让执行（`cancelCommands`，`internal-api/commands.ts`：命令执行之前先问，与 Facade 的取消一样抛 `CanceledError`）；转图片时只把角度写进数据，怎么写由调用处给。`changeEnd$` 在按下之后才订阅：SDK 各处的订阅都更早，轮到平台时它们已经写过了。
 - **跨模块**：design、docs-ui 两类编辑器共用，表格的对话框、查找、面板编辑框、图片用例一起回归（Chromium 159 条）。
 - **测试**：`design-dialog-focus.test.tsx` 加 4 条、`doc-format-menu-disabled.test.ts`、`image-crop-frame.test.ts`；浏览器 `doc-editor/feature-search`、`editor/dialog-focus`、`editor/image-crop`。都先看到失败。
 - **移除条件**：同各自的 UR。

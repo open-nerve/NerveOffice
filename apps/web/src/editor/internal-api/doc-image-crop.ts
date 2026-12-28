@@ -6,13 +6,16 @@
 // - 照数据摆放图片时，画布上的 Image 按前后尺寸之比再缩一次自己的裁剪范围（engine-render 的 _updateSrcRectByTransform）。每改一次图片，SDK 先摆成
 //   插入时记下的尺寸（数据里的 transform，之后不再更新）、放上数据里的裁剪范围，再摆成排版的尺寸，画出来的就偏了，下一次缩放、裁剪又从偏了的算起。
 //   keepDocImageCrops 在摆好之后照数据放回去。
-// 裁剪框开着时重新排版、撤销图片自己的缩放：裁剪框跟着图片走（image-crop-frame.ts，UR-088，与表格共用）
+// 裁剪框开着时重新排版、撤销图片自己的缩放：裁剪框跟着图片走；拖图片自己：只在画面上动（image-crop-frame.ts，UR-088，与表格共用）
 import type { IDisposable, IDocumentData, ISrcRect, JSONXActions, Nullable, Univer } from '@univerjs/core'
 import type { IImageData } from '@univerjs/drawing'
-import { DisposableCollection, JSON1, JSONX, toDisposable } from '@univerjs/core'
+import { DisposableCollection, ICommandService, JSON1, JSONX, toDisposable } from '@univerjs/core'
 import { IDrawingManagerService } from '@univerjs/drawing'
 import { imageOnCanvas, keepCropFrame } from './image-crop-frame.ts'
 import { injectorOf } from './injector.ts'
+
+/** 改图片的尺寸、位置、角度与裁剪范围（docs-drawing 1.0.1） */
+const TRANSFORM = 'doc.command.update-drawing-doc-transform'
 
 /** 图片数据里用到的两项 */
 interface CroppedDrawing {
@@ -72,7 +75,9 @@ export function keepDocImageCrops(univer: Univer, unitId: string): IDisposable {
       imageOnCanvas(univer, drawing).image?.setSrcRect((drawings.getDrawingByParam(drawing) as Nullable<Partial<IImageData>>)?.srcRect)
   })))
   // 裁剪框按画布上的裁剪范围算整张画在哪里：排在上面放回去之后
-  kept.add(keepCropFrame(univer, unitId, ['refreshTransform$']))
+  kept.add(keepCropFrame(univer, unitId, ['refreshTransform$'], ({ drawingId }, angle) => {
+    injector.get(ICommandService).syncExecuteCommand(TRANSFORM, { unitId, subUnitId: unitId, drawings: [{ drawingId, key: 'angle', value: angle }] })
+  }))
   return kept
 }
 

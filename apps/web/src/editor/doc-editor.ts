@@ -66,7 +66,7 @@ import { parseDocumentSnapshot } from './document-snapshot.ts'
 import { createEditorUniver, EDITOR_ACCESS_ATTRIBUTE, READY_TIMEOUT_MS } from './editor-instance.ts'
 import { liveAssetPaths } from './images/live-asset-paths.ts'
 import { createPlatformImageIo } from './images/platform-image-io.ts'
-import { closeImagePreview, docLayoutFailed, docMainSelection, docMainViewport, docTextSelections, invalidateImageRendering, isDocHiddenInput, keepCaretOnLateFind } from './internal-api/common-ui.ts'
+import { closeImagePreview, docImageCropOpen, docLayoutFailed, docMainSelection, docMainViewport, docTextSelections, invalidateImageRendering, isDocHiddenInput, keepCaretOnLateFind } from './internal-api/common-ui.ts'
 import { clearDocInsertPosition, createResourceLoadGuard, docCellsSelected, peekDocInsertPosition } from './internal-api/common.ts'
 import { watchLifecycle } from './lifecycle-watch.ts'
 import { watchPanelDebounces } from './panel-debounce-watch.ts'
@@ -291,14 +291,15 @@ async function mount(options: CreateDocEditorOptions, snapshot: DocumentSnapshot
   const guards = installDocEntryGuards(univerAPI, { access, notify: message => univerAPI.showMessage({ content: message }) })
   cleanup.defer(() => guards.dispose())
   // 表格守卫（profile/doc-table-guards.ts，M6-P3 S4 spec §4.3）：只在编辑时装，紧接着入口守卫订阅（入口守卫已取消的不再判）。判定时现读正文
-  // （文档建好之前为 undefined，放行）、正文里的主选区与段落菜单设下的插入位置（只看不取）；取消之后同样经 Facade 的提示说明；拖动图片被取消时
-  // 请 SDK 重画图片，图片回到原处
+  // （文档建好之前为 undefined，放行）、正文里的主选区、段落菜单设下的插入位置（只看不取）与图片的裁剪框开着没有；取消之后同样经 Facade 的提示说明；
+  // 拖动图片被取消时请 SDK 重画图片，图片回到原处
   if (access === 'edit') {
     const tableGuards = installDocTableGuards(univerAPI, {
       unitId: snapshot.unitId,
       body,
       selectionStart: () => docMainSelection(univer, snapshot.unitId)?.start,
       insertPosition: { peek: () => peekDocInsertPosition(univer, snapshot.unitId), clear: () => clearDocInsertPosition(univer) },
+      cropping: drawingId => docImageCropOpen(univer, snapshot.unitId, [drawingId]),
       notify: message => univerAPI.showMessage({ content: message }),
       redrawDrawings,
     })

@@ -262,7 +262,7 @@ function fakeFacade() {
 
 const command = (id: string, params?: object): CommandEvent => ({ id, type: CommandType.COMMAND, params })
 
-function install(options: { selection?: number, insert?: { start: number, segmentId: string } } = {}) {
+function install(options: { selection?: number, insert?: { start: number, segmentId: string }, cropping?: string } = {}) {
   const facade = fakeFacade()
   const notify = vi.fn<(message: string) => void>()
   const clear = vi.fn<() => void>()
@@ -270,7 +270,7 @@ function install(options: { selection?: number, insert?: { start: number, segmen
   const body = vi.fn(() => BODY)
   const selectionStart = vi.fn(() => options.selection)
   const peek = vi.fn(() => options.insert)
-  const guard = installDocTableGuards(facade.api, { unitId: UNIT, body, selectionStart, insertPosition: { peek, clear }, notify, redrawDrawings })
+  const guard = installDocTableGuards(facade.api, { unitId: UNIT, body, selectionStart, insertPosition: { peek, clear }, cropping: drawingId => drawingId === options.cropping, notify, redrawDrawings })
   return { facade, guard, notify, clear, redrawDrawings, body, selectionStart, peek }
 }
 
@@ -291,6 +291,16 @@ describe('装上的表格守卫', () => {
     await Promise.resolve()
     expect(redrawDrawings).toHaveBeenCalledTimes(1)
     expect(clear).not.toHaveBeenCalled()
+  })
+
+  it.each(['doc.command.move-inline-drawing', 'doc.command.transform-non-inline-drawing'])('正在裁剪的图片（%s）：拖它是换框里露出哪一块，不是往表格里放，不取消、不改、不说、不重画；别的图片照旧', async (id) => {
+    const { facade, notify, redrawDrawings } = install({ cropping: 'float' })
+    const move = (drawingId: string): object => ({ unitId: UNIT, drawing: { drawingId }, offset: 7, segmentId: '' })
+    const event = facade.fire(command(id, move('float')))
+    await Promise.resolve()
+    expect([event.cancel, event.params, notify.mock.calls.length, redrawDrawings.mock.calls.length]).toEqual([undefined, move('float'), 0, 0])
+    expect(facade.fire(command(id, move('inline'))).cancel).toBe(true)
+    expect(notify.mock.calls).toEqual([[DOC_IMAGE_IN_TABLE_MESSAGE]])
   })
 
   it('缩放左上角压在表格上的浮动图片：带的位置改回原来的锚点，照常执行，不说、不重画', async () => {

@@ -1,13 +1,15 @@
 // 裁剪过的图片（doc-image-crop.ts，M6-P6，UR-083、UR-088）：裁剪范围接进改尺寸的那一次变更，用 core 真实的 JSONX 执行与撤销；画布上照数据放回去，用真实的
-// 图片服务与 engine-render 真实的 Image；裁剪框用 SDK 真实的画布、控制点与裁剪控制器。只有写文档、重新排版的一步是照 docs-drawing-ui 写的替身。真实的界面在
-// E2E（specs/doc-editor/image-adjust.spec.ts）
+// 图片服务与 engine-render 真实的 Image；裁剪框用 SDK 真实的画布、控制点、裁剪控制器与两处拖动控制器（drawing-ui 的、docs-drawing-ui 自己的）。只有写文档、
+// 重新排版的一步是照 docs-drawing-ui 写的替身。真实的界面在 E2E（specs/doc-editor/image-adjust.spec.ts）
 import type { IDocumentData, JSONXActions } from '@univerjs/core'
 import type { IImageData } from '@univerjs/drawing'
-import type { IObjectFullState } from '@univerjs/engine-render'
-import { ICommandService, IConfigService, JSONX, TextXActionType, toDisposable, Univer } from '@univerjs/core'
+import type { BaseObject, IObjectFullState, IPointerEvent } from '@univerjs/engine-render'
+import { CommandType, ICommandService, IConfigService, IUniverInstanceService, JSONX, PositionedObjectLayoutType, TextXActionType, toDisposable, Univer } from '@univerjs/core'
+import { UpdateDrawingDocTransformCommand } from '@univerjs/docs-drawing'
+import { UniverDocsDrawingUIPlugin } from '@univerjs/docs-drawing-ui'
 import { getDrawingShapeKeyByDrawingSearch, IDrawingManagerService, SetDrawingSelectedOperation, UniverDrawingPlugin } from '@univerjs/drawing'
 import { CloseImageCropOperation, ImageCropperObject, OpenImageCropOperation, UniverDrawingUIPlugin } from '@univerjs/drawing-ui'
-import { Image as DrawingImage, IRenderManagerService, Scene, SceneViewer } from '@univerjs/engine-render'
+import { Image as DrawingImage, Group, IRenderManagerService, Scene, SceneViewer } from '@univerjs/engine-render'
 import { ILayoutService, IMessageService, IShortcutService } from '@univerjs/ui'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { docImageCropOpen, keepDocImageCrops, scaleDocImageCrops } from './doc-image-crop.ts'
@@ -19,6 +21,13 @@ vi.hoisted(() => {
 })
 
 const UNIT = 'doc-1'
+const SEARCH = { unitId: UNIT, subUnitId: UNIT, drawingId: 'a' }
+/** docs-drawing-ui 1.0.1 自己写图片的两条命令 */
+const MOVE_INLINE = 'doc.command.move-inline-drawing'
+const MOVE_FLOATING = 'doc.command.transform-non-inline-drawing'
+type Box = Pick<DrawingImage, 'left' | 'top' | 'width' | 'height'>
+/** 鼠标事件：控制点只看它在画布上的位置，和有没有按着 Ctrl */
+const pointer = (x: number, y: number): IPointerEvent => ({ offsetX: x, offsetY: y, button: 0, ctrlKey: false }) as unknown as IPointerEvent
 const jsonX = JSONX.getInstance()
 const compose = (...actions: readonly JSONXActions[]): JSONXActions => actions.reduce<JSONXActions>((all, action) => JSONX.compose(all, action), null)
 
@@ -92,7 +101,7 @@ describe('画布上的裁剪范围照数据', () => {
     univer.registerPlugin(UniverDrawingPlugin)
     const injector = injectorOf(univer)
     const drawings = injector.get(IDrawingManagerService)
-    const search = { unitId: UNIT, subUnitId: UNIT, drawingId: 'a' }
+    const search = SEARCH
     const key = getDrawingShapeKeyByDrawingSearch(search)
     const image = new DrawingImage(key, sized(100, 80))
     image.setSrcRect(srcRect)
@@ -156,43 +165,83 @@ describe('画布上的裁剪范围照数据', () => {
       ['锚点在单元格里', null, 0, { left: 280, top: 180, width: 200, height: 120 }],
     ] as const
 
-    /** SDK 真实的裁剪控制器（drawing-ui 1.0.1 的 ImageCropperController，没有导出）：从插件登记的依赖里取；它用到的三个界面服务是空的 */
-    function installCropper(univer: Univer): void {
+    /**
+     * SDK 真实的控制器，没有导出，从插件登记的依赖里取：drawing-ui 1.0.1 的裁剪；拖完图片两处各写一次的，drawing-ui 与 docs-drawing-ui 1.0.1 各一个。
+     * 它们用到的三个界面服务是空的
+     */
+    function installControllers(univer: Univer): void {
       const injector = injectorOf(univer)
       const registered: { readonly name: string }[][] = []
-      new UniverDrawingUIPlugin({}, { add: (dependency: { readonly name: string }[]) => registered.push(dependency), get: () => undefined } as never, injector.get(IConfigService)).onStarting()
-      const [Cropper] = registered.find(([item]) => item?.name === 'ImageCropperController') ?? []
+      const recording = { add: (dependency: { readonly name: string }[]) => registered.push(dependency), get: () => undefined } as never
+      new UniverDrawingUIPlugin({}, recording, injector.get(IConfigService)).onStarting()
+      new UniverDocsDrawingUIPlugin({}, recording, injector.get(IRenderManagerService), injector.get(IConfigService)).onStarting()
       const commands = injector.get(ICommandService)
       for (const command of [OpenImageCropOperation, CloseImageCropOperation, SetDrawingSelectedOperation].filter(({ id }) => !commands.hasCommand(id)))
         commands.registerCommand(command)
       injector.add([IMessageService, { useValue: { show: vi.fn() } as never }])
       injector.add([IShortcutService, { useValue: { registerShortcut: () => toDisposable(() => {}) } as never }])
       injector.add([ILayoutService, { useValue: { focus: vi.fn() } as never }])
-      injector.createInstance(Cropper as never)
+      for (const name of ['ImageCropperController', 'DrawingUpdateController', 'DocDrawingTransformerController']) {
+        const [Controller] = registered.find(([item]) => item?.name === name) ?? []
+        expect(Controller, `SDK 登记了 ${name}`).toBeDefined()
+        scenes.push(injector.createInstance(Controller as never))
+      }
+      // 画布上第一次有图片时，两处才开始听控制点
+      injector.get(IDrawingManagerService).addNotification([SEARCH])
     }
 
     /** 图片画在 (300, 200)、100×80，选中它，打开它的裁剪框 */
-    function crop(srcRect: object | null, angle: number, clipBounds?: object) {
+    function crop(srcRect: object | null, angle: number, clipBounds?: object, layoutType = PositionedObjectLayoutType.INLINE) {
       const opened = open(srcRect)
       const { univer, drawings, image, key, search } = opened
       const viewer = new SceneViewer('viewer')
       const scene = new Scene('scene', viewer, { width: 800, height: 600 })
       scene.addObject(image)
       scenes.push(scene, viewer)
-      injectorOf(univer).get(IRenderManagerService).getRenderUnitById = ((unitId: string) => unitId === UNIT ? { scene } : null) as never
+      // 控制点从引擎找最上面的画布、收住鼠标、换光标：这里不渲染，没有引擎；也没有排版，docs-drawing-ui 找不到松手处是哪个字
+      vi.spyOn(scene, 'getEngine').mockReturnValue({ activeScene: scene, setCapture: () => {}, setCanvasCursor: () => {} } as never)
+      vi.spyOn(scene, 'getViewports').mockReturnValue([{ transformVector2SceneCoord: () => undefined, dispose: () => {} }] as never)
+      const render = { scene, with: () => ({ getSkeleton: () => undefined }), mainComponent: { getOffsetConfig: () => ({}) } }
+      const injector = injectorOf(univer)
+      injector.get(IRenderManagerService).getRenderUnitById = ((unitId: string) => unitId === UNIT ? render : null) as never
+      const position = { relativeFrom: 0, posOffset: 0 }
+      vi.spyOn(injector.get(IUniverInstanceService), 'getUnit').mockReturnValue({ getSnapshot: () => ({ drawings: { a: { ...search, layoutType, docTransform: { positionH: position, positionV: position } } } }) } as never)
       const place = (left: number, top: number, width = 100, height = 80, turned = angle): void => drawings.refreshTransform([{ ...search, transform: { left, top, width, height, angle: turned, clipBounds } }] as never)
-      // docs-drawing-ui 1.0.1：确定裁剪之后写进文档，同一步里重新排版、重摆图片；这时裁剪框还没有撤掉
+      const commands = injector.get(ICommandService)
+      /** 执行过的写图片的命令，与改了哪几样 */
+      const writes: (readonly [string, readonly string[]])[] = []
+      // docs-drawing 1.0.1 的 UpdateDrawingDocTransformCommand：写进文档，同一步里重新排版、重摆图片；确定裁剪时裁剪框还没有撤掉
+      commands.registerCommand({ id: UpdateDrawingDocTransformCommand.id, type: CommandType.COMMAND, handler: (_accessor, params) => {
+        const edits = (params as { readonly drawings: readonly { readonly key: string, readonly value: unknown }[] }).drawings
+        writes.push([UpdateDrawingDocTransformCommand.id, edits.map(({ key }) => key)])
+        const { srcRect: cut, ...at } = Object.fromEntries(edits.map(({ key, value }) => [key, value])) as { readonly srcRect?: object, readonly corner?: Pick<Box, 'left' | 'top'>, readonly size?: Pick<Box, 'width' | 'height'>, readonly angle?: number }
+        const now = drawings.getDrawingByParam(search) as unknown as IImageData & { readonly transform: Box & { readonly angle: number } }
+        if (cut !== undefined)
+          drawings.setDrawingData(UNIT, UNIT, { a: { ...now, srcRect: cut } } as never)
+        const { left, top, width, height, angle: turned } = { ...now.transform, ...at.corner, ...at.size, angle: at.angle ?? now.transform.angle }
+        place(left, top, width, height, turned)
+        return true
+      } })
+      // docs-drawing-ui 1.0.1 自己的两条：没有导出，参数见 DocDrawingTransformerController
+      for (const id of [MOVE_INLINE, MOVE_FLOATING]) {
+        commands.registerCommand({ id, type: CommandType.COMMAND, handler: (_accessor, params) => {
+          writes.push([id, Object.keys(params ?? {})])
+          return true
+        } })
+      }
+      // docs-drawing-ui 1.0.1：裁剪、拖完图片，drawing-ui 通知，带着裁剪范围的它才写
       drawings.featurePluginUpdate$.subscribe((params) => {
         const { srcRect: cut, transform } = params[0] as IImageData
-        drawings.setDrawingData(UNIT, UNIT, { a: { ...drawings.getDrawingByParam(search), srcRect: cut } } as never)
-        place(transform?.left ?? 0, transform?.top ?? 0, transform?.width ?? 0, transform?.height ?? 0)
+        const { left = 0, top = 0, width = 0, height = 0 } = transform ?? {}
+        void commands.executeCommand(UpdateDrawingDocTransformCommand.id, { unitId: UNIT, subUnitId: UNIT, drawings: [{ drawingId: 'a', key: 'srcRect', value: cut }, { drawingId: 'a', key: 'size', value: { width, height } }, { drawingId: 'a', key: 'corner', value: { left, top } }] })
       })
       place(300, 200)
       image.setSrcRect(srcRect)
-      scene.getTransformerByCreate().setSelectedControl(image)
-      installCropper(univer)
+      const transformer = scene.getTransformerByCreate()
+      scene.attachTransformerTo(image)
+      transformer.setSelectedControl(image)
+      installControllers(univer)
       const kept = keepDocImageCrops(univer, UNIT)
-      const commands = injectorOf(univer).get(ICommandService)
       const start = (unitId = UNIT): unknown => commands.syncExecuteCommand(OpenImageCropOperation.id, { ...search, unitId })
       start()
       /** 撤销、重做图片自己的缩放与旋转：宽、高变成几倍，转到几度；数据里的裁剪范围跟着尺寸变，再重新排版 */
@@ -201,7 +250,6 @@ describe('画布上的裁剪范围照数据', () => {
         drawings.setDrawingData(UNIT, UNIT, { a: { ...drawings.getDrawingByParam(search), srcRect: srcRect === null ? null : { left: left * x, top: top * y, right: 0, bottom: 0 } } } as never)
         place(300, 200, 100 * x, 80 * y, turned)
       }
-      type Box = Pick<DrawingImage, 'left' | 'top' | 'width' | 'height'>
       const box = ({ left, top, width, height }: Box): Box => ({ left, top, width, height })
       /** 同一个地方：转过的图片换算时有舍入 */
       const near = ({ left, top, width, height }: Box): Box => ({ left: expect.closeTo(left) as number, top: expect.closeTo(top) as number, width: expect.closeTo(width) as number, height: expect.closeTo(height) as number })
@@ -213,7 +261,45 @@ describe('画布上的裁剪范围照数据', () => {
       }
       /** 画布上的一样东西的选中框、把手：真实的控制点，画成一组，与它一样大 */
       const controlsOf = (name: string) => (): Box[] => scene.getAllObjects().filter(({ oKey }) => oKey === `__SpreadsheetTransformer___${name}`).map(box)
-      return { ...opened, scene, kept, place, reshape, frame, dragLeftEdge, handles: controlsOf(`${key}-crop`), selection: controlsOf(key), start, box, near, close: (params?: object) => commands.syncExecuteCommand(CloseImageCropOperation.id, params) }
+      /** 在画布上的一样东西上按下，挪这么多；交回松开 */
+      const press = (target: BaseObject, dx: number, dy: number, [x, y] = [380, 240]): () => void => {
+        target.onPointerDown$.emitEvent(pointer(x, y))
+        scene.onPointerMove$.emitEvent(pointer(x + dx / 2, y + dy / 2))
+        scene.onPointerMove$.emitEvent(pointer(x + dx, y + dy))
+        return () => {
+          scene.onPointerUp$.emitEvent(pointer(x + dx, y + dy))
+        }
+      }
+      /** 图片自己的一个把手 */
+      const handleOf = (name: 'ResizeRB' | 'Rotate'): BaseObject => {
+        const [handle] = scene.getAllObjects().flatMap(item => item instanceof Group && item.oKey === `__SpreadsheetTransformer___${key}` ? item.getObjects() : []).filter(({ oKey }) => oKey.startsWith(`__SpreadsheetTransformer${name}__`))
+        if (handle === undefined)
+          throw new Error(`图片没有把手 ${name}`)
+        return handle
+      }
+      return {
+        ...opened,
+        scene,
+        kept,
+        place,
+        reshape,
+        frame,
+        dragLeftEdge,
+        handles: controlsOf(`${key}-crop`),
+        selection: controlsOf(key),
+        start,
+        box,
+        near,
+        commands,
+        writes,
+        /** 在框里按住图片，挪这么多；交回松开 */
+        pressImage: (dx: number, dy: number) => press(image, dx, dy),
+        /** 抓住图片自己右下角的把手 */
+        scaleImage: (dx: number, dy: number) => press(handleOf('ResizeRB'), dx, dy)(),
+        /** 抓住图片自己下面的把手，顺时针转过 90 度 */
+        turnImage: () => press(handleOf('Rotate'), -80, -80, [image.left + image.width / 2, image.top + image.height / 2 + 80])(),
+        close: (params?: object) => commands.syncExecuteCommand(CloseImageCropOperation.id, params),
+      }
     }
 
     it.each(CROPS)('%s：裁剪框与上面的把手跟着图片挪同样多，图片仍画整张；拖过之后再挪一次也一样', (_name, srcRect, angle, clipBounds) => {
@@ -275,6 +361,77 @@ describe('画布上的裁剪范围照数据', () => {
       // 从把手上拖大：画布上的裁剪范围照 SDK 自己的办法跟着变
       image.transformByState({ width: 200, height: 160 })
       expect(image.srcRect).toEqual(srcRect === null ? null : { left: 40, top: 20, right: 0, bottom: 0 })
+    })
+
+    describe.each([['嵌入型', PositionedObjectLayoutType.INLINE], ['浮动的', PositionedObjectLayoutType.WRAP_SQUARE]] as const)('%s图片，拖图片自己', (_layout, layoutType) => {
+      const open20 = () => crop({ left: 20, top: 10, right: 0, bottom: 0 }, 0, undefined, layoutType)
+      const cropOf = ({ drawings, search }: Pick<ReturnType<typeof crop>, 'drawings' | 'search'>): unknown => (drawings.getDrawingByParam(search) as unknown as IImageData).srcRect
+
+      it('前提（撤掉之后）：两处都照写，写的是整张的', () => {
+        const { kept, pressImage, writes } = open20()
+        kept.dispose()
+        pressImage(20, 0)()
+        expect(writes).toEqual([
+          [UpdateDrawingDocTransformCommand.id, ['srcRect', 'size', 'corner']],
+          layoutType === PositionedObjectLayoutType.INLINE ? [MOVE_INLINE, expect.arrayContaining(['drawing'])] : [UpdateDrawingDocTransformCommand.id, ['positionH']],
+        ])
+      })
+
+      it('在框里按住图片挪：裁剪框留在原地，两处都不写；请 SDK 重画图片的照常执行；确定之后正是框里的那一块，只写一次', () => {
+        const opened = open20()
+        const { image, frame, dragLeftEdge, pressImage, box, near, handles, commands, writes, close } = opened
+        const whole = box(image)
+        dragLeftEdge(40)
+        const [chosen, held] = [box(frame), handles()]
+        const release = pressImage(20, 0)
+        expect(commands.syncExecuteCommand(MOVE_INLINE, { unitId: UNIT, needRefreshDrawings: true })).toBe(true)
+        release()
+        expect(writes.splice(0)).toEqual([[MOVE_INLINE, ['unitId', 'needRefreshDrawings']]])
+        expect(box(image), '图片在框底下挪了').toEqual({ ...whole, left: whole.left + 20 })
+        expect([box(frame), handles()]).toEqual([chosen, held])
+        close()
+        expect(writes).toEqual([[UpdateDrawingDocTransformCommand.id, ['srcRect', 'size', 'corner']]])
+        expect(box(image)).toEqual(near(chosen))
+        expect(cropOf(opened)).toEqual({ left: 40, top: 10, right: 20, bottom: 0 })
+      })
+
+      it('拖图片自己右下角的把手：裁剪框留在原地，两处都不写；确定之后整张横竖都大了同样多，没有变形', () => {
+        const opened = open20()
+        const { image, frame, dragLeftEdge, scaleImage, box, near, writes, close } = opened
+        dragLeftEdge(40)
+        const chosen = box(frame)
+        scaleImage(40, 40)
+        const scaled = box(image)
+        expect(scaled.width, '前提：图片大了').toBeGreaterThan(144)
+        expect([box(frame), writes]).toEqual([chosen, []])
+        close()
+        expect(writes).toHaveLength(1)
+        expect(box(image)).toEqual(near(chosen))
+        const { left, top, right, bottom } = cropOf(opened) as { left: number, top: number, right: number, bottom: number }
+        expect([left + chosen.width + right, top + chosen.height + bottom], '整张').toEqual([scaled.width, scaled.height].map(value => expect.closeTo(value) as number))
+      })
+
+      it('转图片自己：当即只写角度；裁剪框跟着转，还框着原来的那一块，确定之后正是它', () => {
+        const opened = open20()
+        const { image, frame, dragLeftEdge, turnImage, box, near, handles, writes, close } = opened
+        dragLeftEdge(40)
+        turnImage()
+        expect(writes).toEqual([[UpdateDrawingDocTransformCommand.id, ['angle']]])
+        expect([frame.width, frame.height, frame.angle, image.angle]).toEqual([60, 80, 90, 90].map(value => expect.closeTo(value) as number))
+        const chosen = box(frame)
+        expect(handles()).toEqual([near(chosen)])
+        close()
+        expect(box(image)).toEqual(near(chosen))
+        expect(cropOf(opened)).toEqual({ left: expect.closeTo(60) as number, top: expect.closeTo(10) as number, right: expect.closeTo(0) as number, bottom: expect.closeTo(0) as number })
+      })
+
+      it('挪过、放大过再按 Esc：图片回到打开裁剪之前的样子，一次也没有写', () => {
+        const { image, pressImage, scaleImage, box, writes, close } = open20()
+        pressImage(20, 0)()
+        scaleImage(40, 40)
+        close({ isCancel: true })
+        expect([box(image), image.srcRect, image.opacity, writes]).toEqual([{ left: 300, top: 200, width: 100, height: 80 }, { left: 20, top: 10, right: 0, bottom: 0 }, 1, []])
+      })
     })
 
     it('裁完之后照旧：图片照排版放，不再画整张，没有留下把手', () => {
