@@ -35,6 +35,16 @@ function DialogHost({ open, mask }: { readonly open: boolean, readonly mask?: bo
   )
 }
 
+/** 里面的输入框自己取走焦点（React 的 autoFocus）的对话框：两类编辑器的“搜索功能”就是这样 */
+function SearchHost({ open, mask }: { readonly open: boolean, readonly mask?: boolean }) {
+  return (
+    <Dialog open={open} mask={mask} title="搜索">
+      {/* eslint-disable-next-line jsx-a11y/no-autofocus -- 照 SDK 的“搜索功能”写：要核对的就是它自己取走焦点 */}
+      <input aria-label="里面的输入框" autoFocus />
+    </Dialog>
+  )
+}
+
 function ConfirmHost({ visible }: { readonly visible: boolean }) {
   return (
     <Confirm visible={visible} title="确认框" cancelText="取消" confirmText="确定">
@@ -113,5 +123,44 @@ describe('design 的对话框：关上之后焦点落空时还给打开之前的
     view.rerender(<DialogHost open={false} />)
     await settle()
     expect(document.activeElement).toBe(document.body)
+  })
+
+  it.each([
+    ['模态', true],
+    ['非模态', false],
+  ] as const)('里面的输入框自己取走焦点（autoFocus，“搜索功能”就是这样），%s：关上之后回到打开之前的输入框（DEF-111）', async (_name, mask) => {
+    const input = focusedInput('之前')
+    const view = render(<SearchHost open={false} mask={mask} />)
+    view.rerender(<SearchHost open mask={mask} />)
+    await settle()
+    expect(document.activeElement).toBe(screen.getByLabelText('里面的输入框'))
+    view.rerender(<SearchHost open={false} mask={mask} />)
+    await settle()
+    expect(document.activeElement).toBe(input)
+  })
+
+  it('一放上来就是打开的（SDK 的对话框服务这样用），里面的输入框自己取走焦点：关上之后回到打开之前的输入框（DEF-111）', async () => {
+    const input = focusedInput('之前')
+    const view = render(<SearchHost open />)
+    await settle()
+    expect(document.activeElement).toBe(screen.getByLabelText('里面的输入框'))
+    view.rerender(<SearchHost open={false} />)
+    await settle()
+    expect(document.activeElement).toBe(input)
+  })
+
+  it('关上再打开：第二次还给第二次打开之前的元素（DEF-111）', async () => {
+    focusedInput('第一次')
+    const view = render(<SearchHost open={false} />)
+    view.rerender(<SearchHost open />)
+    await settle()
+    view.rerender(<SearchHost open={false} />)
+    await settle()
+    const second = focusedInput('第二次')
+    view.rerender(<SearchHost open />)
+    await settle()
+    view.rerender(<SearchHost open={false} />)
+    await settle()
+    expect(document.activeElement).toBe(second)
   })
 })

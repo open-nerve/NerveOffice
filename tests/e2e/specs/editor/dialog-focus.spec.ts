@@ -6,10 +6,12 @@
 //   编辑器的），点“确定”之后回到它，接着键入就重新编辑这一格；
 // - 删除工作表的确认框：工作表标签的右键菜单是 sheets-ui 自己的（SheetBarTabsContextMenu，直接执行命令、不先交回焦点；ui 的右键菜单
 //   补丁管不到它，ADR-022），确认框打开之前焦点在右键点中的标签上，点“取消”之后回到这个标签，方向键照常在标签之间切换。
+// - “搜索功能”（Ctrl/Cmd+Shift+P，M6-P6，DEF-111）：里面的输入框自己取走焦点，原来的补丁记不到打开之前的元素；按 Esc 关掉、用鼠标选一项之后回到表格。
 import type { Workbook } from '../../support/sheet.ts'
 import { sheetSnapshotFor } from '@nerve-office/contracts'
 import { createDocument, createUser } from '../../support/database.ts'
 import { expect, test } from '../../support/fixtures.ts'
+import { featureSearchKeys } from '../../support/keyboard.ts'
 import { loginThroughApi } from '../../support/session.ts'
 import { appendSheet, cellOf, createSheetThroughApi, EDITOR_TEST_TIMEOUT, openAndEnterEditing, saveAndWait, savedContent, selectCell, sheetTab, typeInCell } from '../../support/sheet.ts'
 
@@ -65,4 +67,29 @@ test('US-M1-05 删除工作表的确认框点“取消”之后，键盘焦点�
   await page.keyboard.press('ArrowLeft')
   await expect(sheetTab(page, '工作表1'), '按 ← 切到工作表1').toHaveAttribute('aria-selected', 'true')
   await expect(sheetTab(page, '工作表1'), '焦点跟到工作表1 的标签').toBeFocused()
+})
+
+test('US-M3-02 “搜索功能”按 Esc 关掉、用鼠标选一项之后，键盘焦点回到表格，接着键入的内容进了选中的单元格（DEF-111，UR-048 的补充）', async ({ page }) => {
+  await loginThroughApi(page, await createUser('dialog-focus-search'))
+  const documentId = await createSheetThroughApi(page)
+  await openAndEnterEditing(page, documentId, 'steady')
+  const search = page.getByRole('dialog', { name: '搜索功能' })
+  for (const [name, cell, text, close] of [
+    ['按 Esc 关掉', 'B2', '12', async () => page.keyboard.press('Escape')],
+    ['用鼠标选“粗体”', 'C3', '34', async () => search.locator('[role="option"][data-value*="/sheet.command.set-range-bold:"]').first().click()],
+  ] as const) {
+    await test.step(name, async () => {
+      await selectCell(page, cell)
+      await page.keyboard.press(await featureSearchKeys(page))
+      await expect(search.getByPlaceholder(/输入功能或菜单名称/), '搜索框取得焦点').toBeFocused()
+      await close()
+      await expect(search).toHaveCount(0)
+      await expect.poll(async () => page.evaluate(() => document.activeElement?.getAttribute('data-u-comp') ?? document.activeElement?.tagName), { message: '焦点回到表格的隐藏输入框' }).toBe('editor')
+      await page.keyboard.type(text)
+      await page.keyboard.press('Enter')
+    })
+  }
+  await saveAndWait(page)
+  const { snapshot } = await savedContent(page, documentId)
+  expect([cellOf(snapshot, 'B2')?.v, cellOf(snapshot, 'C3')?.v], '接着键入的进了选中的单元格').toEqual([12, 34])
 })

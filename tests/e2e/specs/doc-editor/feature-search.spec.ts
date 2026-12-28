@@ -1,10 +1,11 @@
 // 文字文档的“搜索功能”（Ctrl/Cmd+Shift+P，M6-P6）：它列出功能区与右键菜单里的各项，连同段落把手菜单里的，按命令的 id 执行。那时把手的菜单没有在用，
 // 各项都落在光标所在的那一段。SDK 1.0.1 里有几项只有把手的菜单自己认得、没有登记成命令，从这里选只抛错（UR-089），由平台补上
-// （editor/doc-block-handle.ts）。用到探针与测试构建：标签 @test-build
+// （editor/doc-block-handle.ts）；点一下正文再打开时少列几十项（UR-091，docs-ui 的补丁），关上之后键盘焦点落空（DEF-111，design 的补丁）。
+// 用到探针与测试构建：标签 @test-build
 import type { Locator, Page } from '@playwright/test'
 import type { DocBody, UiStep } from '../../support/doc-format.ts'
 import { DOC_TABLE_TOKENS } from '@nerve-office/contracts'
-import { inserted, openDoc, paragraphEnd, QUIET_MS, stream, wait } from '../../support/doc-editing.ts'
+import { clickAt, expectTypingAt, inserted, openDoc, paragraphEnd, QUIET_MS, stream, wait } from '../../support/doc-editing.ts'
 import { expectSavedAndReopened, expectUiStep } from '../../support/doc-format.ts'
 import { comparableDocContent } from '../../support/doc-ime.ts'
 import { focusDoc, setDocSelection } from '../../support/doc-probe.ts'
@@ -42,6 +43,11 @@ async function chooseFromSearch(page: Page, place: () => Promise<unknown>, item:
   await expect(search, '选上之后收起').toHaveCount(0)
 }
 
+/** “居中对齐”：功能区里是下拉的一个选项，编号接在“对齐”那一项后面 */
+function alignCenter(search: Locator): Locator {
+  return search.locator('[role="option"][data-value$=":option:doc.command.align-center"]')
+}
+
 /** 做一步并核对撤销、重做；之前先静候，不与上一步合成一步撤销。文字的样式从中间断成两截的，按逐字的样式比 */
 async function step(page: Page, { label, ...rest }: UiStep): Promise<void> {
   await test.step(label, async () => {
@@ -59,9 +65,10 @@ test.describe('文字文档的“搜索功能”', { tag: '@test-build' }, () =>
   test('US-M6-02 列出的每一项都有命令接着，选上不会只抛一个错', async ({ page }) => {
     await openDoc(page, 'search-all')
     const search = await openSearch(page)
-    // 粗体、字号、对齐、列表等几十项要等到选区再变一次才列得出来（UR-091，DEF-114）：对话框开着时放一次光标，把它们也核对到
-    await setDocSelection(page, '居中段落', 2)
-    await expect.poll(async () => search.getByRole('option').count(), { message: '前提：功能区与右键菜单里的各项都列出来了' }).toBeGreaterThan(70)
+    expect(await search.getByRole('option').count(), '点一下正文再打开，功能区与右键菜单里的各项都列出来（UR-091）').toBeGreaterThan(70)
+    for (const item of ['doc.command.set-inline-format-bold', 'doc.command.order-list', 'doc.command.horizontal-line'])
+      await expect(search.locator(`[role="option"][data-value*="/${item}:"]`), item).not.toHaveCount(0)
+    await expect(alignCenter(search), '下拉里的一项').toHaveCount(1)
     const { listed, chosen, missing } = await page.evaluate(async () => {
       interface Commands {
         executeCommand: (id: string) => Promise<unknown>
@@ -85,6 +92,28 @@ test.describe('文字文档的“搜索功能”', { tag: '@test-build' }, () =>
     })
     expect(chosen, '前提：每一项都选到了').toBe(listed)
     expect(missing, '没有登记的命令').toEqual([])
+  })
+
+  test('US-M6-02 按 Esc 关掉、用鼠标选一项、用回车选一项之后，键盘焦点回到正文，接着打的字进光标原来的地方（DEF-111）', async ({ page }) => {
+    await openDoc(page, 'search-focus')
+    for (const [name, text, close] of [
+      ['按 Esc 关掉', '甲', async () => page.keyboard.press('Escape')],
+      ['用鼠标选“居中对齐”', '乙', async (search: Locator) => alignCenter(search).click()],
+      ['用回车选“居中对齐”', '丙', async (search: Locator) => {
+        await page.keyboard.insertText('居中对齐')
+        await expect(alignCenter(search), '第一项就是它').toHaveAttribute('aria-selected', 'true')
+        await page.keyboard.press('Enter')
+      }],
+    ] as const) {
+      await test.step(name, async () => {
+        const at = (await stream(page)).indexOf('居中') + 2
+        const search = await openSearch(page, async () => clickAt(page, at))
+        await close(search)
+        await expect(search).toHaveCount(0)
+        await expectTypingAt(page, at, text)
+      })
+    }
+    expect(await stream(page)).toContain('居中丙乙甲段落')
   })
 
   test('US-M6-02 “在下方插入”的一到五级标题、缩进的“增加”“减少”：落在光标所在的那一段；撤销重做正确，保存重开一致', async ({ page }) => {

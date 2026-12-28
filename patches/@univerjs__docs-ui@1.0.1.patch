@@ -1,5 +1,5 @@
 diff --git a/lib/cjs/index.js b/lib/cjs/index.js
-index 71c91a2f47aa6a7c5bb8702dbaed8835c7a0a138..2f633cc2e1263b3e91247de70b59acd4f6b3549f 100644
+index 71c91a2f47aa6a7c5bb8702dbaed8835c7a0a138..7b055b07d6e29876c2c3da02f41b6d4fa06fd263 100644
 --- a/lib/cjs/index.js
 +++ b/lib/cjs/index.js
 @@ -2705,6 +2705,28 @@ var RectRange = class {
@@ -273,7 +273,29 @@ index 71c91a2f47aa6a7c5bb8702dbaed8835c7a0a138..2f633cc2e1263b3e91247de70b59acd4
  		return () => subscription.unsubscribe();
  	});
  }
-@@ -21838,7 +21932,8 @@ let DocMoveCursorController = class DocMoveCursorController extends _univerjs_co
+@@ -16669,7 +16763,7 @@ function disableMenuWhenNoDocRange(accessor) {
+ 	const docSelectionManagerService = accessor.get(_univerjs_docs.DocSelectionManagerService);
+ 	const univerInstanceService = accessor.get(_univerjs_core.IUniverInstanceService);
+ 	const selectionDisabled$ = new rxjs.Observable((subscriber) => {
+-		const subscription = docSelectionManagerService.textSelection$.subscribe((selection) => {
++		const handleSelection = (selection) => {
+ 			var _document$getBody;
+ 			if (selection == null) {
+ 				subscriber.next(true);
+@@ -16686,7 +16780,11 @@ function disableMenuWhenNoDocRange(accessor) {
+ 				return;
+ 			}
+ 			subscriber.next(false);
+-		});
++		};
++		// textSelection$ does not replay, and the feature search counts an item as disabled until it hears otherwise: opened after a click, it
++		// left out bold, font size, alignment, lists and headings. Judge the current selection once now (UR-091).
++		handleSelection(docSelectionManagerService.getSelectionInfo());
++		const subscription = docSelectionManagerService.textSelection$.subscribe(handleSelection);
+ 		return () => subscription.unsubscribe();
+ 	});
+ 	return (0, rxjs.combineLatest)([selectionDisabled$, disableMenuWithoutDocumentEditPermission(accessor)]).pipe((0, rxjs.map)(([selectionDisabled, permissionDisabled]) => selectionDisabled || permissionDisabled));
+@@ -21838,7 +21936,8 @@ let DocMoveCursorController = class DocMoveCursorController extends _univerjs_co
  	_isRenderableCursorOffset(skeleton, dataStream, cursor, segmentId, segmentPage) {
  		if (cursor < 0 || cursor >= dataStream.length) return false;
  		if (this._getNonRenderableCursorTokens().includes(dataStream[cursor])) return false;
@@ -283,7 +305,7 @@ index 71c91a2f47aa6a7c5bb8702dbaed8835c7a0a138..2f633cc2e1263b3e91247de70b59acd4
  	}
  	_normalizeWholeEntityRanges(customRanges, cursor, direction) {
  		customRanges.filter((range) => range.wholeEntity && range.startIndex < cursor && range.endIndex >= cursor).forEach((range) => {
-@@ -25430,6 +25525,9 @@ let DocResizeRenderController = class DocResizeRenderController extends _univerj
+@@ -25430,6 +25529,9 @@ let DocResizeRenderController = class DocResizeRenderController extends _univerj
  	_initResize() {
  		this.disposeWithMe((0, _univerjs_core.fromEventSubject)(this._context.engine.onTransformChange$).pipe((0, rxjs.throttleTime)(0, rxjs.animationFrameScheduler)).subscribe(() => this._refreshLayoutAndSelection()));
  		this.disposeWithMe(this._sidebarService.sidebarOptions$.pipe((0, rxjs.observeOn)(rxjs.animationFrameScheduler)).subscribe(() => this._refreshLayoutAndSelection()));
@@ -293,7 +315,7 @@ index 71c91a2f47aa6a7c5bb8702dbaed8835c7a0a138..2f633cc2e1263b3e91247de70b59acd4
  	}
  	_refreshLayoutAndSelection() {
  		if (this._disposed) return;
-@@ -27758,7 +27856,8 @@ let DocParagraphMenuService = class DocParagraphMenuService extends _univerjs_co
+@@ -27758,7 +27860,8 @@ let DocParagraphMenuService = class DocParagraphMenuService extends _univerjs_co
  					this.hideParagraphMenu(true);
  					return;
  				}
@@ -303,7 +325,7 @@ index 71c91a2f47aa6a7c5bb8702dbaed8835c7a0a138..2f633cc2e1263b3e91247de70b59acd4
  					if (!this._isCursorInActiveParagraph()) this.hideParagraphMenu(true);
  				});
  			},
-@@ -30471,6 +30570,15 @@ function isSheetFormulaEditor(editorUnitId, univerInstanceService) {
+@@ -30471,6 +30574,15 @@ function isSheetFormulaEditor(editorUnitId, univerInstanceService) {
  	const documentModel = univerInstanceService.getUnit(editorUnitId, _univerjs_core.UniverInstanceType.UNIVER_DOC);
  	return (documentModel === null || documentModel === void 0 || (_documentModel$getBod = documentModel.getBody()) === null || _documentModel$getBod === void 0 || (_documentModel$getBod = _documentModel$getBod.dataStream) === null || _documentModel$getBod === void 0 ? void 0 : _documentModel$getBod.startsWith("=")) ?? false;
  }
@@ -319,7 +341,7 @@ index 71c91a2f47aa6a7c5bb8702dbaed8835c7a0a138..2f633cc2e1263b3e91247de70b59acd4
  function executeEditorUndoRedoCommand(options) {
  	var _univerInstanceServic;
  	const { commandId, commandService, editorUnitId, univerInstanceService } = options;
-@@ -30480,7 +30588,7 @@ function executeEditorUndoRedoCommand(options) {
+@@ -30480,7 +30592,7 @@ function executeEditorUndoRedoCommand(options) {
  	const shouldRestoreFocus = !shouldUseSheetEditorContext && previousFocusedUnitId !== null && previousFocusedUnitId !== editorUnitId;
  	if (!shouldUseSheetEditorContext && previousFocusedUnitId !== editorUnitId) univerInstanceService.focusUnit(editorUnitId);
  	commandService.executeCommand(commandId).finally(() => {
@@ -329,7 +351,7 @@ index 71c91a2f47aa6a7c5bb8702dbaed8835c7a0a138..2f633cc2e1263b3e91247de70b59acd4
  }
  function createEditorUndoRedoKeyboardConfig(options) {
 diff --git a/lib/es/index.js b/lib/es/index.js
-index 2f6b43020902d1c3ea8b8e5bd41cdc07e04b3e51..ce3390be14850e461409308d3b2767a9ed615bbb 100644
+index 2f6b43020902d1c3ea8b8e5bd41cdc07e04b3e51..1f7a1f312d641be55c5b899a65c83e92393bc3db 100644
 --- a/lib/es/index.js
 +++ b/lib/es/index.js
 @@ -2677,6 +2677,28 @@ var RectRange = class {
@@ -603,7 +625,29 @@ index 2f6b43020902d1c3ea8b8e5bd41cdc07e04b3e51..ce3390be14850e461409308d3b2767a9
  		return () => subscription.unsubscribe();
  	});
  }
-@@ -21810,7 +21904,8 @@ let DocMoveCursorController = class DocMoveCursorController extends Disposable {
+@@ -16641,7 +16735,7 @@ function disableMenuWhenNoDocRange(accessor) {
+ 	const docSelectionManagerService = accessor.get(DocSelectionManagerService);
+ 	const univerInstanceService = accessor.get(IUniverInstanceService);
+ 	const selectionDisabled$ = new Observable((subscriber) => {
+-		const subscription = docSelectionManagerService.textSelection$.subscribe((selection) => {
++		const handleSelection = (selection) => {
+ 			var _document$getBody;
+ 			if (selection == null) {
+ 				subscriber.next(true);
+@@ -16658,7 +16752,11 @@ function disableMenuWhenNoDocRange(accessor) {
+ 				return;
+ 			}
+ 			subscriber.next(false);
+-		});
++		};
++		// textSelection$ does not replay, and the feature search counts an item as disabled until it hears otherwise: opened after a click, it
++		// left out bold, font size, alignment, lists and headings. Judge the current selection once now (UR-091).
++		handleSelection(docSelectionManagerService.getSelectionInfo());
++		const subscription = docSelectionManagerService.textSelection$.subscribe(handleSelection);
+ 		return () => subscription.unsubscribe();
+ 	});
+ 	return combineLatest([selectionDisabled$, disableMenuWithoutDocumentEditPermission(accessor)]).pipe(map(([selectionDisabled, permissionDisabled]) => selectionDisabled || permissionDisabled));
+@@ -21810,7 +21908,8 @@ let DocMoveCursorController = class DocMoveCursorController extends Disposable {
  	_isRenderableCursorOffset(skeleton, dataStream, cursor, segmentId, segmentPage) {
  		if (cursor < 0 || cursor >= dataStream.length) return false;
  		if (this._getNonRenderableCursorTokens().includes(dataStream[cursor])) return false;
@@ -613,7 +657,7 @@ index 2f6b43020902d1c3ea8b8e5bd41cdc07e04b3e51..ce3390be14850e461409308d3b2767a9
  	}
  	_normalizeWholeEntityRanges(customRanges, cursor, direction) {
  		customRanges.filter((range) => range.wholeEntity && range.startIndex < cursor && range.endIndex >= cursor).forEach((range) => {
-@@ -25402,6 +25497,9 @@ let DocResizeRenderController = class DocResizeRenderController extends Disposab
+@@ -25402,6 +25501,9 @@ let DocResizeRenderController = class DocResizeRenderController extends Disposab
  	_initResize() {
  		this.disposeWithMe(fromEventSubject(this._context.engine.onTransformChange$).pipe(throttleTime(0, animationFrameScheduler)).subscribe(() => this._refreshLayoutAndSelection()));
  		this.disposeWithMe(this._sidebarService.sidebarOptions$.pipe(observeOn(animationFrameScheduler)).subscribe(() => this._refreshLayoutAndSelection()));
@@ -623,7 +667,7 @@ index 2f6b43020902d1c3ea8b8e5bd41cdc07e04b3e51..ce3390be14850e461409308d3b2767a9
  	}
  	_refreshLayoutAndSelection() {
  		if (this._disposed) return;
-@@ -27730,7 +27828,8 @@ let DocParagraphMenuService = class DocParagraphMenuService extends Disposable {
+@@ -27730,7 +27832,8 @@ let DocParagraphMenuService = class DocParagraphMenuService extends Disposable {
  					this.hideParagraphMenu(true);
  					return;
  				}
@@ -633,7 +677,7 @@ index 2f6b43020902d1c3ea8b8e5bd41cdc07e04b3e51..ce3390be14850e461409308d3b2767a9
  					if (!this._isCursorInActiveParagraph()) this.hideParagraphMenu(true);
  				});
  			},
-@@ -30443,6 +30542,15 @@ function isSheetFormulaEditor(editorUnitId, univerInstanceService) {
+@@ -30443,6 +30546,15 @@ function isSheetFormulaEditor(editorUnitId, univerInstanceService) {
  	const documentModel = univerInstanceService.getUnit(editorUnitId, UniverInstanceType.UNIVER_DOC);
  	return (documentModel === null || documentModel === void 0 || (_documentModel$getBod = documentModel.getBody()) === null || _documentModel$getBod === void 0 || (_documentModel$getBod = _documentModel$getBod.dataStream) === null || _documentModel$getBod === void 0 ? void 0 : _documentModel$getBod.startsWith("=")) ?? false;
  }
@@ -649,7 +693,7 @@ index 2f6b43020902d1c3ea8b8e5bd41cdc07e04b3e51..ce3390be14850e461409308d3b2767a9
  function executeEditorUndoRedoCommand(options) {
  	var _univerInstanceServic;
  	const { commandId, commandService, editorUnitId, univerInstanceService } = options;
-@@ -30452,7 +30560,7 @@ function executeEditorUndoRedoCommand(options) {
+@@ -30452,7 +30564,7 @@ function executeEditorUndoRedoCommand(options) {
  	const shouldRestoreFocus = !shouldUseSheetEditorContext && previousFocusedUnitId !== null && previousFocusedUnitId !== editorUnitId;
  	if (!shouldUseSheetEditorContext && previousFocusedUnitId !== editorUnitId) univerInstanceService.focusUnit(editorUnitId);
  	commandService.executeCommand(commandId).finally(() => {
