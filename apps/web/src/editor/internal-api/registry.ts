@@ -873,10 +873,10 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
       '@univerjs/drawing': ['getDrawingShapeKeyByDrawingSearch', 'IDrawingManagerService', 'IImageData'],
       '@univerjs/engine-render': ['BaseObject', 'Image', 'IRenderManagerService'],
     },
-    purpose: '文字文档里裁剪过的图片（M6-P6，UR-083、UR-088）：裁剪范围 srcRect 随图片现在的尺寸算，SDK 改尺寸时不一起写，照数据摆放图片时画布上的又自己缩一次，画出来的偏了，接着缩放还把偏了的写进数据。scaleDocImageCrops 把裁剪范围按同样的倍数接进改尺寸的同一次变更（ED/doc-images/image-crop.ts）；keepDocImageCrops 在 SDK 摆好图片之后照数据放回去（ED/doc-content.ts，渲染完成之后装，阅读时也装），裁剪框开着时页面重新居中，让它跟着图片走；docImageCropOpen 看裁剪框开着没有，分出用户裁的与拖完图片时 drawing-ui 另写的那一次',
+    purpose: '文字文档里裁剪过的图片（M6-P6，UR-083、UR-088）：裁剪范围 srcRect 随图片现在的尺寸算，SDK 改尺寸时不一起写，照数据摆放图片时画布上的又自己缩一次，画出来的偏了，接着缩放还把偏了的写进数据。scaleDocImageCrops 把裁剪范围按同样的倍数接进改尺寸的同一次变更（ED/doc-images/image-crop.ts）；keepDocImageCrops 在 SDK 摆好图片之后照数据放回去（ED/doc-content.ts，渲染完成之后装，阅读时也装），裁剪框开着时页面重新居中、撤销图片的缩放，让它还框着图片上的同一块；docImageCropOpen 看裁剪框开着没有，分出用户裁的与拖完图片时 drawing-ui 另写的那一次',
     evidence: [
       '1.0.1 engine-render 的 lib/es/index.js：Image 订阅自己的 onTransformChange$，宽高变了就按前后之比改自己的 srcRect（_updateSrcRectByTransform）；Transformer 的 createControlForCopper 照裁剪框当时的位置画一组把手，之后不跟着它挪；',
-      'drawing-ui 的 lib/es/index.js：ImageUpdateController 收到 update$ 时先按数据里的 transform 摆放、再 setSrcRect；DrawingUpdateController 收到 refreshTransform$ 时只摆放。这几个控制器在插件的 onRendered 里才创建；拖完之后 getUpdateParams 从画布上的图片读尺寸、位置与 srcRect，经 featurePluginUpdate$ 交出去；ImageCropperController 开裁剪框时在场景里放一个“图片的键加 -crop”的对象（ImageCropperObject），图片画整张（openRenderByCropper）；关上时先交出结果（docs-drawing-ui 同一步里写进文档、重摆图片），再去掉它，取消时照打开时记下的位置放回去；它不听页面重新居中；',
+      'drawing-ui 的 lib/es/index.js：ImageUpdateController 收到 update$ 时先按数据里的 transform 摆放、再 setSrcRect；DrawingUpdateController 收到 refreshTransform$ 时只摆放。这几个控制器在插件的 onRendered 里才创建；拖完之后 getUpdateParams 从画布上的图片读尺寸、位置与 srcRect，经 featurePluginUpdate$ 交出去；ImageCropperController 开裁剪框时在场景里放一个“图片的键加 -crop”的对象（ImageCropperObject），图片画整张（openRenderByCropper）；关上时先交出结果（docs-drawing-ui 同一步里写进文档、重摆图片），再去掉它，取消时照打开时记下的位置放回去、当场画好图片的选中框；图片重摆时它不跟着变；',
       'docs-drawing-ui 的 lib/es/index.js：DocDrawingAddRemoveController 每次变更之后把快照里的图片数据整份换进图片服务，里面的 transform 还是插入时的；DocDrawingTransformerController 拖完之后写的只有尺寸、角度与位置（_updateDrawingSize、_nonInlineDrawingTransform）；它与 drawing-ui 谁先收到“拖完”随文档打开时有没有图片而变：两边各按文档（场景）登记一次，drawing-ui 在 onRendered 里对已有的图片当场登记，docs-drawing-ui 等第一次 add$',
     ].join(''),
     regression: DOC_IMAGE_CROP_REGRESSION,

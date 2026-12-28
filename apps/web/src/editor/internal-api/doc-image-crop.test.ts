@@ -3,6 +3,7 @@
 // E2E（specs/doc-editor/image-adjust.spec.ts）
 import type { IDocumentData, JSONXActions } from '@univerjs/core'
 import type { IImageData } from '@univerjs/drawing'
+import type { IObjectFullState } from '@univerjs/engine-render'
 import { ICommandService, IConfigService, JSONX, TextXActionType, toDisposable, Univer } from '@univerjs/core'
 import { getDrawingShapeKeyByDrawingSearch, IDrawingManagerService, SetDrawingSelectedOperation, UniverDrawingPlugin } from '@univerjs/drawing'
 import { CloseImageCropOperation, ImageCropperObject, OpenImageCropOperation, UniverDrawingUIPlugin } from '@univerjs/drawing-ui'
@@ -98,8 +99,12 @@ describe('画布上的裁剪范围照数据', () => {
     const objects = new Map<string, unknown>([[key, image]])
     injector.add([IRenderManagerService, { useValue: { getRenderUnitById: (unitId: string) => unitId === UNIT ? { scene: { getObject: (name: string) => objects.get(name) ?? null } } : null } as never }])
     drawings.setDrawingData(UNIT, UNIT, { a: { ...search, drawingType: 0, srcRect, transform: sized(48, 32) } } as never)
-    // drawing-ui 1.0.1 的 DrawingUpdateController：照给的位置与尺寸摆放图片
-    drawings.refreshTransform$.subscribe(() => image.transformByState(drawings.getDrawingByParam(search)?.transform as never))
+    // drawing-ui 1.0.1 的 DrawingUpdateController：照给的位置与尺寸摆放图片，在单元格里的只画哪一块另外放
+    drawings.refreshTransform$.subscribe(() => {
+      const { clipBounds, ...state } = drawings.getDrawingByParam(search)?.transform as IObjectFullState & Pick<DrawingImage, 'clipBounds'>
+      image.transformByState(state)
+      image.setClipBounds(clipBounds)
+    })
     const place = (width: number, height: number): void => drawings.refreshTransform([{ ...search, transform: sized(width, height) }] as never)
     return { univer, drawings, image, objects, key, place, search }
   }
@@ -143,7 +148,13 @@ describe('画布上的裁剪范围照数据', () => {
   })
 
   describe('裁剪框开着时重新排版（关上侧栏、改窗口大小，页面重新居中）', () => {
-    const CROPS = [['没有裁剪过', null, 0], ['裁掉过左边 20、上边 10', { left: 20, top: 10, right: 0, bottom: 0 }, 0], ['裁剪过、转过 30 度', { left: 20, top: 10, right: 0, bottom: 0 }, 30]] as const
+    const CROPS = [
+      ['没有裁剪过', null, 0, undefined],
+      ['裁掉过左边 20、上边 10', { left: 20, top: 10, right: 0, bottom: 0 }, 0, undefined],
+      ['裁剪过、转过 30 度', { left: 20, top: 10, right: 0, bottom: 0 }, 30, undefined],
+      // 旧数据里锚点在单元格里的：排版给的位置里另有只画哪一块，画布上的图片这一项只能读，不能随位置一起写进去
+      ['锚点在单元格里', null, 0, { left: 280, top: 180, width: 200, height: 120 }],
+    ] as const
 
     /** SDK 真实的裁剪控制器（drawing-ui 1.0.1 的 ImageCropperController，没有导出）：从插件登记的依赖里取；它用到的三个界面服务是空的 */
     function installCropper(univer: Univer): void {
@@ -160,8 +171,8 @@ describe('画布上的裁剪范围照数据', () => {
       injector.createInstance(Cropper as never)
     }
 
-    /** 图片画在 (300, 200)、100×80，打开它的裁剪框 */
-    function crop(srcRect: object | null, angle: number) {
+    /** 图片画在 (300, 200)、100×80，选中它，打开它的裁剪框 */
+    function crop(srcRect: object | null, angle: number, clipBounds?: object) {
       const opened = open(srcRect)
       const { univer, drawings, image, key, search } = opened
       const viewer = new SceneViewer('viewer')
@@ -169,7 +180,7 @@ describe('画布上的裁剪范围照数据', () => {
       scene.addObject(image)
       scenes.push(scene, viewer)
       injectorOf(univer).get(IRenderManagerService).getRenderUnitById = ((unitId: string) => unitId === UNIT ? { scene } : null) as never
-      const place = (left: number, top: number, width = 100, height = 80): void => drawings.refreshTransform([{ ...search, transform: { left, top, width, height, angle } }] as never)
+      const place = (left: number, top: number, width = 100, height = 80, turned = angle): void => drawings.refreshTransform([{ ...search, transform: { left, top, width, height, angle: turned, clipBounds } }] as never)
       // docs-drawing-ui 1.0.1：确定裁剪之后写进文档，同一步里重新排版、重摆图片；这时裁剪框还没有撤掉
       drawings.featurePluginUpdate$.subscribe((params) => {
         const { srcRect: cut, transform } = params[0] as IImageData
@@ -178,11 +189,18 @@ describe('画布上的裁剪范围照数据', () => {
       })
       place(300, 200)
       image.setSrcRect(srcRect)
+      scene.getTransformerByCreate().setSelectedControl(image)
       installCropper(univer)
       const kept = keepDocImageCrops(univer, UNIT)
       const commands = injectorOf(univer).get(ICommandService)
       const start = (unitId = UNIT): unknown => commands.syncExecuteCommand(OpenImageCropOperation.id, { ...search, unitId })
       start()
+      /** 撤销、重做图片自己的缩放与旋转：宽、高变成几倍，转到几度；数据里的裁剪范围跟着尺寸变，再重新排版 */
+      const reshape = (x: number, y: number, turned: number): void => {
+        const { left = 0, top = 0 } = (srcRect ?? {}) as { readonly left?: number, readonly top?: number }
+        drawings.setDrawingData(UNIT, UNIT, { a: { ...drawings.getDrawingByParam(search), srcRect: srcRect === null ? null : { left: left * x, top: top * y, right: 0, bottom: 0 } } } as never)
+        place(300, 200, 100 * x, 80 * y, turned)
+      }
       type Box = Pick<DrawingImage, 'left' | 'top' | 'width' | 'height'>
       const box = ({ left, top, width, height }: Box): Box => ({ left, top, width, height })
       /** 同一个地方：转过的图片换算时有舍入 */
@@ -193,13 +211,13 @@ describe('画布上的裁剪范围照数据', () => {
         const turn = angle * Math.PI / 180
         frame.transformByState({ left: frame.left + by / 2 * (1 + Math.cos(turn)), top: frame.top + by / 2 * Math.sin(turn), width: frame.width - by })
       }
-      /** 裁剪框上的把手：真实的控制点，画成一组，与裁剪框一样大 */
-      const handles = (): Box[] => scene.getAllObjects().filter(({ oKey }) => oKey === `__SpreadsheetTransformer___${key}-crop`).map(box)
-      return { ...opened, scene, kept, place, frame, dragLeftEdge, handles, start, box, near, close: (params?: object) => commands.syncExecuteCommand(CloseImageCropOperation.id, params) }
+      /** 画布上的一样东西的选中框、把手：真实的控制点，画成一组，与它一样大 */
+      const controlsOf = (name: string) => (): Box[] => scene.getAllObjects().filter(({ oKey }) => oKey === `__SpreadsheetTransformer___${name}`).map(box)
+      return { ...opened, scene, kept, place, reshape, frame, dragLeftEdge, handles: controlsOf(`${key}-crop`), selection: controlsOf(key), start, box, near, close: (params?: object) => commands.syncExecuteCommand(CloseImageCropOperation.id, params) }
     }
 
-    it.each(CROPS)('%s：裁剪框与上面的把手跟着图片挪同样多，图片仍画整张；拖过之后再挪一次也一样', (_name, srcRect, angle) => {
-      const { image, frame, dragLeftEdge, box, near, place, handles } = crop(srcRect, angle)
+    it.each(CROPS)('%s：裁剪框与上面的把手跟着图片挪同样多，图片仍画整张；拖过之后再挪一次也一样', (_name, srcRect, angle, clipBounds) => {
+      const { image, frame, dragLeftEdge, box, near, place, handles } = crop(srcRect, angle, clipBounds)
       const [whole, first] = [box(image), box(frame)]
       expect([whole.width, whole.height], '前提：裁剪时画整张').toEqual(srcRect === null ? [100, 80] : [120, 90])
       expect(handles(), '前提：把手画在裁剪框上').toEqual([near(first)])
@@ -215,9 +233,9 @@ describe('画布上的裁剪范围照数据', () => {
       expect(handles()).toEqual([near(box(frame))])
     })
 
-    it.each(CROPS)('%s：确定之后，图片就是框里的那一块，不再画整张；中途挪过、没有挪过都一样', (_name, srcRect, angle) => {
+    it.each(CROPS)('%s：确定之后，图片就是框里的那一块，不再画整张；中途挪过、没有挪过都一样', (_name, srcRect, angle, clipBounds) => {
       for (const moved of [false, true]) {
-        const { image, frame, dragLeftEdge, box, near, place, close, drawings, search, scene, key } = crop(srcRect, angle)
+        const { image, frame, dragLeftEdge, box, near, place, close, drawings, search, scene, key } = crop(srcRect, angle, clipBounds)
         if (moved)
           place(480, 230)
         dragLeftEdge(40)
@@ -231,13 +249,32 @@ describe('画布上的裁剪范围照数据', () => {
       }
     })
 
-    it.each(CROPS)('%s：取消之后，图片在现在的排版该在的地方，不回到打开裁剪时的地方；裁剪范围照数据', (_name, srcRect, angle) => {
-      const { image, box, place, close } = crop(srcRect, angle)
+    it.each(CROPS)('%s：裁剪时撤销了图片自己的缩放、旋转，裁剪框还框着原来的那一块，把手也在那里；确定之后正是它', (_name, srcRect, angle, clipBounds) => {
+      for (const [x, y, turned] of [[0.5, 0.5, angle], [0.5, 2, angle], [1, 1, angle + 45]] as const) {
+        const { image, frame, dragLeftEdge, box, near, reshape, close, drawings, search, handles } = crop(srcRect, angle, clipBounds)
+        dragLeftEdge(40)
+        reshape(x, y, turned)
+        const chosen = box(frame)
+        expect([chosen.width, chosen.height, frame.angle], `变成 ${x}、${y} 倍，转到 ${turned} 度`).toEqual([60 * x, 80 * y, turned].map(value => expect.closeTo(value) as number))
+        expect(handles()).toEqual([near(chosen)])
+        close()
+        expect(box(image)).toEqual(near(chosen))
+        const { left = 0, top = 0, right = 0, bottom = 0 } = (drawings.getDrawingByParam(search) as unknown as IImageData).srcRect ?? {}
+        expect([left, top, right, bottom]).toEqual([((srcRect?.left ?? 0) + 40) * x, (srcRect?.top ?? 0) * y, 0, 0].map(value => expect.closeTo(value) as number))
+      }
+    })
+
+    it.each(CROPS)('%s：取消之后，图片与它的选中框在现在的排版该在的地方，不回到打开裁剪时的地方；裁剪范围照数据，之后照常缩放', (_name, srcRect, angle, clipBounds) => {
+      const { image, box, near, place, close, selection } = crop(srcRect, angle, clipBounds)
       place(480, 230)
       close({ isCancel: true })
       expect(box(image)).toEqual({ left: 480, top: 230, width: 100, height: 80 })
-      expect(image.srcRect).toEqual(srcRect)
       expect(image.angle).toBe(angle)
+      expect(selection()).toEqual([near(box(image))])
+      expect([image.srcRect, image.clipBounds]).toEqual([srcRect, clipBounds])
+      // 从把手上拖大：画布上的裁剪范围照 SDK 自己的办法跟着变
+      image.transformByState({ width: 200, height: 160 })
+      expect(image.srcRect).toEqual(srcRect === null ? null : { left: 40, top: 20, right: 0, bottom: 0 })
     })
 
     it('裁完之后照旧：图片照排版放，不再画整张，没有留下把手', () => {
@@ -250,11 +287,13 @@ describe('画布上的裁剪范围照数据', () => {
       expect(handles()).toEqual([])
     })
 
-    it('别的文档的裁剪、撤掉之后：不管', () => {
+    it('别的文档的裁剪、没有说是哪一张的、撤掉之后：不管', () => {
       const other = crop(null, 0)
       other.close()
       other.start('other')
-      expect(() => other.place(480, 230)).not.toThrow()
+      expect(injectorOf(other.univer).get(ICommandService).syncExecuteCommand(OpenImageCropOperation.id)).toBe(true)
+      other.place(480, 230)
+      expect(other.box(other.image)).toEqual({ left: 480, top: 230, width: 100, height: 80 })
       const { frame, box, place, kept } = crop(null, 0)
       const before = box(frame)
       kept.dispose()

@@ -293,7 +293,7 @@ test.describe('US-M6-05 浮动图片的位置与绕排（M6-P4 S10）', { tag: '
     await page.keyboard.insertText('下面一段')
     await wait(page, QUIET_MS)
     const before = await stream(page)
-    expect(before.slice(-8), '前提：图片单独占一段').toBe('\u000F\b\r下面一段\r\n'.slice(-8))
+    expect(before.slice(-9), '前提：图片单独占一段，紧挨在表格下面').toBe('\u000F\b\r下面一段\r\n')
     const line = (await caretPointAt(page, below)).y
 
     await dragBy(page, drawingId, 80, 0, '横着拖')

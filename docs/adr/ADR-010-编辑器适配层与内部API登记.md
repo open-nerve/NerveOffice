@@ -713,12 +713,12 @@ Codex 合并前评审 CX2：文字文档改了“段落设置”的行距之后�
 ## M6-P6 的补充：裁剪过的图片、把手里的命令、点了没反应的菜单项（2026-12-28）
 
 - **问题**：逐个核对看得见的入口时查出的几处，SDK 1.0.1 的做法不对，而命令、菜单与服务都够得着，不用打补丁：
-  - 裁剪过的图片一改尺寸，裁剪范围对不上（[UR-083](../upstream/UR-083-crop-range-not-scaled-with-size.md)）；裁剪框开着就退出编辑，刚裁的丢掉；裁剪框开着时页面重新居中，框留在原地（[UR-088](../upstream/UR-088-crop-frame-stays-when-page-recenters.md)）；
+  - 裁剪过的图片一改尺寸，裁剪范围对不上（[UR-083](../upstream/UR-083-crop-range-not-scaled-with-size.md)）；裁剪框开着就退出编辑，刚裁的丢掉；裁剪框开着时页面重新居中、撤销图片的缩放，框留在原地（[UR-088](../upstream/UR-088-crop-frame-stays-when-page-recenters.md)）；
   - 把手菜单里的几条命令，没有落在把手对着的那一块上（[UR-085](../upstream/UR-085-table-handle-insert-below-lands-after-next-paragraph.md)、[UR-087](../upstream/UR-087-handle-cut-copy-delete-act-on-caret-paragraph.md)）；
   - 右键菜单与分割线的把手各有一项点了没有反应（[UR-084](../upstream/UR-084-paste-options-in-context-menu-does-nothing.md)、[UR-086](../upstream/UR-086-divider-handle-colors-do-nothing.md)）；
   - “搜索功能”列得出把手菜单里的标题与缩进，选了却只抛错：那三条没有登记成命令（[UR-089](../upstream/UR-089-feature-search-lists-unregistered-commands.md)）。
 - **新增登记**（`common-ui.ts`）：
-  - `scaleDocImageCrops`、`keepDocImageCrops`、`docImageCropOpen`（`internal-api/doc-image-crop.ts`）：把裁剪范围接进改尺寸的同一次变更；SDK 摆好图片之后，照数据放回画布上的裁剪范围，正在裁剪的让裁剪框跟着图片走；裁剪框开着没有；
+  - `scaleDocImageCrops`、`keepDocImageCrops`、`docImageCropOpen`（`internal-api/doc-image-crop.ts`）：把裁剪范围接进改尺寸的同一次变更；SDK 摆好图片之后，照数据放回画布上的裁剪范围，正在裁剪的让裁剪框始终框着图片上的同一块；裁剪框开着没有；
   - `docHandleBlock`、`moveDocCaret`（`internal-api/doc-handle.ts`）：把手的菜单正用在哪一段、哪一张表格上；挪光标，画面不跟着滚；
   - `hideDeadDocMenuItems`（`internal-api/doc-menu.ts`）：照菜单的层级只藏一处，别处同一个键的照旧。
 - **新增登记**（`common.ts`）：

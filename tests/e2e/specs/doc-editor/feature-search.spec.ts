@@ -8,7 +8,7 @@ import { inserted, openDoc, paragraphEnd, QUIET_MS, stream, wait } from '../../s
 import { expectSavedAndReopened, expectUiStep } from '../../support/doc-format.ts'
 import { comparableDocContent } from '../../support/doc-ime.ts'
 import { focusDoc, setDocSelection } from '../../support/doc-probe.ts'
-import { caretPointAt, paragraphHandle, showParagraphHandle } from '../../support/doc-tables.ts'
+import { caretPointAt, showParagraphHandle } from '../../support/doc-tables.ts'
 import { expect, test } from '../../support/fixtures.ts'
 import { featureSearchKeys } from '../../support/keyboard.ts'
 import { nextFrames } from '../../support/read-only.ts'
@@ -17,11 +17,11 @@ import { EDITOR_TEST_TIMEOUT } from '../../support/sheet.ts'
 // 打开编辑器的用例：整份 spec 放宽时限（support/sheet.ts 里有实测数字与理由）
 test.describe.configure({ timeout: EDITOR_TEST_TIMEOUT })
 
-/** 键盘焦点到正文，照 place 放好光标，按快捷键打开，等各项列全 */
-async function openSearch(page: Page, place: () => Promise<unknown> = async () => {}): Promise<Locator> {
+/** 键盘焦点到正文，照 place 放好光标，打开，等各项列全；open 是怎么打开，没有写明时按快捷键 */
+async function openSearch(page: Page, place: () => Promise<unknown> = async () => {}, open: () => Promise<void> = async () => page.keyboard.press(await featureSearchKeys(page))): Promise<Locator> {
   await focusDoc(page)
   await place()
-  await page.keyboard.press(await featureSearchKeys(page))
+  await open()
   const search = page.getByRole('dialog', { name: '搜索功能' })
   await expect(search.getByRole('option').first(), '列出各项').toBeVisible()
   let last = 0
@@ -35,9 +35,9 @@ async function openSearch(page: Page, place: () => Promise<unknown> = async () =
   return search
 }
 
-/** 照 place 放好光标，选菜单项的 id 是 item 的那一项（同名的有好几项），等对话框收起 */
-async function chooseFromSearch(page: Page, place: () => Promise<unknown>, item: string): Promise<void> {
-  const search = await openSearch(page, place)
+/** 照 place 放好光标，打开，选菜单项的 id 是 item 的那一项（同名的有好几项），等对话框收起 */
+async function chooseFromSearch(page: Page, place: () => Promise<unknown>, item: string, open?: () => Promise<void>): Promise<void> {
+  const search = await openSearch(page, place, open)
   await search.locator(`[role="option"][data-value*="/${item}:"]`).click()
   await expect(search, '选上之后收起').toHaveCount(0)
 }
@@ -135,7 +135,7 @@ test.describe('文字文档的“搜索功能”', { tag: '@test-build' }, () =>
     }
   })
 
-  test('US-M6-02 鼠标停在别的一段的把手上，从这里选“删除”：删掉的是光标所在的那一段，不是把手那一段；撤销重做正确', async ({ page }) => {
+  test('US-M6-02 鼠标刚停过别的一段、那一段的把手出现过，从功能区打开、选“删除”：删掉的是光标所在的那一段；撤销重做正确', async ({ page }) => {
     await openDoc(page, 'search-delete')
     const before = await stream(page)
     await step(page, {
@@ -143,8 +143,7 @@ test.describe('文字文档的“搜索功能”', { tag: '@test-build' }, () =>
       act: async () => chooseFromSearch(page, async () => {
         await setDocSelection(page, '居中段落', 2)
         await showParagraphHandle(page, paragraphEnd(before, '一级标题') - 2)
-        await paragraphHandle(page).hover()
-      }, 'doc.command.delete-current-paragraph'),
+      }, 'doc.command.delete-current-paragraph', async () => page.locator('[data-u-comp="ribbon-toolbar"] [data-u-command="ui.operation.open-feature-search"]').click()),
       command: 'doc.command.delete-current-paragraph',
       check: body => expect(body.dataStream).toBe(before.replace('居中段落\r', '')),
     })

@@ -1062,7 +1062,7 @@ M5 整体独立审查（[报告](../v0.1/M5-表格能力与资源/reviews/P6-M5�
 - 性能实测 `measure:doc`：2 万字与 1 MiB 两份样本由纯函数生成（`support/doc-perf-sample.ts`），计划书 §12.2 的四个目标都达到，数字与前提见能力验收报告 §7。
 
 **逐个核对入口时查出的产品缺陷**（都只改文字文档编辑器的适配层，没有动 SDK 补丁与会话层；经过见实施记录 S3）
-- 裁剪过的图片接着缩放、换环绕方式、撤销，存下的与画出来的都是留下的那一块（`doc-images/image-crop.ts`、`internal-api/doc-image-crop.ts`，[UR-083](../upstream/UR-083-crop-range-not-scaled-with-size.md)）：裁剪范围按同样的倍数接进改尺寸的同一次变更，SDK 每次摆好图片之后照数据放回画布。裁剪框开着时页面重新居中，框跟着图片走（[UR-088](../upstream/UR-088-crop-frame-stays-when-page-recenters.md)）。
+- 裁剪过的图片接着缩放、换环绕方式、撤销，存下的与画出来的都是留下的那一块（`doc-images/image-crop.ts`、`internal-api/doc-image-crop.ts`，[UR-083](../upstream/UR-083-crop-range-not-scaled-with-size.md)）：裁剪范围按同样的倍数接进改尺寸的同一次变更，SDK 每次摆好图片之后照数据放回画布。裁剪框开着时页面重新居中、撤销图片的缩放，框还框着图片上的同一块（[UR-088](../upstream/UR-088-crop-frame-stays-when-page-recenters.md)）。
 - 离开编辑之前先关上还开着的裁剪框、写进文档。`DocContent` 的收尾由 `cancel` 改名 `settle`；另加 `rendered`，SDK 的界面渲染完成才登记菜单、订阅图片的通知，要排在它后面的留到这一步装。
 - 把手菜单里的命令落在把手对着的那一块上（`doc-block-handle.ts`）：剪切、复制、删除之前先把光标挪过去（[UR-087](../upstream/UR-087-handle-cut-copy-delete-act-on-caret-paragraph.md)），表格的“在下方插入”紧接在表格下面（[UR-085](../upstream/UR-085-table-handle-insert-below-lands-after-next-paragraph.md)）。“搜索功能”列得出、却没有登记成命令的三条在这里补上（[UR-089](../upstream/UR-089-feature-search-lists-unregistered-commands.md)）。
 - 点了没有反应的两处藏掉（`internal-api/doc-menu.ts`）：右键菜单里的“粘贴选项”（[UR-084](../upstream/UR-084-paste-options-in-context-menu-does-nothing.md)）、分割线把手里的“颜色”（[UR-086](../upstream/UR-086-divider-handle-colors-do-nothing.md)）。

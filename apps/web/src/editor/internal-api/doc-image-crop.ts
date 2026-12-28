@@ -6,9 +6,9 @@
 // - 照数据摆放图片时，画布上的 Image 按前后尺寸之比再缩一次自己的裁剪范围（engine-render 的 _updateSrcRectByTransform）。每改一次图片，SDK 先摆成
 //   插入时记下的尺寸（数据里的 transform，之后不再更新）、放上数据里的裁剪范围，再摆成排版的尺寸，画出来的就偏了，下一次缩放、裁剪又从偏了的算起。
 //   keepDocImageCrops 在摆好之后照数据放回去。
-// 裁剪框开着时，画布一变宽变窄（关上侧栏、改窗口大小）或者缩放，页面重新居中，SDK 只照排版重摆图片，裁剪框留在原地；接着确定（缩放时 SDK 自己确定），
-// 裁出来的就不是框里的那一块（UR-088）。keepDocImageCrops 让图片仍画整张、裁剪框跟着它走；按 Esc 取消时 SDK 把图片放回打开裁剪时的地方，也照现在的
-// 排版改过来
+// 裁剪框开着时，画布一变宽变窄（关上侧栏、改窗口大小）或者缩放，页面重新居中，SDK 只照排版重摆图片，裁剪框留在原地；这时撤销图片自己的缩放、旋转也
+// 一样。接着确定（缩放画布时 SDK 自己确定），裁出来的就不是框里的那一块（UR-088）。keepDocImageCrops 让图片仍画整张，裁剪框跟着它，始终框着图片上的
+// 同一块；按 Esc 取消时 SDK 把图片放回打开裁剪时的地方，也照现在的排版改过来
 import type { IDisposable, IDocumentData, IDrawingSearch, ISrcRect, JSONXActions, Nullable, Univer } from '@univerjs/core'
 import type { IImageData } from '@univerjs/drawing'
 import { DisposableCollection, JSON1, JSONX, toDisposable } from '@univerjs/core'
@@ -70,6 +70,25 @@ function sceneOf(univer: Univer, unitId: string) {
   return injector.has(IRenderManagerService) ? injector.get(IRenderManagerService).getRenderUnitById(unitId)?.scene : undefined
 }
 
+/** 画布上的一块：没有转之前的左上角与宽高，绕自己的中心转过的角度 */
+type Box = Pick<BaseObject, 'left' | 'top' | 'width' | 'height' | 'angle'>
+
+const boxOf = ({ left, top, width, height, angle }: BaseObject): Box => ({ left, top, width, height, angle })
+
+function turned(x: number, y: number, degrees: number): readonly [number, number] {
+  const [sin, cos] = [Math.sin(degrees * Math.PI / 180), Math.cos(degrees * Math.PI / 180)]
+  return [x * cos - y * sin, x * sin + y * cos]
+}
+
+/** 图片由 before 重摆成 after（挪动、缩放、旋转），原来框着的那一块到了哪里。离中心多远要在图片自己的方向上量，横竖各按自己的倍数变 */
+function followed(frame: Box, before: Box, after: Box): Box {
+  const [x, y] = [after.width / before.width, after.height / before.height]
+  const [width, height] = [frame.width * x, frame.height * y]
+  const [across, down] = turned(frame.left + frame.width / 2 - before.left - before.width / 2, frame.top + frame.height / 2 - before.top - before.height / 2, -before.angle)
+  const [right, below] = turned(across * x, down * y, after.angle)
+  return { left: after.left + (after.width - width) / 2 + right, top: after.top + (after.height - height) / 2 + below, width, height, angle: after.angle }
+}
+
 /** 画布上的一张图片，与它开着的裁剪框：裁剪框是画布上的另一个对象，名字是图片的加 -crop（drawing-ui） */
 function onCanvas(univer: Univer, search: IDrawingSearch): { readonly image: DrawingImage | undefined, readonly frame: BaseObject | undefined } {
   const scene = sceneOf(univer, search.unitId)
@@ -79,7 +98,7 @@ function onCanvas(univer: Univer, search: IDrawingSearch): { readonly image: Dra
 }
 
 /**
- * SDK 每次照数据摆放图片之后，把画布上的裁剪范围放回数据里的那一份；正在裁剪的仍画整张，裁剪框跟着图片挪。要在渲染完成之后装上：drawing-ui 那时
+ * SDK 每次照数据摆放图片之后，把画布上的裁剪范围放回数据里的那一份；正在裁剪的仍画整张，裁剪框跟着图片走。要在渲染完成之后装上：drawing-ui 那时
  * 才订阅同一个通知、监听裁剪的操作，排在它后面才是“摆好之后”“打开之后”。交回撤掉
  */
 export function keepDocImageCrops(univer: Univer, unitId: string): IDisposable {
@@ -88,13 +107,16 @@ export function keepDocImageCrops(univer: Univer, unitId: string): IDisposable {
     return toDisposable(() => {})
   const drawings = injector.get(IDrawingManagerService)
   const dataOf = (search: IDrawingSearch) => drawings.getDrawingByParam(search) as Nullable<Partial<IImageData>>
-  /** 正在裁剪的一张，与它整张画在哪里：裁剪框按离它多远算裁掉多少 */
-  let cropping: { readonly search: IDrawingSearch, readonly left: number, readonly top: number } | undefined
+  /** 正在裁剪的一张，与它整张画在哪里、多大：确定时按裁剪框与它的相对位置算裁掉多少 */
+  let cropping: { readonly search: IDrawingSearch, readonly whole: Box } | undefined
   const kept = new DisposableCollection()
   kept.add(afterCommand(univer, OPEN_CROP, (params) => {
-    const { image, frame } = onCanvas(univer, params as IDrawingSearch)
-    if (image !== undefined && frame !== undefined && (params as IDrawingSearch).unitId === unitId)
-      cropping = { search: params as IDrawingSearch, left: image.left, top: image.top }
+    const search = params as IDrawingSearch | undefined
+    if (search?.unitId !== unitId)
+      return
+    const { image, frame } = onCanvas(univer, search)
+    if (image !== undefined && frame !== undefined)
+      cropping = { search, whole: boxOf(image) }
   }))
   // 确定：SDK 先写进文档、同一步里重摆图片，最后才撤掉裁剪框。从这时起它就不是正在裁剪的了，不能再画整张
   kept.add(beforeCommand(univer, CLOSE_CROP, (params) => {
@@ -110,8 +132,12 @@ export function keepDocImageCrops(univer: Univer, unitId: string): IDisposable {
     const { image } = onCanvas(univer, cancelled.search)
     if (image === undefined || data?.transform === undefined || data.transform === null)
       return
-    image.transformByStateCloseCropper(data.transform)
+    // 只取位置、大小与朝向：图片在单元格里时另有只画哪一块（clipBounds），画布上的图片这一项只能读
+    const { left, top, width, height, angle, flipX, flipY } = data.transform
+    image.transformByStateCloseCropper({ left, top, width, height, angle, flipX, flipY })
     image.setSrcRect(data.srcRect)
+    // SDK 关裁剪框时已经画好选中框，那时图片还在原来的地方
+    sceneOf(univer, unitId)?.getTransformer()?.refreshControls()
   }))
   kept.add(toDisposable(drawings.refreshTransform$.subscribe((placed) => {
     for (const drawing of placed.filter(item => item.unitId === unitId)) {
@@ -120,11 +146,12 @@ export function keepDocImageCrops(univer: Univer, unitId: string): IDisposable {
       if (cropping === undefined || image === undefined || frame === undefined)
         continue
       image.openRenderByCropper()
-      frame.translate(frame.left + image.left - cropping.left, frame.top + image.top - cropping.top)
+      const whole = boxOf(image)
+      frame.transformByState(followed(frame, cropping.whole, whole))
       const transformer = sceneOf(univer, unitId)?.getTransformer()
       transformer?.clearCopperControl()
       transformer?.createControlForCopper(frame)
-      cropping = { ...cropping, left: image.left, top: image.top }
+      cropping = { ...cropping, whole }
     }
   })))
   return kept
