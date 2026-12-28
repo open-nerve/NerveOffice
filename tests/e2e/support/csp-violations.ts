@@ -70,3 +70,32 @@ export function sortViolations(reported: readonly CspViolation[], leavingImages:
   }
   return { violations, notices }
 }
+
+export interface ViolationLog {
+  readonly report: (page: object, violation: CspViolation) => void
+  /** 浏览器记下这个页面里一张没有完成的离开途中的图片 */
+  readonly leavingImage: (page: object) => void
+  readonly violations: () => readonly CspViolation[]
+  readonly notices: () => readonly CspViolation[]
+}
+
+/** 一个用例里各个页面的违规。误报送到的是同一个页面接着打开的文档，所以各记各的：别的页面、别的上下文里的图片不抵它 */
+export function createViolationLog(): ViolationLog {
+  const pages = new Map<object, { readonly reported: CspViolation[], leavingImages: number }>()
+  const of = (page: object) => {
+    const found = pages.get(page) ?? { reported: [], leavingImages: 0 }
+    pages.set(page, found)
+    return found
+  }
+  const sorted = (): readonly SortedViolations[] => [...pages.values()].map(({ reported, leavingImages }) => sortViolations(reported, leavingImages))
+  return {
+    report: (page, violation) => {
+      of(page).reported.push(violation)
+    },
+    leavingImage: (page) => {
+      of(page).leavingImages += 1
+    },
+    violations: () => sorted().flatMap(({ violations }) => violations),
+    notices: () => sorted().flatMap(({ notices }) => notices),
+  }
+}

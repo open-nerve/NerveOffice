@@ -129,6 +129,16 @@ describe('组字前后的捕获', () => {
     expect(judge([capture('cap', 15_202, 5), capture('cap', 16_905, 6)], 16_800).problem).toContain('上限的捕获（序号 10）在第一处没捕获的修改之后 105 ms')
   })
 
+  // 上限从一处没捕获的修改算起：没有这样的修改，就说不出它凭什么满了上限（Codex 评审 P5P6 的 CX5）
+  it('刚按上限捕获过，没有新的修改又按上限捕获一次：不合规则', () => {
+    expect(judge([capture('cap', 3_010, 5), capture('cap', 3_011, 5), capture('quiet', 4_502, 6)], 3_500).problem)
+      .toBe('上限的捕获（序号 9）之前没有新的、还没捕获的修改')
+  })
+
+  it('命令日志里没有它的修改：说不出从哪一处算起，不当作合规则', () => {
+    expect(judge([capture('cap', 5, 1), capture('quiet', 2_702, 6)], 1_700, []).problem).toContain('上限的捕获（序号 5）之前没有新的、还没捕获的修改')
+  })
+
   it('组合结束之后没有捕获：不合规则', () => {
     expect(judge([capture('cap', 3_005, 5)], 3_500).problem).toBe('组合结束之后没有捕获')
   })

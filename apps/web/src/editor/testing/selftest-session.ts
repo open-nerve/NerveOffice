@@ -192,19 +192,30 @@ export function truncate(text: string, limit = DETAIL_LIMIT): string {
   return text.length <= limit ? text : `${text.slice(0, limit)}…`
 }
 
-/** 等 work 做完：页面最多再跑 timeoutMs（按 clock 算），一直停着也不等过 latest（performance.now() 的时刻） */
+/**
+ * 等 work 做完：页面最多再跑 timeoutMs（按 clock 算），一直停着也不等过 latest（performance.now() 的时刻）。做完的那一刻也看一次：整页停住、
+ * 醒来时手上的事可能比计时器先轮到
+ */
 export async function withTimeout<T>(work: Promise<T>, timeoutMs: number, clock = pageClock(), latest = Number.POSITIVE_INFINITY): Promise<T> {
+  const overdue = (): CheckFailure | undefined => {
+    if (clock.runningMs() >= timeoutMs)
+      return new CheckFailure(`${timeoutMs / 1000} 秒内没有做完`)
+    return performance.now() >= latest ? new CheckFailure('场景的总时限到了，还没有做完') : undefined
+  }
   let timer: ReturnType<typeof setInterval> | undefined
   const timeout = new Promise<never>((_resolve, reject) => {
     timer = setInterval(() => {
-      if (clock.runningMs() >= timeoutMs)
-        reject(new CheckFailure(`${timeoutMs / 1000} 秒内没有做完`))
-      else if (performance.now() >= latest)
-        reject(new CheckFailure('场景的总时限到了，还没有做完'))
+      const failure = overdue()
+      if (failure !== undefined)
+        reject(failure)
     }, CLOCK_POLL_MS)
   })
   try {
-    return await Promise.race([work, timeout])
+    const result = await Promise.race([work, timeout])
+    const failure = overdue()
+    if (failure !== undefined)
+      throw failure
+    return result
   }
   finally {
     clearInterval(timer)
@@ -382,6 +393,8 @@ export async function readyChromeButton(session: SelftestRun, name: string): Pro
 export interface ChromeAction<T> {
   /** 点之前要等到能按的几个，最后一个是要点的 */
   readonly buttons: readonly [string, ...string[]]
+  /** 它会存一次：自动保存记下的原因。不存的没有 */
+  readonly upload?: string | undefined
   /** 每次点下去之前做的；again 是停住之后再点的那一次 */
   readonly before?: (again: boolean) => void
   /** 等它做成；没做成时抛出原因 */
@@ -392,17 +405,19 @@ export interface ChromeAction<T> {
 type Pressed<T> = { readonly result: T } | { readonly error: unknown, readonly designed: boolean }
 
 /**
- * 点下去之后（since 是那一刻的 performance.now()），自动保存记下的是不是页面先停住了保存、这一次没做：有过上传，结果都是“没做（stopped）”，
- * 没有捕获出错。只认这一种，不去排除别的：失败、没有结果、别的原因没做、存上了却没退出去，都不算
+ * 点下去之后（since 是那一刻的 performance.now()），自动保存记下的是不是页面先停住了保存、这一次没做：这一次的上传（原因是 upload、点了之后才
+ * 开始）确实记着“没做（stopped）”，其间有结果的别的上传也都是，没有捕获出错。只认这一种，不去排除别的：失败、没有结果、别的原因没做、
+ * 存上了却没退出去，都不算；只有早先排着的定时上传停下了也不算，它说明不了这一次开始过
  */
-function onlyStoppedSince(since: number): boolean {
+function onlyStoppedSince(since: number, upload: ChromeAction<unknown>['upload']): boolean {
   const control = (window as unknown as Record<string, AutosaveControl | undefined>)[AUTOSAVE_CONTROL_GLOBAL]
   const results = control?.log().filter(entry => entry.at >= since && entry.kind !== 'capture') ?? []
-  return results.length > 0 && results.every(entry => entry.kind === 'upload' && entry.outcome.kind === 'skipped' && entry.outcome.reason === 'stopped')
+  return results.every(entry => entry.kind === 'upload' && entry.outcome.kind === 'skipped' && entry.outcome.reason === 'stopped')
+    && results.some(entry => entry.kind === 'upload' && entry.trigger === upload && entry.startedAt >= since)
 }
 
 /** 等按钮都能按了点下去，等它做成。live 为假时（外层的检查已经记下结果、总时限到了）不点 */
-async function pressOnce<T>(session: SelftestRun, { buttons, done }: ChromeAction<T>, live: () => boolean, before: () => void): Promise<Pressed<T>> {
+async function pressOnce<T>(session: SelftestRun, { buttons, upload, done }: ChromeAction<T>, live: () => boolean, before: () => void): Promise<Pressed<T>> {
   let target: HTMLElement | undefined
   for (const name of buttons)
     target = await readyChromeButton(session, name)
@@ -419,7 +434,7 @@ async function pressOnce<T>(session: SelftestRun, { buttons, done }: ChromeActio
   }
   catch (error) {
     await settleAfterStall(clock, session.deadline)
-    return { error, designed: clock.stalls() > 0 && onlyStoppedSince(clicked) }
+    return { error, designed: clock.stalls() > 0 && onlyStoppedSince(clicked, upload) }
   }
   finally {
     clearInterval(timer)
@@ -518,6 +533,7 @@ export async function switchBy(session: SelftestRun, timing: SwitchTimingRecorde
   const { note } = await pressChromeButton(session, {
     // 退出先保存："保存"还是灰的时候（正在重新核对编辑权）存不上，页面照设计留在编辑
     buttons: direction === 'exit' ? ['保存', button] : [button],
+    upload: direction === 'exit' ? 'exit' : undefined,
     before: () => timing.clear(),
     done: async () => untilSwitched(session, direction === 'enter' ? 'editing' : 'reading', direction === 'enter' ? 'entering' : 'exiting'),
   })

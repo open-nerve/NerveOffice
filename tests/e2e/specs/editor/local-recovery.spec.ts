@@ -4,7 +4,7 @@ import type { DraftKey } from '../../support/outbox-probe.ts'
 import type { Workbook } from '../../support/sheet.ts'
 import { randomUUID } from 'node:crypto'
 import { acquiredEditLeaseSchema } from '@nerve-office/contracts'
-import { recordWrites, saveParam } from '../../support/autosave.ts'
+import { holdAutosave, recordWrites, saveParam } from '../../support/autosave.ts'
 import { mirrorDigests } from '../../support/cleanup-fault.ts'
 import { CURRENT_CLIENT } from '../../support/client-format.ts'
 import { clickNeedingConnection, controlChanged } from '../../support/connection-click.ts'
@@ -54,6 +54,9 @@ async function failVerification(page: Page, documentId: string, answer: (route: 
 async function goneWhileEditing(page: Page, prefix: string, answer: (route: Route) => Promise<void>) {
   const h = await documentFor(page, prefix)
   await openAndEnterEditing(page, h.documentId, 'steady')
+  // 这一组照常自动保存：写进本机之后约一秒就传上云端、本机随之清掉，看的间隔一长就错过（托管 Mac #28）。要的是没同步的那一份，
+  // 只暂停定时的上传；捕获、写进本机与按保存照常
+  await holdAutosave(page)
   await typeInCell(page, 'A1', '还没同步的')
   await expect.poll(async () => (await readLocalDisk(page, h.key)).draft, { message: '已经存在本机' }).not.toBeNull()
   await actAs(page, 'DELETE', `/api/documents/${h.documentId}`)
@@ -311,6 +314,7 @@ test.describe('US-M4-03 手动恢复与冲突处理', { tag: '@test-build' }, ()
   test('编辑中得知读不到了（文档被删除，保存得到 404）：没同步的那一份当场清掉、说明原因；页面上还是自己写的，可以复制出来', async ({ page }) => {
     const h = await documentFor(page, 'recovery-gone-edit')
     await openAndEnterEditing(page, h.documentId, 'steady')
+    await holdAutosave(page)
     await typeInCell(page, 'A1', '还没同步的')
     await expect.poll(async () => (await readLocalDisk(page, h.key)).draft, { message: '已经存在本机' }).not.toBeNull()
     await expect.poll(async () => (await mirrorDigests(page, h.key)).length, { message: '备份也写了' }).toBeGreaterThan(0)

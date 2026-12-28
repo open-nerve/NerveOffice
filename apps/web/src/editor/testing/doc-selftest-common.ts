@@ -189,6 +189,7 @@ export async function checkSaveButton(session: DocSession, content: SavedContent
     let seq = 0
     const { result: { upload }, note } = await pressChromeButton(session, {
       buttons: ['保存'],
+      upload: 'save-button',
       before: (again) => {
         seq = probe.changeSeq()
         // 停住那次没存上的记录不再看：等上传时日志里有没存上的就判不通过

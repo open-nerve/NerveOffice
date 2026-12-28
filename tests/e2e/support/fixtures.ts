@@ -18,12 +18,12 @@
 // 自动保存照常运行：那里会跑的用例（没有 @test-build 的）要在自动保存照常运行时也成立（M3-P4 S6 逐条改过），本机用 E2E_AUTOSAVE=running 核对
 import type { BrowserContext, Page } from '@playwright/test'
 import type { AutosaveMode } from './autosave.ts'
-import type { CspViolation } from './csp-violations.ts'
+import type { CspViolation, ViolationLog } from './csp-violations.ts'
 import process from 'node:process'
 import { test as base, expect } from '@playwright/test'
 import { applyAutosaveMode, autosaveModeScript } from './autosave.ts'
 import { watchContextCloseDiagnostic } from './context-close-diagnostic.ts'
-import { isLeavingImageRequest, sortViolations } from './csp-violations.ts'
+import { createViolationLog, isLeavingImageRequest } from './csp-violations.ts'
 import { prepareFirstPages } from './first-navigation.ts'
 import { isLoginPopupTarget, watchLoginPopupDiagnostic } from './login-popup-diagnostic.ts'
 import { watchPageErrors } from './page-errors.ts'
@@ -58,14 +58,14 @@ function listenForViolations(binding: string): void {
   })
 }
 
-/** 这个浏览器上下文里每个文档加载之前挂上监听，违规交给 report；浏览器记下的离开途中的图片（csp-violations.ts）每张报一次 leavingImage */
-async function watchCspViolations(context: BrowserContext, report: (violation: CspViolation) => void, leavingImage: () => void): Promise<void> {
+/** 这个浏览器上下文里每个文档加载之前挂上监听，违规与浏览器记下的离开途中的图片（csp-violations.ts）都记到各自的页面名下 */
+async function watchCspViolations(context: BrowserContext, log: ViolationLog): Promise<void> {
   context.on('requestfailed', (request) => {
     if (isLeavingImageRequest(request.url(), request.resourceType()))
-      leavingImage()
+      log.leavingImage(request.frame().page())
   })
-  await context.exposeBinding(REPORT_BINDING, (_source, violation: CspViolation) => {
-    report(violation)
+  await context.exposeBinding(REPORT_BINDING, ({ page }, violation: CspViolation) => {
+    log.report(page, violation)
   })
   await context.addInitScript(listenForViolations, REPORT_BINDING)
 }
@@ -75,27 +75,21 @@ async function watchCspViolations(context: BrowserContext, report: (violation: C
  * cspViolations 夹具与崩溃用例的夹具（support/browser-crash.ts：持久上下文不经这里的 context）共用
  */
 export function cspViolationCollector(): { readonly cspViolations: CspViolations, readonly check: () => Promise<void> } {
-  const reported: CspViolation[] = []
-  let leavingImages = 0
+  const log = createViolationLog()
   let expected = false
-  const list = () => sortViolations(reported, leavingImages).violations
   return {
     cspViolations: {
-      list,
-      ignored: () => sortViolations(reported, leavingImages).notices,
+      list: log.violations,
+      ignored: log.notices,
       expectViolations: () => {
         expected = true
       },
-      watch: async other => watchCspViolations(other, (violation) => {
-        reported.push(violation)
-      }, () => {
-        leavingImages += 1
-      }),
+      watch: async other => watchCspViolations(other, log),
     },
     // 离开途中的图片，违规与没有完成的请求分两路送来，谁先到不一定（相差一两毫秒）：没有违规时当场通过，有时才等另一半
     check: async () => {
       if (!expected)
-        await expect.poll(list, '页面里出现了 CSP 违规').toEqual([])
+        await expect.poll(log.violations, '页面里出现了 CSP 违规').toEqual([])
     },
   }
 }

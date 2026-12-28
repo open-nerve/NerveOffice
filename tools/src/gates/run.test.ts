@@ -74,11 +74,11 @@ describe('US-M1-11 故事对照门禁的装配', () => {
     expect(outcome.notes.join('\n')).toMatch(/列举出 \d+ 个会执行的测试/)
   })
 
-  it('Vitest 只载入写着故事编号的测试文件：别的测试标题里不会有编号，载入全部几百份要好几倍的时间', () => {
+  it('Vitest 只载入提到故事编号的测试文件（拼出来的编号也算：只认前缀），载入全部几百份要好几倍的时间', () => {
     const { run, commands } = listing()
     storiesGate(run)
     const files = (commands[0] ?? '').split(' ').slice(4, -1)
-    const mentions = (path: string): boolean => /US-M\d+-\d+/.test(readText(path))
+    const mentions = (path: string): boolean => readText(path).includes('US-')
     expect(files.length).toBeGreaterThan(100)
     expect(files.filter(path => !/\.test\.tsx?$/.test(path) || !mentions(path))).toEqual([])
     // 一份也不漏：照各个工作区目录自己数一遍

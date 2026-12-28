@@ -10,7 +10,7 @@ import type { SelftestPageHost, SelftestPageView, SelftestRun } from './selftest
 import type { SwitchTimingRecorder } from './switch-timing.ts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AUTOSAVE_CONTROL_GLOBAL, installAutosaveControl } from './autosave-control.ts'
-import { check, CHECK_TIMEOUT_MS, hitTarget, readyChromeButton, SWITCH_TIMEOUT_MS, switchBy } from './selftest-session.ts'
+import { check, CHECK_TIMEOUT_MS, hitTarget, readyChromeButton, SWITCH_TIMEOUT_MS, switchBy, withTimeout } from './selftest-session.ts'
 import { stallPage } from './stall.test-support.ts'
 
 afterEach(() => {
@@ -301,6 +301,21 @@ describe('点页头的按钮切换阅读与编辑', () => {
       expect(clicked).toEqual(['退出编辑'])
     })
 
+    // 点下去之前就排上的定时上传，点了之后才报“没做（stopped）”：它不说明这次退出开始过（Codex 评审 P5P6 的 CX11）
+    it('整页停住过，点了却没有开始切换，这时一次早先的定时上传停下了：照实不通过，不再点', async () => {
+      vi.useFakeTimers()
+      const { run, clicked, observe } = exitingRun([{ results: [], paused: 'now', ignored: true }])
+      const startedAt = performance.now()
+      await vi.advanceTimersByTimeAsync(50)
+      const failed = expect(switchBy(run, timing('退出编辑'), '退出编辑', 'exit', () => {})).rejects.toMatchObject({ message: '点了之后没有开始切换（页面 editing，编辑器 steady，容器上是 edit）' })
+      await vi.advanceTimersByTimeAsync(10)
+      stallPage(15_600)
+      observe({ kind: 'upload', trigger: 'quiet', startedAt, at: performance.now(), seq: 1, outcome: STOPPED })
+      await vi.advanceTimersByTimeAsync(8_000)
+      await failed
+      expect(clicked).toEqual(['退出编辑'])
+    })
+
     it('没存上是点下去之前的事：不碍着照设计的那一种，照样再点一次', async () => {
       vi.useFakeTimers()
       const { run, clicked, observe } = exitingRun([RECHECKING])
@@ -414,6 +429,20 @@ describe('点页头的按钮之前等它能按', () => {
 })
 
 describe('一项检查的时限只数页面在跑的时间', () => {
+  // 整页停住、醒来时手上的事先轮到，量时限的计时器还没有轮到（Codex 评审 P5P6 的 CX6）
+  it.each([
+    ['过了场景的总时限', 5_000, 15_600, '场景的总时限到了'],
+    ['页面跑的时间过了这一项的时限', Number.POSITIVE_INFINITY, 1_100, '1 秒内没有做完'],
+  ])('做完的那一刻已经%s：照样不通过', async (_name, latest, finishedAt, message) => {
+    let now = 0
+    vi.spyOn(performance, 'now').mockImplementation(() => now)
+    const work = Promise.resolve().then(() => {
+      now = finishedAt
+      return '完成'
+    })
+    await expect(withTimeout(work, 1_000, undefined, latest)).rejects.toThrow(message)
+  })
+
   function freshRun(): SelftestRun {
     return { host: {} as SelftestPageHost, checks: [], timings: [], deadline: Number.POSITIVE_INFINITY, budgetMs: 180_000 }
   }

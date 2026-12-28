@@ -113,11 +113,11 @@ function config(): GateOutcome {
 }
 
 /**
- * 写着故事编号的测试文件（含还没有 git add 的）。只让 Vitest 载入它们（M6-P6）：标题里的编号都照字面写在文件里，别的文件列出来也用不上，
- * 载入全部约九百份，线上的静态检查一步因此要 5～8 分钟
+ * 提到故事编号的测试文件（含还没有 git add 的）。只让 Vitest 载入它们（M6-P6）：载入全部约九百份，线上的静态检查一步因此要 5～8 分钟。
+ * 只认前缀，标题在文件里拼出来的也算；编号整个从别处引进来的认不出，所以标题照字面写
  */
 function storyTestFiles(): string[] {
-  return gitInDirectory(REPO_ROOT, ['grep', '--untracked', '-lzE', 'US-M[0-9]+-[0-9]+', '--', '*.test.ts', '*.test.tsx']).split('\0').filter(path => path !== '')
+  return gitInDirectory(REPO_ROOT, ['grep', '--untracked', '-lzF', 'US-', '--', '*.test.ts', '*.test.tsx']).split('\0').filter(path => path !== '')
 }
 
 /**

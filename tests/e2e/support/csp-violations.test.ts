@@ -1,7 +1,7 @@
 // 哪一种 CSP 违规是浏览器的误报（csp-violations.ts）：用 CI 注解里的原文核对，差一项都照算违规
 import type { CspViolation } from './csp-violations.ts'
 import { describe, expect, it } from 'vitest'
-import { inertHandlerReports, isLeavingImageRequest, sortViolations } from './csp-violations.ts'
+import { createViolationLog, inertHandlerReports, isLeavingImageRequest, sortViolations } from './csp-violations.ts'
 
 /** WebKit，上一份文档离开途中才开始加载的图片：2026-12-27 main 的 CI #130，送到时新文档一个脚本都没有载入 */
 const REPORTED: CspViolation = {
@@ -46,6 +46,30 @@ describe('上一份文档离开途中才开始加载的图片', () => {
   ])('%s：照算违规', (_name, difference) => {
     const violation = { ...REPORTED, ...difference }
     expect(sortViolations([violation], 1)).toEqual({ violations: [violation], notices: [] })
+  })
+})
+
+// 误报送到的是同一个页面接着打开的文档：别的页面、别的设备（上下文）里离开途中的图片说明不了它（Codex 评审 P5P6 的 CX12）
+describe('一个用例里几个页面的违规各记各的', () => {
+  const HERE = {}
+  const THERE = {}
+
+  it('同一个页面的图片抵同一个页面的报告，谁先到都行', () => {
+    const log = createViolationLog()
+    log.report(HERE, REPORTED)
+    expect(log.violations(), '另一半还没到').toEqual([REPORTED])
+    log.leavingImage(HERE)
+    expect([log.violations(), log.notices()]).toEqual([[], [REPORTED]])
+    log.leavingImage(THERE)
+    log.report(THERE, REPORTED_LATE)
+    expect([log.violations(), log.notices()]).toEqual([[], [REPORTED, REPORTED_LATE]])
+  })
+
+  it('一个页面离开途中的图片，不抵另一个页面的报告', () => {
+    const log = createViolationLog()
+    log.leavingImage(HERE)
+    log.report(THERE, REPORTED)
+    expect([log.violations(), log.notices()]).toEqual([[REPORTED], []])
   })
 })
 

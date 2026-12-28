@@ -438,7 +438,8 @@ const TIMING_TOLERANCE_MS = 20
 
 /**
  * 捕获的时刻不早于规则（设计 §3.2）允许的那一刻：静默的不早于它之前最后一处修改 + 捕获的静默，上限的不早于上一次捕获之后的第一处修改
- * + 捕获的上限。只看下限（太早捕获才会存下过期的内容；晚了由各场景的时限与时间线看出）。交回不合的说明
+ * + 捕获的上限；没有这样的修改（刚捕获过、命令日志里找不到），说不出它凭什么满了上限，同样不合。只看下限（太早捕获才会存下过期的内容；
+ * 晚了由各场景的时限与时间线看出）。交回不合的说明
  */
 export function captureTimingProblems(captures: readonly CaptureEntry[], changes: readonly DetectedChange[], limits: Pick<AutosaveControlLimits, 'captureQuietMs' | 'captureMaxMs'>, baseSeq: number): string[] {
   const problems: string[] = []
@@ -451,7 +452,9 @@ export function captureTimingProblems(captures: readonly CaptureEntry[], changes
     }
     else if (capture.trigger === 'cap') {
       const first = changes.find(change => change.seq > previousSeq && change.seq <= capture.seq)
-      if (first !== undefined && capture.at < first.at + limits.captureMaxMs - TIMING_TOLERANCE_MS)
+      if (first === undefined)
+        problems.push(`上限的捕获（序号 ${capture.seq}）之前没有新的、还没捕获的修改`)
+      else if (capture.at < first.at + limits.captureMaxMs - TIMING_TOLERANCE_MS)
         problems.push(`上限的捕获（序号 ${capture.seq}）在第一处没捕获的修改之后 ${Math.round(capture.at - first.at)} ms（应当不早于 ${limits.captureMaxMs} ms）`)
     }
     previousSeq = Math.max(previousSeq, capture.seq)
