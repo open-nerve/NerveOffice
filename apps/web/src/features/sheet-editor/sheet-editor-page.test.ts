@@ -1451,6 +1451,8 @@ describe('文档页本机恢复的身份与早期错误', () => {
     const h = setup({ editIntent: false, recoveryReader: () => r.reader, api: { [endpoint]: async () => {
       throw new ApiError(404, 'NOT_FOUND', '已删除')
     } } })
+    // 删之前恢复流程自己再问一次编辑状态
+    vi.mocked(h.api.editStatus).mockRejectedValue(new ApiError(404, 'NOT_FOUND', '已删除'))
     await h.editorPage.load()
     await vi.waitFor(() => expect(r.remove).toHaveBeenCalledExactlyOnceWith(r.original.observation))
     expect(h.editorPage.view().load.kind).toBe('not-found')
@@ -1464,10 +1466,11 @@ describe('文档页本机恢复的身份与早期错误', () => {
     const h = setup({ editIntent: false, recoveryReader: () => r.reader, api: { document: async () => {
       throw new ApiError(404, 'NOT_FOUND', '暂时失权')
     } } })
+    vi.mocked(h.api.editStatus).mockRejectedValueOnce(new ApiError(404, 'NOT_FOUND', '暂时失权'))
     await h.editorPage.load()
     expect(r.remove).toHaveBeenCalledOnce()
     await h.editorPage.retryRecovery()
-    expect(h.api.editStatus).toHaveBeenCalledOnce()
+    expect(h.api.editStatus).toHaveBeenCalledTimes(2)
     expect(r.remove).toHaveBeenCalledOnce()
     expect(h.editorPage.view().recovery?.decision?.kind).toBe('restore')
     const intent = h.editorPage.beginDiscardRecovery()
@@ -1493,7 +1496,7 @@ describe('文档页本机恢复的身份与早期错误', () => {
     await vi.waitFor(() => expect(h.editorPage.view().recovery).toMatchObject({ decision: { kind: 'preserve', reason: 'offline' }, operation: undefined }))
     expect(r.remove).not.toHaveBeenCalled()
 
-    vi.mocked(h.api.editStatus).mockRejectedValueOnce(new ApiError(404, 'NOT_FOUND', '不存在'))
+    vi.mocked(h.api.editStatus).mockRejectedValue(new ApiError(404, 'NOT_FOUND', '不存在'))
     await h.editorPage.retryRecovery()
     expect(r.remove).toHaveBeenCalledExactlyOnceWith(r.original.observation)
     expect(h.editorPage.view().recovery).toMatchObject({ stage: 'finished', decision: { kind: 'remove', reason: 'unreadable' } })

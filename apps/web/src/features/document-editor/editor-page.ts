@@ -1253,8 +1253,8 @@ export function createEditorPage<Extension extends object, Extra extends object,
       }
       catch (error) {
         if (!disposed) {
-          // 404 之后的可读判定用装配表里全部的档案（S8 spec §2.7：草稿记录里有档案、没有类型）。第一次判定与档案无关（读不到就删），
-          // 清理失败之后的重试改问编辑状态，才走格式判断
+          // 404 之后的可读判定用装配表里全部的档案（S8 spec §2.7：草稿记录里有档案、没有类型）。读不到就删，与档案无关（删之前恢复流程自己
+          // 再问一次编辑状态）；再问、重试时又读得到了，才走格式判断
           const formats = formatsOf(options.assemblies)
           if (isMissingResource(error) && userId !== undefined && readRound === checksStarted && confirmedForWrite() && formats !== undefined) {
             prepareRecovery(documentId, userId, formats)

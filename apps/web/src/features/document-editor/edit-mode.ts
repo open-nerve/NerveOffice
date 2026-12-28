@@ -2217,8 +2217,8 @@ export function createEditMode<Editor extends ModeEditor<View, Stage>, View, Sta
     const readable = loss.kind !== 'not-found'
     const lostMode: LostMode = { kind: 'lost', loss, unsaved: true, readable, checking: false, captureFailed: false, inputLeft, reopenFailed: false, copy: { kind: 'idle' }, reload: { kind: 'idle' } }
     /** 读不到了：本机的那一份随之清掉，等旧宿主关上（closed），在途的写入不会晚到 */
-    const checkAfter = async (closed: Promise<void> | undefined): Promise<void> => {
-      if (readable)
+    const checkAfter = async (closed: Promise<void> | undefined, gone = !readable): Promise<void> => {
+      if (!gone)
         return
       await closed
       checkUnreadable()
@@ -2282,11 +2282,14 @@ export function createEditMode<Editor extends ModeEditor<View, Stage>, View, Sta
       await checkAfter(closed)
       return
     }
-    await saver.replayUnknownOutcome()
+    const outcome = await saver.replayUnknownOutcome()
     if (still(checkToken) && mode.kind === 'lost') {
       const remaining = mode.inputLeft || saver.hasUnsavedWork()
-      void handOff()
-      setMode({ ...mode, checking: false, unsaved: remaining })
+      // 失去编辑权时还读得到（例如只能查看了），核对时才读不到：从这时起同一开始就读不到的
+      const gone = outcome === 'unreadable'
+      const handedOff = handOff()
+      setMode({ ...mode, checking: false, unsaved: remaining, readable: !gone })
+      await checkAfter(handedOff, gone)
     }
   }
 

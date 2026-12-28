@@ -126,25 +126,22 @@ function imageTypeOf(response: Response): AssetMimeType {
 }
 
 /**
- * 这些图片里哪些还能读（M6-P5，DEF-088）：按规范相对地址问，也按它答，不下载图片。多于一批的逐批问，有一批没问成，整次都没有答复
+ * 这些图片里哪些还能读（M6-P5，DEF-088）：按规范相对地址问，也按它答，不下载图片。服务端一次至多答 READABLE_ASSETS_MAX_IDS 张，多的由调用者分批
  */
 export async function readableAssets(sources: readonly string[], options: AssetRequestOptions = {}): Promise<ReadonlySet<string>> {
+  if (sources.length > READABLE_ASSETS_MAX_IDS)
+    throw new RangeError(`一次至多核对 ${READABLE_ASSETS_MAX_IDS} 张图片`)
   if (sources.some(source => !isPlatformAssetAddress(source, '')))
     throw new AssetInputError('address')
-  const readable = new Set<string>()
-  for (let offset = 0; offset < sources.length; offset += READABLE_ASSETS_MAX_IDS) {
-    options.signal?.throwIfAborted()
-    const query = new URLSearchParams({ ids: sources.slice(offset, offset + READABLE_ASSETS_MAX_IDS).flatMap(extractAssetIds).join(',') })
-    const answer = await apiFetch(`/api/assets/readable?${query}`, {
-      session: options.session,
-      signal: options.signal,
-      cache: 'no-store',
-      redirect: 'error',
-    }, async response => readJson(response, readableAssetsResponseSchema, 'GET /api/assets/readable'))
-    for (const id of answer.readable)
-      readable.add(assetUrl(id))
-  }
-  return readable
+  options.signal?.throwIfAborted()
+  const query = new URLSearchParams({ ids: sources.flatMap(extractAssetIds).join(',') })
+  const answer = await apiFetch(`/api/assets/readable?${query}`, {
+    session: options.session,
+    signal: options.signal,
+    cache: 'no-store',
+    redirect: 'error',
+  }, async response => readJson(response, readableAssetsResponseSchema, 'GET /api/assets/readable'))
+  return new Set(answer.readable.map(assetUrl))
 }
 
 /** 只接规范相对地址；上层必须先完成本站绝对地址的规范化。 */

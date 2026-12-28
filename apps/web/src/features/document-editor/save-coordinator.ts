@@ -233,10 +233,10 @@ export interface SaveCoordinator {
   /**
    * 原样重发最近一次结果未知的保存（M3-P2 设计 §3.4：失去编辑权、给副本之前）。服务端的重放先于登录的再核对与租约（P1）：
    * 它其实已经提交时拿到原来的结果——按那次捕获确认（committed），本页可能就没有没保存的内容了；确定被拒绝说明它没有提交
-   * （not-committed）；读不到（404）、未登录、令牌失效与结果仍然未知时说不准（unknown，记录留着）。没有这样的保存时为 none。
-   * 停住保存时照样发：这是核对那一次，不是新的保存
+   * （not-committed）；读不到（404）、未登录、令牌失效与结果仍然未知时说不准，记录留着：读不到时为 unreadable（这份文档读不到了，
+   * 调用者据此清掉本机的那一份），其余为 unknown。没有这样的保存时为 none。停住保存时照样发：这是核对那一次，不是新的保存
    */
-  readonly replayUnknownOutcome: () => Promise<'none' | 'committed' | 'not-committed' | 'unknown'>
+  readonly replayUnknownOutcome: () => Promise<'none' | 'committed' | 'not-committed' | 'unreadable' | 'unknown'>
   /**
    * 离开页面会丢掉内容：有未保存的修改、还没写进模型的输入（连只是打开的单元格编辑器也算，宁可多提示一次）、保存中、冲突之后本页的内容
    */
@@ -619,6 +619,8 @@ export function createSaveCoordinator(options: SaveCoordinatorOptions): SaveCoor
     const run = tail.then(async () => {
       await localTail
       const result = await replayOnce(true)
+      if (result.kind === 'unknown' && isNotFoundError(result.error))
+        return 'unreadable'
       return result.kind === 'paused' ? 'unknown' : result.kind
     })
     tail = run.then(() => undefined)

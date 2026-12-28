@@ -12,7 +12,7 @@ import type { OpenCheck, OpenCheckContext } from './open-check-report.ts'
 import { EDIT_TAB_HANDOVER_ACK_MS } from '@nerve-office/contracts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { clientFormatOf } from '../../shared/api/client-format.ts'
-import { ApiError } from '../../shared/api/index.ts'
+import { ApiError, NetworkError } from '../../shared/api/index.ts'
 import { createConnectionState } from '../../shared/lib/connection-state.ts'
 import { gunzipBytes } from '../../shared/outbox/draft-codec.ts'
 import { fakeLeaseClock, settle } from '../../shared/outbox/fake-lease-clock.test-support.ts'
@@ -813,6 +813,28 @@ describe('读不到了：本机没同步的那一份当即交给恢复流程清�
     await settle()
     expect(modeOf(copied)).toMatchObject({ kind: 'reading', gone: false })
     expect(copying.discover).toHaveBeenCalledTimes(2)
+  })
+
+  // 先因为不能编辑了（403）失去编辑权，接着核对上一次结果未知的保存（原样重发）时才读不到（Codex 评审 P5P6 的 CX2）
+  it.each([
+    ['得到 404：说明随之更新，本机的那一份交给它', NOT_FOUND, false, 1],
+    ['仍没有结果：不当作读不到了', new NetworkError('断网'), true, 0],
+    ['确定没有提交：同样', DENIED, true, 0],
+  ] as const)('失去编辑权之后核对结果未知的保存，%s', async (_name, answer, readable, asked) => {
+    const recovery = fakeRecovery()
+    const context = setup({ recovery })
+    await editing(context)
+    context.factory.last().edit('本页的')
+    context.api.save.mockRejectedValueOnce(new NetworkError('断网'))
+    await context.mode.save()
+    context.api.save.mockRejectedValueOnce(answer)
+    context.editLease.renew.mockRejectedValue(DENIED)
+    await context.time.advance(HEARTBEAT_MS)
+    await settle()
+    expect(context.api.save).toHaveBeenCalledTimes(2)
+    expect(modeOf(context)).toMatchObject({ kind: 'lost', loss: { kind: 'denied' }, checking: false, unsaved: true, readable })
+    expect(context.factory.last().input).toMatchObject({ access: 'read', snapshot: textOf('本页的') })
+    expect(recovery.discover).toHaveBeenCalledTimes(asked)
   })
 
   it('点“编辑”申请编辑权得到 404：同样', async () => {

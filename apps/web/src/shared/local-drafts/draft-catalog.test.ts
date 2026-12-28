@@ -119,6 +119,15 @@ describe('草稿目录复用共享恢复，逐份借用正文', () => {
     expect(JSON.stringify(h.catalog.view())).not.toMatch(/原未同步内容|ciphertext|gzip|snapshot/)
   })
 
+  it('一直读不到：批量之后只再单独问一次，在看过本机的那一份之后；仍读不到才删', async () => {
+    const h = await setup()
+    h.facts.set(DOCUMENT_ID, { status: 'unavailable', id: DOCUMENT_ID })
+    await h.catalog.refresh()
+    expect(h.readFacts.mock.calls).toEqual([[[DOCUMENT_ID, OTHER_ID]], [[DOCUMENT_ID]]])
+    expect(h.store.rawDraft(KEY)).toBeUndefined()
+    expect(h.catalog.view().rows[0]).toMatchObject({ access: 'unavailable', recovery: { stage: 'finished', decision: { kind: 'remove', reason: 'unreadable' } } })
+  })
+
   it('不可读批量事实必须再次确认；恢复为可读时不使用旧事实删除', async () => {
     const h = await setup()
     h.readFacts.mockResolvedValueOnce(new Map([[DOCUMENT_ID, { status: 'unavailable', id: DOCUMENT_ID }], [OTHER_ID, h.facts.get(OTHER_ID)!]]))

@@ -213,9 +213,14 @@ export function createDraftCatalog(options: DraftCatalogOptions) {
       for (const item of inventory.entries) {
         if (!live())
           return
-        const fact = facts.get(item.documentId)
-        // 排队中的无权事实不能直接清理；再向服务端确认一次。可读项只用于这次发现。
-        const recovery = make(item.documentId, async () => fact?.status === 'unavailable' ? fresh(item.documentId) : showFact(item.documentId, fact))
+        // 批量的答复只用来开始这次发现。排队中的无权事实不能直接清理：恢复流程看清楚本机是哪一份之后会再问一次，这时单独问
+        let asked = false
+        const recovery = make(item.documentId, async () => {
+          if (asked)
+            return fresh(item.documentId)
+          asked = true
+          return showFact(item.documentId, facts.get(item.documentId))
+        })
         scanning = recovery
         try {
           await recovery.discover()

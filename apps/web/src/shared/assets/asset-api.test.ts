@@ -250,23 +250,19 @@ describe('核对图片还能不能读的客户端（M6-P5，DEF-088）', () => {
   const address = (index: number): string => `/api/assets/aaaaaaaa-aaaa-4aaa-8aaa-${String(index).padStart(12, '0')}`
   const key = (sources: readonly string[]): string => `GET /api/assets/readable?${new URLSearchParams({ ids: sources.map(source => source.slice('/api/assets/'.length)).join(',') })}`
 
-  it('按规范相对地址问、也按它答；一百张一批，逐批问', async () => {
-    const sources = Array.from({ length: 101 }, (_, index) => address(index))
-    const first = sources.slice(0, 100)
-    const last = sources.slice(100)
-    const api = installFakeApi({
-      [key(first)]: () => json(200, { readable: [address(0).slice('/api/assets/'.length)] }),
-      [key(last)]: () => json(200, { readable: last.map(source => source.slice('/api/assets/'.length)) }),
-    })
-    expect(await readableAssets(sources)).toEqual(new Set([address(0), ...last]))
-    expect(api.requests.map(request => request.key)).toEqual([key(first), key(last)])
-    expect(await readableAssets([])).toEqual(new Set())
+  it('按规范相对地址问、也按它答', async () => {
+    const sources = [address(0), address(1)]
+    const api = installFakeApi({ [key(sources)]: () => json(200, { readable: [address(1).slice('/api/assets/'.length)] }) })
+    expect(await readableAssets(sources)).toEqual(new Set([address(1)]))
+    expect(api.requests.map(request => request.key)).toEqual([key(sources)])
   })
 
-  it('有一批没问成就没有答复；不是规范相对地址的不发请求', async () => {
+  it('没问成时交回失败；不是规范相对地址的、一次多于一百张的不发请求', async () => {
     const sources = Array.from({ length: 101 }, (_, index) => address(index))
-    installFakeApi({ [key(sources.slice(0, 100))]: () => json(200, { readable: [] }), [key(sources.slice(100))]: () => apiError(503, 'SERVICE_UNAVAILABLE') })
-    await expect(readableAssets(sources)).rejects.toMatchObject({ status: 503 })
+    const api = installFakeApi({ [key([address(0)])]: () => apiError(503, 'SERVICE_UNAVAILABLE') })
+    await expect(readableAssets([address(0)])).rejects.toMatchObject({ status: 503 })
     await expect(readableAssets([`https://app.test${address(0)}`])).rejects.toBeInstanceOf(AssetInputError)
+    await expect(readableAssets(sources)).rejects.toBeInstanceOf(RangeError)
+    expect(api.requests).toHaveLength(1)
   })
 })

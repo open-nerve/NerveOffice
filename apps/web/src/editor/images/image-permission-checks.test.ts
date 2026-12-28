@@ -50,6 +50,13 @@ function setup() {
   }
 }
 
+/** 很多张图片，与一百张一批分好的样子 */
+function manyImages(count: number) {
+  const entries = Array.from({ length: count }, (_, index) => [`/api/assets/aaaaaaaa-aaaa-4aaa-8aaa-${String(index).padStart(12, '0')}`, { url: String(index) }] as const)
+  const batch = (from: number) => new Map(entries.slice(from, from + 100))
+  return { all: new Map(entries), batches: [batch(0), batch(100), batch(200)] as const }
+}
+
 /** 让已经有了结果的核对走完 */
 const settled = async (): Promise<void> => new Promise(resolve => setTimeout(resolve, 0))
 
@@ -109,6 +116,38 @@ describe('US-M6-14 正在显示的图片还能不能读（DEF-088）', () => {
     h.tick()
     await settled()
     expect(h.revoke).toHaveBeenCalledExactlyOnceWith(h.state.displayed)
+  })
+
+  // 服务端一次至多答一百张（Codex 评审 P5P6 的 CX3）
+  it('多于一百张时逐批问，哪一批答了当即处理那一批；有一批没问成，不耽误别的批，下一次再问', async () => {
+    const h = setup()
+    const { all, batches: [first, , last] } = manyImages(250)
+    h.state.displayed = all
+    const [lastSource, ...restOfLast] = last.keys()
+    h.readable.mockResolvedValueOnce(new Set()).mockRejectedValueOnce(new Error('没问成')).mockResolvedValueOnce(new Set(restOfLast))
+    h.tick()
+    await settled()
+    expect(h.readable.mock.calls.map(([sources]) => sources.length)).toEqual([100, 100, 50])
+    expect(h.revoke.mock.calls).toEqual([[first], [new Map([[lastSource, last.get(lastSource!)]])]])
+    h.tick()
+    await settled()
+    expect(h.readable, '下一次照常从头问').toHaveBeenCalledTimes(6)
+  })
+
+  it('前一批答了、后一批还没回来：前一批读不到的已经清掉；这时许可变了，迟到的后一批不清，剩下的不再问', async () => {
+    const h = setup()
+    const { all, batches: [first] } = manyImages(250)
+    h.state.displayed = all
+    const late = deferred<ReadonlySet<string>>()
+    h.readable.mockResolvedValueOnce(new Set()).mockReturnValueOnce(late.promise)
+    h.tick()
+    await settled()
+    expect(h.revoke).toHaveBeenCalledExactlyOnceWith(first)
+    h.checks.restart()
+    late.resolve(new Set())
+    await settled()
+    expect(h.revoke).toHaveBeenCalledOnce()
+    expect(h.readable).toHaveBeenCalledTimes(2)
   })
 
   it('许可变了、销毁了：在途的作废，迟到的答复不清任何图片；销毁之后不再计时、不再监听', async () => {

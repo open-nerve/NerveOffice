@@ -315,14 +315,18 @@ export function createDocumentRecovery(options: DocumentRecoveryOptions): Docume
     return { observed, decision: { kind: 'preserve', reason: 'storage' }, originChanged: true }
   }
 
-  async function check(started: number, facts: RecoveryAccessFacts, port: ReadPort, expected?: RecoveryOrigin): Promise<Checked | undefined> {
+  /** 会话没有确认：什么也不判 */
+  function unknownAccess(): undefined {
+    knownSource = undefined
+    publish({ stage: 'ready', decision: { kind: 'preserve', reason: 'session' } })
+  }
+
+  async function check(started: number, asked: RecoveryAccessFacts, port: ReadPort, expected?: RecoveryOrigin): Promise<Checked | undefined> {
     if (!current(started))
       return undefined
-    if (facts.access === 'unknown') {
-      knownSource = undefined
-      publish({ stage: 'ready', decision: { kind: 'preserve', reason: 'session' } })
-      return undefined
-    }
+    if (asked.access === 'unknown')
+      return unknownAccess()
+    let facts = asked
     let observed = await port.observe()
     if (!current(started))
       return undefined
@@ -337,6 +341,15 @@ export function createDocumentRecovery(options: DocumentRecoveryOptions): Docume
     const changed = changedOrigin(observed, expected)
     if (changed !== undefined)
       return changed
+    // 读不到的答复是看本机之前问的：它在路上时读权可能已经恢复，看到的正是别的标签页刚写的一份。所以看清楚是哪一份之后再问一次，仍读不到才删；
+    // 删的只是问之前看到的那一份，之后又写的不动（条件删除）
+    if (facts.access === 'unreadable' && observed.kind === 'observed' && observed.record.kind !== 'absent') {
+      facts = await options.facts()
+      if (!current(started))
+        return undefined
+      if (facts.access === 'unknown')
+        return unknownAccess()
+    }
     // 阅读状态不带 source。已核实的同修订来源可继续使用，权限与占用始终来自本次请求。
     let server = facts.current
     if (server !== undefined) {
