@@ -1,6 +1,6 @@
 # UR-091 文字文档：点一下正文再打开“搜索功能”，粗体、字号、对齐、列表、标题都搜不到
 
-状态：还没有处理，等需求方定要不要改 SDK 补丁（DEF-114）；未发送上游。发现于 M6-P6 第二次复验（2026-12-28，Chromium 里实测与 `@univerjs/docs-ui`、`@univerjs/ui` 1.0.1 的代码）。
+状态：本项目已在固定的 `@univerjs/docs-ui@1.0.1` 补丁中修正（ADR-010 的 M6-P6 补充，需求方 2026-12-28 决定，DEF-114）；未发送上游。发现于 M6-P6 第二次复验（2026-12-28，Chromium 里实测与 `@univerjs/docs-ui`、`@univerjs/ui` 1.0.1 的代码）。
 
 ## 现象
 
@@ -23,4 +23,8 @@
 
 ## 本项目的处理与验证
 
-还没有处理。对话框开着时选区再变一次，各项就列全了，浏览器用例 `specs/doc-editor/feature-search.spec.ts` 借此核对到全部各项。改法是在 docs-ui 已有的补丁里让这个条件一订阅就先算一次，与“表格”按钮的那一处（M6-P3 S4）是同一种改法。
+在 docs-ui 已有的补丁里，让 `disableMenuWhenNoDocRange` 一订阅就按现在的选区先算一次，之后照旧跟着变；判断本身不变。与“表格”按钮的那一处（UR-046，M6-P3 S4）是同一种改法。ES 与 CJS 对称修改，说明文件 `patches/univer-native-focus.json`。
+
+- 单元测试 `apps/web/src/editor/internal-api/doc-format-menu-disabled.test.ts` 用 docs-ui 真实的菜单项：已有光标、选中表格里的几格，订阅时立即得到可用，光标在代码块里立即得到禁用，这三条在原来的补丁上失败；之后选区变化照旧跟着变（回归）。
+- 浏览器用例 `specs/doc-editor/feature-search.spec.ts` 第一条：点一下正文再打开就列得全，每一项都有命令接着。原来的补丁上失败。
+- 上游修好之后，去掉这一处，上面的用例仍须通过。

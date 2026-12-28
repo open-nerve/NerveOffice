@@ -3,8 +3,7 @@
 // 判定与写入都在外面，这个组件只管两栏输入、说明与焦点：
 // - 地址不能用时说明写在地址栏下面，输入都留着，焦点回到地址栏；
 // - 回车等于“确定”：用表单自己的提交，输入法用回车选字时浏览器不会提交；
-// - 不用 autoFocus：SDK 的对话框打开时要先记下焦点原来在哪儿，关上时才还得回去（UR-048 的补丁）。组件自己抢先聚焦的话，它就记不到。
-//   打开之后焦点由对话框放到第一栏
+// - 不用 autoFocus：打开之后焦点由对话框放到第一栏，关上时由它还给打开之前的元素（UR-048 的补丁）
 import type { FormEvent, ReactNode } from 'react'
 import { Button, Input } from '@univerjs/design'
 import { useId, useRef, useState } from 'react'

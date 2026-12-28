@@ -731,3 +731,22 @@ Codex 合并前评审 CX2：文字文档改了“段落设置”的行距之后�
   - `DocSelectionManagerService.replaceDocRanges` 当场生效。把手菜单里的样式、列表、对齐本来就这样先换选区再执行。
 - **测试**：`doc-image-crop`、`doc-handle`、`doc-menu`（docs-ui 真实的菜单表）、`doc-insert-range` 各一份，`doc-images/image-crop.test.ts`、`doc-block-handle.test.ts` 用真实的 docs 插件；E2E `image-adjust`、`entries`、`extras`、`clipboard-entries`、`feature-search` 五份。核对画出来的颜色见 `tests/e2e/support/crop-colors.ts`。`doc-image-crop.test.ts` 用 SDK 真实的画布、把手与裁剪控制器（没有导出，从插件登记的依赖里取）：照它写的替身漏过“确定时先重摆图片、后去掉裁剪框”这一步，是浏览器用例查出来的。
 - **移除条件**：上游修好对应的一处，去掉这一处之后上述浏览器用例仍通过。裁剪框开着就退出编辑那一处与上游无关，留着。
+
+### 需求方 2026-12-28 的决定：两处补丁、裁剪框两类编辑器共用
+
+打补丁的包仍是 18 个，都在已有的补丁里加。
+
+- **design（UR-048 的补充，DEF-111）**：对话框打开之前的焦点元素，改在渲染“由关变开”的那一刻记。原来只在 Radix 的 `onOpenAutoFocus` 里记，里面有输入框自己取走焦点的对话框（两类编辑器的“搜索功能”）不会通知它，关上之后接着打的字丢了。还给谁、什么时候不还照旧。说明文件 `patches/univer-dialog-focus.json`。
+- **docs-ui（UR-091，DEF-114）**：`disableMenuWhenNoDocRange` 一订阅就按现在的选区先算一次。说明文件 `patches/univer-native-focus.json`。
+- **不打补丁的一处**：`keepCropFrame`（`internal-api/image-crop-frame.ts`，经 `common-ui.ts`）从 `doc-image-crop.ts` 里分出来，两类编辑器共用。它只看画布上的结果，不读各自的数据；由调用处说明这类编辑器里 SDK 重摆图片之后的通知是哪几种。表格退出编辑之前先关上裁剪框、写进去（DEF-113）。
+- **跨模块**：design、docs-ui 两类编辑器共用，表格的对话框、查找、面板编辑框、图片用例一起回归（Chromium 159 条）。
+- **测试**：`design-dialog-focus.test.tsx` 加 4 条、`doc-format-menu-disabled.test.ts`、`image-crop-frame.test.ts`；浏览器 `doc-editor/feature-search`、`editor/dialog-focus`、`editor/image-crop`。都先看到失败。
+- **移除条件**：同各自的 UR。
+
+### Codex 评审（P3、P4）之后的改动（2026-12-28）
+
+- **剪贴板**（`doc-clipboard.ts`）：
+  - 另读剪贴板服务的 `_nextPasteMode`（`plainDocPasteNext`）。Ctrl/Cmd+Shift+V 只让 SDK 记下“下一次只要文字”，事件里没有写；平台分流之前先看它、把这一次的方式定下来，再明写着交给 SDK。
+  - 排不出来退回时，历史服务的 `_undoStacks`、`_redoStacks` 照写进去之前整个放回（`keepHistory`）。原来只放回最近的一项重做。
+  - 这三个字段不在时，打开编辑器就报错，不悄悄用回 SDK 的做法。
+- **清洗之后什么也不剩的粘贴**按清洗的结果取消，不看命令里的正文：SDK 在 `onBeforePaste` 之后会给没有文字选区的粘贴补一个段落结尾，补的就是交给它的那一份正文，按它认。
