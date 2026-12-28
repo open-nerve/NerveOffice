@@ -873,7 +873,7 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
       '@univerjs/drawing': ['getDrawingShapeKeyByDrawingSearch', 'IDrawingManagerService', 'IImageData'],
       '@univerjs/engine-render': ['BaseObject', 'Image', 'IRenderManagerService'],
     },
-    purpose: '文字文档里裁剪过的图片（M6-P6，UR-083、UR-088）：裁剪范围 srcRect 随图片现在的尺寸算，SDK 改尺寸时不一起写，照数据摆放图片时画布上的又自己缩一次，画出来的偏了，接着缩放还把偏了的写进数据。scaleDocImageCrops 把裁剪范围按同样的倍数接进改尺寸的同一次变更（ED/doc-images/image-crop.ts）；keepDocImageCrops 在 SDK 摆好图片之后照数据放回去（ED/doc-content.ts，渲染完成之后装，阅读时也装），裁剪框开着时页面重新居中、撤销图片的缩放，让它还框着图片上的同一块；docImageCropOpen 看裁剪框开着没有，分出用户裁的与拖完图片时 drawing-ui 另写的那一次',
+    purpose: '文字文档里裁剪过的图片（M6-P6，UR-083、UR-088）：裁剪范围 srcRect 随图片现在的尺寸算，SDK 改尺寸时不一起写，照数据摆放图片时画布上的又自己缩一次，画出来的偏了，接着缩放还把偏了的写进数据。scaleDocImageCrops 把裁剪范围按同样的倍数接进改尺寸的同一次变更（ED/doc-images/image-crop.ts）；keepDocImageCrops 在 SDK 摆好图片之后照数据放回去（ED/doc-content.ts，渲染完成之后装，阅读时也装），裁剪框开着时经 keepCropFrame 让它还框着图片上的同一块；docImageCropOpen 看裁剪框开着没有，分出用户裁的与拖完图片时 drawing-ui 另写的那一次',
     evidence: [
       '1.0.1 engine-render 的 lib/es/index.js：Image 订阅自己的 onTransformChange$，宽高变了就按前后之比改自己的 srcRect（_updateSrcRectByTransform）；Transformer 的 createControlForCopper 照裁剪框当时的位置画一组把手，之后不跟着它挪；',
       'drawing-ui 的 lib/es/index.js：ImageUpdateController 收到 update$ 时先按数据里的 transform 摆放、再 setSrcRect；DrawingUpdateController 收到 refreshTransform$ 时只摆放。这几个控制器在插件的 onRendered 里才创建；拖完之后 getUpdateParams 从画布上的图片读尺寸、位置与 srcRect，经 featurePluginUpdate$ 交出去；ImageCropperController 开裁剪框时在场景里放一个“图片的键加 -crop”的对象（ImageCropperObject），图片画整张（openRenderByCropper）；关上时先交出结果（docs-drawing-ui 同一步里写进文档、重摆图片），再去掉它，取消时照打开时记下的位置放回去、当场画好图片的选中框；图片重摆时它不跟着变；',
@@ -881,6 +881,23 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
     ].join(''),
     regression: DOC_IMAGE_CROP_REGRESSION,
   })),
+  {
+    name: 'keepCropFrame',
+    origin: '平台对图片服务（@univerjs/drawing 的 IDrawingManagerService）与画布上的图片、裁剪框、控制点（@univerjs/engine-render，经渲染服务取这份文档的场景）的窄封装（经不连带表格的界面出口 common-ui.ts，两类编辑器共用）',
+    // commands.ts：裁剪框打开、关上的前后通知
+    sdk: {
+      '@univerjs/core': ['CommandType', 'DisposableCollection', 'ICommandService', 'IDisposable', 'IDrawingSearch', 'Injector', 'toDisposable', 'Univer'],
+      '@univerjs/drawing': ['getDrawingShapeKeyByDrawingSearch', 'IDrawingManagerService'],
+      '@univerjs/engine-render': ['BaseObject', 'Image', 'IRenderManagerService'],
+    },
+    purpose: '图片的裁剪框开着时，图片被重摆（文字文档的页面重新居中，撤销、重做图片自己的缩放、挪动与旋转），SDK 不管裁剪框，接着确定就裁错（M6-P6，UR-088、DEF-115）。让裁剪框始终框着图片上的同一块，取消时放回重摆之后该在的地方。表格在 ED/sheet-editor.ts 就绪之后装；文字文档经 keepDocImageCrops',
+    evidence: [
+      '1.0.1 sheets-drawing 的 lib/es/index.js：SetDrawingApplyMutation 改了图片的数据（撤销与重做也是它）就发 update$，行高列宽变了发 refreshTransform$；',
+      'drawing-ui 的 lib/es/index.js：DrawingUpdateController、ImageUpdateController 收到之后照数据摆图片、放裁剪范围；ImageCropperController 只在开、关时管裁剪框，确定时按它与图片的相对位置算裁掉多少（getImageCropRect）；取消时放回打开时记下的样子（_restoreCropSnapshot）；',
+      'engine-render 的 lib/es/index.js：Image 的宽高变了，按同样的倍数改自己的 srcRect（_updateSrcRectByTransform），画整张时也是；所以重摆之后画布上的裁剪范围总是对的，不必读数据',
+    ].join(''),
+    regression: `internal-api/image-crop-frame.test.ts（SDK 真实的三个控制器、画布与控制点）；E2E tests/e2e/specs/editor/image-crop.spec.ts（US-M5-05）；文字文档的见 ${DOC_IMAGE_CROP_REGRESSION}`,
+  },
   ...['docImageLayout', 'relayoutChangedImages'].map(name => ({
     name,
     origin: '平台对文字文档排版结果（@univerjs/docs 的 DocSkeletonManagerService）、画布上的图片（@univerjs/engine-render 的场景与 Documents 的位置）与重新排版（@univerjs/docs-ui 的 DocRenderController.reRender）的窄封装，都经渲染服务取这份文档的渲染单元（经不连带表格的界面出口 common-ui.ts）',

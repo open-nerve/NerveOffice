@@ -35,6 +35,7 @@ import formulaProtocolSource from './formula-protocol.ts?raw'
 import imageCellsSource from './image-cells.ts?raw'
 import imageCleanupSource from './image-cleanup.ts?raw'
 import imageCommandsSource from './image-commands.ts?raw'
+import imageCropFrameSource from './image-crop-frame.ts?raw'
 import imageFormulaSource from './image-formula-source.ts?raw'
 import imageInputInsertSource from './image-input-insert.ts?raw'
 import imageInputSource from './image-input.ts?raw'
@@ -140,6 +141,7 @@ const SOURCES: Readonly<Record<string, string>> = {
   'image-cells.ts': imageCellsSource,
   'image-cleanup.ts': imageCleanupSource,
   'image-commands.ts': imageCommandsSource,
+  'image-crop-frame.ts': imageCropFrameSource,
   'image-formula-source.ts': imageFormulaSource,
   'image-input.ts': imageInputSource,
   'image-input-insert.ts': imageInputInsertSource,

@@ -68,7 +68,7 @@ import { watchWorkerImagePolicy } from './image-function/worker-image-policy.ts'
 import { installEditorImageInput } from './images/editor-image-input.ts'
 import { liveAssetPaths } from './images/live-asset-paths.ts'
 import { createPlatformImageIo } from './images/platform-image-io.ts'
-import { closeImagePreview, invalidateImageRendering } from './internal-api/common-ui.ts'
+import { closeImagePreview, invalidateImageRendering, keepCropFrame } from './internal-api/common-ui.ts'
 import { createResourceLoadGuard } from './internal-api/common.ts'
 import { FORMULA_PROTOCOL } from './internal-api/index.ts'
 import { installRichLinkShortcut } from './internal-api/ui.ts'
@@ -209,6 +209,8 @@ export interface CreateSheetEditorOptions {
 
 /** 公式收齐每 20 ms 判断一次（P4 设计 §3.6.6） */
 const SETTLE_POLL_INTERVAL_MS = 20
+/** 关上图片的裁剪框、把裁剪写进去，同按回车；没有开着时什么也不做（drawing-ui 1.0.1） */
+const CLOSE_IMAGE_CROP = 'sheet.operation.close-image-crop'
 
 function createWorkbook(univerAPI: FUniver, snapshot: WorkbookSnapshot): ReturnType<FUniver['createWorkbook']> {
   let workbook: ReturnType<FUniver['createWorkbook']>
@@ -507,6 +509,11 @@ async function mount(options: CreateSheetEditorOptions, snapshot: WorkbookSnapsh
   }
   rounds.imageInput = { dispose: retireImageInput }
   cleanup.defer(retireImageInput)
+  // 裁剪框开着时撤销、重做图片自己的缩放与挪动，SDK 只重摆图片：让裁剪框跟着它，始终框着图片上的同一块（DEF-115、UR-088，与文字文档共用）
+  if (access === 'edit') {
+    const cropFrame = keepCropFrame(univer, snapshot.unitId, ['refreshTransform$', 'update$'])
+    cleanup.defer(() => cropFrame.dispose())
+  }
   if (import.meta.env.MODE === 'e2e') {
     const { installImageInputControl } = await importTesting(async () => import('./testing/image-input-control.ts'))
     const control = installImageInputControl({ container, pageUi: options.pageUi, input: imageInput })
@@ -653,6 +660,9 @@ export async function createSheetEditor(options: CreateSheetEditorOptions): Prom
         void workbook.abortEditingAsync().catch((error: unknown) => reportError(error))
       // 还没做完的图片操作一并取消（M6-P4 S4）：切换里最后一次捕获之后还要等释放编辑权，这时才插进来的图片会悄悄丢掉
       imageInput?.cancel()
+      // 还开着的裁剪框关上、写进去，同按回车（DEF-113）：不写的话，以只读重建时刚裁的就没了，没有任何提示。没有开着时 SDK 什么也不做
+      if (options.access === 'edit')
+        univerAPI.syncExecuteCommand(CLOSE_IMAGE_CROP)
     },
     capture() {
       usable()
