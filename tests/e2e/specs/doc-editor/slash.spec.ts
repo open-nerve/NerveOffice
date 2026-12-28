@@ -20,7 +20,7 @@ import { startComposition } from '../../support/composition.ts'
 import { createUser } from '../../support/database.ts'
 import { bodyOf, expectSavedAndReopened } from '../../support/doc-format.ts'
 import { chooseImages } from '../../support/doc-images.ts'
-import { commitGroup, comparableDocContent, composingGroups, dispatchImeGroups, redoByShortcut, safariPunctuationGroups, undoByShortcut } from '../../support/doc-ime.ts'
+import { commitGroup, comparableDocContent, composingGroups, contentWithoutParagraphIds, dispatchImeGroups, redoByShortcut, safariPunctuationGroups, undoByShortcut } from '../../support/doc-ime.ts'
 import { docCanvas, docSnapshot, docViewState, executeDocCommand, focusDoc, setDocSelection } from '../../support/doc-probe.ts'
 import { createRoundtripDocument, uploadRoundtripImages } from '../../support/doc-roundtrip-documents.ts'
 import { convergedTemplate } from '../../support/doc-roundtrip.ts'
@@ -316,12 +316,9 @@ const COMPOSITION_SEQUENCES: readonly { readonly updates: readonly string[], rea
   { updates: ['n', 'ni'], commit: '你' },
 ]
 
-/**
- * 比较用的内容（comparableDocContent），去掉段落的 id：选区不折叠时换成 `/` 要与键入的结果逐项相同，整篇替换时 SDK 给新起的段落随机的 id
- */
-async function contentWithoutParagraphIds(page: Page): Promise<unknown> {
-  const content = comparableDocContent(await docSnapshot(page))
-  return JSON.parse(JSON.stringify(content), (key: string, value: unknown) => (key === 'paragraphId' ? undefined : value)) as unknown
+/** 比较用的内容：选区不折叠时换成 `/` 要与键入的结果逐项相同，整篇替换时 SDK 给新起的段落随机的 id */
+async function replacedContent(page: Page): Promise<unknown> {
+  return contentWithoutParagraphIds(await docSnapshot(page))
 }
 
 /** 全选到整篇：光标放在“正文段落”的开头，按四次全选（SDK 的全选逐级扩大：段落、整篇，到整篇之后不再变，docs-ui 的 DocSelectAllCommand） */
@@ -966,22 +963,22 @@ test.describe('US-M6-09 `/` 不吞字与平台菜单（装着输入策略）', {
         await spot.select(page)
         await page.keyboard.type('/')
         await expect.poll(async () => stream(page), { message: `${spot.name}：键入 \`/\` 换掉选区` }).toBe(spot.typed(original))
-        const typed = await contentWithoutParagraphIds(page)
+        const typed = await replacedContent(page)
         await wait(page, QUIET_MS)
         await undoByShortcut(page)
         await expect.poll(async () => stream(page), { message: `${spot.name}：撤销一次复原` }).toBe(original)
-        const undone = await contentWithoutParagraphIds(page)
+        const undone = await replacedContent(page)
         for (const order of ['chrome', 'webkit'] as const) {
           for (const updates of [['/'], ['/', '/f']]) {
             const label = `${spot.name}：${updates.join(',')} 之后按 ${order} 的顺序提交 \`/\``
             await spot.select(page)
             await composeWithDom(page, { updates, commit: '/', order, dom: 'before' })
-            await expect.poll(async () => contentWithoutParagraphIds(page), { message: `${label}：与键入 \`/\` 相同` }).toEqual(typed)
+            await expect.poll(async () => replacedContent(page), { message: `${label}：与键入 \`/\` 相同` }).toEqual(typed)
             expect(await sdkMenu(page), `${label}：SDK 的菜单不开`).toEqual(NO_SDK_MENU)
             await expect(slashMenu(page), `${label}：平台菜单不开`).toHaveCount(0)
             await wait(page, QUIET_MS)
             await undoByShortcut(page)
-            await expect.poll(async () => contentWithoutParagraphIds(page), { message: `${label}：撤销一次复原（同键入之后撤销）` }).toEqual(undone)
+            await expect.poll(async () => replacedContent(page), { message: `${label}：撤销一次复原（同键入之后撤销）` }).toEqual(undone)
           }
         }
       })

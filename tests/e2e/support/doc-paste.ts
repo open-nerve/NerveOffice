@@ -51,6 +51,25 @@ export async function recordClipboard(page: Page): Promise<void> {
   })
 }
 
+/** 剪贴板的替身，复制出去的再读得回来：从菜单粘贴时 SDK 从浏览器的剪贴板接口读。给了 content 时一开始就有它。只收纯文字与网页内容，同真实的浏览器 */
+export async function liveClipboard(page: Page, content?: Copied): Promise<void> {
+  await recordClipboard(page)
+  await page.evaluate((content) => {
+    if (content !== undefined)
+      window.__copied = content
+    const kinds = (): Readonly<Record<string, string>> => Object.fromEntries(Object.entries({ 'text/html': window.__copied?.html ?? '', 'text/plain': window.__copied?.text ?? '' }).filter(([, value]) => value !== ''))
+    Object.assign(navigator.clipboard, {
+      read: async () => [{ types: Object.keys(kinds()), getType: async (type: string) => new Blob([kinds()[type] ?? ''], { type }) }],
+      readText: async () => window.__copied?.text ?? '',
+    })
+  }, content)
+}
+
+/** 剪贴板替身里现在的文字；末尾的换行不算（SDK 复制整段时带上它） */
+export async function copiedText(page: Page): Promise<string> {
+  return page.evaluate(() => (window.__copied?.text ?? '').replace(/[\r\n]+$/, ''))
+}
+
 /** 复制现在选中的内容，交回剪贴板里的 */
 export async function copySelected(page: Page): Promise<Copied> {
   await page.evaluate(() => {

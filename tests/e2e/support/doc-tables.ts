@@ -167,15 +167,33 @@ export async function chooseFromTableMenu(page: Page, cell: number, path: readon
 }
 
 async function chooseFromHandle(page: Page, path: readonly string[]): Promise<void> {
+  await openHandleMenu(page, path.slice(0, -1))
+  const item = paragraphMenuItem(page, path.at(-1) ?? '')
+  await expect(item, `段落把手的菜单里有“${path.at(-1)}”`).toBeVisible()
+  await item.click()
+}
+
+/** 点开把手的菜单，依次悬停 path 展开各级子菜单 */
+async function openHandleMenu(page: Page, path: readonly string[]): Promise<void> {
   await paragraphHandle(page).click()
-  for (const [index, label] of path.entries()) {
+  for (const label of path) {
     const item = paragraphMenuItem(page, label)
     await expect(item, `段落把手的菜单里有“${label}”`).toBeVisible()
-    if (index < path.length - 1)
-      await item.hover()
-    else
-      await item.click()
+    await item.hover()
   }
+}
+
+/**
+ * 偏移 at 那一段的段落把手：菜单（path 为空）或子菜单里的一个图标按钮（样式、列表、对齐、颜色），按名字认。
+ * 色块没有名字，SDK 写的是它的菜单项 id
+ */
+export async function pickIconFromParagraphMenu(page: Page, at: number, path: readonly string[], icon: string): Promise<void> {
+  await showParagraphHandle(page, at)
+  await openHandleMenu(page, path)
+  const menu = path.length === 0 ? page.locator('section') : page.locator('[data-u-context-menu-submenu]')
+  const button = menu.getByRole('button', { name: icon, exact: true }).filter({ visible: true })
+  await expect(button, `段落把手的菜单里有“${[...path, icon].join(' → ')}”`).toBeVisible()
+  await button.click()
 }
 
 /** 单元格里右键（at 是格子里的偏移）：点开右键菜单，悬停 path[0] 展开子菜单，点 path[1] */

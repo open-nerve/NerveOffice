@@ -561,6 +561,21 @@ export async function leaveEditor(page: Page, documentId: string): Promise<void>
 }
 
 /**
+ * 关掉编辑页，放开编辑权的那次请求送不到服务端（断着网关页、浏览器没来得及发）：编辑权还记在这一页名下，等服务端按到期收回。
+ * 先像离开页面那样派发 pagehide，看着放开的请求失败，再关页（放开只发一次，关页时不再发）。不能只是断着网直接关：关页时发的保活请求，
+ * 可能赶上随后恢复的联网送到服务端（M6-P6，WebKit 27.2 上碰到）
+ */
+export async function closeWithoutRelease(page: Page, documentId: string): Promise<void> {
+  const path = `/api/documents/${documentId}/edit-lease`
+  await page.route(url => url.pathname === path, async route => route.request().method() === 'DELETE' ? route.abort('internetdisconnected') : route.fallback())
+  const release = page.waitForEvent('requestfailed', request => request.method() === 'DELETE' && new URL(request.url()).pathname === path)
+  await page.evaluate(() => window.dispatchEvent(new Event('pagehide')))
+  await release
+  await page.close()
+  expect(await editLeaseEndReason(documentId), '编辑权没有放开').toBeNull()
+}
+
+/**
  * 记下这个页面之后发出的释放编辑权（DELETE …/edit-lease）的请求（地址），按先后。续上只在换过登录时先释放本页那一代
  * （M3-P5 审查 A3：到期、代次过时的直接申请），用例据此核对续上的过程里有没有释放
  */

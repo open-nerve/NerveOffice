@@ -12,6 +12,7 @@ import type { DocEntryApi, DocEntryDocument, DocEntryScope } from '../../../apps
 import type { FacadeOutcome, ProbeCommand, ProbeOpenCheck, ProbeShortcut } from './editor-probe.ts'
 import { contentOf, documentChangeAttemptsIn, documentChangesIn } from '../../../apps/web/src/editor/testing/content-compare.ts'
 import { expect } from './fixtures.ts'
+import { readProbe } from './probe-read.ts'
 
 /** 已注册的一个菜单项（与 web 的 testing/menu-registry.ts 的 ProbeMenuItem 相同） */
 export interface DocProbeMenuItem {
@@ -143,14 +144,9 @@ async function docProbeIn(page: Page): Promise<void> {
   await expect.poll(async () => page.evaluate(() => window.__nerveDocProbe !== undefined), { message: NO_PROBE }).toBe(true)
 }
 
-/** 内存里的快照（与编辑器的捕获相同：JSON.stringify(save())）。编辑器正在重建时没有探针，等新的就绪再读：看有没有与读取是同一步 */
+/** 内存里的快照（与编辑器的捕获相同：JSON.stringify(save())） */
 export async function docSnapshot(page: Page): Promise<string> {
-  let text: string | undefined
-  await expect.poll(async () => {
-    text = await page.evaluate(() => window.__nerveDocProbe?.snapshot())
-    return text !== undefined
-  }, { message: NO_PROBE }).toBe(true)
-  return text ?? ''
+  return readProbe(async () => page.evaluate(() => window.__nerveDocProbe?.snapshot()), NO_PROBE)
 }
 
 /** 快照的内容（比较用，文字文档的口径：去掉 settings 的缩放等） */
@@ -165,13 +161,13 @@ export function docUnitIdOf(snapshotText: string): string {
 
 /** 命令日志：序号大于 after 的各条 */
 export async function docCommands(page: Page, after = 0): Promise<readonly ProbeCommand[]> {
-  return page.evaluate(since => window.__nerveDocProbe?.commands(since) ?? [], after)
+  return readProbe(async () => page.evaluate(since => window.__nerveDocProbe?.commands(since), after), NO_PROBE)
 }
 
 /** 命令日志当前的最后一个序号：之后的操作从这里开始看 */
 export async function docCommandMark(page: Page): Promise<number> {
-  await docProbeIn(page)
-  return page.evaluate(() => window.__nerveDocProbe?.commands().at(-1)?.seq ?? 0)
+  const last = await readProbe(async () => page.evaluate(() => window.__nerveDocProbe?.commands().slice(-1)), NO_PROBE)
+  return last[0]?.seq ?? 0
 }
 
 /** 等到 mark 之后的命令日志里出现符合 expected 的一条 */
@@ -197,23 +193,17 @@ export async function expectDocUnchanged(page: Page, baseline: string, mark: num
 
 /** SDK 当前注册的全部快捷键 */
 export async function docShortcuts(page: Page): Promise<readonly ProbeShortcut[]> {
-  await docProbeIn(page)
-  return page.evaluate(() => window.__nerveDocProbe?.shortcuts() ?? [])
+  return readProbe(async () => page.evaluate(() => window.__nerveDocProbe?.shortcuts()), NO_PROBE)
 }
 
 /** 已注册的菜单项（功能区、右键菜单与浮动工具栏，展开子菜单） */
 export async function docMenus(page: Page): Promise<readonly DocProbeMenuItem[]> {
-  await docProbeIn(page)
-  return page.evaluate(() => window.__nerveDocProbe?.menus() ?? [])
+  return readProbe(async () => page.evaluate(() => window.__nerveDocProbe?.menus()), NO_PROBE)
 }
 
 /** 这一页的隐藏与守卫的清单 */
 export async function docPolicy(page: Page): Promise<DocProbePolicy> {
-  await docProbeIn(page)
-  const policy = await page.evaluate(() => window.__nerveDocProbe?.policy)
-  if (policy === undefined)
-    throw new Error('页面里没有文字文档的探针')
-  return policy
+  return readProbe(async () => page.evaluate(() => window.__nerveDocProbe?.policy), NO_PROBE)
 }
 
 /** 屏幕上现在的视图状态（每次现读）；没有主视口时为 undefined */
@@ -248,11 +238,7 @@ export async function docTextIn(page: Page, rect: DocDrawingRect): Promise<strin
 
 /** 这个编辑器的打开自检的结果 */
 export async function docOpenCheck(page: Page): Promise<ProbeOpenCheck> {
-  await docProbeIn(page)
-  const check = await page.evaluate(() => window.__nerveDocProbe?.openCheck)
-  if (check === undefined)
-    throw new Error('页面里没有文字文档的探针')
-  return check
+  return readProbe(async () => page.evaluate(() => window.__nerveDocProbe?.openCheck), NO_PROBE)
 }
 
 /**

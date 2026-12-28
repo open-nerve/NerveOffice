@@ -270,3 +270,8 @@ export function comparableDocContent(snapshotText: string): unknown {
     return content
   return { ...content, body: { ...content.body, textRuns: mergedTextRuns(textRuns) } }
 }
+
+/** 同上，另外去掉段落的 id：新起的一段、撤销时合回去的一段，SDK 都给一个随机的 id，与内容无关 */
+export function contentWithoutParagraphIds(snapshotText: string): unknown {
+  return JSON.parse(JSON.stringify(comparableDocContent(snapshotText)), (key: string, value: unknown) => (key === 'paragraphId' ? undefined : value)) as unknown
+}

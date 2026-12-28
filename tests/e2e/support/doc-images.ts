@@ -175,13 +175,19 @@ export function docImages(snapshotText: string): DocImage[] {
   })
 }
 
+/**
+ * 截图比图片的矩形往里收几像素：选中图片时 SDK 的控制框（蓝色）紧贴着图片的边，图片又可能落在半个像素上（随字体与平台），
+ * 照原样截会把控制框的边带进来，数成图片里的蓝色
+ */
+const SELECTION_FRAME = 2
+
 /** 图片在页面上画出来的红色与蓝色像素、占位的灰线（看真实的截图：WebKit 不让读画布的像素）；画布上还没有这张图片时都是 0 */
 async function imageColors(page: Page, drawingId: string): Promise<{ readonly red: number, readonly blue: number, readonly placeholder: number }> {
   const rect = await docDrawingRect(page, drawingId)
   if (rect === undefined)
     return { red: 0, blue: 0, placeholder: 0 }
-  const { x, y, width, height } = rect
-  const { data } = await sharp(await page.screenshot({ clip: { x, y, width, height }, scale: 'css' })).ensureAlpha().raw().toBuffer({ resolveWithObject: true })
+  const clip = { x: rect.x + SELECTION_FRAME, y: rect.y + SELECTION_FRAME, width: rect.width - 2 * SELECTION_FRAME, height: rect.height - 2 * SELECTION_FRAME }
+  const { data } = await sharp(await page.screenshot({ clip, scale: 'css' })).ensureAlpha().raw().toBuffer({ resolveWithObject: true })
   let red = 0
   let blue = 0
   for (let offset = 0; offset < data.length; offset += 4) {
@@ -200,6 +206,71 @@ export async function expectImagePainted(page: Page, drawingId: string, present 
     const { red, blue } = await imageColors(page, drawingId)
     return present ? red > 10 && blue > 10 : red === 0 && blue === 0
   }, { message: `图片 ${drawingId} ${present ? '画出来了' : '没有画出来'}` }).toBe(true)
+}
+
+/** 快照里一张图片的裁剪、尺寸、角度与绕排 */
+export interface DrawingData {
+  /** 从整张图的四边各裁掉多少，随现在的尺寸算 */
+  readonly srcRect?: { readonly left?: number, readonly top?: number, readonly right?: number, readonly bottom?: number } | null
+  readonly docTransform: { readonly size: { readonly width: number, readonly height: number }, readonly angle?: number }
+  readonly wrapText?: number
+  readonly distT?: number
+  readonly distL?: number
+  readonly distB?: number
+  readonly distR?: number
+}
+
+export function drawingIn(snapshotText: string, drawingId: string): DrawingData {
+  const drawing = (JSON.parse(snapshotText) as { drawings?: Record<string, DrawingData> }).drawings?.[drawingId]
+  if (drawing === undefined)
+    throw new Error(`快照里没有图片 ${drawingId}`)
+  return drawing
+}
+
+/** 样本 rgba-text.png 的样子：上面一半从左到右是红（三分之一）、蓝、浅绿（八分之五起），下面一半全蓝。u、v 是横竖的比例 */
+function rgbaTextColor(u: number, v: number): string {
+  if (v > 1 / 2)
+    return '蓝'
+  if (u < 1 / 3)
+    return '红'
+  return u < 5 / 8 ? '蓝' : '绿'
+}
+
+/** 离两种颜色的交界多近就不看（像素）：交界处两种颜色混在一起 */
+const COLOR_EDGE = 3
+
+/**
+ * 等画出来的正是数据里裁剪之后留下的那一块（图片是 rgba-text.png、没有旋转）：每隔几个像素取一点，按裁剪范围与尺寸算出那里应当是什么颜色，
+ * 与真实的截图比
+ */
+export async function expectCropPainted(page: Page, drawingId: string, message: string): Promise<void> {
+  await expect.poll(async () => {
+    const rect = await docDrawingRect(page, drawingId)
+    if (rect === undefined)
+      return ['没有画出来']
+    const { srcRect, docTransform: { size } } = drawingIn(await docSnapshot(page), drawingId)
+    const { left = 0, top = 0, right = 0, bottom = 0 } = srcRect ?? {}
+    const [fullWidth, fullHeight] = [size.width + left + right, size.height + top + bottom]
+    const clip = { x: Math.ceil(rect.x) + SELECTION_FRAME, y: Math.ceil(rect.y) + SELECTION_FRAME, width: Math.floor(rect.width) - 2 * SELECTION_FRAME - 1, height: Math.floor(rect.height) - 2 * SELECTION_FRAME - 1 }
+    const { data } = await sharp(await page.screenshot({ clip, scale: 'css' })).ensureAlpha().raw().toBuffer({ resolveWithObject: true })
+    const wrong: string[] = []
+    for (let row = 0; row < clip.height; row += 4) {
+      for (let column = 0; column < clip.width; column += 4) {
+        const [x, y] = [clip.x + column + 0.5 - rect.x, clip.y + row + 0.5 - rect.y]
+        const expected = rgbaTextColor((x + left) / fullWidth, (y + top) / fullHeight)
+        const around = [[-COLOR_EDGE, 0], [COLOR_EDGE, 0], [0, -COLOR_EDGE], [0, COLOR_EDGE]] as const
+        if (around.some(([dx, dy]) => rgbaTextColor((x + dx + left) / fullWidth, (y + dy + top) / fullHeight) !== expected))
+          continue
+        const at = (row * clip.width + column) * 4
+        const [r = 0, g = 0, b = 0] = data.subarray(at, at + 3)
+        const painted = r > 150 && g < 80 && b < 100 ? '红' : b > 100 && r < 100 && g < 150 ? '蓝' : g > 170 ? '绿' : `rgb(${r}, ${g}, ${b})`
+        if (painted !== expected)
+          wrong.push(`(${Math.round(x)}, ${Math.round(y)}) 应是${expected}，画的是${painted}`)
+      }
+    }
+    // 差得多时只留几处，报错看得清
+    return wrong.length > 3 ? [`${wrong.length} 处不对`, ...wrong.slice(0, 3)] : wrong
+  }, { message }).toEqual([])
 }
 
 /** 等图片换成占位：图片还在原处，红蓝两色都没有了，画的是占位的灰线 */
@@ -285,9 +356,9 @@ export async function chooseWrapOption(page: Page, label: string): Promise<void>
   await wrapOptions(page).filter({ hasText: label }).click()
 }
 
-/** 图片面板（浮动工具栏的“编辑”打开） */
+/** 图片面板（浮动工具栏的“编辑”打开）：右侧的侧栏；左边的大纲也是这个角色，按名字认 */
 export function imagePanel(page: Page): Locator {
-  return page.getByRole('complementary')
+  return page.getByRole('complementary', { name: '侧边栏' })
 }
 
 /** 图片面板里的环绕方式单选（读选中与否） */

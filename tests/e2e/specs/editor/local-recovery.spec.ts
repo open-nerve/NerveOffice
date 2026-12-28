@@ -24,9 +24,12 @@ test.describe.configure({ timeout: EDITOR_TEST_TIMEOUT })
 /** 核实不了时的说明 */
 const UNREACHABLE = '当前无法连接服务器，本机修改仍保留，联网后可以重新检查'
 
-/** 断着网核实时的说明：Playwright 的 WebKit 这时连读本机草稿的 Worker 脚本也加载不了，说的是读不出来 */
-function offlineReason(browserName: string): string {
-  return browserName === 'webkit' ? '暂时无法读取本机草稿，可以稍后重新检查' : UNREACHABLE
+/**
+ * 断着网核实时的说明。Playwright 的 WebKit 断着网时，读本机草稿的 Worker 脚本载不载得到随版本不同：26.6 载不到，说的是读不出来；
+ * 27.2 载得到，与别的浏览器说的一样
+ */
+function offlineReason(browserName: string): string | RegExp {
+  return browserName === 'webkit' ? new RegExp(`^(?:${UNREACHABLE}|暂时无法读取本机草稿，可以稍后重新检查)$`) : UNREACHABLE
 }
 
 async function documentFor(page: Page, prefix: string) {

@@ -19,7 +19,7 @@ import { expect, test } from '../../support/fixtures.ts'
 import { currentLocalKey, diskSnapshot, readLocalDisk } from '../../support/local-draft.ts'
 import { openLogoutPreview } from '../../support/logout.ts'
 import { loginThroughApi } from '../../support/session.ts'
-import { confirmRecovery, copiedDocumentId, disconnectTab, EDITOR_TEST_TIMEOUT, enterEditing, lostNotice, openAndEnterEditing, openReader, requestEditButton, requestPrompt, saveAndWait, savedContent, saveStatus, statusRegion, takeOverHere, waitForEditorAccess } from '../../support/sheet.ts'
+import { closeWithoutRelease, confirmRecovery, copiedDocumentId, disconnectTab, EDITOR_TEST_TIMEOUT, enterEditing, lostNotice, openAndEnterEditing, openReader, requestEditButton, requestPrompt, saveAndWait, savedContent, saveStatus, statusRegion, takeOverHere, waitForEditorAccess } from '../../support/sheet.ts'
 
 test.describe.configure({ timeout: EDITOR_TEST_TIMEOUT })
 test.use({ viewport: DOC_VIEWPORT })
@@ -78,6 +78,7 @@ async function unsyncedDoc(page: Page, author: TestUser, title: string, text: st
   try {
     await editor.keyboard.insertText(text)
     await expectLocalStream(editor, key, secret, expected)
+    await closeWithoutRelease(editor, documentId)
   }
   finally {
     await editor.close()

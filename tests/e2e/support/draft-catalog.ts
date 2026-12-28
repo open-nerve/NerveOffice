@@ -4,7 +4,7 @@ import { createUser, expireEditLease } from './database.ts'
 import { expect } from './fixtures.ts'
 import { currentLocalKey, diskSnapshot, readLocalDisk } from './local-draft.ts'
 import { loginThroughApi } from './session.ts'
-import { cellOf, createSheetThroughApi, openAndEnterEditing, typeInCell } from './sheet.ts'
+import { cellOf, closeWithoutRelease, createSheetThroughApi, openAndEnterEditing, typeInCell } from './sheet.ts'
 
 export function draftRow(page: Page, documentId: string) {
   return page.locator(`[data-draft-id="${documentId}"]`)
@@ -35,6 +35,7 @@ export async function actualLocalDraft(page: Page, value: string) {
     }).toBe(value)
     await expect(editor.locator('[data-slot="local-save-status"] summary')).toHaveText('已离线，修改已保存在本机')
     expect((await readLocalDisk(editor, key)).draft?.inFlight).toBeNull()
+    await closeWithoutRelease(editor, documentId)
   }
   finally {
     await editor.close()

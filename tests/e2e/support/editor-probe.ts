@@ -18,6 +18,7 @@ import type { Workbook } from './sheet.ts'
 import { contextMenusIn } from '../../../apps/web/src/editor/testing/read-only-entries.ts'
 import { expect } from './fixtures.ts'
 import { pressUniverShortcut } from './keyboard.ts'
+import { readProbe } from './probe-read.ts'
 import { cellOf, sheetCanvas } from './sheet.ts'
 
 export { contentOf } from '../../../apps/web/src/editor/testing/content-compare.ts'
@@ -197,21 +198,21 @@ export interface FacadeOutcome {
   readonly error?: string
 }
 
+const NO_PROBE = '页面里没有编辑器的探针：要跑测试构建（web 的 build:e2e），而且编辑器已经就绪'
+
 /** 页面里的探针；没有时（不是测试构建）直接失败 */
 async function probeIn(page: Page): Promise<void> {
-  await expect.poll(async () => page.evaluate(() => window.__nerveEditorProbe !== undefined), { message: '页面里没有编辑器的探针：要跑测试构建（web 的 build:e2e），而且编辑器已经就绪' }).toBe(true)
+  await expect.poll(async () => page.evaluate(() => window.__nerveEditorProbe !== undefined), { message: NO_PROBE }).toBe(true)
 }
 
 /** 内存里的快照（与编辑器的捕获相同：JSON.stringify(save())） */
 export async function probeSnapshot(page: Page): Promise<string> {
-  await probeIn(page)
-  return page.evaluate(() => window.__nerveEditorProbe?.snapshot() ?? '')
+  return readProbe(async () => page.evaluate(() => window.__nerveEditorProbe?.snapshot()), NO_PROBE)
 }
 
 /** SDK 当前注册的全部快捷键（M2-P6 复核 F1、F2 之后） */
 export async function probeShortcuts(page: Page): Promise<readonly ProbeShortcut[]> {
-  await probeIn(page)
-  return page.evaluate(() => window.__nerveEditorProbe?.shortcuts() ?? [])
+  return readProbe(async () => page.evaluate(() => window.__nerveEditorProbe?.shortcuts()), NO_PROBE)
 }
 
 /**
@@ -318,13 +319,13 @@ export async function setCellValue(page: Page, a1: string, value: string | numbe
 
 /** 命令日志：序号大于 after 的各条 */
 export async function probeCommands(page: Page, after = 0): Promise<readonly ProbeCommand[]> {
-  return page.evaluate(since => window.__nerveEditorProbe?.commands(since) ?? [], after)
+  return readProbe(async () => page.evaluate(since => window.__nerveEditorProbe?.commands(since), after), NO_PROBE)
 }
 
 /** 命令日志当前的最后一个序号：之后的操作从这里开始看 */
 export async function commandMark(page: Page): Promise<number> {
-  await probeIn(page)
-  return page.evaluate(() => window.__nerveEditorProbe?.commands().at(-1)?.seq ?? 0)
+  const last = await readProbe(async () => page.evaluate(() => window.__nerveEditorProbe?.commands().slice(-1)), NO_PROBE)
+  return last[0]?.seq ?? 0
 }
 
 /** 等到 mark 之后的命令日志里出现符合 expected 的一条（例如某条命令已被尝试、已被取消、已执行完） */
@@ -404,8 +405,7 @@ export async function cellRect(page: Page, a1: string): Promise<CellRect> {
 
 /** 当前工作表里选中的图片有几张 */
 export async function activeImageCount(page: Page): Promise<number> {
-  await probeIn(page)
-  return page.evaluate(() => window.__nerveEditorProbe?.univerAPI.getActiveWorkbook().getActiveSheet().getActiveImages().length ?? 0)
+  return readProbe(async () => page.evaluate(() => window.__nerveEditorProbe?.univerAPI.getActiveWorkbook().getActiveSheet().getActiveImages().length), NO_PROBE)
 }
 
 /** 编辑器现在的视图：当前工作表、左上角可见的行列、选区与主单元格（M3-P2 设计 §3.3：模式切换、"有更新"的重建前后保留它） */
