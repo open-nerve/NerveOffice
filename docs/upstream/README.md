@@ -113,6 +113,8 @@ M0 各 Phase、M1、M2 与 M3 发现、需要报告给 Univer 上游的问题，
 | [UR-090](UR-090-lone-floating-image-jumps-down.md) | 文字文档：浮动图片单独占一段时，横着拖、缩放之后往下跳一截 | M6-P6（第二次复验） | 不打补丁：平台把占位留在图片自己的一段里，拖得更远的照旧；单元测试与浏览器用例核对，处理之前失败。表格下面有两张图片各占一段的一种没有处理 | 公开 issue | 草稿 | — |
 | [UR-091](UR-091-feature-search-misses-items-until-selection-changes.md) | 文字文档：点一下正文再打开“搜索功能”，粗体、字号、对齐、列表、标题等 37 项搜不到 | M6-P6（第二次复验） | docs-ui 补丁修正（需求方 2026-12-28 决定，DEF-114）：这些项的禁用条件一订阅就按现在的选区先算一次；docs-ui 真实菜单项的单元测试与浏览器用例，补丁之前失败。表格没有这个问题 | 公开 issue | 草稿 | — |
 | [UR-092](UR-092-replace-panel-keeps-previous-word.md) | 替换面板：查找词改了，200 毫秒之内又有别的更新，匹配还是旧词的，“替换全部”换掉的是旧词。两类编辑器共用 | M6-P6（Codex 评审） | 还没有处理：要改 find-replace 已有的补丁，等需求方定（DEF-116） | 公开 issue | 草稿 | — |
+| [UR-093](UR-093-cut-deletes-when-clipboard-refused-or-text-moved.md) | 文字文档与表格的单元格编辑器：剪切时浏览器拒绝写剪贴板，内容照删；写还没完成就接着打字，会多删没选中的字 | M6-P6（Codex 评审） | 还没有处理：要改 docs-ui、ui 已有的补丁，等需求方定（DEF-117） | 公开 issue | 草稿 | — |
+| [UR-094](UR-094-flipped-image-crops-the-other-side.md) | 表格：翻转过的图片，在画面上裁左边，少掉的是右边；上下翻转同样 | M6-P6（Codex 评审） | 还没有处理：要改 drawing-ui、engine-render 已有的补丁，等需求方定（DEF-118） | 公开 issue | 草稿 | — |
 
 ## 提交之前要确认的事
 
