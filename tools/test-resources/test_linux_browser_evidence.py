@@ -15,14 +15,16 @@ def report(count=1):
                                   for unused in range(count)]}]}
 
 
-def full_report(browser='webkit', passed=2, skipped=1, projects=None):
+def full_report(browser='webkit', passed=2, skipped=1, projects=None, part=None):
+    """part 是 E2E_PART：Playwright 把第几片写在报告的 config.shard 里，没有分片时是 null"""
     projects = list(projects or [browser, 'crash-' + browser] + (['restart'] if browser == 'chromium' else []))
+    shard = part.split(':')[1].split('/') if part is not None and part.startswith('browsers:') else None
     def case(project, index, outcome):
         status = 'expected' if outcome == 'passed' else 'skipped'
         return {'title': '%s %d' % (outcome, index), 'file': 'editor/sample.spec.ts', 'ok': True,
                 'tests': [{'projectName': project, 'expectedStatus': outcome, 'status': status,
                            'results': [{'status': outcome, 'retry': 0}]}]}
-    return {'config': {}, 'errors': [],
+    return {'config': {'shard': None if shard is None else {'total': int(shard[1]), 'current': int(shard[0])}}, 'errors': [],
             'stats': {'expected': passed * len(projects), 'unexpected': 0, 'flaky': 0, 'skipped': skipped},
             'suites': [{'specs': [], 'suites': [{'specs': [case(project, index, 'passed') for project in projects for index in range(passed)]
                                                          + [case(projects[0], index, 'skipped') for index in range(skipped)]}]}]}
@@ -97,16 +99,22 @@ class EvidenceTests(unittest.TestCase):
 
     def test_full_result_lists_platform_skips_and_requires_every_project_of_that_part(self):
         for browser, parts in PARTS.items():
-            for group, (unused, unused_part, projects) in zip(subject.linux_profile(browser), parts):
+            for group, (unused, part, projects) in zip(subject.linux_profile(browser), parts):
                 with self.subTest(group=group['name']):
-                    outcome = subject.validate_group(full_report(browser, projects=projects), group)
+                    outcome = subject.validate_group(full_report(browser, projects=projects, part=part), group)
                     self.assertEqual(outcome['projects'], {name: {'passed': 2, 'skipped': 1 if name == projects[0] else 0} for name in projects})
                     self.assertEqual(outcome['skipped'], [{'project': projects[0], 'file': 'editor/sample.spec.ts', 'title': 'skipped 0'}])
         # 一段里跑到了别的段的项目、或者少跑了自己的，都不算
         first, *unused_shards, after = subject.linux_profile('webkit')
         for group, projects in ((first, ('webkit', 'crash-webkit')), (first, ('crash-webkit',)), (after, ('webkit',)), (after, ('crash-webkit', 'webkit'))):
             with self.subTest(group=group['name'], projects=projects), self.assertRaisesRegex(ValueError, 'test-results-project'):
-                subject.validate_group(full_report('webkit', projects=projects), group)
+                subject.validate_group(full_report('webkit', projects=projects, part=group['part']), group)
+        # 三片的项目都叫 webkit，条数只能与自己那份比：放错了片的报告按报告里写的第几片认出来（P4 收官前评审 CX10）
+        second = unused_shards[0]
+        for group, part, projects in ((second, 'browsers:1/3', ('webkit',)), (first, 'browsers:1/2', ('webkit',)), (first, None, ('webkit',)),
+                                      (after, 'browsers:1/3', ('crash-webkit',)), (subject.linux_profile('chromium')[0], 'browsers:1/3', None)):
+            with self.subTest(group=group['name'], part=part), self.assertRaisesRegex(ValueError, 'test-results-shard'):
+                subject.validate_group(full_report(group['browser'], projects=projects, part=part), group)
         group = subject.linux_profile('chromium')[0]
         def broken(change):
             value = full_report('chromium'); change(value); return value
@@ -392,8 +400,8 @@ class EvidenceTests(unittest.TestCase):
     def test_full_collection_records_what_ran_and_keeps_failed_evidence(self):
         for name in ('passed', 'failed'):
             root = self.root / ('owned-' + name); output = self.root / ('out-' + name); output.mkdir()
-            for index, (part, unused, projects) in enumerate(PARTS['webkit']):
-                value = full_report('webkit', projects=projects); failed = name == 'failed' and index == 0
+            for index, (part, shard, projects) in enumerate(PARTS['webkit']):
+                value = full_report('webkit', projects=projects, part=shard); failed = name == 'failed' and index == 0
                 if name == 'failed' and part == 'webkit-after':
                     break  # 浏览器项目有一片没通过，崩溃项目没跑
                 if failed:

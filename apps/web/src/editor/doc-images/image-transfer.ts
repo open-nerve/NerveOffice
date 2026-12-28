@@ -17,12 +17,14 @@ export interface DocImageTransferOptions {
   readonly container: HTMLElement
   /** 粘贴进来的只有文件；不给时（阅读）不管粘贴，由 SDK 按权限拒绝 */
   readonly paste?: ((files: readonly File[]) => void) | undefined
+  /** 这一次粘贴只收文字（按的是“仅保留文本”）：不当图片收，由剪贴板服务的入口说明 */
+  readonly plainText?: (() => boolean) | undefined
   /** 拖进来了文件，point 是松手的地方 */
   readonly drop: (files: readonly File[], point: ClientPoint) => void
 }
 
 /** 开始监听；交回停下 */
-export function watchDocImageTransfer({ unitId, container, paste, drop }: DocImageTransferOptions): () => void {
+export function watchDocImageTransfer({ unitId, container, paste, plainText, drop }: DocImageTransferOptions): () => void {
   const page = container.ownerDocument
   const take = (event: Event): void => {
     event.preventDefault()
@@ -30,7 +32,7 @@ export function watchDocImageTransfer({ unitId, container, paste, drop }: DocIma
   }
   const onPaste = (event: ClipboardEvent): void => {
     const data = event.clipboardData
-    if (paste === undefined || event.defaultPrevented || data === null || !isDocHiddenInput(event.target, unitId))
+    if (paste === undefined || event.defaultPrevented || data === null || !isDocHiddenInput(event.target, unitId) || plainText?.() === true)
       return
     const files = Array.from(data.files)
     if (!pastesOnlyFiles({ html: data.getData('text/html'), internalJson: data.getData(DOC_FRAGMENT_TYPE), files }))

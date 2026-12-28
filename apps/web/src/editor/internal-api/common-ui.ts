@@ -2,7 +2,7 @@
 // 走得到的同目录文件不引用表格与公式的包（registry.test.ts 核对），文字文档的分块才不带它们。每一项在 registry.ts 登记；这个文件只写再导出
 export { contextMenuHosts } from './context-menu.ts'
 export type { DocPastePayload } from './doc-clipboard.ts'
-export { DOC_FRAGMENT_TYPE, dropDocFragment, hookDocClipboard, interceptDocPaste, replaceDocHtmlConverter, transformCopiedHtml, undoBrokenDocPaste } from './doc-clipboard.ts'
+export { DOC_FRAGMENT_TYPE, dropDocFragment, hookDocClipboard, interceptDocPaste, plainDocPasteNext, replaceDocHtmlConverter, transformCopiedHtml, undoBrokenDocPaste } from './doc-clipboard.ts'
 export { openDocDialog } from './doc-dialog.ts'
 export { docDrawingRect, docTextIn, laidOutLines } from './doc-drawing-rect.ts'
 export { keepCaretOnLateFind } from './doc-find.ts'

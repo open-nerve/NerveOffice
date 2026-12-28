@@ -1,5 +1,6 @@
 // 夹在 HTML 里的图片（inline-images.ts，M6-P4 S6 spec §5.4）
-import { describe, expect, it } from 'vitest'
+import { ASSET_MAX_BYTES } from '@nerve-office/contracts'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { readPasteHtml } from './html-blocks.ts'
 import { inlineImages as imagesToUpload } from './inline-images.ts'
 
@@ -19,6 +20,8 @@ function converted(html: string) {
   return { images, lostImages }
 }
 const inlineImages = (html: string) => imagesToUpload(html, false)
+
+afterEach(() => vi.restoreAllMocks())
 
 describe('夹在 HTML 里的图片', () => {
   it('没有 data: 图片的不动', () => {
@@ -75,6 +78,22 @@ describe('夹在 HTML 里的图片', () => {
     const inline = inlineImages(Array.from({ length: 12 }, () => image('png', encoded())).join(''))
     expect(inline?.files).toHaveLength(10)
     expect(converted(inline?.replace(Array.from({ length: 10 }, () => ({ source: '/a', width: 9, height: 9 }))) ?? '')).toEqual({ images: Array.from({ length: 10 }).fill('/a 9×9'), lostImages: 2 })
+  })
+
+  it('收满 10 张就不再解码后面的：图多的长文里，它们只会占内存', () => {
+    const data = encoded(1200)
+    const decode = vi.spyOn(globalThis, 'atob')
+    expect(inlineImages(image('png', data).repeat(12))?.files).toHaveLength(10)
+    expect(decode).toHaveBeenCalledTimes(10)
+  })
+
+  it('比上传的上限还大的不解码、不占一张的位置，算没有带进来的', () => {
+    const huge = 'A'.repeat(Math.ceil((ASSET_MAX_BYTES + 3) / 3) * 4)
+    const decode = vi.spyOn(globalThis, 'atob')
+    const inline = inlineImages(`${image('png', huge)}${image('png', encoded(1200))}`)
+    expect(inline?.files.map(file => file.size)).toEqual([1200])
+    expect(decode).toHaveBeenCalledOnce()
+    expect(converted(inline?.replace([{ source: '/a', width: 9, height: 9 }]) ?? '')).toEqual({ images: ['/a 9×9'], lostImages: 1 })
   })
 
   it('base64 里的换行与百分号转义照样认', () => {

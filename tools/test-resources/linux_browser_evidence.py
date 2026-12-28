@@ -287,8 +287,12 @@ def validate_results(value, count):
 
 
 def validate_full(value, browser, part=None):
-    """全套：条数随用例增减，不写死。这一段的每个项目都要跑到，全部首次通过；按平台跳过的逐条列出来给人看。"""
+    """全套：条数随用例增减，不写死。这一段的每个项目都要跑到，全部首次通过；按平台跳过的逐条列出来给人看。
+    分了片的，几片的项目同名、条数只能与自己那份报告比，所以另按报告里写的第几片核对（Playwright 写在 config.shard，没有分片时是空的）。"""
     report_safety._configuration(json.dumps(value))
+    shard = re.fullmatch(r'browsers:(\d+)/(\d+)', part or '')
+    if value.get('config', {}).get('shard') != (None if shard is None else {'current': int(shard[1]), 'total': int(shard[2])}):
+        raise ValueError('test-results-shard')
     stats = value.get('stats', {})
     if value.get('errors') or any(stats.get(key) != 0 for key in ('unexpected', 'flaky')):
         raise ValueError('test-results-failed')

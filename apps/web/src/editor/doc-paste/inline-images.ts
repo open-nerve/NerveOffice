@@ -2,6 +2,7 @@
 // 只传转换时会放进正文的（html-blocks.ts 的 imagesForBody）：不显示的、单元格里的传了也用不上。传不上的（格式不支持、太大、数据是坏的、
 // 超过张数）留着原来的地址，由转换计入“没有带进来的”。在解析出来的副本上改，不挂到页面上；外站的地址不请求
 import type { UploadedDocImage } from '../doc-images/image-flow.ts'
+import type { DataImage } from './data-images.ts'
 import { IMAGE_INPUT_FILE_LIMIT } from '../images/image-input-policy.ts'
 import { dataImage } from './data-images.ts'
 import { imagesForBody } from './html-blocks.ts'
@@ -18,10 +19,15 @@ export function inlineImages(html: string, intoCell: boolean): InlineImages | un
   if (!/data:image\//i.test(html))
     return undefined
   const page = new DOMParser().parseFromString(html, 'text/html')
-  const found = imagesForBody(page.body, intoCell).flatMap((element) => {
+  const found: { readonly element: HTMLImageElement, readonly image: DataImage }[] = []
+  for (const element of imagesForBody(page.body, intoCell)) {
+    // 收满就停：后面的不上传，也就不解码
+    if (found.length === IMAGE_INPUT_FILE_LIMIT)
+      break
     const image = dataImage(element.getAttribute('src'))
-    return image === undefined ? [] : [{ element, image }]
-  }).slice(0, IMAGE_INPUT_FILE_LIMIT)
+    if (image !== undefined)
+      found.push({ element, image })
+  }
   if (found.length === 0)
     return undefined
   return {

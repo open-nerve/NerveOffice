@@ -178,6 +178,19 @@ describe('只有图片文件', () => {
     expect(written).toEqual([])
   })
 
+  it('按快捷键“仅保留文本”（事件里没有写明方式，由 SDK 记着）：同样不收图片；只管这一次', async () => {
+    const { service, paste, stream, insertFiles, notify } = open()
+    service.setNextPasteMode('text')
+    await expect(paste({ files })).resolves.toBe(false)
+    expect(notify.mock.calls).toEqual([[DOC_PASTE_TEXTS.nothing]])
+    service.setNextPasteMode('text')
+    await expect(paste({ files, text: '文字' })).resolves.toBe(true)
+    expect(stream()).toBe('甲文字乙\r\n')
+    expect(insertFiles).not.toHaveBeenCalled()
+    await expect(paste({ files })).resolves.toBe(true)
+    expect(insertFiles.mock.calls).toEqual([['paste', files]])
+  })
+
   it('图片插件没有注册时说明没有可粘贴的', async () => {
     const { paste, notify } = open({ images: false })
     await expect(paste({ files })).resolves.toBe(false)
@@ -261,6 +274,40 @@ describe('夹带 data: 图片的 HTML', () => {
     expect(written).toEqual([])
   })
 
+  it('上传期间只改了选中的字的格式：选区与文字都没变，同样不粘贴——贴上去会盖掉刚改的', async () => {
+    const { doc, paste, written, upload, committed, notify, select } = open()
+    // 没有这个列表时 core 不收只改样式的；真的文档都有
+    Object.assign(doc.snapshot().body ?? {}, { textRuns: [] })
+    select(0, 1)
+    const uploading = deferred<readonly UploadedDocImage[]>()
+    upload.mockReturnValueOnce(uploading.promise)
+    await paste({ html: `<p>丙${DATA_IMAGE}</p>` })
+    const bold = new TextX()
+    bold.push({ t: TextXActionType.RETAIN, len: 1, body: { dataStream: '', textRuns: [{ st: 0, ed: 1, ts: { bl: 1 } }] } })
+    doc.mutate(JSONX.getInstance().editOp(bold.serialize()), null)
+    expect(doc.snapshot().body?.textRuns, '前提：加粗了').toMatchObject([{ st: 0, ed: 1, ts: { bl: 1 } }])
+    expect(doc.selections(), '前提：选区没有动').toEqual([[0, 1]])
+    uploading.resolve([{ source: ASSET, width: 30, height: 20 }])
+    await vi.waitFor(() => expect(committed.mock.calls).toEqual([[false]]))
+    expect(notify.mock.calls).toEqual([[DOC_PASTE_TEXTS.moved]])
+    expect(written).toEqual([])
+  })
+
+  it('按快捷键“仅保留文本”：只收文字，不上传', async () => {
+    const { service, paste, stream, upload } = open()
+    service.setNextPasteMode('text')
+    await expect(paste({ html: `<p>丙${DATA_IMAGE}</p>`, text: '丙' })).resolves.toBe(true)
+    expect(upload).not.toHaveBeenCalled()
+    expect(stream()).toBe('甲丙乙\r\n')
+  })
+
+  it.each(['hidden', 'style="display:none"'])('网页里整组藏起来的行（%s）：里面的字不带进来，图片也不上传', async (attribute) => {
+    const { paste, stream, upload } = open()
+    await expect(paste({ html: `<p>丙</p><table><tbody ${attribute}><tr><td>藏${DATA_IMAGE}</td></tr></tbody></table>` })).resolves.toBe(true)
+    expect(upload).not.toHaveBeenCalled()
+    expect(stream()).toBe('甲丙乙\r\n')
+  })
+
   it('只夹带占位图：不用上传，当即粘贴，不说', async () => {
     const { paste, stream, upload, notify } = open()
     await expect(paste({ html: `<p>丙<img src="data:image/gif;base64,${btoa('x'.repeat(40))}"></p>` })).resolves.toBe(true)
@@ -327,6 +374,18 @@ describe('粘贴选项换一种方式', () => {
   })
 })
 
+describe('网页的编号从 0 开始', () => {
+  it('中途从 0 重新编的照样：写进文档的起点还在，后面的接着编', async () => {
+    const { paste, written, select } = open()
+    select(0)
+    await expect(paste({ html: '<ol start="7"><li>甲</li><li value="0">乙</li><li>丙</li></ol>' })).resolves.toBe(true)
+    const bullets = written[0]?.body?.paragraphs?.flatMap(({ bullet }) => bullet === undefined ? [] : [bullet])
+    // SDK 的起点从 0 数：7 是 6，0 是 -1；接着编的不写
+    expect(bullets?.map(({ startNumber }) => startNumber)).toEqual([6, -1, undefined])
+    expect(new Set(bullets?.map(({ listId }) => listId)).size).toBe(1)
+  })
+})
+
 describe('粘贴不成', () => {
   it('什么也不剩：命令执行前取消（SDK 会把选中的文字删掉），说明少了什么', async () => {
     const { paste, written, stream, select, notify } = open()
@@ -343,6 +402,22 @@ describe('粘贴不成', () => {
     await expect(paste({ html: Array.from({ length: 3 }).fill(`<p>${THIRD_IMAGE}</p>`).join('<p><br></p>') })).resolves.toBe(false)
     expect(stream()).toBe('甲乙\r\n')
     expect(notify.mock.calls).toEqual([[`${DOC_PASTE_TEXTS.nothing}${DOC_PASTE_TEXTS.images(3)}`]])
+  })
+
+  it.each([
+    ['整行，贴一张本平台的图片', '二', { spanEntireRow: true }, { internalJson: docFragment({ body: { dataStream: '\b', customBlocks: [{ startIndex: 0, blockId: 'd' }] }, drawings: { d: { drawingType: 0, source: ASSET, docTransform: { size: { width: 80, height: 60 } } } } }) }, DOC_PASTE_TEXTS.cellImages],
+    ['整张表格，贴几段外站的图片', '四', { spanEntireTable: true }, { html: Array.from({ length: 3 }).fill(`<p>${THIRD_IMAGE}</p>`).join('<p><br></p>') }, DOC_PASTE_TEXTS.images(3)],
+  ] as const)('选中%s：清洗之后什么也不剩，不写进文档，原来的格子都在（SDK 会补一个段落结尾、把它们换掉）', async (_name, last, span, content, lost) => {
+    const dataStream = `${tableOf(['一', '二'], ['三', '四'])}后面的字\r\n`
+    const { doc, paste, written, stream, selectCells, notify } = open({ dataStream })
+    selectCells('一', last, span)
+    const before = structuredClone(doc.snapshot().tableSource)
+    await expect(paste(content)).resolves.toBe(false)
+    expect(written).toEqual([])
+    expect(stream()).toBe(dataStream)
+    expect(doc.snapshot().tableSource).toEqual(before)
+    expect(notify.mock.calls).toEqual([[`${DOC_PASTE_TEXTS.nothing}${lost}`]])
+    expect(doc.undo()).toBe(false)
   })
 
   it('写到一半出错（SDK 排不出来）：正文退回粘贴之前，刚打的字还在；只说没有变，不说少了什么', async () => {

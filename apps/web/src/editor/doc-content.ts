@@ -18,7 +18,7 @@ import { installDocImages } from './doc-images/image-policy.ts'
 import { watchDocImageTransfer } from './doc-images/image-transfer.ts'
 import { installDocLinks } from './doc-links/link-policy.ts'
 import { installDocPaste } from './doc-paste/paste-policy.ts'
-import { hideDeadDocMenuItems, keepDocImageCrops } from './internal-api/common-ui.ts'
+import { hideDeadDocMenuItems, keepDocImageCrops, plainDocPasteNext } from './internal-api/common-ui.ts'
 import { DOC_READ_ONLY_MESSAGE, DOC_UNSUPPORTED_MESSAGE } from './profile/doc-locale.ts'
 
 export interface DocContentOptions extends DocImagesOptions {
@@ -54,6 +54,7 @@ export function installDocContent(univer: Univer, univerAPI: FUniver, options: D
     unitId,
     container,
     paste: images === undefined ? undefined : files => images.insertFiles('paste', files),
+    plainText: () => plainDocPasteNext(univer),
     drop: (files, point) => {
       if (images === undefined)
         notify(access === 'read' ? DOC_READ_ONLY_MESSAGE : DOC_UNSUPPORTED_MESSAGE)

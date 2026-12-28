@@ -728,22 +728,22 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
     evidence: '1.0.1 docs-ui 的 lib/es/index.js：DocSelectionRenderController 在触屏上点一下正文时，先 getTransformer().clearSelectedObjects()，再 setCursorManually(offsetX, offsetY, true, true, { strict: false })，坐标以画布的左上角为准；它当即写进选区服务、键盘焦点回到隐藏输入框（_shouldPreserveExternalFocus 时除外）',
     regression: `单元测试 internal-api/doc-view.test.ts、doc-images/image-policy.test.ts；${DOC_TRANSFER_REGRESSION}`,
   },
-  ...['interceptDocPaste', 'DocPastePayload', 'replaceDocHtmlConverter', 'undoBrokenDocPaste', 'hookDocClipboard', 'transformCopiedHtml', 'DOC_FRAGMENT_TYPE', 'dropDocFragment'].map(name => ({
+  ...['interceptDocPaste', 'plainDocPasteNext', 'DocPastePayload', 'replaceDocHtmlConverter', 'undoBrokenDocPaste', 'hookDocClipboard', 'transformCopiedHtml', 'DOC_FRAGMENT_TYPE', 'dropDocFragment'].map(name => ({
     name,
     origin: '平台对文字文档的剪贴板服务（@univerjs/docs-ui 的 IDocClipboardService）与复制成 HTML 的导出服务（DocHtmlExportService）的窄封装（Facade 之外；经不连带表格的界面出口 common-ui.ts）',
     sdk: {
-      '@univerjs/core': ['IDisposable', 'IDocumentBody', 'IDocumentData', 'Injector', 'IUndoRedoService', 'JSONXActions', 'toDisposable', 'Univer'],
+      '@univerjs/core': ['IDisposable', 'IDocumentBody', 'IDocumentData', 'Injector', 'IUndoRedoItem', 'IUndoRedoService', 'JSONXActions', 'toDisposable', 'Univer'],
       '@univerjs/docs': ['DocSelectionManagerService', 'DocStateChangeManagerService', 'DocStateEmitService', 'transformDocumentTextRanges'],
       '@univerjs/docs-ui': ['DocHtmlExportService', 'IDocClipboardHook', 'IDocClipboardService'],
     },
-    purpose: '文字文档的粘贴与复制（M6-P4 S5 spec §3、S6 spec §2）。interceptDocPaste 在服务实例上包一层 legacyPaste：键盘、右键、段落把手与“粘贴选项”最后都到这一个方法（浏览器不给用剪贴板接口、贴本页内存里那一份时除外），只有图片文件的交给平台的图片流程，夹带图片的先上传。replaceDocHtmlConverter 换掉服务私有的 HTML 转换器（_htmlToUDM）：SDK 的转换丢内容、编号与链接会错位，多行代码块会让整份文档存不了（P4 设计 §2.4）；字段不在时抛错。undoBrokenDocPaste 包一层服务私有的 _paste（每条路都经过，同步）：排版抛出来的错误它自己接住、只交回 false，这时正文已经改了，平台看历史多了一项，就用 rollback 退回粘贴之前，被它清空的重做放回一项；方法不在时抛错。hookDocClipboard 挂上钩子：写进文档之前清洗正文与随它的数据，复制时改对片段的下标；不登记 onBeforePasteImage，SDK 就不先拆 HTML 里的 data: 图片。transformCopiedHtml 在复制成 HTML 之前把几格的下标改对，字体、颜色与地址换成规范的写法（UR-014）。DOC_FRAGMENT_TYPE 用来认出本平台复制的内容（随带的图片文件不当成要插的图片）；dropDocFragment 在夹带的图片上传好之后去掉 HTML 注释里的片段：那里面还是原来的地址，SDK 有它就不看换过地址的 HTML',
+    purpose: '文字文档的粘贴与复制（M6-P4 S5 spec §3、S6 spec §2）。interceptDocPaste 在服务实例上包一层 legacyPaste：键盘、右键、段落把手与“粘贴选项”最后都到这一个方法（浏览器不给用剪贴板接口、贴本页内存里那一份时除外），只有图片文件的交给平台的图片流程，夹带图片的先上传；“仅保留文本”的快捷键把方式先记在服务上（私有字段 _nextPasteMode），分流要按方式来，所以在这一层取走、写明，字段不在时抛错；plainDocPasteNext 给捕获阶段的监听看接着来的这一次是不是只收文字。replaceDocHtmlConverter 换掉服务私有的 HTML 转换器（_htmlToUDM）：SDK 的转换丢内容、编号与链接会错位，多行代码块会让整份文档存不了（P4 设计 §2.4）；字段不在时抛错。undoBrokenDocPaste 包一层服务私有的 _paste（每条路都经过，同步）：排版抛出来的错误它自己接住、只交回 false，这时正文已经改了，平台看历史多了一项，就用 rollback 退回粘贴之前，再把历史（core 的 LocalUndoRedoService 的私有字段 _undoStacks、_redoStacks）照写之前的放回去、重数步数（_updateStatus）；方法、字段不在时抛错。hookDocClipboard 挂上钩子：写进文档之前清洗正文与随它的数据，复制时改对片段的下标；不登记 onBeforePasteImage，SDK 就不先拆 HTML 里的 data: 图片。transformCopiedHtml 在复制成 HTML 之前把几格的下标改对，字体、颜色与地址换成规范的写法（UR-014）。DOC_FRAGMENT_TYPE 用来认出本平台复制的内容（随带的图片文件不当成要插的图片）；dropDocFragment 在夹带的图片上传好之后去掉 HTML 注释里的片段：那里面还是原来的地址，SDK 有它就不看换过地址的 HTML',
     evidence: [
-      '1.0.1 docs-ui 的 lib/es/index.js：DocClipboardController 收到 paste 事件之后、DocClipboardService.pasteFromClipboard 读完剪贴板之后，都经 this 调用 legacyPaste({ html, text, internalJson, files, unitId, mode })；supportClipboard 为假时 pasteFromClipboard 直接用 _memoryClipboardData，不经过它；“下一次按纯文本”的标记在它里面同步取走，所以要交给 SDK 的当即就交；',
+      '1.0.1 docs-ui 的 lib/es/index.js：DocClipboardController 收到 paste 事件之后、DocClipboardService.pasteFromClipboard 读完剪贴板之后，都经 this 调用 legacyPaste({ html, text, internalJson, files, unitId, mode })；supportClipboard 为假时 pasteFromClipboard 直接用 _memoryClipboardData，不经过它；按 Ctrl/Cmd+Shift+V 时 DocClipboardController 先调 setNextPasteMode(\'text\')，legacyPaste 里没有写明方式的才取它，取完还原成 source；',
       '_genDocDataFromHtmlAndText 的次序是内部片段、HTML 注释里的片段、本页刚复制的那一份，都没有时才用 _htmlToUDM.convert(html, { unitId })，每次现取这个字段；粘贴选项切换方式（changePasteMode）撤销之后重新粘贴，也经过它；',
-      '_paste 依次调用各钩子的 onBeforePaste(body, { documentData, targetUnitId })，以交回的正文与 documentData 的其余部分执行 doc.command.inner-paste，不能取消；',
+      '_paste 依次调用各钩子的 onBeforePaste(body, { documentData, targetUnitId })，以交回的正文与 documentData 的其余部分执行 doc.command.inner-paste，不能取消；钩子之后、执行之前，没有文字选区（只选中了几格）时 ensureParagraphAtStructuralGap 给正文就地补一个段落结尾，空的也补，所以空不空要在钩子里记下；',
       '有钩子登记了 onBeforePasteImage 时，_preparePaste 先经 _uploadBase64ImagesInHtml 逐张拆 HTML 里的 data: 图片，dataUrlToFile 只认“data:类型,”与“data:类型;base64,”，别的写法抛错，整次粘贴没有做成；没有登记时跳过这一步，剪贴板里的图片文件也不收；',
       '_paste 用 try 包着 syncExecuteCommand，接住之后记一行“clipboard is empty.”、交回 false，不退回；core 的 CommandService 在命令抛错时不清掉执行栈上的这一项，接着执行的变更都带上它的 trigger、记进历史（_attachMutationTrigger），所以退回的变更写明 noHistory；rollback(id, unitId) 核对最后一项的 id 之后弹出、执行它的 undoMutations，不放进重做；',
-      '粘贴的变更不带 debounce，当即成为历史的最后一项，pushUndoRedo 同时清空重做；changePasteMode 先执行撤销、再重新粘贴，没有做成时执行重做，要的正是刚撤销的那一项；',
+      '粘贴的变更不带 debounce，当即成为历史的最后一项，pushUndoRedo 同时清空重做，超过 50 步时挤掉最早的一步，rollback 都不还原、也不重数步数；changePasteMode 先执行撤销、再重新粘贴，没有做成时执行重做，要的正是刚撤销的那一项；',
       '复制时把选中的几段拼成一份之后调用 onCopyDocData(data, { sourceDocuments })；DocHtmlExportService 先深拷贝再依次经过登记的转换（在 onCopyDocData 之前，各份分开写）；',
       'embedInternalClipboardFragment 把片段编码之后写在 HTML 开头的注释里，extractInternalClipboardFragmentFromHtml 按同一种写法找出来',
     ].join(''),

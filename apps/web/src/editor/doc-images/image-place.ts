@@ -89,24 +89,48 @@ export interface DocImagePlaceTracker {
   readonly stop: () => void
 }
 
-/** 跟着正文的变更走，直到 stop */
+/** 正文是某个样子时，位置与开始时的选区在哪里 */
+interface Tracked {
+  readonly at: number
+  /** 要换掉的文字的末尾；不换时与 at 相同 */
+  readonly end: number
+  readonly followed: readonly DocImageSelection[] | undefined
+}
+
+/** 之前的样子最多记这么多个 */
+const REMEMBERED = 20
+
+/**
+ * 跟着正文的变更走，直到 stop。盖住位置的一截被删掉、换掉之后，位置只能落在删掉的地方；撤销了、没贴成退回去了，正文又变回原来的样子时，只照变更
+ * 换算会落到那一截的头上。所以删掉之前记下正文的样子与那时的位置，变回来就照那时的放
+ */
 export function trackDocImagePlace(place: DocImagePlace, { dataStream, selections, onEdit }: DocImagePlaceTracking): DocImagePlaceTracker {
   const textAt = (start: number, end: number): string | undefined => dataStream()?.slice(start, end)
   const same = (one: readonly DocImageSelection[], other: readonly DocImageSelection[]): boolean =>
     one.length === other.length && one.every((item, index) => item.start === other[index]?.start && item.end === other[index].end)
-  let { at, ownParagraph } = place
-  let end = at + place.replaced
-  let text = textAt(at, end)
-  let followed: readonly DocImageSelection[] | undefined = selections()
+  let tracked: Tracked = { at: place.at, end: place.at + place.replaced, followed: selections() }
+  let { ownParagraph } = place
+  let text = textAt(tracked.at, tracked.end)
+  let stream = dataStream()
+  const remembered = new Map<string, Tracked>()
   const stop = onEdit((actions) => {
-    // 正好在插入位置打的字排在图片后面：图片放在开始时光标所在的地方
-    at = docOffsetAfter(actions, at)
-    end = docOffsetAfter(actions, end)
-    // 选区也换算：按旧的偏移比，移走之后正好停在同一个偏移上会算成没动过
-    followed = followed?.map(selection => ({ start: docOffsetAfter(actions, selection.start), end: docOffsetAfter(actions, selection.end) }))
+    const after = (offset: number): number => docOffsetAfter(actions, offset)
+    // 位置前面或后面的那个字没有了：删掉的一截挨着它，或者盖住了它
+    const lost = [tracked.at, tracked.end].some(offset => [offset - 1, offset + 1].some(beside => after(beside) === after(offset)))
+    if (lost && stream !== undefined && remembered.size < REMEMBERED)
+      remembered.set(stream, tracked)
+    stream = dataStream()
+    tracked = remembered.get(stream ?? '') ?? {
+      // 正好在插入位置打的字排在图片后面：图片放在开始时光标所在的地方
+      at: after(tracked.at),
+      end: after(tracked.end),
+      // 选区也换算：按旧的偏移比，移走之后正好停在同一个偏移上会算成没动过
+      followed: tracked.followed?.map(({ start, end }) => ({ start: after(start), end: after(end) })),
+    }
   })
   return {
     spot() {
+      const { at, end, followed } = tracked
       const follow = followed !== undefined && same(followed, selections())
       if (end > at)
         return follow && textAt(at, end) === text ? { at, replaced: end - at, ownParagraph: false, follow } : { at: end, replaced: 0, ownParagraph: false, follow }
@@ -114,11 +138,11 @@ export function trackDocImagePlace(place: DocImagePlace, { dataStream, selection
       return { at, replaced: 0, ownParagraph: ownParagraph && isDocParagraphStart(dataStream() ?? '', at), follow }
     },
     inserted(caret, follow) {
-      followed = follow ? [{ start: caret, end: caret }] : undefined
-      at = caret
-      end = caret
+      tracked = { at: caret, end: caret, followed: follow ? [{ start: caret, end: caret }] : undefined }
       text = ''
       ownParagraph = false
+      // 下一张接着这一张，之前的样子不再管用
+      remembered.clear()
     },
     stop,
   }
