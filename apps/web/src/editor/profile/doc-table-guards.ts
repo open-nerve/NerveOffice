@@ -9,6 +9,8 @@
 // - 图片锚点的挪动：偏移夹到 dataStream.length - 2，新的 \b 落在原来这个偏移的字符之前；偏移等于原锚点或原锚点加 1 时锚点不动
 //   （docs-drawing-ui 的 getDeleteAndInsertCustomBlockActions，:2209）。拖动时图片对象已跟着鼠标挪了，取消之后请 SDK 重画（调用处执行
 //   同一条命令、只带 needRefreshDrawings，那一路不改文档）；
+// - 浮动图片的缩放、旋转与拖动是同一条命令，SDK 每次都按左上角落在哪里重新认锚点（docs-drawing-ui 的 _getDrawingAnchor，:3381）。图片会压在表格上：
+//   表格上面的图片改成四周型就是这样，缩放、旋转时认进了单元格。那不是往表格里放，锚点留在原处，不取消（M6-P6）；
 // - 改为内联：只改版式，锚点不动（docs-drawing 的 update-doc-drawing-wrapping-style，:528）；
 // - 段落拖动：范围与目标夹到正文之内，目标落在范围之内时 SDK 什么也不做（docs-ui 的 MoveDocBlockCommand 与 buildMoveDocBlockActions，:9250 起）。
 //   界面上的拖动有校验、拖不进单元格，命令这一层不查（S4 spec §4.5）。
@@ -34,10 +36,14 @@ export const DOC_TABLE_GUARDED_COMMANDS: readonly GuardedCommand[] = [
 export const DOC_REDRAW_DRAWINGS_COMMAND = 'doc.command.move-inline-drawing'
 
 const CREATE_TABLE: ReadonlySet<string> = new Set(['doc.operation.create-table', 'doc.command.create-table'])
-const MOVE_DRAWING: ReadonlySet<string> = new Set(['doc.command.move-inline-drawing', 'doc.command.transform-non-inline-drawing'])
+const TRANSFORM_DRAWING = 'doc.command.transform-non-inline-drawing'
+const MOVE_DRAWING: ReadonlySet<string> = new Set(['doc.command.move-inline-drawing', TRANSFORM_DRAWING])
 const WRAPPING_STYLE = 'doc.command.update-doc-drawing-wrapping-style'
 const MOVE_BLOCK = 'doc.command.move-block'
 const GUARDED_IDS: ReadonlySet<string> = new Set(DOC_TABLE_GUARDED_COMMANDS.map(guarded => guarded.id))
+
+/** 尺寸（像素）、角度（度）差得比这还少就算没有变：换算的误差 */
+const SAME = 0.05
 
 /** docs-drawing 的环绕方式里的内联（TextWrappingStyle.INLINE） */
 const INLINE = 'inline'
@@ -120,7 +126,8 @@ function createTableVerdict(scene: DocTableGuardScene): DocTableGuardVerdict | u
   return undefined
 }
 
-function moveDrawingVerdict(params: Params, scene: DocTableGuardScene): DocTableGuardVerdict | undefined {
+/** 这一次挪动会把图片的锚点挪进单元格：交回原来的锚点；不会时交回 undefined */
+function anchorMovedIntoTable(params: Params, scene: DocTableGuardScene): number | undefined {
   const offset = integer(params.offset)
   if (params.needRefreshDrawings === true || params.unitId !== scene.unitId || (params.segmentId ?? '') !== '' || offset === undefined)
     return undefined
@@ -129,9 +136,28 @@ function moveDrawingVerdict(params: Params, scene: DocTableGuardScene): DocTable
     return undefined
   const anchor = anchorOf(body, record(params.drawing)?.drawingId)
   const target = Math.min(body.dataStream.length - 2, offset)
-  if (anchor === undefined || target === anchor || target === anchor + 1)
+  return anchor === undefined || target === anchor || target === anchor + 1 || !inTable(body, target) ? undefined : anchor
+}
+
+function moveDrawingVerdict(params: Params, scene: DocTableGuardScene): DocTableGuardVerdict | undefined {
+  return anchorMovedIntoTable(params, scene) === undefined ? undefined : cancel(DOC_IMAGE_IN_TABLE_MESSAGE, { redrawDrawings: true })
+}
+
+/** 图片的宽、高、角度；看不懂时为 undefined */
+function shapeOf(docTransform: unknown): readonly [number, number, number] | undefined {
+  const { size, angle = 0 } = record(docTransform) ?? {}
+  const { width, height } = record(size) ?? {}
+  return typeof width === 'number' && typeof height === 'number' && typeof angle === 'number' ? [width, height, angle] : undefined
+}
+
+/** 缩放、旋转左上角压在表格上的浮动图片：交回原来的锚点，照它执行；拖动与别的都交回 undefined */
+export function keptImageAnchor(commandId: string, params: unknown, scene: DocTableGuardScene): number | undefined {
+  const values = record(params)
+  if (commandId !== TRANSFORM_DRAWING || values === undefined)
     return undefined
-  return inTable(body, target) ? cancel(DOC_IMAGE_IN_TABLE_MESSAGE, { redrawDrawings: true }) : undefined
+  const [before, after] = [shapeOf(record(values.drawing)?.docTransform), shapeOf(values.docTransform)]
+  const changed = before !== undefined && after !== undefined && after.some((value, index) => Math.abs(value - (before[index] ?? value)) > SAME)
+  return changed ? anchorMovedIntoTable(values, scene) : undefined
 }
 
 function wrappingStyleVerdict(params: Params, scene: DocTableGuardScene): DocTableGuardVerdict | undefined {
@@ -212,6 +238,11 @@ export function installDocTableGuards(univerAPI: FUniver, options: DocTableGuard
   return univerAPI.addEvent(univerAPI.Event.BeforeCommandExecute, (event) => {
     if (event.cancel === true || !GUARDED_IDS.has(event.id))
       return
+    const anchor = keptImageAnchor(event.id, event.params, scene)
+    if (anchor !== undefined) {
+      (event.params as { offset: number }).offset = anchor
+      return
+    }
     const verdict = docTableGuardVerdict(event.id, event.params, scene)
     if (verdict === undefined)
       return

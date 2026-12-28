@@ -9,6 +9,7 @@ import { ICommandService, JSONX, TextX, TextXActionType } from '@univerjs/core'
 import { FUniver } from '@univerjs/core/facade'
 import { DocStateChangeManagerService } from '@univerjs/docs'
 import { DocHtmlExportService } from '@univerjs/docs-ui'
+import { ContextMenuGroup, ContextMenuPosition, IMenuManagerService } from '@univerjs/ui'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { deferred } from '../async-tools.ts'
 import { injectorOf } from '../internal-api/common.ts'
@@ -16,7 +17,7 @@ import { DOC_PASTE_TEXTS } from '../profile/doc-locale.ts'
 import { installDocTableParagraphGuard } from '../profile/doc-table-paragraph-guard.ts'
 import { docFragment, docFragmentComment, openDocClipboard } from '../testing/doc-clipboard.test-support.ts'
 import { canvasStandIn, docOf, openLaidOutDoc, UNIT } from '../testing/doc-layout.test-support.ts'
-import { installDocPaste } from './paste-policy.ts'
+import { hideDocPasteOptions, installDocPaste } from './paste-policy.ts'
 
 vi.hoisted(() => {
   // jsdom 没有 Path2D：界面包在模块求值时可能创建它。这里不渲染
@@ -90,10 +91,12 @@ function open({ access = 'edit', dataStream = '甲乙\r\n', images = true }: { r
   // 与编辑器相同：先装段落的守卫
   if (access === 'edit')
     installDocTableParagraphGuard(univerAPI, { unitId: UNIT, body: () => doc.snapshot().body })
+  const mergeMenu = vi.fn()
+  injector.add([IMenuManagerService, { useValue: { mergeMenu } as never }])
   const registerTransformer = vi.spyOn(injector.get(DocHtmlExportService), 'registerTransformer')
   const uninstall = installDocPaste(univer, univerAPI, { unitId: UNIT, access, origin: ORIGIN, body: () => doc.snapshot().body, images: images ? { insertFiles, uploadThen } : undefined, notify })
   cleanups.push(uninstall)
-  return { doc, service, paste, written, stream, type, select, selectCells, notify, reported, insertFiles, upload, committed, uninstall, registerTransformer, breakLayout: () => {
+  return { doc, service, paste, written, stream, type, select, selectCells, notify, reported, insertFiles, upload, committed, uninstall, registerTransformer, mergeMenu, breakLayout: () => {
     broken = true
   } }
 }
@@ -400,4 +403,11 @@ describe('装与摘', () => {
     await paste({ html: '<p>丙</p>' })
     expect(written[0]?.body?.dataStream).toBe('丙\r')
   })
+})
+
+it('右键菜单里的“粘贴选项”：只藏那一处；要等 SDK 登记完菜单才藏得掉，装粘贴的时候还不动', () => {
+  const { doc: { univer }, mergeMenu } = open()
+  expect(mergeMenu).not.toHaveBeenCalled()
+  hideDocPasteOptions(univer)
+  expect(mergeMenu.mock.calls).toEqual([[{ [ContextMenuPosition.MAIN_AREA]: { [ContextMenuGroup.QUICK]: { 'doc.command.paste-special': { menuItemFactory: expect.any(Function) as () => object } } } }]])
 })

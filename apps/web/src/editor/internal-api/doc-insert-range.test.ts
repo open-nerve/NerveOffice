@@ -3,7 +3,7 @@
 import type { Univer } from '@univerjs/core'
 import { DocContentInsertService } from '@univerjs/docs'
 import { describe, expect, it } from 'vitest'
-import { clearDocInsertPosition, peekDocInsertPosition } from './doc-insert-range.ts'
+import { clearDocInsertPosition, peekDocInsertPosition, setDocInsertPosition } from './doc-insert-range.ts'
 
 const UNIT = 'doc-1'
 
@@ -45,6 +45,13 @@ describe('段落菜单设下的插入位置', () => {
     expect(service.consumeInsertRange('other')).toBe(other)
   })
 
+  it('设下的位置：SDK 的命令取得到，在正文里、没有选中文字；换掉原来的', () => {
+    const { univer, service } = withService()
+    service.setInsertRange({ unitId: 'other', startOffset: 5, endOffset: 5, segmentId: '' })
+    setDocInsertPosition(univer, UNIT, 9)
+    expect(service.consumeInsertRange(UNIT)).toEqual({ unitId: UNIT, startOffset: 9, endOffset: 9, segmentId: '' })
+  })
+
   it('清掉之后取不到', () => {
     const { univer, service } = withService()
     service.setInsertRange({ unitId: UNIT, startOffset: 7, endOffset: 7, segmentId: '' })
@@ -53,8 +60,9 @@ describe('段落菜单设下的插入位置', () => {
     expect(service.consumeInsertRange(UNIT)).toBeNull()
   })
 
-  it('服务不在（没注册 docs 插件）时不抛出：只看交回 undefined，清掉什么也不做', () => {
+  it('服务不在（没注册 docs 插件）时不抛出：只看交回 undefined，设下与清掉什么也不做', () => {
     const univer = univerWith(new Map())
+    expect(() => setDocInsertPosition(univer, UNIT, 1)).not.toThrow()
     expect(peekDocInsertPosition(univer, UNIT)).toBeUndefined()
     expect(() => clearDocInsertPosition(univer)).not.toThrow()
   })

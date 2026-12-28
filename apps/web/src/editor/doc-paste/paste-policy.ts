@@ -14,7 +14,7 @@ import type { EditorAccess } from '../editor-access.ts'
 import type { PasteReport } from './paste-clean.ts'
 import { createCleanupStack } from '../cleanup-stack.ts'
 import { docPositionAt } from '../doc-structure.ts'
-import { docTextArea, docTextSelections, dropDocFragment, hookDocClipboard, interceptDocPaste, replaceDocHtmlConverter, transformCopiedHtml, undoBrokenDocPaste } from '../internal-api/common-ui.ts'
+import { docTextArea, docTextSelections, dropDocFragment, hideDocQuickMenuItem, hookDocClipboard, interceptDocPaste, replaceDocHtmlConverter, transformCopiedHtml, undoBrokenDocPaste } from '../internal-api/common-ui.ts'
 import { docImageDrawing, docPartialCellsSelected, docSelectionKey, platformImage } from '../internal-api/common.ts'
 import { DOC_PASTE_TEXTS } from '../profile/doc-locale.ts'
 import { prepareCopiedHtml, shiftCopiedCells } from './copied-cells.ts'
@@ -27,6 +27,8 @@ import { pasteHtmlWorthReading, pastesOnlyFiles } from './paste-route.ts'
 
 /** SDK 把粘贴的正文写进文档（docs-ui 1.0.1） */
 const INNER_PASTE = 'doc.command.inner-paste'
+/** “粘贴选项”：功能区与右键菜单里各有一个（docs-ui 1.0.1） */
+const PASTE_OPTIONS = 'doc.command.paste-special'
 /** 正文的宽与左边的页边距取不到时（还没有排版）用的：平台文字文档新建时的 */
 const TEXT_AREA = { width: 660, marginLeft: 66.67 }
 
@@ -166,4 +168,12 @@ export function installDocPaste(univer: Univer, univerAPI: FUniver, options: Doc
     return true
   }))
   return cleanup.run
+}
+
+/**
+ * 藏掉右键菜单里的“粘贴选项”（M6-P6，UR-084）：SDK 把这个下拉画成一个普通的图标，点下去不带选的是哪一种，什么也不做。换粘贴的方式用功能区的那
+ * 一个，或者粘贴之后浮出来的。渲染完成之后调用：docs-ui 那时才登记自己的菜单，早了会被它盖回去
+ */
+export function hideDocPasteOptions(univer: Univer): void {
+  hideDocQuickMenuItem(univer, PASTE_OPTIONS)
 }

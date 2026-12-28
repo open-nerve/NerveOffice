@@ -69,11 +69,11 @@ vi.mock('./doc-view-state.ts', async (importOriginal) => {
   return { ...actual, readDocViewState: vi.fn(actual.readDocViewState), restoreDocViewStateWhenReady: vi.fn(async () => 'restored' as const) }
 })
 // 内容进来的几条路（doc-content.ts，M6-P4：粘贴、链接、图片、拖放）接在界面插件登记的命令、菜单与剪贴板服务上，jsdom 里没有：
-// 这里只核对编排（何时装、何时取消与摘掉）与交给它的读法，接线本身在 doc-content.test.ts
-const docContent = vi.hoisted(() => ({ cancel: vi.fn(), dispose: vi.fn() }))
+// 这里只核对编排（何时装、何时收尾与摘掉）与交给它的读法，接线本身在 doc-content.test.ts
+const docContent = vi.hoisted(() => ({ rendered: vi.fn(), settle: vi.fn(), dispose: vi.fn() }))
 vi.mock('./doc-content.ts', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./doc-content.ts')>()
-  return { ...actual, installDocContent: vi.fn(() => ({ cancel: docContent.cancel, dispose: docContent.dispose })) }
+  return { ...actual, installDocContent: vi.fn(() => ({ rendered: docContent.rendered, settle: docContent.settle, dispose: docContent.dispose })) }
 })
 // 表格的行列命令（doc-tables/，M6-P4 S11）同样接在界面插件登记的命令上：这里只核对编排，命令本身在 doc-tables/table-policy.test.ts
 const docTables = vi.hoisted(() => ({ dispose: vi.fn() }))
@@ -184,7 +184,8 @@ afterEach(() => {
   vi.mocked(installDocReadOnlyGuard).mockClear()
   vi.mocked(installDocTableGuards).mockClear()
   vi.mocked(installDocContent).mockClear()
-  docContent.cancel.mockClear()
+  docContent.rendered.mockClear()
+  docContent.settle.mockClear()
   docContent.dispose.mockClear()
   vi.mocked(installDocTables).mockClear()
   docTables.dispose.mockClear()
@@ -380,6 +381,7 @@ describe('文字文档编辑器：jsdom 里真实的 Univer 与 doc@1 的数据�
     expect(error).toBeInstanceOf(DocEditorLoadError)
     expect((error as DocEditorLoadError).reason).toBe('layout-failed')
     expect(vi.mocked(docLayoutFailed).mock.calls).toEqual([[facade.univer(), M0_DOC_ALL.id]])
+    expect(docContent.rendered).not.toHaveBeenCalled()
     expect(dispose).toHaveBeenCalledOnce()
     expect(container.hasAttribute(EDITOR_ACCESS_ATTRIBUTE)).toBe(false)
   })
@@ -494,6 +496,19 @@ describe('文字文档编辑器：守卫与粘贴的处理（M6-P2 S5 spec §3�
     }
     expect(lateFind.dispose).toHaveBeenCalledOnce()
     expect(orderOf(lateFind.dispose)).toBeLessThan(orderOf(univerDispose))
+  })
+
+  it.each(['edit', 'read'] as const)('SDK 的界面渲染完成时才登记菜单、订阅图片的通知（M6-P6）：渲染完成之后告诉内容那一块，一次（%s）', async (access) => {
+    const facade = steppedLifecycle()
+    const creating = createDocEditor({ container: document.createElement('div'), snapshot: SAMPLE, access })
+    facade.reach(LifecycleStages.Ready)
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(installDocContent, '前提：装上了').toHaveBeenCalledOnce()
+    expect(docContent.rendered, '还没有渲染完成').not.toHaveBeenCalled()
+    facade.reach(LifecycleStages.Rendered)
+    const editor = await creating
+    expect(docContent.rendered).toHaveBeenCalledOnce()
+    await editor.dispose()
   })
 
   it('表格的行列命令（M6-P4 S11）：编辑时在创建文档之后接管，交给它现读的快照与设选区的办法；销毁时撤掉，先于 Univer', async () => {
@@ -847,19 +862,19 @@ describe('文字文档编辑器：输入策略（M6-P3 S2 spec §2、§5.1，S3 
     }
   })
 
-  it('收尾输入（M6-P3 S10，S3 独立审查 I-1：编辑模式开始切换、页面挂上交互屏障之前）：交给输入策略的收尾，取消还没做完的图片插入（M6-P4 S4）；销毁之后什么也不做', async () => {
+  it('收尾输入（M6-P3 S10，S3 独立审查 I-1：编辑模式开始切换、页面挂上交互屏障之前）：交给输入策略与图片的收尾（M6-P4 S4 取消还没做完的插入，M6-P6 把还开着的裁剪框写进去）；销毁之后什么也不做', async () => {
     const { editor } = await open('edit')
     try {
       editor.settleInput()
       expect(inputPolicy.settle).toHaveBeenCalledOnce()
-      expect(docContent.cancel).toHaveBeenCalledOnce()
+      expect(docContent.settle).toHaveBeenCalledOnce()
     }
     finally {
       await editor.dispose()
     }
     editor.settleInput()
     expect(inputPolicy.settle).toHaveBeenCalledOnce()
-    expect(docContent.cancel).toHaveBeenCalledOnce()
+    expect(docContent.settle).toHaveBeenCalledOnce()
   })
 
   it('阅读时收尾输入什么也不做（没有输入策略）', async () => {

@@ -4,12 +4,12 @@
 import type { IDocumentBody, IDocumentData } from '@univerjs/core'
 import type { LaidOutDoc, SelectedCells } from '../testing/doc-layout.test-support.ts'
 import type { DrawnTable } from '../testing/doc-table.test-support.ts'
-import { ICommandService } from '@univerjs/core'
+import { CommandType, ICommandService } from '@univerjs/core'
 import { FUniver } from '@univerjs/core/facade'
-import { DocSelectionManagerService } from '@univerjs/docs'
+import { DocContentInsertService, DocSelectionManagerService } from '@univerjs/docs'
 import { DocTableDeleteColumnsCommand, DocTableDeleteRowsCommand, DocTableDeleteTableCommand, DocTableInsertColumnCommand, DocTableInsertRowCommand, DocTableTabCommand } from '@univerjs/docs-ui'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { injectorOf, validateDocBodyStructure } from '../internal-api/common.ts'
+import { injectorOf, peekDocInsertPosition, setDocInsertPosition, validateDocBodyStructure } from '../internal-api/common.ts'
 import { canvasStandIn, layOut, openLaidOutDoc, UNIT } from '../testing/doc-layout.test-support.ts'
 import { caretCell, caretInto, comparable, drawTable, tableCells, tableDoc } from '../testing/doc-table.test-support.ts'
 import { DOC_TABLE_COMMANDS, installDocTables } from './table-policy.ts'
@@ -404,5 +404,43 @@ describe('Tab 与 Shift+Tab', () => {
         expect(withoutIds(ours.snapshot()), step).toEqual(withoutIds(sdk.snapshot()))
       }
     }
+  })
+})
+
+describe('表格把手的“在下方插入”（M6-P6）：三种列表与分割线插在表格紧下面', () => {
+  const IDS = ['doc.command.insert-order-list-bellow', 'doc.command.insert-bullet-list-bellow', 'doc.command.insert-check-list-bellow', 'doc.command.insert-horizontal-line-bellow'] as const
+
+  /** SDK 的命令没有导出：用同一个 id 的替身，记下执行时取得到的插入位置 */
+  function openWithInserts() {
+    const doc = open(tableDoc(PLAIN))
+    const seen: unknown[] = []
+    for (const id of IDS)
+      injectorOf(doc.univer).get(ICommandService).registerCommand({ id, type: CommandType.COMMAND, handler: () => seen.push(peekDocInsertPosition(doc.univer, UNIT)) > 0 })
+    const { endIndex = 0 } = bodyOf(doc).tables?.[0] ?? {}
+    return { doc, seen, endIndex }
+  }
+
+  it.each(IDS)('%s：光标在表格后面、没有插入位置（SDK 点把手的菜单时只放了光标），位置定在表格后面', async (id) => {
+    const { doc, seen, endIndex } = openWithInserts()
+    doc.select(endIndex)
+    await run(doc, id)
+    expect(seen).toEqual([{ start: endIndex, segmentId: '' }])
+  })
+
+  it('段落的把手设下的位置照旧；光标不在表格后面、选中了文字、别的命令都不设', async () => {
+    const { doc, seen, endIndex } = openWithInserts()
+    doc.select(endIndex)
+    setDocInsertPosition(doc.univer, UNIT, 1)
+    await run(doc, IDS[0])
+    expect(seen.splice(0)).toEqual([{ start: 1, segmentId: '' }])
+    injectorOf(doc.univer).get(DocContentInsertService).clearInsertRange()
+    for (const [start, end] of [[endIndex + 1, endIndex + 1], [0, 0], [endIndex, endIndex + 1]] as const) {
+      doc.select(start, end)
+      await run(doc, IDS[0])
+      expect(seen.splice(0), `${start}–${end}`).toEqual([undefined])
+    }
+    doc.select(endIndex)
+    await run(doc, insertRow, AFTER)
+    expect(peekDocInsertPosition(doc.univer, UNIT)).toBeUndefined()
   })
 })

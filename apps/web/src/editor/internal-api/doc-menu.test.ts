@@ -1,15 +1,15 @@
-// 换掉文字文档的一个菜单按钮（doc-menu.ts，M6-P4 S3 spec §2.2、S4 spec §2.1）：真实的菜单管理服务与 docs-hyper-link-ui 1.0.1 真实的菜单表，
-// 实例服务与选区服务是替身
+// 换掉、藏掉文字文档的一个菜单按钮（doc-menu.ts，M6-P4 S3 spec §2.2、S4 spec §2.1，M6-P6）：真实的菜单管理服务与 docs-hyper-link-ui、docs-ui
+// 1.0.1 真实的菜单表，实例服务与选区服务是替身
 import type { Univer } from '@univerjs/core'
 import type { IMenuItem, IMenuSchema } from '@univerjs/ui'
-import { ConfigService, IConfigService, Injector, IUniverInstanceService, UniverInstanceType } from '@univerjs/core'
+import { ConfigService, IConfigService, Injector, IPermissionService, IUniverInstanceService, PermissionService, UniverInstanceType } from '@univerjs/core'
 import { DocSelectionManagerService } from '@univerjs/docs'
 import { DocsHyperLinkUIMenuSchema } from '@univerjs/docs-hyper-link-ui'
-import { FLOAT_TOOLBAR_MENU_POSITION } from '@univerjs/docs-ui'
-import { ContextMenuPosition, IMenuManagerService, MenuItemType, MenuManagerService, RibbonInsertGroup, RibbonPosition } from '@univerjs/ui'
-import { BehaviorSubject, Subject } from 'rxjs'
+import { DocsUIMenuSchema, FLOAT_TOOLBAR_MENU_POSITION } from '@univerjs/docs-ui'
+import { ContextMenuGroup, ContextMenuPosition, IMenuManagerService, MenuItemType, MenuManagerService, RibbonInsertGroup, RibbonPosition } from '@univerjs/ui'
+import { BehaviorSubject, of, Subject } from 'rxjs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { replaceDocMenuButton } from './doc-menu.ts'
+import { hideDocQuickMenuItem, replaceDocMenuButton } from './doc-menu.ts'
 
 vi.hoisted(() => {
   // jsdom 没有 Path2D：界面包在模块求值时可能创建它。这里不渲染
@@ -31,11 +31,12 @@ afterEach(() => {
 function scene() {
   const focused$ = new BehaviorSubject('doc-1')
   const typeOf = (id: string): UniverInstanceType => id.startsWith('doc') ? UniverInstanceType.UNIVER_DOC : UniverInstanceType.UNIVER_SHEET
-  const instances = { focused$, getUnitType: typeOf, getFocusedUnit: () => ({ getUnitId: () => focused$.value }) }
+  const instances = { focused$, getUnitType: typeOf, getFocusedUnit: () => ({ getUnitId: () => focused$.value }), getCurrentTypeOfUnit$: () => of(null) }
   const injector = new Injector()
   injector.add([IConfigService, { useClass: ConfigService }])
   injector.add([IMenuManagerService, { useClass: MenuManagerService }])
   injector.add([IUniverInstanceService, { useValue: instances as never }])
+  injector.add([IPermissionService, { useClass: PermissionService }])
   injector.add([DocSelectionManagerService, { useValue: { textSelection$: new Subject() } as never }])
   const menus = injector.get(IMenuManagerService)
   // 照 DocHyperLinkUIController 的登记：先补浮动工具栏的根，再合并菜单表
@@ -53,7 +54,7 @@ function scene() {
     }
     return all.filter(node => node.key === key)
   }
-  return { univer: { __getInjector: () => injector } as unknown as Univer, focused$, find }
+  return { univer: { __getInjector: () => injector } as unknown as Univer, menus, focused$, find }
 }
 
 /** 一个 Observable 现在的值；没有给时为 undefined */
@@ -137,5 +138,28 @@ describe('换掉一个菜单按钮', () => {
     expect(valueOf(item?.disabled$), '另一处订阅时同样先算').toBe(true)
     subscription?.unsubscribe()
     expect(listeners.size).toBe(0)
+  })
+})
+
+describe('藏掉右键菜单最上面一组里的一项', () => {
+  const PASTE_OPTIONS = 'doc.command.paste-special'
+
+  it('“粘贴选项”：SDK 在功能区与右键菜单各放了一个；只藏右键菜单里的，功能区的照旧，同一组里别的项不动', () => {
+    const { univer, menus, find } = scene()
+    // docs-ui 真实的菜单表里有这一项的两处
+    const schema = DocsUIMenuSchema as Record<string, Record<string, unknown>>
+    const quick = (schema[ContextMenuPosition.MAIN_AREA] ?? {})[ContextMenuGroup.QUICK] as Record<string, object>
+    const ribbon = Object.entries(schema).find(([key, group]) => key !== ContextMenuPosition.MAIN_AREA && PASTE_OPTIONS in group)
+    expect(ribbon, '前提：功能区里有').toBeDefined()
+    expect(quick, '前提：右键菜单里有').toHaveProperty([PASTE_OPTIONS])
+    menus.mergeMenu({ [ribbon?.[0] ?? '']: { [PASTE_OPTIONS]: ribbon?.[1][PASTE_OPTIONS] }, [ContextMenuPosition.MAIN_AREA]: { [ContextMenuGroup.QUICK]: { [PASTE_OPTIONS]: quick[PASTE_OPTIONS] } } } as never)
+    menus.mergeMenu({ [ContextMenuPosition.MAIN_AREA]: { [ContextMenuGroup.QUICK]: { [OTHER]: { order: 9, menuItemFactory: () => ({ id: OTHER, type: MenuItemType.BUTTON, title: 'other' }) } } } })
+    const place = (position: string) => find(position, PASTE_OPTIONS).map(({ order }) => order)
+    const before = [place(RibbonPosition.START), place(ContextMenuPosition.MAIN_AREA)]
+    hideDocQuickMenuItem(univer, PASTE_OPTIONS)
+    expect(find(ContextMenuPosition.MAIN_AREA, PASTE_OPTIONS).map(({ item }) => valueOf(item?.hidden$))).toEqual([true])
+    expect(find(RibbonPosition.START, PASTE_OPTIONS).map(({ item }) => [item?.type, valueOf(item?.hidden$)])).toEqual([[MenuItemType.SELECTOR, false]])
+    expect(find(ContextMenuPosition.MAIN_AREA, OTHER).map(({ item }) => item?.title)).toEqual(['other'])
+    expect([place(RibbonPosition.START), place(ContextMenuPosition.MAIN_AREA)]).toEqual(before)
   })
 })

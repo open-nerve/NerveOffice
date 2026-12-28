@@ -165,7 +165,7 @@ interface MountedDocEditor {
   readonly openCheck: OpenCheck
   /** 输入策略（只在编辑时装）与内容进来的几条路：收尾输入用 */
   readonly inputPolicy: Pick<DocInputPolicy, 'settle'> | undefined
-  readonly content: Pick<DocContent, 'cancel'>
+  readonly content: Pick<DocContent, 'settle'>
 }
 
 function createDocument(univerAPI: FUniver, snapshot: DocumentSnapshot): FDocument {
@@ -407,6 +407,7 @@ async function mount(options: CreateDocEditorOptions, snapshot: DocumentSnapshot
   // 排不出来时画面是一片空白，页头却写着已保存、还能进入编辑：当作加载失败，页面给出从历史恢复的入口
   if (docLayoutFailed(univer, snapshot.unitId))
     throw new DocEditorLoadError('layout-failed', '文档排不出来')
+  content.rendered()
   // 就绪时清空本文档的撤销栈（以只读创建时本来就空，照样清一次）
   readOnly?.clearUndoStack()
   // 就绪之后再核对一次 hook 集合与这之前记下的加载问题：防 SDK 把注册挪到更晚
@@ -505,7 +506,7 @@ export async function createDocEditor(options: CreateDocEditorOptions): Promise<
       if (disposed)
         return
       inputPolicy?.settle()
-      content.cancel()
+      content.settle()
     },
     capture() {
       if (disposed)

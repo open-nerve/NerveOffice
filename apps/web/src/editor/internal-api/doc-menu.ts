@@ -1,11 +1,12 @@
-// 换掉文字文档的一个菜单按钮（M6-P4 S3 spec §2.2 的链接，S4 spec §2.1 的插入图片）：SDK 的菜单项工厂自己决定什么时候禁用，配置里只能给
+// 换掉、藏掉文字文档的一个菜单按钮。换掉（M6-P4 S3 spec §2.2 的链接，S4 spec §2.1 的插入图片）：SDK 的菜单项工厂自己决定什么时候禁用，配置里只能给
 // 固定值（ui 的 mergeMenuConfigs）。mergeMenu 按键找遍整棵菜单、逐处换掉工厂，位置、先后与宫格布局留着原来的，功能区、右键、
-// 浮动工具栏与段落菜单里的同一个键一起换（ui 的 MenuManagerService.mergeMenu）
+// 浮动工具栏与段落菜单里的同一个键一起换（ui 的 MenuManagerService.mergeMenu）。
+// 只藏右键菜单里的一项（M6-P6 的“粘贴选项”）：配置按键藏，功能区里的同一个键也跟着没了；照菜单的层级写到它所在的那一组，只换那一处
 import type { Univer } from '@univerjs/core'
 import type { IMenuButtonItem } from '@univerjs/ui'
 import { UniverInstanceType } from '@univerjs/core'
-import { getMenuHiddenObservable, IMenuManagerService, MenuItemType } from '@univerjs/ui'
-import { Observable } from 'rxjs'
+import { ContextMenuGroup, ContextMenuPosition, getMenuHiddenObservable, IMenuManagerService, MenuItemType } from '@univerjs/ui'
+import { Observable, of } from 'rxjs'
 import { injectorOf } from './injector.ts'
 
 /** 什么时候禁用：现在的，与什么时候要再算一次 */
@@ -55,6 +56,15 @@ export function replaceDocMenuButton(univer: Univer, { id, command, icon, title,
         ...(disabled$ === undefined ? {} : { disabled$ }),
         hidden$: getMenuHiddenObservable(accessor, UniverInstanceType.UNIVER_DOC),
       }),
+    },
+  })
+}
+
+/** 藏掉正文右键菜单最上面一组（复制、粘贴的那几个图标）里的一项；别处的同一个键留着。渲染完成之后才能调用（docs-ui 那时才登记菜单） */
+export function hideDocQuickMenuItem(univer: Univer, id: string): void {
+  injectorOf(univer).get(IMenuManagerService).mergeMenu({
+    [ContextMenuPosition.MAIN_AREA]: {
+      [ContextMenuGroup.QUICK]: { [id]: { menuItemFactory: (): IMenuButtonItem => ({ id, type: MenuItemType.BUTTON, hidden$: of(true) }) } },
     },
   })
 }

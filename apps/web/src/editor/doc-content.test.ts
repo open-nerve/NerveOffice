@@ -7,18 +7,20 @@ import { installDocContent } from './doc-content.ts'
 import { installDocImages } from './doc-images/image-policy.ts'
 import { watchDocImageTransfer } from './doc-images/image-transfer.ts'
 import { installDocLinks } from './doc-links/link-policy.ts'
-import { installDocPaste } from './doc-paste/paste-policy.ts'
+import { hideDocPasteOptions, installDocPaste } from './doc-paste/paste-policy.ts'
+import { keepDocImageCrops } from './internal-api/common-ui.ts'
 import { DOC_READ_ONLY_MESSAGE, DOC_UNSUPPORTED_MESSAGE } from './profile/doc-locale.ts'
 
 /** 摘掉的先后 */
 const { removed, images } = vi.hoisted(() => {
   const removed: string[] = []
-  return { removed, images: { insertFiles: vi.fn(), cancel: vi.fn(), dispose: () => void removed.push('images') } }
+  return { removed, images: { insertFiles: vi.fn(), settle: vi.fn(), dispose: () => void removed.push('images') } }
 })
 vi.mock('./doc-images/image-policy.ts', () => ({ installDocImages: vi.fn(() => images) }))
 vi.mock('./doc-images/image-transfer.ts', () => ({ watchDocImageTransfer: vi.fn(() => () => void removed.push('transfer')) }))
 vi.mock('./doc-links/link-policy.ts', () => ({ installDocLinks: vi.fn(() => () => void removed.push('links')) }))
-vi.mock('./doc-paste/paste-policy.ts', () => ({ installDocPaste: vi.fn(() => () => void removed.push('paste')) }))
+vi.mock('./doc-paste/paste-policy.ts', () => ({ hideDocPasteOptions: vi.fn(), installDocPaste: vi.fn(() => () => void removed.push('paste')) }))
+vi.mock('./internal-api/common-ui.ts', () => ({ keepDocImageCrops: vi.fn(() => ({ dispose: () => void removed.push('crops') })) }))
 
 const univer = {} as Univer
 const univerAPI = {} as FUniver
@@ -60,12 +62,22 @@ describe('编辑时', () => {
     expect(notify).not.toHaveBeenCalled()
   })
 
-  it('取消只管还没做完的图片；销毁按装的相反次序', () => {
+  it('离开编辑之前的收尾只管图片；销毁按装的相反次序', () => {
     const { content } = install()
-    content.cancel()
-    expect(images.cancel).toHaveBeenCalledOnce()
+    content.rendered()
+    content.settle()
+    expect(images.settle).toHaveBeenCalledOnce()
     content.dispose()
-    expect(removed).toEqual(['transfer', 'paste', 'images', 'links'])
+    expect(removed).toEqual(['crops', 'transfer', 'paste', 'images', 'links'])
+  })
+
+  it('SDK 的界面渲染完成时才登记菜单、订阅图片的通知：藏掉“粘贴选项”与放回裁剪范围要排在它后面，装的时候还不做', () => {
+    const { content } = install()
+    expect(hideDocPasteOptions, '装的时候').not.toHaveBeenCalled()
+    expect(keepDocImageCrops, '装的时候').not.toHaveBeenCalled()
+    content.rendered()
+    expect(hideDocPasteOptions).toHaveBeenCalledExactlyOnceWith(univer)
+    expect(keepDocImageCrops).toHaveBeenCalledExactlyOnceWith(univer, 'doc-1')
   })
 })
 
@@ -83,16 +95,19 @@ describe('插件没有注册时不接管（A17）', () => {
     expect(transfer?.paste).toBeUndefined()
     transfer?.drop(FILES, POINT)
     expect(notify.mock.calls).toEqual([[DOC_UNSUPPORTED_MESSAGE]])
-    expect(() => content.cancel()).not.toThrow()
+    expect(() => content.settle()).not.toThrow()
   })
 })
 
 it('阅读时：链接照样能点，内容照样能复制；拖进来的文件拦下并说明只能查看，粘贴由 SDK 按权限拒绝', () => {
-  const { notify, transfer } = install({ access: 'read' })
+  const { content, notify, transfer } = install({ access: 'read' })
   expect(installDocLinks).toHaveBeenCalledOnce()
   expect(installDocImages).not.toHaveBeenCalled()
   expect(installDocPaste).toHaveBeenCalledExactlyOnceWith(univer, univerAPI, expect.objectContaining({ access: 'read', images: undefined }))
   expect(transfer?.paste).toBeUndefined()
   transfer?.drop(FILES, POINT)
   expect(notify.mock.calls).toEqual([[DOC_READ_ONLY_MESSAGE]])
+  content.rendered()
+  expect(keepDocImageCrops, '阅读时重新排版也会走到').toHaveBeenCalledExactlyOnceWith(univer, 'doc-1')
+  expect(hideDocPasteOptions, '阅读时没有右键菜单').not.toHaveBeenCalled()
 })

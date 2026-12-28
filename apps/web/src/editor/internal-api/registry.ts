@@ -37,6 +37,11 @@ const DOC_VIEW_SDK = {
   '@univerjs/engine-render': ['IRenderManagerService'],
   '@univerjs/ui': ['ILayoutService'],
 } as const
+/** doc-menu.ts 的两项都列出这个文件用到的全部符号 */
+const DOC_MENU_SDK = {
+  '@univerjs/core': ['Injector', 'Univer', 'UniverInstanceType'],
+  '@univerjs/ui': ['ContextMenuGroup', 'ContextMenuPosition', 'getMenuHiddenObservable', 'IMenuButtonItem', 'IMenuManagerService', 'MenuItemType'],
+} as const
 /** 文字文档的超链接（M6-P4 S3）：几项共用的回归 */
 const DOC_LINK_REGRESSION = 'doc-links/link-policy.test.ts（真实的 SDK 执行变更与撤销）；E2E tests/e2e/specs/doc-editor/links.spec.ts（US-M6-06，本机三个浏览器）'
 /** 文字文档粘贴与拖放图片（M6-P4 S5）：几项共用的回归 */
@@ -47,6 +52,8 @@ const DOC_PASTE_REGRESSION = '单元测试 doc-paste/（网页与 Word、WPS 的
 const DOC_TABLE_REGRESSION = 'doc-tables/（真实的 SDK 执行变更、撤销与排版；没有合并时与 SDK 自己的命令逐项对照，另有随机的一串命令）；E2E tests/e2e/specs/doc-editor/table-merges.spec.ts（US-M6-04，本机三个浏览器）'
 /** 文字文档的浮动图片（M6-P4 S10）：几项共用的回归 */
 const DOC_IMAGE_FLOAT_REGRESSION = 'doc-images/image-float.test.ts（真实的排版、命令、变更与撤销）；E2E tests/e2e/specs/doc-editor/image-float.spec.ts（US-M6-05，本机三个浏览器）'
+/** 文字文档里裁剪过的图片（M6-P6，UR-083）：几项共用的回归 */
+const DOC_IMAGE_CROP_REGRESSION = 'internal-api/doc-image-crop.test.ts（真实的 JSONX、图片服务与 Image）、doc-images/image-crop.test.ts（真实的命令、变更与撤销）；E2E tests/e2e/specs/doc-editor/image-adjust.spec.ts（US-M6-05）'
 /** 文字文档插入图片（M6-P4 S4）：几项共用的回归 */
 const DOC_IMAGE_REGRESSION = 'doc-images/image-policy.test.ts（真实的 SDK 执行变更与撤销）；E2E tests/e2e/specs/doc-editor/images.spec.ts（US-M6-05，本机三个浏览器）'
 const FORMULA_SETTLE_REGRESSION = '单元测试 change-tracking/formula-settle-tracker.test.ts（P4 探针录制的命令序列）、calculation-trigger.test.ts；E2E tests/e2e/specs/editor/save.spec.ts"改了公式的依赖立即保存""跨表引用""计算进行中又改了一处"：服务器上的缓存值与按定义算出的一致'
@@ -657,19 +664,19 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
     ].join(''),
     regression: '单元测试 internal-api/doc-body-edit.test.ts（预览与真实的 JSONX.apply 逐次相同、含随机的变更；接上段落之后按真实的撤销还原）、profile/doc-table-paragraph-guard.test.ts、doc-normalize.test.ts、doc-editor.test.ts（真实的 SDK 执行变更与撤销）；E2E tests/e2e/specs/doc-editor/table-edges.spec.ts（US-M6-04、05）',
   })),
-  ...['peekDocInsertPosition', 'clearDocInsertPosition'].map(name => ({
+  ...['peekDocInsertPosition', 'clearDocInsertPosition', 'setDocInsertPosition'].map(name => ({
     name,
-    origin: '@univerjs/docs 的 DocContentInsertService（段落菜单设下的插入位置）的窄封装：只看（取走之后原样放回）与清掉（Facade 之外，经不连带表格的出口 common.ts）',
+    origin: '@univerjs/docs 的 DocContentInsertService（段落菜单设下的插入位置）的窄封装：只看（取走之后原样放回）、清掉与设下（Facade 之外，经不连带表格的出口 common.ts）',
     // doc-insert-range.ts：取服务；injector.ts：参数与返回值的类型
     sdk: { '@univerjs/core': ['Injector', 'Univer'], '@univerjs/docs': ['DocContentInsertService'] },
-    purpose: '文字文档的表格守卫（ED/profile/doc-table-guards.ts，M6-P3 S4 spec §4.2、§4.3）：建表格的命令不带位置参数时先取这个位置、没有才用选区，守卫按同一个位置判定（单元格里段落把手的“插入表格”，选区并不在单元格里）；守卫取消建表格时清掉它，否则留给下一条不带选区的段落样式等命令，在那里插入一个空段落（S4 的诊断）。只交出这两样，不把服务交出去；服务不在时不抛出',
+    purpose: '文字文档的表格守卫（ED/profile/doc-table-guards.ts，M6-P3 S4 spec §4.2、§4.3）：建表格的命令不带位置参数时先取这个位置、没有才用选区，守卫按同一个位置判定（单元格里段落把手的“插入表格”，选区并不在单元格里）；守卫取消建表格时清掉它，否则留给下一条不带选区的段落样式等命令，在那里插入一个空段落（S4 的诊断）。表格的把手不设位置、只把光标放到表格后面，三种列表与分割线因此插到了下面那一段的后面，由 ED/doc-tables/table-policy.ts 补设（M6-P6）。只交出这三样，不把服务交出去；服务不在时不抛出',
     evidence: [
       '1.0.1 docs 的 lib/es/index.js：DocContentInsertService 只有 setInsertRange、consumeInsertRange(unitId)（取走即清；位置属于别的文档时交回 null、留着不动）与 clearInsertRange（:3370-3389）；',
       'docs-ui 的 lib/es/index.js（打上 M6-P3 S4 的全部补丁、含 UR-051 之后的安装文件）：段落把手的菜单在点项时设下（悬停段落的末尾，“在下方插入”的标题等经 doc.menu.paragraph-t.insert-below.command，:28874-28884；建表格、插入图片与“在下方插入”的各项按 shouldUseInsertBelowRange，:28934、:29191）；',
       '取走它的命令：水平分割线（:9535）、在下方插入列表（:10371）、段落样式不带 textRanges 时（:10610）、建表格（:10960），docs-drawing 的插入图片（getContentInsertRange，:58、:213）；',
       'M6-P3 S4 动手之前的诊断（Chromium 真实点击）：单元格里段落把手的“插入表格”静默不建；“在下方插入 → 插入表格”的对话框取消之后，功能区的“标题2”在悬停段落之后插入了一个空的标题段落（P3 实施记录“S4 表格”）',
     ].join(''),
-    regression: '单元测试 internal-api/doc-insert-range.test.ts（真实的服务：只看之后命令仍取得到同一份、别的文档的不动、清掉之后取不到、服务不在时不抛出）、profile/doc-table-guards.test.ts；E2E tests/e2e/specs/doc-editor/tables.spec.ts（M6-P3 S4，US-M6-04：单元格里段落把手的“插入表格”被拒并说明，之后选“标题2”改的是光标所在的段落）',
+    regression: '单元测试 internal-api/doc-insert-range.test.ts（真实的服务：只看之后命令仍取得到同一份、别的文档的不动、清掉之后取不到、服务不在时不抛出）、profile/doc-table-guards.test.ts；E2E tests/e2e/specs/doc-editor/tables.spec.ts（M6-P3 S4，US-M6-04：单元格里段落把手的“插入表格”被拒并说明，之后选“标题2”改的是光标所在的段落）；表格的把手：doc-tables/table-policy.test.ts、E2E entries.spec.ts（US-M6-04）',
   })),
   ...['docMainSelection', 'docMainViewport'].map(name => ({
     name,
@@ -807,10 +814,18 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
   {
     name: 'replaceDocMenuButton',
     origin: '平台对菜单服务（@univerjs/ui 的 IMenuManagerService）的窄封装：按键换掉一个菜单按钮的工厂（经不连带表格的界面出口 common-ui.ts）',
-    sdk: { '@univerjs/core': ['Injector', 'Univer', 'UniverInstanceType'], '@univerjs/ui': ['getMenuHiddenObservable', 'IMenuButtonItem', 'IMenuManagerService', 'MenuItemType'] },
+    sdk: DOC_MENU_SDK,
     purpose: '文字文档的“链接”按钮（M6-P4 S3 spec §2.2）与三个插入图片的按钮（S4 spec §2.1）：SDK 的工厂自己决定什么时候禁用，而且只在选区变化时才算（切走页签再切回来显示可用，同 UR-046）。链接的换成一直可用的，不能做时由命令说明；图片的换成平台自己算的禁用（离线、在表格里），一订阅就先算一次。菜单配置只能给固定值（mergeMenuConfigs），去不掉工厂自己给的禁用',
     evidence: '1.0.1 ui 的 lib/es/index.js：MenuManagerService.mergeMenu 找遍整棵菜单，把同一个键的每一处都合并成新的节点，工厂被换掉、先后与宫格布局留着（mergeMenuSchemaNode）；docs-hyper-link-ui 在功能区、浮动工具栏、右键与段落菜单都用命令的 id 作键；docs-drawing-ui 的三个键是 doc.menu.image、命令的 id 与它加 .below（image.menu.ts）',
     regression: `单元测试 internal-api/doc-menu.test.ts、${DOC_LINK_REGRESSION}；${DOC_IMAGE_REGRESSION}`,
+  },
+  {
+    name: 'hideDocQuickMenuItem',
+    origin: '平台对菜单服务（@univerjs/ui 的 IMenuManagerService）的窄封装：按层级换掉右键菜单最上面一组里的一项（经不连带表格的界面出口 common-ui.ts）',
+    sdk: DOC_MENU_SDK,
+    purpose: '右键菜单里的“粘贴选项”（M6-P6，UR-084）：SDK 把这个下拉画成普通的图标，点下去不带选的是哪一种，什么也不做。只藏这一处；菜单配置按键藏，会连功能区里能用的那一个一起藏掉（mergeMenuConfigs 不分位置）',
+    evidence: '1.0.1 docs-ui 的 lib/es/index.js：菜单表的功能区（开始）与右键菜单的 contextMenu.quick 各有一项 doc.command.paste-special，同一个工厂，type 是 SELECTOR；命令没有 value 时直接交回 false；菜单表由 DocUIController 登记，它在插件的 onRendered 里才创建，所以要在渲染完成之后藏。ui 的 mergeMenu 给到的层级写到哪里就换哪里',
+    regression: '单元测试 internal-api/doc-menu.test.ts（docs-ui 真实的菜单表）、doc-paste/paste-policy.test.ts；E2E tests/e2e/specs/doc-editor/clipboard-entries.spec.ts（US-M6-11）',
   },
   {
     name: 'hideDrawingArrange',
@@ -828,6 +843,22 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
     evidence: '1.0.1 docs-drawing-ui 的 lib/es/index.js：COMPONENT_DOC_DRAWING_PANEL（:1086，没有导出）登记的是 DocDrawingPanel（:5175）：没有选中图片时交回 false，选中时交回一个 div，children 依次是 DrawingCommonPanel、DocDrawingTextWrap、DocDrawingPosition（没有导出）',
     regression: `单元测试 internal-api/drawing-panel.test.ts、${DOC_IMAGE_REGRESSION}（“五种环绕”核对侧栏里看得见的几块）`,
   },
+  ...['scaleDocImageCrops', 'keepDocImageCrops', 'docImageCropOpen'].map(name => ({
+    name,
+    origin: '平台对图片服务（@univerjs/drawing 的 IDrawingManagerService）、画布上的图片（@univerjs/engine-render 的 Image，经渲染服务取这份文档的场景）与正文变更的写法（@univerjs/core 的 JSON1、JSONX）的窄封装（经不连带表格的界面出口 common-ui.ts）',
+    sdk: {
+      '@univerjs/core': ['IDisposable', 'IDocumentData', 'Injector', 'ISrcRect', 'JSON1', 'JSONX', 'JSONXActions', 'Nullable', 'toDisposable', 'Univer'],
+      '@univerjs/drawing': ['getDrawingShapeKeyByDrawingSearch', 'IDrawingManagerService', 'IImageData'],
+      '@univerjs/engine-render': ['Image', 'IRenderManagerService'],
+    },
+    purpose: '文字文档里裁剪过的图片（M6-P6，UR-083）：裁剪范围 srcRect 随图片现在的尺寸算，SDK 改尺寸时不一起写，照数据摆放图片时画布上的又自己缩一次，画出来的偏了，接着缩放还把偏了的写进数据。scaleDocImageCrops 把裁剪范围按同样的倍数接进改尺寸的同一次变更（ED/doc-images/image-crop.ts）；keepDocImageCrops 在 SDK 摆好图片之后照数据放回去（ED/doc-content.ts，渲染完成之后装，阅读时也装）；docImageCropOpen 看裁剪框开着没有，分出用户裁的与拖完图片时 drawing-ui 另写的那一次',
+    evidence: [
+      '1.0.1 engine-render 的 lib/es/index.js：Image 订阅自己的 onTransformChange$，宽高变了就按前后之比改自己的 srcRect（_updateSrcRectByTransform）；',
+      'drawing-ui 的 lib/es/index.js：ImageUpdateController 收到 update$ 时先按数据里的 transform 摆放、再 setSrcRect；DrawingUpdateController 收到 refreshTransform$ 时只摆放。这几个控制器在插件的 onRendered 里才创建；拖完之后 getUpdateParams 从画布上的图片读尺寸、位置与 srcRect，经 featurePluginUpdate$ 交出去；ImageCropperController 开裁剪框时在场景里放一个“图片的键加 -crop”的对象，关上时先交出结果、再去掉它；',
+      'docs-drawing-ui 的 lib/es/index.js：DocDrawingAddRemoveController 每次变更之后把快照里的图片数据整份换进图片服务，里面的 transform 还是插入时的；DocDrawingTransformerController 拖完之后写的只有尺寸、角度与位置（_updateDrawingSize、_nonInlineDrawingTransform）；它与 drawing-ui 谁先收到“拖完”随图片是打开时就有的还是后来插入的而变',
+    ].join(''),
+    regression: DOC_IMAGE_CROP_REGRESSION,
+  })),
   ...['docImageLayout', 'relayoutChangedImages'].map(name => ({
     name,
     origin: '平台对文字文档排版结果（@univerjs/docs 的 DocSkeletonManagerService）、画布上的图片（@univerjs/engine-render 的场景与 Documents 的位置）与重新排版（@univerjs/docs-ui 的 DocRenderController.reRender）的窄封装，都经渲染服务取这份文档的渲染单元（经不连带表格的界面出口 common-ui.ts）',

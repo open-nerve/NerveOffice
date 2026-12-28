@@ -3,7 +3,8 @@
 //   SDK 的命令还没结束时，别的修改会被算到它名下；
 // - 写进文档：只认这里自己的参数，变更由平台自己拼（internal-api/doc-image-edit.ts），一张一次变更、一步撤销。
 // 另外装上：平台的按钮（在表格里、离线时灰着）、焦点不在正文时点图片也选得中（image-click-focus.ts）、选中图片之后的两个删除键与 Esc、
-// 选中的图片与文字选区一起走（image-selection.ts）、浮动图片的位置与绕排（image-float.ts）、收起侧栏里不给的几块。
+// 选中的图片与文字选区一起走（image-selection.ts）、浮动图片的位置与绕排（image-float.ts）、裁剪过的图片接着缩放（image-crop.ts）、收起侧栏里
+// 不给的几块。离开编辑时还开着的裁剪框写进文档。
 // 只在编辑时装；阅读时这两条命令由入口守卫取消并说明（profile/doc-entry-guards.ts）
 import type { Univer } from '@univerjs/core'
 import type { FUniver } from '@univerjs/core/facade'
@@ -18,6 +19,7 @@ import { pickFiles } from '../images/pick-files.ts'
 import { docCaretInView, docMainSelection, docTextSelections, focusDoc, hideDocDrawingPosition, hideDrawingArrange, installDocImageKeys, placeDocCaretAt, replaceDocMenuButton } from '../internal-api/common-ui.ts'
 import { afterCommand, clearDocInsertPosition, docCellsSelected, docRangesAfter, fitImageSize, flushDocHistory, insertDocImage, onDocBodyChange, onDocSelectionChange, peekDocInsertPosition, platformImage, replaceCommand } from '../internal-api/common.ts'
 import { focusDocBeforeClick } from './image-click-focus.ts'
+import { installImageCrops } from './image-crop.ts'
 import { installFloatingImages } from './image-float.ts'
 import { createDocImageFlow } from './image-flow.ts'
 import { docImagePlace, docImagePlaceInTable } from './image-place.ts'
@@ -32,6 +34,8 @@ export const DOC_IMAGE_COMMANDS = {
 /** 三个菜单项的键（docs-drawing-ui 的 image.menu.ts）：功能区、段落把手、段落把手的“在下方插入” */
 const RIBBON = 'doc.menu.image'
 const HANDLE_BELOW = `${DOC_IMAGE_COMMANDS.start}.below`
+/** 关上裁剪框、把裁剪写进文档，同按回车；没有开着时什么也不做（drawing-ui 1.0.1） */
+const CLOSE_CROP = 'sheet.operation.close-image-crop'
 /** 从把手来的（SDK 的“在下方插入”带的就是它） */
 const FROM_HANDLE = { paragraphMenuPlacement: 'below' } as const
 const ICON = 'AddImageIcon'
@@ -66,8 +70,8 @@ export interface DocImages {
   readonly insertFiles: (operation: 'paste' | 'insert', files: readonly File[], point?: ClientPoint) => void
   /** 先逐张上传，再由 commit 连同别的内容一起写进文档（image-flow.ts） */
   readonly uploadThen: DocImageFlow['uploadThen']
-  /** 取消还没做完的插入；已经插进去的保留 */
-  readonly cancel: () => void
+  /** 离开编辑之前收尾：还开着的裁剪框写进文档，还没做完的插入取消、已经插进去的保留 */
+  readonly settle: () => void
   readonly dispose: () => void
 }
 
@@ -212,6 +216,7 @@ export function installDocImages(univer: Univer, univerAPI: FUniver, options: Do
   cleanup.defer(() => keys.dispose())
   // 先重新排版，再把选区盖到搬走的占位上
   cleanup.defer(installFloatingImages(univer, univerAPI, { unitId, snapshot, redraw }))
+  cleanup.defer(installImageCrops(univer, univerAPI, { unitId, snapshot }))
   cleanup.defer(watchDocImageSelection(univer, { unitId, blocks: () => snapshot()?.body?.customBlocks ?? [], onEdit: listener => onLaidOut(({ textRanges }) => listener(textRanges)) }))
   hideDrawingArrange(univer)
   hideDocDrawingPosition(univer)
@@ -228,7 +233,11 @@ export function installDocImages(univer: Univer, univerAPI: FUniver, options: Do
       })
     },
     uploadThen: flow.uploadThen,
-    cancel: flow.cancel,
+    settle: () => {
+      flow.cancel()
+      // 不写进去的话，以只读重建时用户裁的就没了，没有任何提示
+      univerAPI.syncExecuteCommand(CLOSE_CROP)
+    },
     dispose: cleanup.run,
   }
 }
