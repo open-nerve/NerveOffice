@@ -411,6 +411,22 @@ describe('画布上的裁剪范围照数据', () => {
         expect([left + chosen.width + right, top + chosen.height + bottom], '整张').toEqual([scaled.width, scaled.height].map(value => expect.closeTo(value) as number))
       })
 
+      it('放大过、挪过，页面再重新居中（关上侧栏、改窗口大小）：图片与裁剪框一起挪同样多，放大和挪动都还在；确定之后没有变形', () => {
+        const opened = open20()
+        const { image, frame, dragLeftEdge, scaleImage, pressImage, place, box, near, writes, close } = opened
+        dragLeftEdge(40)
+        scaleImage(40, 40)
+        pressImage(20, 0)()
+        const [scaled, chosen] = [box(image), box(frame)]
+        place(480, 230)
+        expect([box(image), box(frame)]).toEqual([scaled, chosen].map(at => near({ ...at, left: at.left + 180, top: at.top + 30 })))
+        expect(writes).toEqual([])
+        close()
+        expect(box(image)).toEqual(near({ ...chosen, left: chosen.left + 180, top: chosen.top + 30 }))
+        const { left, top, right, bottom } = cropOf(opened) as { left: number, top: number, right: number, bottom: number }
+        expect([left + chosen.width + right, top + chosen.height + bottom], '整张').toEqual([scaled.width, scaled.height].map(value => expect.closeTo(value) as number))
+      })
+
       it('转图片自己：当即只写角度；裁剪框跟着转，还框着原来的那一块，确定之后正是它', () => {
         const opened = open20()
         const { image, frame, dragLeftEdge, turnImage, box, near, handles, writes, close } = opened

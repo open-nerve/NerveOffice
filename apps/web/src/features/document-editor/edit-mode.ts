@@ -2209,6 +2209,8 @@ export function createEditMode<Editor extends ModeEditor<View, Stage>, View, Sta
     }
     /** 补查时才得知读不到了。说明已经给出来的随之改、清理；还没有给出来的、正在核对保存结果的，走到那一步时照它说、照它清理 */
     const foundGone = (): void => {
+      if (gone)
+        return
       gone = true
       if (disposed || mode.kind !== 'lost' || mode.loss !== loss || mode.reload.kind !== 'idle' || mode.checking)
         return

@@ -1,7 +1,8 @@
 // US-M6-05 图片的裁剪、旋转、绕排的细项与删除（M6-P6；独立审查复验 V1：入口一直看得见，之前没有用例）：
 // - 裁剪：浮动工具栏的“裁剪”、侧栏的“开始裁剪”（可以先选比例）；拖裁剪框的边，回车或点别处写进去，Esc 取消。嵌入型的留在原处，浮动的
 //   留下的那一块不挪地方。裁剪框还开着就退出编辑：照点别处那样写进去，不悄悄丢掉；页面重新居中（关上侧栏等）、撤销图片自己的缩放时，
-//   裁剪框始终框着图片上的同一块（UR-088）；拖图片自己换的是框里露出哪一块，松手时什么也不写。锚点在单元格里的旧图片照样能裁剪；
+//   裁剪框始终框着图片上的同一块（UR-088）；拖图片自己换的是框里露出哪一块，松手时什么也不写，之后页面再重新居中也不丢；整张伸到页面边线外面时照样
+//   拖得动、不变形。锚点在单元格里的旧图片照样能裁剪；
 // - 裁剪过的图片再缩放、拖动、换环绕方式：留下的还是那一块，存下的与画出来的一致（UR-083：SDK 改尺寸时不管裁剪范围，画布上的又自己多缩一次；
 //   文档打开时一张图片也没有的，存下的裁剪范围也是错的，一缩放就跳掉一大块）；
 // - 旋转：拖图片下面的手柄；
@@ -254,6 +255,50 @@ test.describe('US-M6-05 裁剪图片', { tag: '@test-build' }, () => {
       await expectCropPainted(page, INLINE, '重开之后画出来的')
     })
   }
+
+  test('US-M6-05 裁剪框开着时放大图片自己，再关上侧栏让页面重新居中：放大的还在，回车写进去的是画面上看到的那一块；撤销重做；保存重开一致', async ({ page }) => {
+    const documentId = await openDoc(page, 'adjust-crop-grown')
+    await expectImageStep(page, INLINE, '裁掉左边 50，整张放大到 1.25 倍，关上侧栏', async () => {
+      await selectImage(page, INLINE)
+      await toolbarButton(page, '编辑').click()
+      await expect(imagePanel(page)).toBeVisible()
+      await wait(page, QUIET_MS)
+      const { x, y, height } = await drawingRect(page, INLINE)
+      await imagePanel(page).getByRole('button', { name: '开始裁剪' }).click()
+      await drag(page, { x: x + 2, y: y + height / 2 }, 50, 0)
+      // 图片自己左上角的把手：右下角不动，整张由 120×80 变成 150×100
+      await drag(page, { x: x - 1, y: y - 1 }, -30, -20)
+      const neighbor = await drawingRect(page, FLOAT)
+      await closePanel(page)
+      await expect.poll(async () => Math.abs((await drawingRect(page, FLOAT)).x - neighbor.x), { message: '前提：页面重新居中' }).toBeGreaterThan(5)
+      await wait(page, QUIET_MS)
+      await page.keyboard.press('Enter')
+    }, near({ left: 80, top: 20 }, 70, 80), async message => expectCropPainted(page, INLINE, message))
+    await expectSavedAndReopened(page, documentId)
+    await expectCropPainted(page, INLINE, '重开之后画出来的')
+  })
+
+  test('US-M6-05 裁掉的左边比图片离页面左边还宽，整张伸到页面外面：再打开裁剪框，在框里照样拖得动；点一下图片自己的把手，回车写进去的没有变形；撤销重做；保存重开一致', async ({ page }) => {
+    const documentId = await openDoc(page, 'adjust-crop-edge')
+    const painted = async (message: string): Promise<void> => expectCropPainted(page, INLINE, message)
+    await expectImageStep(page, INLINE, '先放大到两倍', async () => resize(page, INLINE, 120, 80), { docTransform: { size: { width: expect.closeTo(240, 0), height: expect.closeTo(160, 0) } } }, painted)
+    await expectImageStep(page, INLINE, '裁掉左边 170', async () => {
+      await openCrop(page, INLINE, { left: 170, top: 0 })
+      await page.keyboard.press('Enter')
+    }, near({ left: 170 }, 70, 160), painted)
+    const rect = await drawingRect(page, INLINE)
+    await expectImageStep(page, INLINE, '在框里往右拖 20，再点一下图片自己右下角的把手', async () => {
+      await selectImage(page, INLINE)
+      await toolbarButton(page, '裁剪').click()
+      await expect(imageToolbar(page), '裁剪时浮动工具栏收起').toHaveCount(0)
+      await drag(page, centerOf(rect), 20, 0)
+      await drag(page, { x: rect.x + 70 + 20 + 1, y: rect.y + 160 + 1 }, 0, 0)
+      await page.keyboard.press('Enter')
+    }, near({ left: 150, right: 20 }, 70, 160), painted)
+    await expectDrawingAt(page, INLINE, rect, '留下的那一块在原来的地方')
+    await expectSavedAndReopened(page, documentId)
+    await expectCropPainted(page, INLINE, '重开之后画出来的')
+  })
 
   test('US-M6-05 裁剪框开着时缩放画布：照点别处那样写进去，是框里的那一块；一步撤销、重做', async ({ page }) => {
     await openDoc(page, 'adjust-crop-zoom')

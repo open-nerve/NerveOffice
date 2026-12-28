@@ -2,14 +2,15 @@
 // - 回车写进去；接着放大，裁剪范围跟着变，撤销、重做各一步，保存重开一致；
 // - 裁剪框还开着就退出编辑：照按回车那样写进去，不悄悄丢掉；
 // - 裁剪框开着时撤销图片自己的缩放、挪动：裁剪框跟着图片走，回车裁出来的正是框里的那一块；按 Esc 则图片在撤销之后该在的地方；
-// - 裁剪框开着时拖图片自己（在框里按住图片，或者图片自己的把手）：换的是框里露出哪一块，松手时什么也不写，图片不变形。
+// - 裁剪框开着时拖图片自己（在框里按住图片，或者图片自己的把手）：换的是框里露出哪一块，松手时什么也不写，图片不变形；整张伸到表格边线外面时也一样；
+// - 打开裁剪框什么也不动就按回车：画面上还是裁好的样子，接着拖动不变形。
 // 用到探针（只在测试构建里）：标签 @test-build
 import type { Page } from '@playwright/test'
 import { activeImageCount, probeSnapshot } from '../../support/editor-probe.ts'
 import { expect, test } from '../../support/fixtures.ts'
 import { drawingsIn, prepareImageDocument } from '../../support/image-editor.ts'
 import { pressUniverShortcut } from '../../support/keyboard.ts'
-import { canvasOrigin, expectImageAt } from '../../support/read-only-checks.ts'
+import { canvasOrigin, expectImageAt, expectNoImageAt } from '../../support/read-only-checks.ts'
 import { EDITOR_TEST_TIMEOUT, exitEditButton, openAndEnterEditing, reloadAndEnterEditing, saveAndWait, savedContent, waitForEditorAccess } from '../../support/sheet.ts'
 
 // 打开编辑器的用例：整份 spec 放宽时限（support/sheet.ts 里有实测数字与理由）
@@ -152,6 +153,70 @@ test.describe('US-M5-05 裁剪浮动图片', { tag: '@test-build' }, () => {
       expect(await angle()).toBeCloseTo(turned, 1)
     })
 
+    const { data: after } = await firstImage(page)
+    await saveAndWait(page)
+    await reloadAndEnterEditing(page, 'steady')
+    expect((await firstImage(page)).data).toEqual(after)
+  })
+
+  test('US-M5-05 裁剪过的图片再打开裁剪框，什么也不动就按回车：画面上还是裁好的样子；接着拖动，尺寸与裁剪范围都不变；撤销、重做各一步；保存重开一致', async ({ page }) => {
+    const { documentId } = await prepareImageDocument(page)
+    await openAndEnterEditing(page, documentId, 'steady')
+    await openCrop(page, 20)
+    await page.keyboard.press('Enter')
+    await expect.poll(async () => (await firstImage(page)).data, { message: '前提：裁掉过左边 20' }).toEqual(cropped(20, 100, 80))
+    const { data: before, rect } = await firstImage(page)
+    await chooseFromImageMenu(page, '裁剪')
+    await page.keyboard.press('Enter')
+    await expectImageAt(page, { x: rect.x + 4, y: rect.y + 4 })
+    await expectNoImageAt(page, { x: rect.x - 10, y: centerOf(rect).y }, '左边裁掉的地方没有图片：没有拉宽')
+    await drag(page, centerOf(rect), 60, 40)
+    await expect.poll(async () => (await firstImage(page)).data.transform.left, { message: '拖过去了' }).toBeCloseTo(before.transform.left + 60, 0)
+    const { data: moved } = await firstImage(page)
+    expect(moved).toEqual(cropped(20, 100, 80))
+    for (const [name, expected] of [['undo', before], ['redo', moved]] as const) {
+      expect(await page.evaluate(async command => window.__nerveEditorProbe?.univerAPI.executeCommand(`univer.command.${command}`), name)).toBe(true)
+      await expect.poll(async () => (await firstImage(page)).data, { message: name }).toEqual(expected)
+    }
+    await saveAndWait(page)
+    await reloadAndEnterEditing(page, 'steady')
+    expect((await firstImage(page)).data).toEqual(moved)
+  })
+
+  test('US-M5-05 图片紧贴第一行，裁掉过的上边伸在表格外面：再打开裁剪框，在框里照样拖得动；点一下图片自己的把手，回车写进去的没有变形；撤销、重做各一步；保存重开一致', async ({ page }) => {
+    const { documentId } = await prepareImageDocument(page)
+    await openAndEnterEditing(page, documentId, 'steady')
+    const origin = await canvasOrigin(page)
+    const top = async (): Promise<number> => (await firstImage(page)).data.transform.top
+
+    await test.step('裁掉上边 50，把留下的拖到第一行', async () => {
+      const { rect } = await firstImage(page)
+      await chooseFromImageMenu(page, '裁剪')
+      await drag(page, { x: centerOf(rect).x, y: rect.y + 2 }, 0, 50)
+      await page.keyboard.press('Enter')
+      await expect.poll(async () => (await firstImage(page)).data.transform, { message: '裁掉了上边 50' }).toEqual(expect.objectContaining({ width: expect.closeTo(120, 0), height: expect.closeTo(30, 0) }))
+      const cut = await firstImage(page)
+      await selectAt(page, centerOf(cut.rect))
+      await drag(page, centerOf(cut.rect), 0, 20 - cut.data.transform.top)
+      await expect.poll(top, { message: '前提：紧贴第一行（列头高 20），整张从 -30 开始' }).toBeCloseTo(20, 0)
+    })
+
+    const { data: before, rect } = await firstImage(page)
+    const kept = (cut: Required<NonNullable<Crop['srcRect']>>): unknown => expect.objectContaining({
+      srcRect: Object.fromEntries(Object.entries(cut).map(([side, value]) => [side, expect.closeTo(value, 0)])),
+      transform: expect.objectContaining({ left: expect.closeTo(before.transform.left, 0), top: expect.closeTo(before.transform.top, 0), width: expect.closeTo(120, 0), height: expect.closeTo(30, 0) }),
+    })
+    await chooseFromImageMenu(page, '裁剪')
+    await drag(page, centerOf(rect), 0, 10)
+    // 图片自己右下角的把手：整张往下挪了 10，下边在留下的那一块下面 10
+    await drag(page, { x: rect.x + 120 + 1, y: origin.y + 20 + 30 + 10 + 1 }, 0, 0)
+    await page.keyboard.press('Enter')
+    const panned = kept({ left: 0, top: 40, right: 0, bottom: 10 })
+    await expect.poll(async () => (await firstImage(page)).data, { message: '上边多露出 10，下边少 10' }).toEqual(panned)
+    for (const [name, expected] of [['undo', before], ['redo', panned]] as const) {
+      expect(await page.evaluate(async command => window.__nerveEditorProbe?.univerAPI.executeCommand(`univer.command.${command}`), name)).toBe(true)
+      await expect.poll(async () => (await firstImage(page)).data, { message: name }).toEqual(expected)
+    }
     const { data: after } = await firstImage(page)
     await saveAndWait(page)
     await reloadAndEnterEditing(page, 'steady')

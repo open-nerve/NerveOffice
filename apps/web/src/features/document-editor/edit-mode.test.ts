@@ -934,6 +934,22 @@ describe('读不到了：本机没同步的那一份当即交给恢复流程清�
       expect(context.recovery.discover).toHaveBeenCalledOnce()
     })
 
+    it('核对结果未知的保存先得到 404，补查的 404 随后才到：已经说明、清理过，不再清一次', async () => {
+      const answer = deferred<FetchedEditStatus>()
+      const context = await taken({ reason: 'taken_over', forced: true }, async () => answer.promise)
+      context.api.save.mockRejectedValueOnce(new NetworkError('断网'))
+      await context.mode.save()
+      context.api.save.mockRejectedValueOnce(NOT_FOUND)
+      await context.lose()
+      const before = modeOf(context)
+      expect(before).toMatchObject({ kind: 'lost', checking: false, readable: false })
+      expect(context.recovery.discover).toHaveBeenCalledOnce()
+      answer.reject(NOT_FOUND)
+      await settle()
+      expect(modeOf(context)).toBe(before)
+      expect(context.recovery.discover).toHaveBeenCalledOnce()
+    })
+
     it('已经重新加载、回到阅读之后，旧的补查才得到 404：不动现在的', async () => {
       const answer = deferred<FetchedEditStatus>()
       const context = await taken({ reason: 'replaced' }, async () => answer.promise)
