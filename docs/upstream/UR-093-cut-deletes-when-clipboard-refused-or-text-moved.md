@@ -1,6 +1,6 @@
 # UR-093 剪切：浏览器拒绝写剪贴板时照样删；写还没完成就接着打字，会多删没选中的字
 
-状态：还没有处理，等需求方定要不要改 SDK 补丁（DEF-117）；未发送上游。发现于 M6-P6 的 Codex 评审（2026-12-28，Chromium 里实测与 `@univerjs/docs-ui`、`@univerjs/ui` 1.0.1 的代码）。上游最新的 1.7.0 同样写法。
+状态：本项目已在固定的 `@univerjs/docs-ui@1.0.1`、`@univerjs/ui@1.0.1` 补丁中修正（ADR-010 的 M6-P6 补充，需求方 2026-12-29 决定，DEF-117）；未发送上游。发现于 M6-P6 的 Codex 评审（2026-12-28，Chromium 里实测与 `@univerjs/docs-ui`、`@univerjs/ui` 1.0.1 的代码）。上游最新的 1.7.0 同样写法。
 
 ## 现象
 
@@ -23,4 +23,15 @@
 
 ## 本项目的处理与验证
 
-还没有处理。候选的改法（docs-ui、ui 已有的补丁里加）已写好，放在仓库外面。单元格编辑器里不删时要算“处理过了”，否则 SDK 接着去剪切整个单元格。
+在 docs-ui、ui 已有的补丁里照上面的建议改：
+
+- `write` 被拒绝时交回 `false`。剪切据此不删；命令仍算处理过了，否则在表格的单元格编辑器里，SDK 会接着去剪切整个单元格。没有剪贴板接口时的页内复制照旧。
+- 剪切之前记下正文，写完再比：变了就不删。只改了样式、挪了光标的照删。选中文字按 Ctrl/Cmd+X 之后马上打字，得到的正是“选中的换成打的字”；从把手剪切的，那一段留着，剪贴板里有它。
+- docs-ui 的 ES 与 CJS 对称修改，说明文件 `patches/univer-native-focus.json`；ui 照 ADR-022 只改 ES，说明文件 `patches/univer-images.json`。
+
+核对：
+
+- 单元测试 `apps/web/src/editor/internal-api/doc-cut.test.ts`：剪切、正文的变更与浏览器的剪贴板服务都是 SDK 真的。6 条里 3 条在原来的补丁上失败。
+- 浏览器用例 `specs/doc-editor/clipboard-entries.spec.ts` 两条（拒绝；写到一半接着打字）、`specs/editor/capabilities-formatting.spec.ts` 一条（单元格里），原来的补丁上失败。
+- 平时写得成（容器里实测）：WebKit 27.2 里带着 SDK 自己的格式第一次就写成；Chromium 不收那种格式，去掉它再写一次就成，前提是有写剪贴板的权限。真实的 Chrome 在前台的页面默认就有，Playwright 里要授权：没有授权的旧用例有一处（分割线把手的“剪切”），原来被拒绝也照删，一直是绿的，已补上授权。
+- 上游修好之后，去掉这几处，上面的用例仍须通过。

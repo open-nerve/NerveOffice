@@ -28,7 +28,8 @@ const OTHER_KEY = getDrawingShapeKeyByDrawingSearch({ ...SEARCH, drawingId: 'b' 
 
 type Box = Pick<DrawingImage, 'left' | 'top' | 'width' | 'height'>
 interface Crop { readonly left: number, readonly top: number, readonly right: number, readonly bottom: number }
-interface Placement extends Box { readonly angle: number }
+interface Flips { readonly flipX?: boolean, readonly flipY?: boolean }
+interface Placement extends Box, Flips { readonly angle: number }
 /** 改一张图片：给了哪几样改哪几样 */
 type Edit = Pick<IImageData, 'drawingId'> & Partial<IImageData>
 
@@ -46,13 +47,13 @@ const sides = ({ left, top, right, bottom }: Crop): number[] => [left, top, righ
 /** 鼠标事件：控制点只看它在画布上的位置，和有没有按着 Ctrl */
 const pointer = (x: number, y: number): IPointerEvent => ({ offsetX: x, offsetY: y, button: 0, ctrlKey: false }) as unknown as IPointerEvent
 
-/** 表格里的一张图片画在 at（没有写就是 (300, 200)）、100×80，转过 angle 度，裁剪范围是 srcRect；选中它，打开它的裁剪框 */
-function crop({ srcRect = null, angle = 0, keep = true, at = { left: 300, top: 200 } }: { readonly srcRect?: Crop | null, readonly angle?: number, readonly keep?: boolean, readonly at?: Pick<Box, 'left' | 'top'> } = {}) {
+/** 表格里的一张图片画在 at（没有写就是 (300, 200)）、100×80，转过 angle 度，可以翻转过，裁剪范围是 srcRect；选中它，打开它的裁剪框 */
+function crop({ srcRect = null, angle = 0, keep = true, at = { left: 300, top: 200 }, ...flips }: Flips & { readonly srcRect?: Crop | null, readonly angle?: number, readonly keep?: boolean, readonly at?: Pick<Box, 'left' | 'top'> } = {}) {
   const univer = new Univer()
   univer.registerPlugin(UniverDrawingPlugin)
   const injector = injectorOf(univer)
   const drawings = injector.get(IDrawingManagerService)
-  const first: Placement = { ...at, width: 100, height: 80, angle }
+  const first: Placement = { ...at, width: 100, height: 80, angle, ...flips }
   const viewer = new SceneViewer('viewer')
   const scene = new Scene('scene', viewer, { width: 800, height: 600 })
   opened.push(univer, scene, viewer)
@@ -467,6 +468,78 @@ describe('整张伸到边线外面（图片紧挨着边线，裁掉的那一块�
     close(params)
     dragImage(-40, 0)
     expect(image.left).toBe(10)
+  })
+})
+
+/** 裁剪过的一张：图片自己的左边裁掉 20，上边 10 */
+const CUT = { left: 20, top: 10, right: 0, bottom: 0 }
+const FLIPPED = [
+  ['水平翻转', { flipX: true }, 0],
+  ['上下翻转', { flipY: true }, 0],
+  ['两样都有', { flipX: true, flipY: true }, 0],
+  ['水平翻转、转过 30 度', { flipX: true }, 30],
+] as const
+
+describe('翻转过的图片（UR-094）：裁剪范围记的是图片自己的上下左右，画面上是反的', () => {
+  it.each(FLIPPED)('%s：打开裁剪，裁掉过的那一块在画面上该在的一边；框的左边往里 40，确定之后少掉的正是画面左边；再打开时整张图还在原处', (_name, flips: Flips, angle) => {
+    const { image, frame, dragLeftEdge, close, open, saved } = crop({ srcRect: CUT, angle, ...flips })
+    const whole = { ...box(image), angle: image.angle }
+    if (angle === 0)
+      expect(whole, '整张图').toEqual({ left: flips.flipX ? 300 : 280, top: flips.flipY ? 200 : 190, width: 120, height: 90, angle: 0 })
+    expect(box(frame), '裁剪框在图片原来的地方').toEqual(near({ left: 300, top: 200, width: 100, height: 80 }))
+    dragLeftEdge(40)
+    const chosen = box(frame)
+    close()
+    expect(box(image), '图片就是框里的那一块').toEqual(near(chosen))
+    expect(sides(saved().srcRect)).toEqual(closely(flips.flipX ? [20, 10, 40, 0] : [60, 10, 0, 0]))
+    open()
+    expect({ ...box(image), angle: image.angle }).toEqual({ ...near(whole), angle })
+  })
+
+  it.each(FLIPPED)('%s，裁剪框开着时撤销翻转：框还框着图片上原来的那一块，到了另一边；确定之后正是它', (_name, flips: Flips, angle) => {
+    const { image, frame, dragLeftEdge, write, close, saved } = crop({ angle, ...flips })
+    dragLeftEdge(40)
+    write({ left: 300, top: 200, width: 100, height: 80, angle, flipX: false, flipY: false }, null)
+    if (angle === 0)
+      expect(box(frame)).toEqual(near({ left: flips.flipX ? 300 : 340, top: 200, width: 60, height: 80 }))
+    const chosen = box(frame)
+    close()
+    expect(box(image)).toEqual(near(chosen))
+    expect(sides(saved().srcRect)).toEqual(closely(flips.flipX ? [0, 0, 40, 0] : [40, 0, 0, 0]))
+  })
+
+  it.each(FLIPPED.filter(([, , angle]) => angle === 0))('%s，裁剪框开着时在框里按住图片往右挪 30：确定之后正是框里露出的那一块', (_name, flips: Flips) => {
+    const { image, frame, dragLeftEdge, dragImage, close, saved } = crop({ srcRect: CUT, ...flips })
+    dragLeftEdge(40)
+    const chosen = box(frame)
+    dragImage(30, 0)
+    close()
+    expect(box(image)).toEqual(near(chosen))
+    // 画面上左边、右边各裁掉多少，翻转过的在图片自己那里是反的
+    expect(sides(saved().srcRect)).toEqual(closely(flips.flipX ? [50, 10, 10, 0] : [30, 10, 30, 0]))
+  })
+
+  it.each(FLIPPED)('%s，打开裁剪框什么也不动就确定（数据没有变，SDK 没有重摆它）：还是原来的样子，翻转也还在；接着挪一下，尺寸、裁剪范围与翻转都不变', (_name, flips: Flips, angle) => {
+    const { image, frame, close, dragImage, saved } = crop({ srcRect: CUT, angle, ...flips })
+    const chosen = box(frame)
+    close()
+    expect([box(image), image.flipX, image.flipY]).toEqual([near(chosen), flips.flipX ?? false, flips.flipY ?? false])
+    dragImage(20, 0)
+    const { srcRect, transform } = saved()
+    expect([box(transform), sides(srcRect)]).toEqual([near({ ...chosen, left: chosen.left + 20 }), closely(sides(CUT))])
+    expect([image.flipX, image.flipY]).toEqual([flips.flipX ?? false, flips.flipY ?? false])
+  })
+
+  it('水平翻转过的，挪过之后撤销翻转：框着的还是画面上看到的那一块', () => {
+    const { image, frame, dragLeftEdge, dragImage, write, close, saved } = crop({ flipX: true })
+    dragLeftEdge(40)
+    dragImage(20, 0)
+    // 画面上整张往右 20，框在 340～400：离整张的左边 20、右边 20
+    expect([box(image).left, box(frame).left]).toEqual([320, 340])
+    write({ left: 300, top: 200, width: 100, height: 80, angle: 0, flipX: false, flipY: false }, null)
+    expect([box(image).left, box(frame).left], '翻回来：整张往左 20，框到了另一边').toEqual(closely([280, 300]))
+    close()
+    expect(sides(saved().srcRect)).toEqual(closely([20, 0, 20, 0]))
   })
 })
 

@@ -744,6 +744,19 @@ Codex 合并前评审 CX2：文字文档改了“段落设置”的行距之后�
 - **测试**：`design-dialog-focus.test.tsx` 加 4 条、`doc-format-menu-disabled.test.ts`、`image-crop-frame.test.ts`；浏览器 `doc-editor/feature-search`、`editor/dialog-focus`、`editor/image-crop`。都先看到失败。
 - **移除条件**：同各自的 UR。
 
+### 需求方 2026-12-29 的决定：Codex 评审查出的三处（UR-092～UR-094），复验时查出的两处
+
+打补丁的包仍是 18 个，都在已有的补丁里加。
+
+- **find-replace（UR-092，DEF-116）**：`FindReplaceModel` 记下上次搜索用的条件，面板上现在的与它不同就作废。ES 与 CJS，说明文件 `patches/univer-find-replace-focus.json`。
+- **docs-ui 与 ui（UR-093，DEF-117）**：浏览器没有让写剪贴板时，`IClipboardInterfaceService.write` 交回 `false`；剪切据此不删，等写的时候正文变了也不删。`write` 的声明没有改，只有剪切看它。docs-ui 是 ES 与 CJS（`patches/univer-native-focus.json`），ui 照 ADR-022 只改 ES（`patches/univer-images.json`）。
+- **drawing-ui 与 engine-render（UR-094，DEF-118）**：图片的裁剪范围记的是图片自己的上下左右；`Image` 加 `shownSrcRect`，给出画面上的，裁剪框的打开与写回按它换算。照 ADR-022 只改 ES。平台的 `keepCropFrame` 另认翻转。
+- **engine-render（UR-095，DEF-120）**：图片的把手拖过边线之后，宽高从边线量起，照上游 1.7.0 的公式。
+- **不打补丁的一处（DEF-119）**：`scaleSheetImageCrops`（`internal-api/sheet-image-crop.ts`，经 `ui.ts`）让表格里裁剪过的图片在不拖把手改大小时，裁剪范围跟着变。换算与文字文档共用（`crop-range.ts`）；随单元格改大小的一条用 SDK 留的扩展口 `SheetDrawingTransformPlanService`。
+- **跨模块**：五个包两类编辑器共用，查找替换、剪切、裁剪的用例两边一起回归。
+- **测试**：`find-replace-conditions.test.ts`、`doc-cut.test.ts`、`image-crop-frame.test.ts`；浏览器 `doc-editor/find-replace`、`doc-editor/clipboard-entries`、`editor/features`、`editor/capabilities-formatting`、`editor/image-crop`。都先看到失败。
+- **移除条件**：同各自的 UR。
+
 ### Codex 评审（P3、P4）之后的改动（2026-12-28）
 
 - **剪贴板**（`doc-clipboard.ts`）：

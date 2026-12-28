@@ -20,6 +20,7 @@ import { DOC_SAMPLE_TEXT } from '../../support/doc-samples.ts'
 import { caretPointAt, chooseFromParagraphMenu, chooseFromTableMenu, emptyTableStream, openParagraphMenu, paragraphMenuItem, pickIconFromParagraphMenu } from '../../support/doc-tables.ts'
 import { expect, test } from '../../support/fixtures.ts'
 import { pressUniverShortcut } from '../../support/keyboard.ts'
+import { grantClipboard } from '../../support/read-only-checks.ts'
 import { loginThroughApi } from '../../support/session.ts'
 import { EDITOR_TEST_TIMEOUT, openAndEnterEditing } from '../../support/sheet.ts'
 
@@ -193,7 +194,9 @@ test.describe('段落把手的菜单', { tag: '@test-build' }, () => {
     await expectSavedAndReopened(page, documentId)
   })
 
-  test('附加能力 分割线的把手：复制不改文档，剪切、删除拿掉这条线，不看光标在哪里；“在下方插入”在它下面另起一段；没有点了没反应的“颜色”；撤销重做正确，保存重开一致', async ({ page }) => {
+  test('附加能力 分割线的把手：复制不改文档，剪切、删除拿掉这条线，不看光标在哪里；“在下方插入”在它下面另起一段；没有点了没反应的“颜色”；撤销重做正确，保存重开一致', async ({ page, context, browserName }) => {
+    // 浏览器不让写剪贴板时，剪切不删内容（UR-093）
+    await grantClipboard(context, browserName)
     const documentId = await openSample(page, 'den-divider')
     const first = paragraphOf(bodyOf(await docSnapshot(page)), DOC_SAMPLE_TEXT.centered).startIndex + 1
     for (let count = 0; count < 2; count += 1)

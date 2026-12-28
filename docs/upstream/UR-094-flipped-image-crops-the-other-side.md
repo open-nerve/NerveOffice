@@ -1,6 +1,6 @@
 # UR-094 表格：翻转过的图片，在画面上裁掉左边，少掉的是右边
 
-状态：还没有处理，等需求方定要不要改 SDK 补丁（DEF-118）；未发送上游。发现于 M6-P6 的 Codex 评审（2026-12-28，Chromium 里实测与 `@univerjs/drawing-ui`、`@univerjs/engine-render` 1.0.1 的代码）。上游最新的 1.7.0 同样写法。
+状态：本项目已在固定的 `@univerjs/drawing-ui@1.0.1`、`@univerjs/engine-render@1.0.1` 补丁中修正（ADR-010 的 M6-P6 补充，需求方 2026-12-29 决定，DEF-118）；未发送上游。发现于 M6-P6 的 Codex 评审（2026-12-28，Chromium 里实测与 `@univerjs/drawing-ui`、`@univerjs/engine-render` 1.0.1 的代码）。上游最新的 1.7.0 同样写法。
 
 ## 现象
 
@@ -20,4 +20,16 @@
 
 ## 本项目的处理与验证
 
-还没有处理。候选的改法（drawing-ui、engine-render 已有的补丁里加）已写好，放在仓库外面。平台让裁剪框跟着图片走的一段（`internal-api/image-crop-frame.ts`）要跟着改：裁剪框开着时撤销翻转，框也要换到另一边。
+在 drawing-ui、engine-render 已有的补丁里照上面的建议改，照 ADR-022 只改 ES，说明文件 `patches/univer-images.json`：
+
+- engine-render 的 `Image` 加 `shownSrcRect`：裁剪范围在画面上的样子，翻转过的左右（上下）互换。打开裁剪框时整张图画在哪里、裁剪框从哪里起，都用它；
+- drawing-ui 的 `getImageCropRect` 写回去之前换回图片自己的左右（上下）。SDK 先翻转、后旋转，所以转过角度的同样成立；
+- 平台让裁剪框跟着图片走的一段（`internal-api/image-crop-frame.ts`）跟着改：裁剪框开着时撤销翻转，框也到另一边。
+
+已经存下的不改：以前裁错的图片，画面上看到的就是存下的样子。
+
+核对：
+
+- 单元测试 `apps/web/src/editor/internal-api/image-crop-frame.test.ts` 的“翻转过的图片”16 条（水平、上下、两样都有、转过 30 度；打开、确定、撤销翻转、在框里挪图片），用 SDK 真实的画布与裁剪控制器，10 条在原来的补丁上失败。
+- 浏览器用例 `specs/editor/image-crop.spec.ts` 三条：两种翻转之后框掉一边，按截图核对留下的那一块画面没有变；裁剪框开着时撤销翻转再退出编辑。原来的补丁上失败。
+- 上游修好之后，去掉这几处与平台里的换边，上面的用例仍须通过。

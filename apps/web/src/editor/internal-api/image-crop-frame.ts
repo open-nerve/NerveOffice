@@ -1,5 +1,5 @@
 // 图片的裁剪框跟着图片走（M6-P6，UR-088、DEF-115），两类编辑器共用。裁剪框开着时图片可能被重摆：文字文档的画布变宽变窄（关上侧栏、改窗口大小）或者
-// 缩放，页面重新居中；撤销、重做图片自己的缩放、挪动与旋转。SDK 1.0.1 只照数据重摆图片，裁剪框留在原地，接着确定（缩放画布时 SDK 自己确定），裁出来的
+// 缩放，页面重新居中；撤销、重做图片自己的缩放、挪动、旋转与翻转。SDK 1.0.1 只照数据重摆图片，裁剪框留在原地，接着确定（缩放画布时 SDK 自己确定），裁出来的
 // 就不是框里的那一块。这里让图片仍画整张，裁剪框跟着它，始终框着图片上的同一块；按 Esc 取消时 SDK 把图片放回打开裁剪时的地方，重摆过的改放到重摆之后
 // 该在的地方。
 // 图片重摆成什么样由 SDK 定，这里只看画布上的结果：宽高变了，画布上的裁剪范围按同样的倍数跟着变（engine-render 的 Image 自己做），所以不读各自的数据。
@@ -33,6 +33,9 @@ export type PlacementNotice = 'refreshTransform$' | 'update$'
 /** 画布上的一块：没有转之前的左上角与宽高，绕自己的中心转过的角度 */
 type Box = Pick<BaseObject, 'left' | 'top' | 'width' | 'height' | 'angle'>
 
+/** 画布上的一张图片：在哪里、多大，左右、上下有没有反过来 */
+type Pose = Box & Pick<BaseObject, 'flipX' | 'flipY'>
+
 /** 不画整张时，图片在画布上的样子 */
 type Placed = Pick<DrawingImage, 'srcRect'> & { readonly state: ReturnType<DrawingImage['getState']> }
 
@@ -40,9 +43,9 @@ type Placed = Pick<DrawingImage, 'srcRect'> & { readonly state: ReturnType<Drawi
 interface Cropping {
   readonly search: IDrawingSearch
   /** 照数据摆，整张该在哪里、多大 */
-  readonly base: Box
+  readonly base: Pose
   /** 整张现在画在哪里、多大：拖图片自己挪过、放大过的，与 base 不同。确定时 SDK 按裁剪框与它的相对位置算裁掉多少 */
-  readonly whole: Box
+  readonly whole: Pose
   /** 打开裁剪之后最近一次重摆成的样子；没有重摆过时没有 */
   readonly placed?: Placed
   /** 只在裁剪时装着的：听画布上的拖动，不受边线限制。关上裁剪框时撤掉 */
@@ -59,20 +62,22 @@ interface PlaceParams {
 export type TurnImage = (image: IDrawingSearch, angle: number) => void
 
 const boxOf = ({ left, top, width, height, angle }: BaseObject): Box => ({ left, top, width, height, angle })
-
-const sameBox = (a: Box, b: Box): boolean => a.left === b.left && a.top === b.top && a.width === b.width && a.height === b.height && a.angle === b.angle
+const poseOf = (image: BaseObject): Pose => ({ ...boxOf(image), flipX: image.flipX, flipY: image.flipY })
 
 function turned(x: number, y: number, degrees: number): readonly [number, number] {
   const [sin, cos] = [Math.sin(degrees * Math.PI / 180), Math.cos(degrees * Math.PI / 180)]
   return [x * cos - y * sin, x * sin + y * cos]
 }
 
-/** 图片由 before 重摆成 after（挪动、缩放、旋转），原来框着的那一块到了哪里。离中心多远要在图片自己的方向上量，横竖各按自己的倍数变 */
-function followed(frame: Box, before: Box, after: Box): Box {
+/**
+ * 图片由 before 重摆成 after（挪动、缩放、旋转、翻转），原来框着的那一块到了哪里。离中心多远要在图片自己的方向上量，横竖各按自己的倍数变；
+ * 图片左右（上下）反过来了，那一块也到了另一边
+ */
+function followed(frame: Box, before: Pose, after: Pose): Box {
   const [x, y] = [after.width / before.width, after.height / before.height]
   const [width, height] = [frame.width * x, frame.height * y]
   const [across, down] = turned(frame.left + frame.width / 2 - before.left - before.width / 2, frame.top + frame.height / 2 - before.top - before.height / 2, -before.angle)
-  const [right, below] = turned(across * x, down * y, after.angle)
+  const [right, below] = turned(across * (before.flipX === after.flipX ? x : -x), down * (before.flipY === after.flipY ? y : -y), after.angle)
   return { left: after.left + (after.width - width) / 2 + right, top: after.top + (after.height - height) / 2 + below, width, height, angle: after.angle }
 }
 
@@ -116,8 +121,8 @@ export function keepCropFrame(univer: Univer, unitId: string, notices: readonly 
   let cropping: Cropping | undefined
   /** 正拖着的是正在裁剪的那张图片自己：从按下，到松手之后 SDK 各处都写过 */
   let dragging = false
-  /** 正在确定的那一张：按下确定时，整张与裁剪框各在哪里 */
-  let confirming: Pick<Cropping, 'search' | 'whole'> & { readonly frame: Box } | undefined
+  /** 正在确定、SDK 还没有重摆的那一张，与按下确定时裁剪框在哪里 */
+  let confirming: { readonly search: IDrawingSearch, readonly frame: Box } | undefined
   /** 不再裁剪了，交回原来的 */
   const stop = (): Cropping | undefined => {
     const stopped = cropping
@@ -132,7 +137,7 @@ export function keepCropFrame(univer: Univer, unitId: string, notices: readonly 
     const { search, whole } = cropping
     const { angle } = image
     if (angle === whole.angle) {
-      cropping = { ...cropping, whole: boxOf(image) }
+      cropping = { ...cropping, whole: poseOf(image) }
       return
     }
     image.transformByState({ angle: whole.angle })
@@ -177,21 +182,26 @@ export function keepCropFrame(univer: Univer, unitId: string, notices: readonly 
     const during = new DisposableCollection()
     during.add(crossEdges(image))
     during.add(toDisposable(watchGestures(scene)))
-    cropping = { search, base: boxOf(image), whole: boxOf(image), during }
+    cropping = { search, base: poseOf(image), whole: poseOf(image), during }
   }))
   // 确定：SDK 先写进数据、同一步里重摆图片，最后才撤掉裁剪框。从这时起它就不是正在裁剪的了，不能再画整张
   kept.add(beforeCommand(univer, CLOSE_CROP, (params) => {
+    // 上一次确定没有走完的（被别处拦下）不留到这一次
+    confirming = undefined
     if ((params as { readonly isCancel?: boolean } | undefined)?.isCancel === true)
       return
     const { search } = stop() ?? {}
     const { image, frame } = search === undefined ? {} : imageOnCanvas(univer, search)
     if (search !== undefined && image !== undefined && frame !== undefined)
-      confirming = { search, whole: boxOf(image), frame: boxOf(frame) }
+      confirming = { search, frame: boxOf(frame) }
   }))
-  /** 确定之后图片还停在整张的地方：数据没有变，SDK 没有重摆它。放到裁剪框刚才的地方，画的正是框里的那一块 */
+  /**
+   * 确定之后一直没有收到重摆它的通知：数据没有变，图片还停在整张的地方。放到裁剪框刚才的地方，画的正是框里的那一块。不能看它的位置变没变：文字文档
+   * 里嵌入型的留在正文里原来的地方，只挪了裁剪框、大小没变的，重摆之后还是同一个位置
+   */
   const settle = (): void => {
     const image = confirming === undefined ? undefined : imageOnCanvas(univer, confirming.search).image
-    if (confirming !== undefined && image !== undefined && sameBox(image, confirming.whole)) {
+    if (confirming !== undefined && image !== undefined) {
       image.transformByStateCloseCropper(confirming.frame)
       sceneOf(univer, unitId)?.getTransformer()?.refreshControls()
     }
@@ -211,15 +221,17 @@ export function keepCropFrame(univer: Univer, unitId: string, notices: readonly 
   }))
   const follow = (placed: readonly IDrawingSearch[]): void => {
     for (const drawing of placed.filter(item => item.unitId === unitId)) {
+      if (confirming?.search.drawingId === drawing.drawingId && confirming.search.subUnitId === drawing.subUnitId)
+        confirming = undefined
       const { image, frame } = imageOnCanvas(univer, drawing)
       if (cropping === undefined || image === undefined || frame === undefined)
         continue
       const { srcRect } = image
       const state = image.getState()
       image.openRenderByCropper()
-      const base = boxOf(image)
+      const base = poseOf(image)
       // 拖图片自己挪过、放大过的，跟着重摆的一起走；没有拖过的就在重摆成的地方
-      const whole = followed(cropping.whole, cropping.base, base)
+      const whole = { ...base, ...followed(cropping.whole, cropping.base, base) }
       image.transformByState(whole)
       frame.transformByState(followed(frame, cropping.whole, whole))
       const transformer = sceneOf(univer, unitId)?.getTransformer()

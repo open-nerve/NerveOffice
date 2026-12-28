@@ -3,15 +3,19 @@
 // - 裁剪框还开着就退出编辑：照按回车那样写进去，不悄悄丢掉；
 // - 裁剪框开着时撤销图片自己的缩放、挪动：裁剪框跟着图片走，回车裁出来的正是框里的那一块；按 Esc 则图片在撤销之后该在的地方；
 // - 裁剪框开着时拖图片自己（在框里按住图片，或者图片自己的把手）：换的是框里露出哪一块，松手时什么也不写，图片不变形；整张伸到表格边线外面时也一样；
-// - 打开裁剪框什么也不动就按回车：画面上还是裁好的样子，接着拖动不变形。
+// - 打开裁剪框什么也不动就按回车：画面上还是裁好的样子，接着拖动不变形；
+// - 翻转过的图片（UR-094、DEF-118）：框着哪一块就留下哪一块，按截图核对留下的那一块画面没有变。
+// 裁剪过的图片不拖把手改大小（右侧面板里填宽度，随单元格改大小），裁掉的也不再露出来（DEF-119）。
 // 用到探针（只在测试构建里）：标签 @test-build
 import type { Page } from '@playwright/test'
+import type { Buffer } from 'node:buffer'
+import sharp from 'sharp'
 import { activeImageCount, probeSnapshot } from '../../support/editor-probe.ts'
 import { expect, test } from '../../support/fixtures.ts'
 import { drawingsIn, prepareImageDocument } from '../../support/image-editor.ts'
 import { pressUniverShortcut } from '../../support/keyboard.ts'
 import { canvasOrigin, expectImageAt, expectNoImageAt } from '../../support/read-only-checks.ts'
-import { EDITOR_TEST_TIMEOUT, exitEditButton, openAndEnterEditing, reloadAndEnterEditing, saveAndWait, savedContent, waitForEditorAccess } from '../../support/sheet.ts'
+import { EDITOR_TEST_TIMEOUT, exitEditButton, openAndEnterEditing, reloadAndEnterEditing, saveAndWait, savedContent, selectCell, waitForEditorAccess } from '../../support/sheet.ts'
 
 // 打开编辑器的用例：整份 spec 放宽时限（support/sheet.ts 里有实测数字与理由）
 test.describe.configure({ timeout: EDITOR_TEST_TIMEOUT })
@@ -46,6 +50,12 @@ async function selectAt(page: Page, center: { readonly x: number, readonly y: nu
   await expect.poll(async () => activeImageCount(page), { message: '等图片被选中' }).toBe(1)
 }
 
+/** 点图片外面的单元格，取消选中 */
+async function deselect(page: Page): Promise<void> {
+  await selectCell(page, 'H3')
+  await expect.poll(async () => activeImageCount(page), { message: '没有选中图片' }).toBe(0)
+}
+
 /** 选中图片，点它菜单里的一项 */
 async function chooseFromImageMenu(page: Page, item: string): Promise<void> {
   await selectAt(page, centerOf((await firstImage(page)).rect))
@@ -53,12 +63,28 @@ async function chooseFromImageMenu(page: Page, item: string): Promise<void> {
   await page.getByRole('menuitem', { name: item, exact: true }).click()
 }
 
-/** 选中图片，从它的菜单打开裁剪框，把左边往里拖 left 像素；裁剪框留着 */
-async function openCrop(page: Page, left: number): Promise<void> {
+/** 选中图片，从它的菜单打开裁剪框，把左边（或者上边）往里拖 by 像素；裁剪框留着 */
+async function openCrop(page: Page, by: number, edge: 'left' | 'top' = 'left'): Promise<void> {
   const { rect } = await firstImage(page)
+  const center = centerOf(rect)
   await chooseFromImageMenu(page, '裁剪')
-  // 抓在左边的中间、往里 2 像素：裁剪框的把手压在边上
-  await drag(page, { x: rect.x + 2, y: centerOf(rect).y }, left, 0)
+  // 抓在这一边的中间、往里 2 像素：裁剪框的把手压在边上
+  if (edge === 'left')
+    await drag(page, { x: rect.x + 2, y: center.y }, by, 0)
+  else
+    await drag(page, { x: center.x, y: rect.y + 2 }, 0, by)
+}
+
+/** 页面上这一块的像素；四边各往里收 4 像素，不看边上 */
+async function pixelsIn(page: Page, { x, y, width, height }: Rect): Promise<Buffer> {
+  return sharp(await page.screenshot({ clip: { x: x + 4, y: y + 4, width: width - 8, height: height - 8 } })).removeAlpha().raw().toBuffer()
+}
+
+/** 两块画面有几成像素不一样 */
+function differing(left: Buffer, right: Buffer): number {
+  expect(left, '前提：一样大').toHaveLength(right.length)
+  const pixels = Array.from({ length: left.length / 3 }, (_, index) => index * 3)
+  return pixels.filter(at => [0, 1, 2].some(channel => Math.abs((left[at + channel] ?? 0) - (right[at + channel] ?? 0)) > 24)).length / pixels.length
 }
 
 /** 裁掉左边 left 之后，图片宽、高是这么多 */
@@ -221,6 +247,90 @@ test.describe('US-M5-05 裁剪浮动图片', { tag: '@test-build' }, () => {
     await saveAndWait(page)
     await reloadAndEnterEditing(page, 'steady')
     expect((await firstImage(page)).data).toEqual(after)
+  })
+
+  for (const { flip, axis, edge, side, own, keptOf } of [
+    { flip: '水平翻转', axis: 'flipX', edge: 'left', side: '左边', own: 'right', keptOf: ({ x, y, width, height }: Rect): Rect => ({ x: x + 20, y, width: width - 20, height }) },
+    { flip: '垂直翻转', axis: 'flipY', edge: 'top', side: '上边', own: 'bottom', keptOf: ({ x, y, width, height }: Rect): Rect => ({ x, y: y + 20, width, height: height - 20 }) },
+  ] as const) {
+    test(`US-M5-05 ${flip}过的图片：框掉画面${side} 20，留下的正是框里的那一块；保存重开一致（UR-094、DEF-118）`, async ({ page }) => {
+      const { documentId } = await prepareImageDocument(page)
+      await openAndEnterEditing(page, documentId, 'steady')
+      const before = await firstImage(page)
+      await chooseFromImageMenu(page, flip)
+      await expect.poll(async () => (await firstImage(page)).data.transform, { message: `前提：${flip}了` }).toEqual(expect.objectContaining({ [axis]: true }))
+      await deselect(page)
+      const kept = keptOf(before.rect)
+      const shown = await pixelsIn(page, kept)
+
+      await openCrop(page, 20, edge)
+      await page.keyboard.press('Enter')
+      const expected = expect.objectContaining({
+        srcRect: expect.objectContaining({ [edge]: expect.closeTo(0, 0), [own]: expect.closeTo(20, 0) }),
+        transform: expect.objectContaining({ width: expect.closeTo(kept.width, 0), height: expect.closeTo(kept.height, 0), [axis]: true }),
+      })
+      await expect.poll(async () => (await firstImage(page)).data, { message: '裁剪范围按图片自己的上下左右记' }).toEqual(expected)
+      await deselect(page)
+      expect(differing(shown, await pixelsIn(page, kept)), '留下的那一块画面没有变').toBeLessThan(0.02)
+
+      await saveAndWait(page)
+      await reloadAndEnterEditing(page, 'steady')
+      expect((await firstImage(page)).data).toEqual(expected)
+    })
+  }
+
+  test('US-M5-05 翻转过的图片裁剪框开着时撤销翻转：框到了另一边，还框着图片上原来的那一块；退出编辑时照它写进去（UR-094、DEF-118）', async ({ page }) => {
+    const { documentId } = await prepareImageDocument(page)
+    await openAndEnterEditing(page, documentId, 'steady')
+    const { rect } = await firstImage(page)
+    await chooseFromImageMenu(page, '水平翻转')
+    await expect.poll(async () => (await firstImage(page)).data.transform).toEqual(expect.objectContaining({ flipX: true }))
+    await deselect(page)
+    await openCrop(page, 20)
+    await pressUniverShortcut(page, 'Z')
+    await expect.poll(async () => (await firstImage(page)).data.transform, { message: '撤销了翻转' }).toEqual(expect.objectContaining({ flipX: false }))
+    await exitEditButton(page).click()
+    await waitForEditorAccess(page, 'read', 'steady')
+    expect(drawingsIn((await savedContent(page, documentId)).text).first, '画面左边的 20 是图片自己的右边').toEqual(expect.objectContaining({
+      srcRect: expect.objectContaining({ left: expect.closeTo(0, 0), right: expect.closeTo(20, 0) }),
+      transform: expect.objectContaining({ width: expect.closeTo(rect.width - 20, 0), flipX: false }),
+    }))
+  })
+
+  test('US-M5-05 裁剪过的图片不拖把手改大小：在右侧面板里填宽度，设成随单元格改大小之后改列宽，裁剪范围都跟着变；撤销、重做各一步；保存重开一致（DEF-119）', async ({ page }) => {
+    const { documentId } = await prepareImageDocument(page)
+    await openAndEnterEditing(page, documentId, 'steady')
+    await openCrop(page, 20)
+    await page.keyboard.press('Enter')
+    await expect.poll(async () => (await firstImage(page)).data, { message: '前提：裁掉左边 20，剩下 100×80' }).toEqual(cropped(20, 100, 80))
+    await chooseFromImageMenu(page, '编辑')
+    const panel = page.locator('[data-u-comp="sidebar"]')
+    const step = async (name: string, act: () => Promise<unknown>, before: unknown, after: unknown): Promise<void> => test.step(name, async () => {
+      await act()
+      await expect.poll(async () => (await firstImage(page)).data, { message: name }).toEqual(after)
+      for (const [command, expected] of [['undo', before], ['redo', after]] as const) {
+        expect(await page.evaluate(async id => window.__nerveEditorProbe?.univerAPI.executeCommand(`univer.command.${id}`), command)).toBe(true)
+        await expect.poll(async () => (await firstImage(page)).data, { message: `${name}：${command}` }).toEqual(expected)
+      }
+    })
+
+    await step('右侧面板里把宽度改成 150，比例锁着，高度变成 120', async () => {
+      // 第一个是宽度
+      await panel.locator('input').first().fill('150')
+    }, cropped(20, 100, 80), cropped(30, 150, 120))
+
+    await panel.getByText('与单元格一起移动和调整大小', { exact: true }).click()
+    await expect.poll(async () => (await firstImage(page)).data, { message: '前提：随单元格改大小' }).toMatchObject({ anchorType: '1' })
+    await step('图片开头的那一列加宽 50', async () => {
+      const { column } = (await firstImage(page)).data.sheetTransform.from
+      // 样本的列宽都是 80
+      const params = { ranges: [{ startRow: 0, endRow: 0, startColumn: column, endColumn: column }], value: 130 }
+      expect(await page.evaluate(async given => window.__nerveEditorProbe?.univerAPI.executeCommand('sheet.command.set-worksheet-col-width', given), params)).toBe(true)
+    }, cropped(30, 150, 120), cropped(40, 200, 120))
+
+    await saveAndWait(page)
+    await reloadAndEnterEditing(page, 'steady')
+    expect((await firstImage(page)).data).toEqual(cropped(40, 200, 120))
   })
 
   for (const { name, change, grab } of [

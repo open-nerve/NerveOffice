@@ -71,7 +71,7 @@ import { createPlatformImageIo } from './images/platform-image-io.ts'
 import { closeImagePreview, invalidateImageRendering, keepCropFrame } from './internal-api/common-ui.ts'
 import { createResourceLoadGuard } from './internal-api/common.ts'
 import { FORMULA_PROTOCOL } from './internal-api/index.ts'
-import { installRichLinkShortcut } from './internal-api/ui.ts'
+import { installRichLinkShortcut, scaleSheetImageCrops } from './internal-api/ui.ts'
 import { watchLifecycle } from './lifecycle-watch.ts'
 import { watchPanelDebounces } from './panel-debounce-watch.ts'
 import { installEntryGuards } from './profile/entry-guards.ts'
@@ -513,6 +513,9 @@ async function mount(options: CreateSheetEditorOptions, snapshot: WorkbookSnapsh
   if (access === 'edit') {
     const cropFrame = keepCropFrame(univer, snapshot.unitId, ['refreshTransform$', 'update$'])
     cleanup.defer(() => cropFrame.dispose())
+    // 裁剪过的图片在右侧面板里填宽高、随单元格改大小，SDK 只写尺寸：裁剪范围按同样的倍数跟着变（DEF-119）
+    const cropRanges = scaleSheetImageCrops(univer, snapshot.unitId)
+    cleanup.defer(() => cropRanges.dispose())
   }
   if (import.meta.env.MODE === 'e2e') {
     const { installImageInputControl } = await importTesting(async () => import('./testing/image-input-control.ts'))

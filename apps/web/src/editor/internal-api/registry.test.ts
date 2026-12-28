@@ -7,6 +7,7 @@ import commonUiSource from './common-ui.ts?raw'
 import * as commonApi from './common.ts'
 import commonSource from './common.ts?raw'
 import contextMenuSource from './context-menu.ts?raw'
+import cropRangeSource from './crop-range.ts?raw'
 import csvArrayCellsSource from './csv-array-cells.ts?raw'
 import csvSheetCommandSource from './csv-sheet-command.ts?raw'
 import docBodyEditSource from './doc-body-edit.ts?raw'
@@ -55,6 +56,7 @@ import pasteValuesSource from './paste-values.ts?raw'
 import { INTERNAL_API_REGISTRY } from './registry.ts'
 import registrySource from './registry.ts?raw'
 import resourceLoadGuardSource from './resource-load-guard.ts?raw'
+import sheetImageCropSource from './sheet-image-crop.ts?raw'
 import * as uiApi from './ui.ts'
 import uiSource from './ui.ts?raw'
 import undoFocusSource from './undo-focus.ts?raw'
@@ -113,6 +115,7 @@ const SOURCES: Readonly<Record<string, string>> = {
   'cell-links.ts': cellLinksSource,
   'commands.ts': commandsSource,
   'context-menu.ts': contextMenuSource,
+  'crop-range.ts': cropRangeSource,
   'csv-array-cells.ts': csvArrayCellsSource,
   'csv-sheet-command.ts': csvSheetCommandSource,
   'doc-body.ts': docBodySource,
@@ -158,6 +161,7 @@ const SOURCES: Readonly<Record<string, string>> = {
   'paste-values.ts': pasteValuesSource,
   'registry.ts': registrySource,
   'resource-load-guard.ts': resourceLoadGuardSource,
+  'sheet-image-crop.ts': sheetImageCropSource,
   'undo-focus.ts': undoFocusSource,
 }
 /** 四个出口：表格（含公式 Worker）的 index.ts 与 ui.ts，不连带表格的 common.ts 与 common-ui.ts（M6-P2 S3） */

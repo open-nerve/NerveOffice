@@ -23,6 +23,8 @@ export interface Copied {
 
 declare global {
   interface Window {
+    /** 写剪贴板停在半路时，放行它（holdCopying） */
+    __releaseCopying?: () => void
     /** 剪贴板替身里现在的内容（recordClipboard） */
     __copied?: { html: string, text: string }
   }
@@ -63,6 +65,34 @@ export async function liveClipboard(page: Page, content?: Copied): Promise<void>
       readText: async () => window.__copied?.text ?? '',
     })
   }, content)
+}
+
+/** 从这时起写剪贴板都被拒绝，同没有授权的浏览器（先装上替身） */
+export async function refuseCopying(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const refuse = async (): Promise<never> => Promise.reject(new DOMException('没有授权', 'NotAllowedError'))
+    Object.assign(navigator.clipboard, { write: refuse, writeText: refuse })
+  })
+}
+
+/** 下一次写剪贴板停在半路（先装上替身）。started 等到它开始写，release 放行 */
+export async function holdCopying(page: Page): Promise<{ readonly started: () => Promise<void>, readonly release: () => Promise<void> }> {
+  await page.evaluate(() => {
+    delete window.__releaseCopying
+    const { clipboard } = navigator
+    const write = clipboard.write.bind(clipboard)
+    Object.assign(clipboard, { write: async (items: ClipboardItems) => {
+      Object.assign(clipboard, { write })
+      await new Promise<void>((resolve) => {
+        window.__releaseCopying = resolve
+      })
+      await write(items)
+    } })
+  })
+  return {
+    started: async () => expect.poll(async () => page.evaluate(() => window.__releaseCopying !== undefined), { message: '开始写剪贴板' }).toBe(true),
+    release: async () => page.evaluate(() => window.__releaseCopying?.()),
+  }
 }
 
 /** 剪贴板替身里现在的文字；末尾的换行不算（SDK 复制整段时带上它） */

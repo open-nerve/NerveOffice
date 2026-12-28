@@ -158,6 +158,40 @@ test.describe('US-M5-04 查找面板展开替换之后，在查找框里按回�
   })
 })
 
+// SDK 每 200 毫秒只看最后一次改了什么，手快时面板上是新词、“替换全部”换掉的却是旧词（find-replace 的补丁 UR-092，DEF-116，M6-P6）。面板与查找服务
+// 两类编辑器共用，另一种次序（紧接着改替换词）在文字文档的用例里。时间停住再按，几下都落在同一个 200 毫秒里
+test.describe('US-M5-04 替换面板里改了查找词、紧接着按回车（find-replace 补丁 UR-092）', { tag: '@test-build' }, () => {
+  test('US-M5-04 找到的是新词，“替换全部”只换新词（DEF-116）', async ({ page }) => {
+    await page.clock.install()
+    const documentId = await openNewSheet(page, 'features-find-changed')
+    await typeInCell(page, 'B1', 'apple')
+    await typeInCell(page, 'B2', 'apple pie')
+    await typeInCell(page, 'B3', 'apples')
+    await selectCell(page, 'F8')
+    await (await ribbon(page, '数据')).getByRole('button', { name: '查找替换' }).click()
+    const find = page.getByRole('dialog', { name: '查找' })
+    await find.getByText('替换 / 高级查找', { exact: true }).click()
+    await find.getByRole('textbox', { name: '输入替换内容' }).fill('banana')
+    const input = find.getByRole('textbox', { name: '输入查找内容' })
+    await input.fill('apple')
+    await input.press('Enter')
+    await expect(find).toContainText('/3')
+    await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000))
+    await input.press('Enter')
+    await page.keyboard.press('s')
+    await input.press('Enter')
+    await page.clock.resume()
+    await expect(input).toHaveValue('apples')
+    await expect(find).toContainText('1/1')
+    await find.getByRole('button', { name: '替换全部' }).click()
+    await page.getByRole('dialog', { name: '确定要替换所有的匹配项吗？' }).getByRole('button', { name: '确定' }).click()
+    await find.getByRole('button', { name: 'Close' }).click()
+    await saveAndWait(page)
+    const { snapshot } = await savedContent(page, documentId)
+    expect(['B1', 'B2', 'B3'].map(cell => cellOf(snapshot, cell)?.v)).toEqual(['apple', 'apple pie', 'banana'])
+  })
+})
+
 test.describe('US-M1-05 只改视图不算修改，改格式算修改（P4 设计 §3.6.5）', () => {
   test('选中、滚动、缩放、切换工作表、查找：仍是已保存，离开不提示；加粗：有未保存的修改，保存后格式在服务器上', async ({ page }) => {
     const documentId = await openNewSheet(page, 'view-only')

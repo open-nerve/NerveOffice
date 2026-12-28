@@ -7,11 +7,13 @@ import { DOC_TABLE_TOKENS } from '@nerve-office/contracts'
 import { cellAt, clickAt, inserted, openDoc, QUIET_MS, stream, wait } from '../../support/doc-editing.ts'
 import { bodyOf, docRibbonItem, expectSavedAndReopened, LINE_INSET, stylesOf } from '../../support/doc-format.ts'
 import { redoByShortcut, undoByShortcut } from '../../support/doc-ime.ts'
-import { copiedText, liveClipboard } from '../../support/doc-paste.ts'
+import { copiedText, holdCopying, liveClipboard, refuseCopying } from '../../support/doc-paste.ts'
 import { docCommandMark, docContentOf, docSnapshot, expectDocUnchanged, setDocSelection, waitForDocCommand } from '../../support/doc-probe.ts'
 import { caretPointAt, chooseFromParagraphMenu, chooseFromTableMenu } from '../../support/doc-tables.ts'
 import { expect, test } from '../../support/fixtures.ts'
+import { pressUniverShortcut } from '../../support/keyboard.ts'
 import { EDITOR_TEST_TIMEOUT } from '../../support/sheet.ts'
+import { TOAST } from '../../support/shortcut-sweep.ts'
 
 // 打开编辑器的用例：整份 spec 放宽时限（support/sheet.ts 里有实测数字与理由）
 test.describe.configure({ timeout: EDITOR_TEST_TIMEOUT })
@@ -117,6 +119,73 @@ test.describe('US-M6-11 右键菜单与功能区', { tag: '@test-build' }, () =>
       })
     }
     await expectSavedAndReopened(page, documentId)
+  })
+})
+
+test.describe('US-M6-11 剪切时剪贴板没有写成', { tag: '@test-build' }, () => {
+  test('US-M6-11 浏览器不让写剪贴板：用快捷键、从右键菜单、从把手剪切，内容都留着，提示无法访问剪贴板（UR-093）', async ({ page }) => {
+    await openDoc(page, 'clip-refused')
+    await liveClipboard(page)
+    await refuseCopying(page)
+    const at = (await stream(page)).indexOf('右对齐段落')
+    const point = await pointOf(page, at + 1)
+    // 选中着字时段落把手不出现：从把手剪切的只放光标
+    for (const [name, selected, command, cut] of [
+      ['快捷键', 3, 'univer.command.cut', async () => pressUniverShortcut(page, 'X')],
+      ['右键菜单', 3, 'univer.command.cut', async () => {
+        await page.mouse.click(point.x, point.y, { button: 'right' })
+        await page.locator('div[tabindex="-1"]').filter({ has: page.getByText('段落设置', { exact: true }) }).last().getByText('剪切', { exact: true }).click()
+      }],
+      ['把手', 0, 'doc.command.cut-current-paragraph', async () => chooseFromParagraphMenu(page, at + 1, ['剪切'])],
+    ] as const) {
+      await test.step(name, async () => {
+        await setDocSelection(page, '右对齐段落', 0, selected)
+        const before = await docSnapshot(page)
+        const mark = await docCommandMark(page)
+        await cut()
+        await waitForDocCommand(page, mark, { phase: 'executed', id: command })
+        await expectDocUnchanged(page, before, mark, `${name}：`)
+        await expect(page.locator(TOAST).filter({ hasText: '无法访问剪贴板' }).first(), `${name}：提示`).toBeVisible()
+      })
+    }
+  })
+
+  test('US-M6-11 剪贴板还没写完就接着打字：选中的换成打的字，没有选中的一个也不少；从把手剪切的，那一段留着（UR-093）', async ({ page }) => {
+    await openDoc(page, 'clip-pending')
+    await liveClipboard(page)
+    const base = await stream(page)
+    const at = base.indexOf('右对齐段落')
+
+    await test.step('用快捷键剪切“右对齐”', async () => {
+      const { started, release } = await holdCopying(page)
+      await setDocSelection(page, '右对齐段落', 0, 3)
+      const mark = await docCommandMark(page)
+      await pressUniverShortcut(page, 'X')
+      await started()
+      await page.keyboard.type('Q')
+      await release()
+      await waitForDocCommand(page, mark, { phase: 'executed', id: 'univer.command.cut' })
+      expect(await stream(page)).toBe(`${base.slice(0, at)}Q${base.slice(at + 3)}`)
+      expect(await copiedText(page)).toBe('右对齐')
+      await wait(page, QUIET_MS)
+      await undoByShortcut(page)
+      expect(await stream(page), '撤销').toBe(base)
+    })
+
+    await test.step('从把手剪切整段', async () => {
+      const { started, release } = await holdCopying(page)
+      await setDocSelection(page, '右对齐段落', 0)
+      const mark = await docCommandMark(page)
+      await chooseFromParagraphMenu(page, at + 1, ['剪切'])
+      await started()
+      // 剪切做完之前，键盘焦点还没有从菜单回到正文：先点回这一段
+      await clickAt(page, at)
+      await page.keyboard.type('Q')
+      await release()
+      await waitForDocCommand(page, mark, { phase: 'executed', id: 'doc.command.cut-current-paragraph' })
+      expect(await stream(page)).toBe(inserted(base, at, 'Q'))
+      expect(await copiedText(page)).toBe('右对齐段落')
+    })
   })
 })
 

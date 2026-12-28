@@ -899,6 +899,22 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
     ].join(''),
     regression: `internal-api/image-crop-frame.test.ts（SDK 真实的三个控制器、画布与控制点）；E2E tests/e2e/specs/editor/image-crop.spec.ts（US-M5-05）；文字文档的见 ${DOC_IMAGE_CROP_REGRESSION}`,
   },
+  {
+    name: 'scaleSheetImageCrops',
+    origin: '平台对表格图片的命令与摆放计划（@univerjs/sheets-drawing 的 SetSheetDrawingCommand、SheetDrawingTransformPlanService）的窄封装（经表格的界面出口 ui.ts）',
+    // commands.ts：命令执行之前接上；crop-range.ts：换算，与文字文档共用
+    sdk: {
+      '@univerjs/core': ['CanceledError', 'CommandType', 'DisposableCollection', 'ICommandService', 'IDisposable', 'Injector', 'ISrcRect', 'Nullable', 'toDisposable', 'Univer'],
+      '@univerjs/drawing': ['IDrawingManagerService'],
+      '@univerjs/sheets-drawing': ['ISheetDrawingService', 'ISheetImage', 'SetSheetDrawingCommand', 'SheetDrawingTransformPlanService'],
+    },
+    purpose: '表格里裁剪过的图片不拖把手而是别的办法改了大小（M6-P6，DEF-119）：右侧面板里填宽高，或者设成随单元格改大小之后行列变动，SDK 只写尺寸，裁掉的又露出一截。把裁剪范围按同样的倍数接进同一次变更（ED/sheet-editor.ts，编辑时装）',
+    evidence: [
+      '1.0.1 sheets-drawing 的 lib/es/index.js：SetSheetDrawingCommand 照参数里给的几样算变更与撤销（getBatchUpdateOp）；sheets-drawing-ui 收到 featurePluginUpdate$ 之后补齐尺寸与位置再执行它，拖把手、确定裁剪时参数里带着 srcRect，面板填的不带；',
+      'SheetDrawingTransformAffectedController 在行列变动之后按格子重算图片的尺寸与位置（_finalizePlan）：写进变更之前经 SheetDrawingTransformPlanService 问一遍登记的扩展，updates 可以改；自动行高（mode 为 refresh）不进撤销，refreshTransform 只把尺寸与位置直接写进数据，srcRect 不写',
+    ].join(''),
+    regression: 'internal-api/sheet-image-crop.test.ts（真实的表格与图片插件、命令、撤销）；E2E tests/e2e/specs/editor/image-crop.spec.ts（US-M5-05）',
+  },
   ...['docImageLayout', 'relayoutChangedImages'].map(name => ({
     name,
     origin: '平台对文字文档排版结果（@univerjs/docs 的 DocSkeletonManagerService）、画布上的图片（@univerjs/engine-render 的场景与 Documents 的位置）与重新排版（@univerjs/docs-ui 的 DocRenderController.reRender）的窄封装，都经渲染服务取这份文档的渲染单元（经不连带表格的界面出口 common-ui.ts）',

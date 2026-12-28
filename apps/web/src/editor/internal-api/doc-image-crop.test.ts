@@ -12,6 +12,7 @@ import { CloseImageCropOperation, ImageCropperObject, OpenImageCropOperation, Un
 import { Image as DrawingImage, Group, IRenderManagerService, Scene, SceneViewer } from '@univerjs/engine-render'
 import { ILayoutService, IMessageService, IShortcutService } from '@univerjs/ui'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { cancelCommands } from './commands.ts'
 import { docImageCropOpen, keepDocImageCrops, scaleDocImageCrops } from './doc-image-crop.ts'
 import { injectorOf } from './injector.ts'
 
@@ -26,6 +27,7 @@ const SEARCH = { unitId: UNIT, subUnitId: UNIT, drawingId: 'a' }
 const MOVE_INLINE = 'doc.command.move-inline-drawing'
 const MOVE_FLOATING = 'doc.command.transform-non-inline-drawing'
 type Box = Pick<DrawingImage, 'left' | 'top' | 'width' | 'height'>
+interface Offset { readonly posOffset: number }
 /** 鼠标事件：控制点只看它在画布上的位置，和有没有按着 Ctrl */
 const pointer = (x: number, y: number): IPointerEvent => ({ offsetX: x, offsetY: y, button: 0, ctrlKey: false }) as unknown as IPointerEvent
 const jsonX = JSONX.getInstance()
@@ -190,8 +192,8 @@ describe('画布上的裁剪范围照数据', () => {
       injector.get(IDrawingManagerService).addNotification([SEARCH])
     }
 
-    /** 图片画在 (300, 200)、100×80，选中它，打开它的裁剪框 */
-    function crop(srcRect: object | null, angle: number, clipBounds?: object, layoutType = PositionedObjectLayoutType.INLINE) {
+    /** 图片画在 (300, 200)、100×80，选中它，打开它的裁剪框。嵌入型确定之后留在正文里原来的地方，框在哪里只定裁掉多少；浮动的挪到框那里 */
+    function crop(srcRect: object | null, angle: number, clipBounds?: object, layoutType = PositionedObjectLayoutType.WRAP_SQUARE) {
       const opened = open(srcRect)
       const { univer, drawings, image, key, search } = opened
       const viewer = new SceneViewer('viewer')
@@ -214,12 +216,12 @@ describe('画布上的裁剪范围照数据', () => {
       commands.registerCommand({ id: UpdateDrawingDocTransformCommand.id, type: CommandType.COMMAND, handler: (_accessor, params) => {
         const edits = (params as { readonly drawings: readonly { readonly key: string, readonly value: unknown }[] }).drawings
         writes.push([UpdateDrawingDocTransformCommand.id, edits.map(({ key }) => key)])
-        const { srcRect: cut, ...at } = Object.fromEntries(edits.map(({ key, value }) => [key, value])) as { readonly srcRect?: object, readonly corner?: Pick<Box, 'left' | 'top'>, readonly size?: Pick<Box, 'width' | 'height'>, readonly angle?: number }
+        const { srcRect: cut, ...at } = Object.fromEntries(edits.map(({ key, value }) => [key, value])) as { readonly srcRect?: object, readonly positionH?: Offset, readonly positionV?: Offset, readonly size?: Pick<Box, 'width' | 'height'>, readonly angle?: number }
         const now = drawings.getDrawingByParam(search) as unknown as IImageData & { readonly transform: Box & { readonly angle: number } }
         if (cut !== undefined)
           drawings.setDrawingData(UNIT, UNIT, { a: { ...now, srcRect: cut } } as never)
-        const { left, top, width, height, angle: turned } = { ...now.transform, ...at.corner, ...at.size, angle: at.angle ?? now.transform.angle }
-        place(left, top, width, height, turned)
+        const { left, top, width, height } = { ...now.transform, ...at.size }
+        place(left + (at.positionH?.posOffset ?? 0), top + (at.positionV?.posOffset ?? 0), width, height, at.angle ?? now.transform.angle)
         return true
       } })
       // docs-drawing-ui 1.0.1 自己的两条：没有导出，参数见 DocDrawingTransformerController
@@ -229,11 +231,17 @@ describe('画布上的裁剪范围照数据', () => {
           return true
         } })
       }
-      // docs-drawing-ui 1.0.1：裁剪、拖完图片，drawing-ui 通知，带着裁剪范围的它才写
+      // docs-drawing-ui 1.0.1 的 getDocImageCropUpdates：裁剪、拖完图片，drawing-ui 通知，带着裁剪范围的它才写。嵌入型不写位置，浮动的只写挪了多少
       drawings.featurePluginUpdate$.subscribe((params) => {
         const { srcRect: cut, transform } = params[0] as IImageData
         const { left = 0, top = 0, width = 0, height = 0 } = transform ?? {}
-        void commands.executeCommand(UpdateDrawingDocTransformCommand.id, { unitId: UNIT, subUnitId: UNIT, drawings: [{ drawingId: 'a', key: 'srcRect', value: cut }, { drawingId: 'a', key: 'size', value: { width, height } }, { drawingId: 'a', key: 'corner', value: { left, top } }] })
+        const { transform: now } = drawings.getDrawingByParam(search) as unknown as { readonly transform: Box }
+        const moved = layoutType === PositionedObjectLayoutType.INLINE ? [] : ([['positionH', left - now.left], ['positionV', top - now.top]] as const).filter(([, by]) => by !== 0)
+        void commands.executeCommand(UpdateDrawingDocTransformCommand.id, { unitId: UNIT, subUnitId: UNIT, drawings: [
+          { drawingId: 'a', key: 'srcRect', value: cut },
+          { drawingId: 'a', key: 'size', value: { width, height } },
+          ...moved.map(([key, by]) => ({ drawingId: 'a', key, value: { ...position, posOffset: by } })),
+        ] })
       })
       place(300, 200)
       image.setSrcRect(srcRect)
@@ -366,15 +374,18 @@ describe('画布上的裁剪范围照数据', () => {
     describe.each([['嵌入型', PositionedObjectLayoutType.INLINE], ['浮动的', PositionedObjectLayoutType.WRAP_SQUARE]] as const)('%s图片，拖图片自己', (_layout, layoutType) => {
       const open20 = () => crop({ left: 20, top: 10, right: 0, bottom: 0 }, 0, undefined, layoutType)
       const cropOf = ({ drawings, search }: Pick<ReturnType<typeof crop>, 'drawings' | 'search'>): unknown => (drawings.getDrawingByParam(search) as unknown as IImageData).srcRect
+      const inline = layoutType === PositionedObjectLayoutType.INLINE
+      /** 确定之后图片在哪里：大小都是框的；嵌入型留在正文里原来的地方，浮动的到框那里 */
+      const settled = (chosen: Box, at = { left: 300, top: 200 }): Box => inline ? { ...chosen, ...at } : chosen
 
       it('前提（撤掉之后）：两处都照写，写的是整张的', () => {
         const { kept, pressImage, writes } = open20()
         kept.dispose()
         pressImage(20, 0)()
-        expect(writes).toEqual([
-          [UpdateDrawingDocTransformCommand.id, ['srcRect', 'size', 'corner']],
-          layoutType === PositionedObjectLayoutType.INLINE ? [MOVE_INLINE, expect.arrayContaining(['drawing'])] : [UpdateDrawingDocTransformCommand.id, ['positionH']],
-        ])
+        // 整张的左上角在 (280, 190)，往右挪 20
+        expect(writes).toEqual(inline
+          ? [[UpdateDrawingDocTransformCommand.id, ['srcRect', 'size']], [MOVE_INLINE, expect.arrayContaining(['drawing'])]]
+          : [[UpdateDrawingDocTransformCommand.id, ['srcRect', 'size', 'positionV']], [UpdateDrawingDocTransformCommand.id, ['positionH']]])
       })
 
       it('在框里按住图片挪：裁剪框留在原地，两处都不写；请 SDK 重画图片的照常执行；确定之后正是框里的那一块，只写一次', () => {
@@ -390,8 +401,8 @@ describe('画布上的裁剪范围照数据', () => {
         expect(box(image), '图片在框底下挪了').toEqual({ ...whole, left: whole.left + 20 })
         expect([box(frame), handles()]).toEqual([chosen, held])
         close()
-        expect(writes).toEqual([[UpdateDrawingDocTransformCommand.id, ['srcRect', 'size', 'corner']]])
-        expect(box(image)).toEqual(near(chosen))
+        expect(writes).toEqual([[UpdateDrawingDocTransformCommand.id, inline ? ['srcRect', 'size'] : ['srcRect', 'size', 'positionH']]])
+        expect(box(image)).toEqual(near(settled(chosen)))
         expect(cropOf(opened)).toEqual({ left: 40, top: 10, right: 20, bottom: 0 })
       })
 
@@ -406,7 +417,7 @@ describe('画布上的裁剪范围照数据', () => {
         expect([box(frame), writes]).toEqual([chosen, []])
         close()
         expect(writes).toHaveLength(1)
-        expect(box(image)).toEqual(near(chosen))
+        expect(box(image)).toEqual(near(settled(chosen)))
         const { left, top, right, bottom } = cropOf(opened) as { left: number, top: number, right: number, bottom: number }
         expect([left + chosen.width + right, top + chosen.height + bottom], '整张').toEqual([scaled.width, scaled.height].map(value => expect.closeTo(value) as number))
       })
@@ -422,7 +433,7 @@ describe('画布上的裁剪范围照数据', () => {
         expect([box(image), box(frame)]).toEqual([scaled, chosen].map(at => near({ ...at, left: at.left + 180, top: at.top + 30 })))
         expect(writes).toEqual([])
         close()
-        expect(box(image)).toEqual(near({ ...chosen, left: chosen.left + 180, top: chosen.top + 30 }))
+        expect(box(image)).toEqual(near(settled({ ...chosen, left: chosen.left + 180, top: chosen.top + 30 }, { left: 480, top: 230 })))
         const { left, top, right, bottom } = cropOf(opened) as { left: number, top: number, right: number, bottom: number }
         expect([left + chosen.width + right, top + chosen.height + bottom], '整张').toEqual([scaled.width, scaled.height].map(value => expect.closeTo(value) as number))
       })
@@ -437,7 +448,7 @@ describe('画布上的裁剪范围照数据', () => {
         const chosen = box(frame)
         expect(handles()).toEqual([near(chosen)])
         close()
-        expect(box(image)).toEqual(near(chosen))
+        expect(box(image)).toEqual(near(settled(chosen)))
         expect(cropOf(opened)).toEqual({ left: expect.closeTo(60) as number, top: expect.closeTo(10) as number, right: expect.closeTo(0) as number, bottom: expect.closeTo(0) as number })
       })
 
@@ -448,6 +459,25 @@ describe('画布上的裁剪范围照数据', () => {
         close({ isCancel: true })
         expect([box(image), image.srcRect, image.opacity, writes]).toEqual([{ left: 300, top: 200, width: 100, height: 80 }, { left: 20, top: 10, right: 0, bottom: 0 }, 1, []])
       })
+    })
+
+    it('嵌入型、没有裁剪过：只把裁剪框整个挪一下，大小不变，确定：裁剪范围照写，图片还在正文里原来的地方', () => {
+      const { image, frame, box, near, close, drawings, search, selection } = crop(null, 0, undefined, PositionedObjectLayoutType.INLINE)
+      frame.transformByState({ left: frame.left + 18, top: frame.top + 7 })
+      close()
+      expect((drawings.getDrawingByParam(search) as unknown as IImageData).srcRect).toEqual({ left: 18, top: 7, right: -18, bottom: -7 })
+      expect(box(image)).toEqual({ left: 300, top: 200, width: 100, height: 80 })
+      expect(selection()).toEqual([near(box(image))])
+    })
+
+    it('确定被别处拦下：接着按 Esc，图片回到打开裁剪之前的地方，不会放到上一次的框那里', () => {
+      const { univer, image, dragLeftEdge, box, close } = crop({ left: 20, top: 10, right: 0, bottom: 0 }, 0)
+      dragLeftEdge(40)
+      const blocked = cancelCommands(univer, [CloseImageCropOperation.id], () => true)
+      expect(close(), '前提：被拦下了').toBe(false)
+      blocked.dispose()
+      close({ isCancel: true })
+      expect(box(image)).toEqual({ left: 300, top: 200, width: 100, height: 80 })
     })
 
     it('裁完之后照旧：图片照排版放，不再画整张，没有留下把手', () => {

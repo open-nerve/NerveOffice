@@ -2,12 +2,14 @@
 import type { Locator, Page } from '@playwright/test'
 import type { Workbook } from '../../support/sheet.ts'
 import sharp from 'sharp'
-import { setCellValue } from '../../support/editor-probe.ts'
+import { liveClipboard, refuseCopying } from '../../support/doc-paste.ts'
+import { commandMark, setCellValue, waitForCommand } from '../../support/editor-probe.ts'
 import { expect, test } from '../../support/fixtures.ts'
 import { deleteDrawingKey, pressUniverShortcut } from '../../support/keyboard.ts'
 import { formulaBarEditor, formulaBarInput, grantClipboard } from '../../support/read-only-checks.ts'
 import { cellBounds, committedWorkbook, finishCapabilitySheet, historyStep, openCapabilitySheet, selectAddress } from '../../support/sheet-capabilities.ts'
-import { appendSheet, cellOf, EDITOR_TEST_TIMEOUT, openReader, ribbon, saveAndWait, savedContent, sheetCanvas, sheetTab } from '../../support/sheet.ts'
+import { appendSheet, cellOf, EDITOR_TEST_TIMEOUT, openCellEditor, openReader, ribbon, saveAndWait, savedContent, sheetCanvas, sheetTab } from '../../support/sheet.ts'
+import { TOAST } from '../../support/shortcut-sweep.ts'
 
 test.describe.configure({ timeout: EDITOR_TEST_TIMEOUT })
 
@@ -28,6 +30,22 @@ async function clickVisible(target: Locator): Promise<void> {
   await expect(target).toBeVisible()
   await target.click()
 }
+
+test('US-M5-01 在单元格里剪切选中的字，浏览器不让写剪贴板：字都留着，提示无法访问剪贴板（UR-093）', async ({ page }) => {
+  const { documentId } = await openCapabilitySheet(page, 'cap-cut-refused')
+  await typeAddress(page, 'A1', 'abcdef')
+  await liveClipboard(page)
+  await refuseCopying(page)
+  await openCellEditor(page, 'A1')
+  await pressUniverShortcut(page, 'A')
+  const mark = await commandMark(page)
+  await pressUniverShortcut(page, 'X')
+  await waitForCommand(page, mark, { phase: 'executed', id: 'univer.command.cut' })
+  await expect(page.locator(TOAST).filter({ hasText: '无法访问剪贴板' }).first()).toBeVisible()
+  await page.keyboard.press('Enter')
+  await saveAndWait(page)
+  expect(cellOf((await savedContent(page, documentId)).snapshot, 'A1')?.v).toBe('abcdef')
+})
 
 test('US-M5-01 键入、编辑栏、键盘复制剪切粘贴、清空和拖动填充逐项可撤销', async ({ page, context, browserName }) => {
   const actors = await openCapabilitySheet(page, 'cap-content')

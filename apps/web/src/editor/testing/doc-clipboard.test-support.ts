@@ -35,10 +35,10 @@ export interface DocClipboard {
   readonly paste: (payload: Partial<DocPastePayload>) => Promise<boolean>
 }
 
-/** 给一份打开的文档（doc-layout.test-support.ts 的 openLaidOutDoc）装上 */
-export function openDocClipboard(univer: Univer): DocClipboard {
+/** 给一份打开的文档（doc-layout.test-support.ts 的 openLaidOutDoc）装上；system 是系统剪贴板的替身，不给时当作浏览器没有这个接口 */
+export function openDocClipboard(univer: Univer, system: object = { supportClipboard: false }): DocClipboard {
   const injector = injectorOf(univer)
-  injector.add([IClipboardInterfaceService, { useValue: { supportClipboard: false } as never }])
+  injector.add([IClipboardInterfaceService, { useValue: system as never }])
   injector.add([DocHtmlExportService])
   injector.add(docsUIDependency(token => (token as { readonly name?: string }).name === 'DocMenuStyleService'))
   injector.add(docsUIDependency(token => token === IDocClipboardService))

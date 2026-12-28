@@ -11,6 +11,7 @@ import type { IDisposable, IDocumentData, ISrcRect, JSONXActions, Nullable, Univ
 import type { IImageData } from '@univerjs/drawing'
 import { DisposableCollection, ICommandService, JSON1, JSONX, toDisposable } from '@univerjs/core'
 import { IDrawingManagerService } from '@univerjs/drawing'
+import { scaledCrop } from './crop-range.ts'
 import { imageOnCanvas, keepCropFrame } from './image-crop-frame.ts'
 import { injectorOf } from './injector.ts'
 
@@ -51,11 +52,8 @@ export function scaleDocImageCrops(drawings: IDocumentData['drawings'], actions:
   const { sizes, cropped } = changedImages(before)
   const scaled = [...sizes].flatMap(([drawingId, size]) => {
     const { srcRect, docTransform } = (drawings?.[drawingId] ?? {}) as CroppedDrawing
-    const [x, y] = [size.width / (docTransform?.size.width ?? 0), size.height / (docTransform?.size.height ?? 0)]
-    if (cropped.has(drawingId) || srcRect === undefined || srcRect === null || !Number.isFinite(x) || !Number.isFinite(y))
-      return []
-    const { left = 0, top = 0, right = 0, bottom = 0 } = srcRect
-    return [JSONX.getInstance().replaceOp(['drawings', drawingId, 'srcRect'], srcRect, { ...srcRect, left: left * x, top: top * y, right: right * x, bottom: bottom * y })]
+    const range = cropped.has(drawingId) ? undefined : scaledCrop(srcRect, docTransform?.size, size)
+    return range === undefined ? [] : [JSONX.getInstance().replaceOp(['drawings', drawingId, 'srcRect'], srcRect, range)]
   })
   return scaled.length === 0 ? undefined : scaled.reduce<JSONXActions>((all, action) => JSONX.compose(all, action), before)
 }

@@ -1,5 +1,5 @@
 diff --git a/lib/cjs/index.js b/lib/cjs/index.js
-index 71c91a2f47aa6a7c5bb8702dbaed8835c7a0a138..7b055b07d6e29876c2c3da02f41b6d4fa06fd263 100644
+index 71c91a2f47aa6a7c5bb8702dbaed8835c7a0a138..b7cbfda292323fbf1a7ca010291718382bd74cd2 100644
 --- a/lib/cjs/index.js
 +++ b/lib/cjs/index.js
 @@ -2705,6 +2705,28 @@ var RectRange = class {
@@ -174,7 +174,48 @@ index 71c91a2f47aa6a7c5bb8702dbaed8835c7a0a138..7b055b07d6e29876c2c3da02f41b6d4f
  }
  function applyDocPasteMode(source, mode, style, text) {
  	var _body$paragraphs;
-@@ -11547,6 +11608,20 @@ const DocCreateTableOperation = {
+@@ -8524,7 +8585,8 @@ let DocClipboardService = class DocClipboardService extends _univerjs_core.Dispo
+ 		try {
+ 			var _allRanges$;
+ 			const isCopyInHeaderFooter = !!(allRanges === null || allRanges === void 0 || (_allRanges$ = allRanges[0]) === null || _allRanges$ === void 0 ? void 0 : _allRanges$.segmentId);
+-			await this._setClipboardData(newSnapshotList, !isCopyInHeaderFooter && needCache, plainTextList);
++			const written = await this._setClipboardData(newSnapshotList, !isCopyInHeaderFooter && needCache, plainTextList);
++			if (!written && sliceType === _univerjs_core.SliceBodyType.cut) return "refused";
+ 		} catch (e) {
+ 			this._logService.error("[DocClipboardService] copy failed", e);
+ 			return false;
+@@ -8741,8 +8803,18 @@ let DocClipboardService = class DocClipboardService extends _univerjs_core.Dispo
+ 		const unitId = this._getCurrentDocumentUnitId();
+ 		if (!unitId || !this._canEditTargets(unitId, [...textRanges, ...rectRanges])) return false;
+ 		const wholeBodySelected = ((_this$_docSelectionMa = this._docSelectionManagerService.getSelectionInfo()) === null || _this$_docSelectionMa === void 0 || (_this$_docSelectionMa = _this$_docSelectionMa.options) === null || _this$_docSelectionMa === void 0 ? void 0 : _this$_docSelectionMa.wholeDocument) === true;
+-		if (!await this.copy(_univerjs_core.SliceBodyType.cut, ranges)) return false;
++		const textOf = () => {
++			var _document$getSelfOr;
++			const document = this._univerInstanceService.getUnit(unitId, _univerjs_core.UniverInstanceType.UNIVER_DOC);
++			return document === null || document === void 0 || (_document$getSelfOr = document.getSelfOrHeaderFooterModel(segmentId ?? "")) === null || _document$getSelfOr === void 0 || (_document$getSelfOr = _document$getSelfOr.getBody()) === null || _document$getSelfOr === void 0 ? void 0 : _document$getSelfOr.dataStream;
++		};
++		const textBefore = textOf();
++		const copied = await this.copy(_univerjs_core.SliceBodyType.cut, ranges);
++		if (!copied) return false;
+ 		if (!this._canEditTargets(unitId, [...textRanges, ...rectRanges])) return false;
++		// Leave the content alone when the browser refused the clipboard (the user has been told), and when the text changed while waiting for it:
++		// the positions taken at the start would point at other content. Handled all the same, or cutting the whole cell would take over (UR-093).
++		if (copied === "refused" || textOf() !== textBefore) return true;
+ 		try {
+ 			let cursor = 0;
+ 			if (rectRanges.length > 0) cursor = getCursorWhenDelete(textRanges, rectRanges);
+@@ -8858,8 +8930,9 @@ let DocClipboardService = class DocClipboardService extends _univerjs_core.Dispo
+ 			html = embedInternalClipboardFragment(html, internalJson);
+ 		}
+ 		html = wrapClipboardHtml(html);
+-		await this._clipboardInterfaceService.write(text, html, internalJson ? { [DOC_INTERNAL_FRAGMENT_MIME]: internalJson } : void 0);
++		const written = await this._clipboardInterfaceService.write(text, html, internalJson ? { [DOC_INTERNAL_FRAGMENT_MIME]: internalJson } : void 0);
+ 		this._memoryClipboardData = _univerjs_core.Tools.deepClone(internalDocData);
++		return written !== false;
+ 	}
+ 	_getSelectionParams(unitId) {
+ 		const currentSelection = this._docSelectionManagerService.__getCurrentSelection();
+@@ -11547,6 +11620,20 @@ const DocCreateTableOperation = {
  		const localeService = accessor.get(_univerjs_core.LocaleService);
  		const confirmService = accessor.get(_univerjs_core.IConfirmService);
  		const commandService = accessor.get(_univerjs_core.ICommandService);
@@ -195,7 +236,7 @@ index 71c91a2f47aa6a7c5bb8702dbaed8835c7a0a138..7b055b07d6e29876c2c3da02f41b6d4f
  		const tableCreateParams = {
  			rowCount: 3,
  			colCount: 5
-@@ -11567,10 +11642,13 @@ const DocCreateTableOperation = {
+@@ -11567,10 +11654,13 @@ const DocCreateTableOperation = {
  			width: "auto",
  			title: { title: localeService.t("docs-ui.toolbar.table.insert") },
  			onConfirm: () => {
@@ -209,7 +250,7 @@ index 71c91a2f47aa6a7c5bb8702dbaed8835c7a0a138..7b055b07d6e29876c2c3da02f41b6d4f
  				confirmService.close(COMPONENT_DOC_CREATE_TABLE_CONFIRM_ID);
  			}
  		});
-@@ -15013,6 +15091,16 @@ function getTableHorizontalViewportGeometry(tableLeft, tableWidth, viewport) {
+@@ -15013,6 +15103,16 @@ function getTableHorizontalViewportGeometry(tableLeft, tableWidth, viewport) {
  function hasHorizontalTableViewport(viewport) {
  	return viewport != null && (viewport.leadingInsetLeft ?? 0) + viewport.contentWidth + (viewport.trailingInsetRight ?? 0) > viewport.viewportWidth;
  }
@@ -226,7 +267,7 @@ index 71c91a2f47aa6a7c5bb8702dbaed8835c7a0a138..7b055b07d6e29876c2c3da02f41b6d4f
  let DocEventManagerService = class DocEventManagerService extends _univerjs_core.Disposable {
  	get hoverParagraph() {
  		return this._hoverParagraph$.value;
-@@ -15031,7 +15119,7 @@ let DocEventManagerService = class DocEventManagerService extends _univerjs_core
+@@ -15031,7 +15131,7 @@ let DocEventManagerService = class DocEventManagerService extends _univerjs_core
  		this._context = _context;
  		this._docSkeletonManagerService = _docSkeletonManagerService;
  		_defineProperty(this, "_hoverCustomRanges$", new rxjs.BehaviorSubject([]));
@@ -235,7 +276,7 @@ index 71c91a2f47aa6a7c5bb8702dbaed8835c7a0a138..7b055b07d6e29876c2c3da02f41b6d4f
  		_defineProperty(this, "_clickCustomRanges$", new rxjs.Subject());
  		_defineProperty(this, "clickCustomRanges$", this._clickCustomRanges$.asObservable());
  		_defineProperty(this, "_pointerDownCustomRanges$", new rxjs.Subject());
-@@ -15085,11 +15173,13 @@ let DocEventManagerService = class DocEventManagerService extends _univerjs_core
+@@ -15085,11 +15185,13 @@ let DocEventManagerService = class DocEventManagerService extends _univerjs_core
  	}
  	_initPointer() {
  		let preCursor = _univerjs_engine_render.CURSOR_TYPE.TEXT;
@@ -251,7 +292,7 @@ index 71c91a2f47aa6a7c5bb8702dbaed8835c7a0a138..7b055b07d6e29876c2c3da02f41b6d4f
  		}));
  	}
  	_initResetDirty() {
-@@ -16624,7 +16714,7 @@ function getTableDisabledObservable(accessor) {
+@@ -16624,7 +16726,7 @@ function getTableDisabledObservable(accessor) {
  	const docSelectionManagerService = accessor.get(_univerjs_docs.DocSelectionManagerService);
  	const univerInstanceService = accessor.get(_univerjs_core.IUniverInstanceService);
  	return new rxjs.Observable((subscriber) => {
@@ -260,7 +301,7 @@ index 71c91a2f47aa6a7c5bb8702dbaed8835c7a0a138..7b055b07d6e29876c2c3da02f41b6d4f
  			if (selection == null) {
  				subscriber.next(true);
  				return;
-@@ -16661,7 +16751,11 @@ function getTableDisabledObservable(accessor) {
+@@ -16661,7 +16763,11 @@ function getTableDisabledObservable(accessor) {
  				}
  			}
  			subscriber.next(false);
@@ -273,7 +314,7 @@ index 71c91a2f47aa6a7c5bb8702dbaed8835c7a0a138..7b055b07d6e29876c2c3da02f41b6d4f
  		return () => subscription.unsubscribe();
  	});
  }
-@@ -16669,7 +16763,7 @@ function disableMenuWhenNoDocRange(accessor) {
+@@ -16669,7 +16775,7 @@ function disableMenuWhenNoDocRange(accessor) {
  	const docSelectionManagerService = accessor.get(_univerjs_docs.DocSelectionManagerService);
  	const univerInstanceService = accessor.get(_univerjs_core.IUniverInstanceService);
  	const selectionDisabled$ = new rxjs.Observable((subscriber) => {
@@ -282,7 +323,7 @@ index 71c91a2f47aa6a7c5bb8702dbaed8835c7a0a138..7b055b07d6e29876c2c3da02f41b6d4f
  			var _document$getBody;
  			if (selection == null) {
  				subscriber.next(true);
-@@ -16686,7 +16780,11 @@ function disableMenuWhenNoDocRange(accessor) {
+@@ -16686,7 +16792,11 @@ function disableMenuWhenNoDocRange(accessor) {
  				return;
  			}
  			subscriber.next(false);
@@ -295,7 +336,7 @@ index 71c91a2f47aa6a7c5bb8702dbaed8835c7a0a138..7b055b07d6e29876c2c3da02f41b6d4f
  		return () => subscription.unsubscribe();
  	});
  	return (0, rxjs.combineLatest)([selectionDisabled$, disableMenuWithoutDocumentEditPermission(accessor)]).pipe((0, rxjs.map)(([selectionDisabled, permissionDisabled]) => selectionDisabled || permissionDisabled));
-@@ -21838,7 +21936,8 @@ let DocMoveCursorController = class DocMoveCursorController extends _univerjs_co
+@@ -21838,7 +21948,8 @@ let DocMoveCursorController = class DocMoveCursorController extends _univerjs_co
  	_isRenderableCursorOffset(skeleton, dataStream, cursor, segmentId, segmentPage) {
  		if (cursor < 0 || cursor >= dataStream.length) return false;
  		if (this._getNonRenderableCursorTokens().includes(dataStream[cursor])) return false;
@@ -305,7 +346,7 @@ index 71c91a2f47aa6a7c5bb8702dbaed8835c7a0a138..7b055b07d6e29876c2c3da02f41b6d4f
  	}
  	_normalizeWholeEntityRanges(customRanges, cursor, direction) {
  		customRanges.filter((range) => range.wholeEntity && range.startIndex < cursor && range.endIndex >= cursor).forEach((range) => {
-@@ -25430,6 +25529,9 @@ let DocResizeRenderController = class DocResizeRenderController extends _univerj
+@@ -25430,6 +25541,9 @@ let DocResizeRenderController = class DocResizeRenderController extends _univerj
  	_initResize() {
  		this.disposeWithMe((0, _univerjs_core.fromEventSubject)(this._context.engine.onTransformChange$).pipe((0, rxjs.throttleTime)(0, rxjs.animationFrameScheduler)).subscribe(() => this._refreshLayoutAndSelection()));
  		this.disposeWithMe(this._sidebarService.sidebarOptions$.pipe((0, rxjs.observeOn)(rxjs.animationFrameScheduler)).subscribe(() => this._refreshLayoutAndSelection()));
@@ -315,7 +356,7 @@ index 71c91a2f47aa6a7c5bb8702dbaed8835c7a0a138..7b055b07d6e29876c2c3da02f41b6d4f
  	}
  	_refreshLayoutAndSelection() {
  		if (this._disposed) return;
-@@ -27758,7 +27860,8 @@ let DocParagraphMenuService = class DocParagraphMenuService extends _univerjs_co
+@@ -27758,7 +27872,8 @@ let DocParagraphMenuService = class DocParagraphMenuService extends _univerjs_co
  					this.hideParagraphMenu(true);
  					return;
  				}
@@ -325,7 +366,7 @@ index 71c91a2f47aa6a7c5bb8702dbaed8835c7a0a138..7b055b07d6e29876c2c3da02f41b6d4f
  					if (!this._isCursorInActiveParagraph()) this.hideParagraphMenu(true);
  				});
  			},
-@@ -30471,6 +30574,15 @@ function isSheetFormulaEditor(editorUnitId, univerInstanceService) {
+@@ -30471,6 +30586,15 @@ function isSheetFormulaEditor(editorUnitId, univerInstanceService) {
  	const documentModel = univerInstanceService.getUnit(editorUnitId, _univerjs_core.UniverInstanceType.UNIVER_DOC);
  	return (documentModel === null || documentModel === void 0 || (_documentModel$getBod = documentModel.getBody()) === null || _documentModel$getBod === void 0 || (_documentModel$getBod = _documentModel$getBod.dataStream) === null || _documentModel$getBod === void 0 ? void 0 : _documentModel$getBod.startsWith("=")) ?? false;
  }
@@ -341,7 +382,7 @@ index 71c91a2f47aa6a7c5bb8702dbaed8835c7a0a138..7b055b07d6e29876c2c3da02f41b6d4f
  function executeEditorUndoRedoCommand(options) {
  	var _univerInstanceServic;
  	const { commandId, commandService, editorUnitId, univerInstanceService } = options;
-@@ -30480,7 +30592,7 @@ function executeEditorUndoRedoCommand(options) {
+@@ -30480,7 +30604,7 @@ function executeEditorUndoRedoCommand(options) {
  	const shouldRestoreFocus = !shouldUseSheetEditorContext && previousFocusedUnitId !== null && previousFocusedUnitId !== editorUnitId;
  	if (!shouldUseSheetEditorContext && previousFocusedUnitId !== editorUnitId) univerInstanceService.focusUnit(editorUnitId);
  	commandService.executeCommand(commandId).finally(() => {
@@ -351,7 +392,7 @@ index 71c91a2f47aa6a7c5bb8702dbaed8835c7a0a138..7b055b07d6e29876c2c3da02f41b6d4f
  }
  function createEditorUndoRedoKeyboardConfig(options) {
 diff --git a/lib/es/index.js b/lib/es/index.js
-index 2f6b43020902d1c3ea8b8e5bd41cdc07e04b3e51..1f7a1f312d641be55c5b899a65c83e92393bc3db 100644
+index 2f6b43020902d1c3ea8b8e5bd41cdc07e04b3e51..05551d1cf6f1aa050582f2bd7fe05de0fdcfd32e 100644
 --- a/lib/es/index.js
 +++ b/lib/es/index.js
 @@ -2677,6 +2677,28 @@ var RectRange = class {
@@ -526,7 +567,48 @@ index 2f6b43020902d1c3ea8b8e5bd41cdc07e04b3e51..1f7a1f312d641be55c5b899a65c83e92
  }
  function applyDocPasteMode(source, mode, style, text) {
  	var _body$paragraphs;
-@@ -11519,6 +11580,20 @@ const DocCreateTableOperation = {
+@@ -8496,7 +8557,8 @@ let DocClipboardService = class DocClipboardService extends Disposable {
+ 		try {
+ 			var _allRanges$;
+ 			const isCopyInHeaderFooter = !!(allRanges === null || allRanges === void 0 || (_allRanges$ = allRanges[0]) === null || _allRanges$ === void 0 ? void 0 : _allRanges$.segmentId);
+-			await this._setClipboardData(newSnapshotList, !isCopyInHeaderFooter && needCache, plainTextList);
++			const written = await this._setClipboardData(newSnapshotList, !isCopyInHeaderFooter && needCache, plainTextList);
++			if (!written && sliceType === SliceBodyType.cut) return "refused";
+ 		} catch (e) {
+ 			this._logService.error("[DocClipboardService] copy failed", e);
+ 			return false;
+@@ -8713,8 +8775,18 @@ let DocClipboardService = class DocClipboardService extends Disposable {
+ 		const unitId = this._getCurrentDocumentUnitId();
+ 		if (!unitId || !this._canEditTargets(unitId, [...textRanges, ...rectRanges])) return false;
+ 		const wholeBodySelected = ((_this$_docSelectionMa = this._docSelectionManagerService.getSelectionInfo()) === null || _this$_docSelectionMa === void 0 || (_this$_docSelectionMa = _this$_docSelectionMa.options) === null || _this$_docSelectionMa === void 0 ? void 0 : _this$_docSelectionMa.wholeDocument) === true;
+-		if (!await this.copy(SliceBodyType.cut, ranges)) return false;
++		const textOf = () => {
++			var _document$getSelfOr;
++			const document = this._univerInstanceService.getUnit(unitId, UniverInstanceType.UNIVER_DOC);
++			return document === null || document === void 0 || (_document$getSelfOr = document.getSelfOrHeaderFooterModel(segmentId ?? "")) === null || _document$getSelfOr === void 0 || (_document$getSelfOr = _document$getSelfOr.getBody()) === null || _document$getSelfOr === void 0 ? void 0 : _document$getSelfOr.dataStream;
++		};
++		const textBefore = textOf();
++		const copied = await this.copy(SliceBodyType.cut, ranges);
++		if (!copied) return false;
+ 		if (!this._canEditTargets(unitId, [...textRanges, ...rectRanges])) return false;
++		// Leave the content alone when the browser refused the clipboard (the user has been told), and when the text changed while waiting for it:
++		// the positions taken at the start would point at other content. Handled all the same, or cutting the whole cell would take over (UR-093).
++		if (copied === "refused" || textOf() !== textBefore) return true;
+ 		try {
+ 			let cursor = 0;
+ 			if (rectRanges.length > 0) cursor = getCursorWhenDelete(textRanges, rectRanges);
+@@ -8830,8 +8902,9 @@ let DocClipboardService = class DocClipboardService extends Disposable {
+ 			html = embedInternalClipboardFragment(html, internalJson);
+ 		}
+ 		html = wrapClipboardHtml(html);
+-		await this._clipboardInterfaceService.write(text, html, internalJson ? { [DOC_INTERNAL_FRAGMENT_MIME]: internalJson } : void 0);
++		const written = await this._clipboardInterfaceService.write(text, html, internalJson ? { [DOC_INTERNAL_FRAGMENT_MIME]: internalJson } : void 0);
+ 		this._memoryClipboardData = Tools.deepClone(internalDocData);
++		return written !== false;
+ 	}
+ 	_getSelectionParams(unitId) {
+ 		const currentSelection = this._docSelectionManagerService.__getCurrentSelection();
+@@ -11519,6 +11592,20 @@ const DocCreateTableOperation = {
  		const localeService = accessor.get(LocaleService);
  		const confirmService = accessor.get(IConfirmService);
  		const commandService = accessor.get(ICommandService);
@@ -547,7 +629,7 @@ index 2f6b43020902d1c3ea8b8e5bd41cdc07e04b3e51..1f7a1f312d641be55c5b899a65c83e92
  		const tableCreateParams = {
  			rowCount: 3,
  			colCount: 5
-@@ -11539,10 +11614,13 @@ const DocCreateTableOperation = {
+@@ -11539,10 +11626,13 @@ const DocCreateTableOperation = {
  			width: "auto",
  			title: { title: localeService.t("docs-ui.toolbar.table.insert") },
  			onConfirm: () => {
@@ -561,7 +643,7 @@ index 2f6b43020902d1c3ea8b8e5bd41cdc07e04b3e51..1f7a1f312d641be55c5b899a65c83e92
  				confirmService.close(COMPONENT_DOC_CREATE_TABLE_CONFIRM_ID);
  			}
  		});
-@@ -14985,6 +15063,16 @@ function getTableHorizontalViewportGeometry(tableLeft, tableWidth, viewport) {
+@@ -14985,6 +15075,16 @@ function getTableHorizontalViewportGeometry(tableLeft, tableWidth, viewport) {
  function hasHorizontalTableViewport(viewport) {
  	return viewport != null && (viewport.leadingInsetLeft ?? 0) + viewport.contentWidth + (viewport.trailingInsetRight ?? 0) > viewport.viewportWidth;
  }
@@ -578,7 +660,7 @@ index 2f6b43020902d1c3ea8b8e5bd41cdc07e04b3e51..1f7a1f312d641be55c5b899a65c83e92
  let DocEventManagerService = class DocEventManagerService extends Disposable {
  	get hoverParagraph() {
  		return this._hoverParagraph$.value;
-@@ -15003,7 +15091,7 @@ let DocEventManagerService = class DocEventManagerService extends Disposable {
+@@ -15003,7 +15103,7 @@ let DocEventManagerService = class DocEventManagerService extends Disposable {
  		this._context = _context;
  		this._docSkeletonManagerService = _docSkeletonManagerService;
  		_defineProperty(this, "_hoverCustomRanges$", new BehaviorSubject([]));
@@ -587,7 +669,7 @@ index 2f6b43020902d1c3ea8b8e5bd41cdc07e04b3e51..1f7a1f312d641be55c5b899a65c83e92
  		_defineProperty(this, "_clickCustomRanges$", new Subject());
  		_defineProperty(this, "clickCustomRanges$", this._clickCustomRanges$.asObservable());
  		_defineProperty(this, "_pointerDownCustomRanges$", new Subject());
-@@ -15057,11 +15145,13 @@ let DocEventManagerService = class DocEventManagerService extends Disposable {
+@@ -15057,11 +15157,13 @@ let DocEventManagerService = class DocEventManagerService extends Disposable {
  	}
  	_initPointer() {
  		let preCursor = CURSOR_TYPE.TEXT;
@@ -603,7 +685,7 @@ index 2f6b43020902d1c3ea8b8e5bd41cdc07e04b3e51..1f7a1f312d641be55c5b899a65c83e92
  		}));
  	}
  	_initResetDirty() {
-@@ -16596,7 +16686,7 @@ function getTableDisabledObservable(accessor) {
+@@ -16596,7 +16698,7 @@ function getTableDisabledObservable(accessor) {
  	const docSelectionManagerService = accessor.get(DocSelectionManagerService);
  	const univerInstanceService = accessor.get(IUniverInstanceService);
  	return new Observable((subscriber) => {
@@ -612,7 +694,7 @@ index 2f6b43020902d1c3ea8b8e5bd41cdc07e04b3e51..1f7a1f312d641be55c5b899a65c83e92
  			if (selection == null) {
  				subscriber.next(true);
  				return;
-@@ -16633,7 +16723,11 @@ function getTableDisabledObservable(accessor) {
+@@ -16633,7 +16735,11 @@ function getTableDisabledObservable(accessor) {
  				}
  			}
  			subscriber.next(false);
@@ -625,7 +707,7 @@ index 2f6b43020902d1c3ea8b8e5bd41cdc07e04b3e51..1f7a1f312d641be55c5b899a65c83e92
  		return () => subscription.unsubscribe();
  	});
  }
-@@ -16641,7 +16735,7 @@ function disableMenuWhenNoDocRange(accessor) {
+@@ -16641,7 +16747,7 @@ function disableMenuWhenNoDocRange(accessor) {
  	const docSelectionManagerService = accessor.get(DocSelectionManagerService);
  	const univerInstanceService = accessor.get(IUniverInstanceService);
  	const selectionDisabled$ = new Observable((subscriber) => {
@@ -634,7 +716,7 @@ index 2f6b43020902d1c3ea8b8e5bd41cdc07e04b3e51..1f7a1f312d641be55c5b899a65c83e92
  			var _document$getBody;
  			if (selection == null) {
  				subscriber.next(true);
-@@ -16658,7 +16752,11 @@ function disableMenuWhenNoDocRange(accessor) {
+@@ -16658,7 +16764,11 @@ function disableMenuWhenNoDocRange(accessor) {
  				return;
  			}
  			subscriber.next(false);
@@ -647,7 +729,7 @@ index 2f6b43020902d1c3ea8b8e5bd41cdc07e04b3e51..1f7a1f312d641be55c5b899a65c83e92
  		return () => subscription.unsubscribe();
  	});
  	return combineLatest([selectionDisabled$, disableMenuWithoutDocumentEditPermission(accessor)]).pipe(map(([selectionDisabled, permissionDisabled]) => selectionDisabled || permissionDisabled));
-@@ -21810,7 +21908,8 @@ let DocMoveCursorController = class DocMoveCursorController extends Disposable {
+@@ -21810,7 +21920,8 @@ let DocMoveCursorController = class DocMoveCursorController extends Disposable {
  	_isRenderableCursorOffset(skeleton, dataStream, cursor, segmentId, segmentPage) {
  		if (cursor < 0 || cursor >= dataStream.length) return false;
  		if (this._getNonRenderableCursorTokens().includes(dataStream[cursor])) return false;
@@ -657,7 +739,7 @@ index 2f6b43020902d1c3ea8b8e5bd41cdc07e04b3e51..1f7a1f312d641be55c5b899a65c83e92
  	}
  	_normalizeWholeEntityRanges(customRanges, cursor, direction) {
  		customRanges.filter((range) => range.wholeEntity && range.startIndex < cursor && range.endIndex >= cursor).forEach((range) => {
-@@ -25402,6 +25501,9 @@ let DocResizeRenderController = class DocResizeRenderController extends Disposab
+@@ -25402,6 +25513,9 @@ let DocResizeRenderController = class DocResizeRenderController extends Disposab
  	_initResize() {
  		this.disposeWithMe(fromEventSubject(this._context.engine.onTransformChange$).pipe(throttleTime(0, animationFrameScheduler)).subscribe(() => this._refreshLayoutAndSelection()));
  		this.disposeWithMe(this._sidebarService.sidebarOptions$.pipe(observeOn(animationFrameScheduler)).subscribe(() => this._refreshLayoutAndSelection()));
@@ -667,7 +749,7 @@ index 2f6b43020902d1c3ea8b8e5bd41cdc07e04b3e51..1f7a1f312d641be55c5b899a65c83e92
  	}
  	_refreshLayoutAndSelection() {
  		if (this._disposed) return;
-@@ -27730,7 +27832,8 @@ let DocParagraphMenuService = class DocParagraphMenuService extends Disposable {
+@@ -27730,7 +27844,8 @@ let DocParagraphMenuService = class DocParagraphMenuService extends Disposable {
  					this.hideParagraphMenu(true);
  					return;
  				}
@@ -677,7 +759,7 @@ index 2f6b43020902d1c3ea8b8e5bd41cdc07e04b3e51..1f7a1f312d641be55c5b899a65c83e92
  					if (!this._isCursorInActiveParagraph()) this.hideParagraphMenu(true);
  				});
  			},
-@@ -30443,6 +30546,15 @@ function isSheetFormulaEditor(editorUnitId, univerInstanceService) {
+@@ -30443,6 +30558,15 @@ function isSheetFormulaEditor(editorUnitId, univerInstanceService) {
  	const documentModel = univerInstanceService.getUnit(editorUnitId, UniverInstanceType.UNIVER_DOC);
  	return (documentModel === null || documentModel === void 0 || (_documentModel$getBod = documentModel.getBody()) === null || _documentModel$getBod === void 0 || (_documentModel$getBod = _documentModel$getBod.dataStream) === null || _documentModel$getBod === void 0 ? void 0 : _documentModel$getBod.startsWith("=")) ?? false;
  }
@@ -693,7 +775,7 @@ index 2f6b43020902d1c3ea8b8e5bd41cdc07e04b3e51..1f7a1f312d641be55c5b899a65c83e92
  function executeEditorUndoRedoCommand(options) {
  	var _univerInstanceServic;
  	const { commandId, commandService, editorUnitId, univerInstanceService } = options;
-@@ -30452,7 +30564,7 @@ function executeEditorUndoRedoCommand(options) {
+@@ -30452,7 +30576,7 @@ function executeEditorUndoRedoCommand(options) {
  	const shouldRestoreFocus = !shouldUseSheetEditorContext && previousFocusedUnitId !== null && previousFocusedUnitId !== editorUnitId;
  	if (!shouldUseSheetEditorContext && previousFocusedUnitId !== editorUnitId) univerInstanceService.focusUnit(editorUnitId);
  	commandService.executeCommand(commandId).finally(() => {
