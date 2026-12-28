@@ -67,16 +67,29 @@ function describeFailure(error: unknown): string {
   return typeof code === 'string' ? `${firstLine(error)}，错误码 ${code}` : firstLine(error)
 }
 
-/** 服务端一侧：测试进程以 SERVER_PROBE_TIMEOUT_MS 的时限请求同一地址，结果写成一句（回应的状态码、几秒内也没有回应，或失败的错误与错误码） */
-export async function describeServer(url: string, probe: ServerProbe = probeStatus): Promise<string> {
+/** 服务端一侧的结果：回应的状态码（没有回应或失败时没有）与写成一句的说明 */
+interface ServerOutcome {
+  readonly status?: number
+  readonly text: string
+}
+
+async function askServer(url: string, probe: ServerProbe = probeStatus): Promise<ServerOutcome> {
   try {
-    return `测试进程请求同一地址得到 ${await probe(url, SERVER_PROBE_TIMEOUT_MS)}`
+    const status = await probe(url, SERVER_PROBE_TIMEOUT_MS)
+    return { status, text: `测试进程请求同一地址得到 ${status}` }
   }
   catch (error) {
-    return error instanceof ServerProbeTimeout
-      ? `测试进程请求同一地址 ${error.timeoutMs / 1000} 秒内也没有回应`
-      : `测试进程请求同一地址失败（${describeFailure(error)}）`
+    return {
+      text: error instanceof ServerProbeTimeout
+        ? `测试进程请求同一地址 ${error.timeoutMs / 1000} 秒内也没有回应`
+        : `测试进程请求同一地址失败（${describeFailure(error)}）`,
+    }
   }
+}
+
+/** 服务端一侧：测试进程以 SERVER_PROBE_TIMEOUT_MS 的时限请求同一地址，结果写成一句（回应的状态码、几秒内也没有回应，或失败的错误与错误码） */
+export async function describeServer(url: string, probe?: ServerProbe): Promise<string> {
+  return (await askServer(url, probe)).text
 }
 
 /** 打开一页用到的页面接口（测试替身只实现这些） */
@@ -95,6 +108,28 @@ export interface NavigationTarget {
 export interface GotoDiagnosticsOptions {
   /** 测试替身用；默认是 probeStatus */
   readonly probe?: ServerProbe
+  /** 打开一页的时限；默认是 NAVIGATION_TIMEOUT_MS */
+  readonly timeoutMs?: number
+}
+
+/**
+ * 没有完成的是哪一种：
+ * - stuck：文档请求发出去了，没有回应也没有失败，主框架还停在 about:blank，而测试进程此刻请求同一地址得到 200。WebKit 在换进程时取消了
+ *   这次打开就是这个样子（DEF-073、UR-035）；
+ * - failed：浏览器报出了明确的失败（连不上、被拦下等）；
+ * - other：别的，例如服务端也没有回应
+ */
+export type IncompleteNavigation = 'stuck' | 'failed' | 'other'
+
+/** 打开一页没有完成：说明里有服务端与浏览器两侧的经过，原错误在 cause 里 */
+export class NavigationError extends Error {
+  readonly kind: IncompleteNavigation
+
+  constructor(message: string, kind: IncompleteNavigation, cause: unknown) {
+    super(message, { cause })
+    this.name = 'NavigationError'
+    this.kind = kind
+  }
 }
 
 /** 一次文档请求在 Playwright 里报出的经过：报出的时刻从开始导航算起（测试进程收到 request 事件的时刻） */
@@ -155,6 +190,16 @@ function mainFrameAddress(page: NavigablePage): string {
   }
 }
 
+/** 是哪一种没有完成（见 IncompleteNavigation）；records 与 address 是失败那一刻的样子 */
+function kindOf(records: readonly DocumentRequest[], address: string, server: ServerOutcome, error: unknown): IncompleteNavigation {
+  // Playwright 到时限时抛的是 TimeoutError（公开的类型，名字就是它）
+  const timedOut = error instanceof Error && error.name === 'TimeoutError'
+  if (!timedOut || records.some(record => record.failure !== undefined))
+    return 'failed'
+  const unanswered = records.length > 0 && records.every(record => record.status === undefined)
+  return unanswered && address === 'about:blank' && server.status === 200 ? 'stuck' : 'other'
+}
+
 /** 上下文里的页面数（同上，正常不会抛） */
 function pageCount(page: NavigablePage): string {
   try {
@@ -210,14 +255,16 @@ export async function gotoWithDiagnostics(page: NavigablePage, target: Navigatio
   page.on('response', onResponse)
   page.on('requestfailed', onRequestFailed)
   try {
-    await page.goto(url, { timeout: NAVIGATION_TIMEOUT_MS })
+    await page.goto(url, { timeout: options.timeoutMs ?? NAVIGATION_TIMEOUT_MS })
   }
   catch (error) {
     // 先同步定下浏览器一侧再撤监听：探测服务端的几秒里迟到的事件与提交不改写失败那一刻的样子
-    const browser = `${describeRequests(records, unlisted)}；主框架在 ${mainFrameAddress(page)}；上下文里有 ${pageCount(page)}`
+    const address = mainFrameAddress(page)
+    const browser = `${describeRequests(records, unlisted)}；主框架在 ${address}；上下文里有 ${pageCount(page)}`
+    const reported = records.map(record => ({ ...record }))
     detach()
-    const server = await describeServer(url, options.probe)
-    throw new Error(`${target.purpose}：打开 ${url} 没有完成（${firstLine(error)}）；${server}；${browser}`, { cause: error })
+    const server = await askServer(url, options.probe)
+    throw new NavigationError(`${target.purpose}：打开 ${url} 没有完成（${firstLine(error)}）；${server.text}；${browser}`, kindOf(reported, address, server, error), error)
   }
   finally {
     detach()

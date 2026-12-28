@@ -24,6 +24,7 @@ import { test as base, expect } from '@playwright/test'
 import { applyAutosaveMode, autosaveModeScript } from './autosave.ts'
 import { watchContextCloseDiagnostic } from './context-close-diagnostic.ts'
 import { isLeavingImageRequest, sortViolations } from './csp-violations.ts'
+import { prepareFirstPages } from './first-navigation.ts'
 import { isLoginPopupTarget, watchLoginPopupDiagnostic } from './login-popup-diagnostic.ts'
 import { watchPageErrors } from './page-errors.ts'
 import { profileDirFor } from './persistent-profile.ts'
@@ -167,6 +168,7 @@ export const test = base.extend<{ cspViolations: CspViolations, pageErrors: Page
     if (browserName !== 'webkit' || webkitStorage === 'temporary') {
       // 默认 context 在 provide 返回之后才由底层夹具关闭；观察器自行随关闭完成释放，不能在这里提前 stop。
       watchContextCloseDiagnostic(context, testInfo)
+      prepareFirstPages(context, testInfo)
       await provide(context)
       return
     }
@@ -174,6 +176,7 @@ export const test = base.extend<{ cspViolations: CspViolations, pageErrors: Page
     const profile = profileDirFor(testInfo, 'standard-webkit')
     const persistent = await playwright.webkit.launchPersistentContext(profile, { baseURL, ignoreHTTPSErrors, locale, timezoneId })
     await isolateWebkitStorage(persistent, profile, testInfo)
+    prepareFirstPages(persistent, testInfo)
     const diagnostic = isLoginPopupTarget({ file: testInfo.file, title: testInfo.title, project: testInfo.project.name }, process.env.E2E_LOGIN_POPUP_DIAGNOSTIC)
       ? watchLoginPopupDiagnostic(persistent, testInfo)
       : undefined
@@ -217,6 +220,7 @@ export const test = base.extend<{ cspViolations: CspViolations, pageErrors: Page
         : await browser.newContext(options)
       if (profile !== undefined)
         await isolateWebkitStorage(context, profile, testInfo)
+      prepareFirstPages(context, testInfo)
       contexts.push(context)
       await cspViolations.watch(context)
       pageErrors.watch(context)
