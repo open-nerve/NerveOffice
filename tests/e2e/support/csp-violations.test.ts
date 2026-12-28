@@ -1,7 +1,7 @@
 // 哪一种 CSP 违规是浏览器的误报（csp-violations.ts）：用 CI 注解里的原文核对，差一项都照算违规
 import type { CspViolation } from './csp-violations.ts'
 import { describe, expect, it } from 'vitest'
-import { isLeavingImageRequest, sortViolations } from './csp-violations.ts'
+import { inertHandlerReports, isLeavingImageRequest, sortViolations } from './csp-violations.ts'
 
 /** WebKit，上一份文档离开途中才开始加载的图片：2026-12-27 main 的 CI #130，送到时新文档一个脚本都没有载入 */
 const REPORTED: CspViolation = {
@@ -46,6 +46,23 @@ describe('上一份文档离开途中才开始加载的图片', () => {
   ])('%s：照算违规', (_name, difference) => {
     const violation = { ...REPORTED, ...difference }
     expect(sortViolations([violation], 1)).toEqual({ violations: [violation], notices: [] })
+  })
+})
+
+describe('解析出来的副本里的事件属性，Chromium 156～158 报在页面头上', () => {
+  const html = '<p onclick="a()">正文</p><img src="x" ONERROR = "b()"><a href="/on=1" title="on call">链接</a>'
+  const report = { directive: 'script-src-attr', blockedUri: 'inline' }
+
+  it.each(['156.0.8078.4', '157.0.8103.2', '158.0.8127.3'])('%s：一个属性一条，不是事件的不算', (version) => {
+    expect(inertHandlerReports(html, 'chromium', version)).toEqual([report, report])
+  })
+
+  it.each<[string, string]>([
+    ['chromium', '155.0.8059.6'],
+    ['chromium', '159.0.8154.113'],
+    ['webkit', '27.2'],
+  ])('%s %s：一条也没有', (browserName, version) => {
+    expect(inertHandlerReports(html, browserName, version)).toEqual([])
   })
 })
 

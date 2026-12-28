@@ -5,6 +5,7 @@
 import type { Page } from '@playwright/test'
 import type { TargetServer } from '../../support/servers.ts'
 import { randomUUID } from 'node:crypto'
+import { inertHandlerReports } from '../../support/csp-violations.ts'
 import { createUser } from '../../support/database.ts'
 import { e2eOrigin } from '../../support/environment.ts'
 import { watchExternalRequests } from '../../support/external-requests.ts'
@@ -95,6 +96,22 @@ test.describe('US-M1-09 CSP 与安全头', () => {
     await page.evaluate(async () => fetch(URL.createObjectURL(new Blob(['x']))).catch(() => {}))
     await expect.poll(() => cspViolations.list().map(({ directive, blockedUri }) => ({ directive, blockedUri }))).toEqual([{ directive: 'connect-src', blockedUri: 'blob' }])
     expect(cspViolations.ignored(), '页面自己取的不当成误报').toHaveLength(ignored)
+  })
+
+  test('夹具的对照：解析出来的副本里的事件属性，只有 Chromium 156～158 误报、一个一条；真的放进页面的，每个浏览器都拦下、照样报', async ({ page, browser, browserName, cspViolations }) => {
+    cspViolations.expectViolations()
+    const reported = () => cspViolations.list().map(({ directive, blockedUri }) => ({ directive, blockedUri }))
+    const html = '<p onclick="window.__ran = true">点这一段</p>'
+    const inert = inertHandlerReports(html, browserName, browser.version())
+    await page.goto('/login')
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+    expect(await page.evaluate(source => new DOMParser().parseFromString(source, 'text/html').body.children.length, html)).toBe(1)
+    await expect.poll(reported).toEqual(inert)
+
+    await page.evaluate(source => document.body.insertAdjacentHTML('afterbegin', source), html)
+    await page.getByText('点这一段').click()
+    await expect.poll(reported).toEqual([...inert, { directive: 'script-src-attr', blockedUri: 'inline' }])
+    expect(await page.evaluate(() => '__ran' in window), '脚本没有执行').toBe(false)
   })
 
   test.describe('探针', { tag: '@test-build' }, () => {

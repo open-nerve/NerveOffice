@@ -9,6 +9,7 @@
 import type { Page } from '@playwright/test'
 import type { TestUser } from '../../support/database.ts'
 import { DOC_TABLE_TOKENS } from '@nerve-office/contracts'
+import { inertHandlerReports } from '../../support/csp-violations.ts'
 import { createUser, grantDocument } from '../../support/database.ts'
 import { cellAt, clickAt, inserted, openDoc, QUIET_MS, stream, wait } from '../../support/doc-editing.ts'
 import { bodyOf, expectSavedAndReopened, LINE_INSET, offsetOf, stylesOf } from '../../support/doc-format.ts'
@@ -179,7 +180,9 @@ test.describe('US-M6-11 从网页、Word、WPS 粘贴（M6-P4 S6）', { tag: '@t
     await expectSavedAndReopened(page, documentId)
   })
 
-  test('US-M6-11 带脚本、事件与危险链接的网页内容：只留文字，脚本不执行，危险链接去掉；没有一个请求发往第三方', async ({ page }) => {
+  test('US-M6-11 带脚本、事件与危险链接的网页内容：只留文字，脚本不执行，危险链接去掉；没有一个请求发往第三方', async ({ page, browser, browserName, cspViolations }) => {
+    // Chromium 156～158 把解析出来的副本里的事件属性报成页面的违规（csp-violations.ts）：下面按个数核对，别的违规一条也不许有
+    cspViolations.expectViolations()
     const target = await startTargetServer()
     try {
       const { at } = await openBlank(page, 'paste-malicious')
@@ -192,6 +195,7 @@ test.describe('US-M6-11 从网页、Word、WPS 粘贴（M6-P4 S6）', { tag: '@t
       expect(linksOf(snapshot).filter(link => !/→ (?:https?:|mailto:|\/(?!\/))/.test(link)), '没有危险的链接').toEqual([])
       await wait(page, QUIET_MS)
       expect(await page.evaluate(() => '__ran' in window), '脚本没有执行').toBe(false)
+      expect(cspViolations.list().map(({ directive, blockedUri }) => ({ directive, blockedUri })), '没有把事件属性放进页面').toEqual(inertHandlerReports(html, browserName, browser.version()))
       expect(target.requests(), '没有发往第三方的请求').toEqual([])
     }
     finally {

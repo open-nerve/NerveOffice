@@ -1,6 +1,7 @@
 // E2E 断言“页面里没有 CSP 违规”时，哪一种报告是浏览器的误报、不是页面做错了什么。每个用例都由夹具断言（fixtures.ts 的 cspViolations）；
 // 与页面错误的排除（page-errors.ts）同一个做法：条件写死、严格匹配，排除掉的另记一份（ignored）。
-// 排除的写法由 csp-violations.test.ts 核对，真实浏览器里的对照在 specs/security/csp.spec.ts
+// 排除的写法由 csp-violations.test.ts 核对，真实浏览器里的对照在 specs/security/csp.spec.ts。
+// 另有一种误报与真的违规长得完全一样，夹具不排除，由用例按个数核对（inertHandlerReports）
 
 export interface CspViolation {
   /** 违反的指令，例如 script-src、connect-src */
@@ -29,6 +30,22 @@ function looksLikeLeavingImage(violation: CspViolation): boolean {
     && violation.blockedUri === 'blob'
     && violation.sourceFile === ''
     && violation.line === 0
+}
+
+/** 带着下面这个误报的大版本：156.0.8065.0 引入，159.0.8128.1 修复，中间的版本没有补上 */
+const INERT_HANDLER_BUG = { since: 156, fixed: 159 } as const
+
+/**
+ * 解析出来的副本（DOMParser、template 的内容）里写着事件属性时，Chromium 156～158 报出来的违规，一个属性一条。那样的文档没有窗口，不执行脚本，也没有自己的
+ * 策略，浏览器却拿当前页面的策略去查，报在页面头上（Chromium 的 bug 576126165，https://chromium-review.googlesource.com/c/chromium/src/+/8637073）。
+ * 粘贴别处复制来的网页内容就会这样；别的版本、别的浏览器一条也没有。真的把事件属性放进页面时报出来的样子完全一样，所以由粘贴这种内容的用例自己核对，
+ * 多一条、少一条都不行
+ */
+export function inertHandlerReports(html: string, browserName: string, version: string): readonly Pick<CspViolation, 'directive' | 'blockedUri'>[] {
+  const major = Number.parseInt(version, 10)
+  if (browserName !== 'chromium' || major < INERT_HANDLER_BUG.since || major >= INERT_HANDLER_BUG.fixed)
+    return []
+  return Array.from(html.matchAll(/\son[a-z]+\s*=/gi), () => ({ directive: 'script-src-attr', blockedUri: 'inline' }))
 }
 
 export interface SortedViolations {
