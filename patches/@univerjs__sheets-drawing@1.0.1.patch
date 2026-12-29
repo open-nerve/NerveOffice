@@ -1,5 +1,5 @@
 diff --git a/lib/es/index.js b/lib/es/index.js
-index ffb0668d30a3028607bcb03e25874e2668b9fb8d..9c68a672a68e722623afd64bd0d0f520252d4ed7 100644
+index ffb0668d30a3028607bcb03e25874e2668b9fb8d..6913bf334399244b3285d4da59a2e0d9c0788f27 100644
 --- a/lib/es/index.js
 +++ b/lib/es/index.js
 @@ -1,3 +1,4 @@
@@ -7,28 +7,454 @@ index ffb0668d30a3028607bcb03e25874e2668b9fb8d..9c68a672a68e722623afd64bd0d0f520
  import { CopySheetCommand, DeleteRangeMoveLeftCommand, DeleteRangeMoveUpCommand, DeltaColumnWidthCommand, DeltaRowHeightCommand, InsertColCommand, InsertRangeMoveDownCommand, InsertRangeMoveRightCommand, InsertRowCommand, MoveColsCommand, MoveRangeCommand, MoveRowsCommand, RemoveColCommand, RemoveRowCommand, RemoveSheetCommand, SetColHiddenCommand, SetColHiddenMutation, SetColVisibleMutation, SetColWidthCommand, SetRowHeightCommand, SetRowHiddenCommand, SetRowHiddenMutation, SetRowVisibleMutation, SetSpecificColsVisibleCommand, SetSpecificRowsVisibleCommand, SetWorksheetColWidthMutation, SetWorksheetRowAutoHeightMutation, SetWorksheetRowHeightMutation, SetWorksheetRowIsAutoHeightMutation, SheetInterceptorService, SheetSkeletonService, SheetsSelectionsService, UniverSheetsPlugin, attachRangeWithCoord, convertPositionCellToSheetOverGrid, convertPositionSheetOverGridToAbsolute, getSheetCommandTarget } from "@univerjs/sheets";
  import { ArrangeTypeEnum, CommandType, DependentOn, Disposable, DrawingTypeEnum, ICommandService, IConfigService, IResourceManagerService, IUndoRedoService, IUniverInstanceService, Inject, Injector, Plugin, RANGE_TYPE, Rectangle, UniverInstanceType, createIdentifier, merge, sequenceExecute, toDisposable } from "@univerjs/core";
  import { IDrawingManagerService, UnitDrawingService, UniverDrawingPlugin, getOrCreateDrawingCopyPlan, resolveDrawingRotateEnabled } from "@univerjs/drawing";
-@@ -2279,7 +2280,7 @@ let SheetDrawingTransformAffectedController = class SheetDrawingTransformAffecte
- 				}) || fromRow > endRow || fromColumn > endColumn) {
- 					const isPositionAnchor = anchorType === "0";
- 					const newTransform = drawingPositionToTransform(sheetTransform, sheetSkeletonParam);
--					updateDrawings.push({
-+					const updated = {
- 						...drawing,
- 						transform: {
- 							...transform,
-@@ -2288,7 +2289,14 @@ let SheetDrawingTransformAffectedController = class SheetDrawingTransformAffecte
- 							width: isPositionAnchor ? transform === null || transform === void 0 ? void 0 : transform.width : newTransform === null || newTransform === void 0 ? void 0 : newTransform.width,
- 							height: isPositionAnchor ? transform === null || transform === void 0 ? void 0 : transform.height : newTransform === null || newTransform === void 0 ? void 0 : newTransform.height
- 						}
--					});
-+					};
-+					if (isPositionAnchor && sheetSkeletonParam) {
-+						const position = transformToDrawingPosition(updated.transform, sheetSkeletonParam.skeleton);
-+						const axisPosition = transformToAxisAlignPosition(updated.transform, sheetSkeletonParam.skeleton);
-+						updated.sheetTransform = { ...sheetTransform, from: position.from, to: position.to };
-+						updated.axisAlignSheetTransform = { ...drawing.axisAlignSheetTransform, from: axisPosition.from, to: axisPosition.to };
+@@ -61,6 +62,81 @@ function transformToAxisAlignPosition(transform, skeleton) {
+ 		height: width
+ 	}, skeleton);
+ }
++/** Whether transformToAxisAlignPosition measures the turned bounds. */
++function isAxisSwapped(angle = 0) {
++	const norm = (angle % 360 + 360) % 360;
++	return norm >= 45 && norm < 135 || norm >= 225 && norm < 315;
++}
++/** The axis-aligned cells of a drawing: its own cells, unless it is turned on its side. */
++function axisAlignedCells(sheetTransform, transform, skeleton) {
++	const { from, to } = isAxisSwapped(transform.angle) ? transformToAxisAlignPosition(transform, skeleton) : sheetTransform;
++	return { from: { ...from }, to: { ...to } };
++}
++/**
++* A drawing that moves with the cells but keeps its size hangs on its first cell: that cell and the size are what counts, the last cell only
++* follows from them (as in upstream 1.7.0). Never measure them from the canvas: rows and columns that are hidden or filtered out have no
++* extent, so the size came out as 0 and the first cell as the next one still shown, and both were saved (UR-096).
++*/
++function placeByFirstCell({ transform, sheetTransform, axisAlignSheetTransform }, { unitId, sheetId, skeleton }) {
++	const { width = 0, height = 0 } = transform ?? {};
++	const { from } = sheetTransform;
++	let { left, top } = convertPositionSheetOverGridToAbsolute(unitId, sheetId, {
++		from,
++		to: from
++	}, skeleton);
++	left = Math.max(skeleton.rowHeaderWidth, Math.min(left, skeleton.rowHeaderWidth + skeleton.columnTotalWidth - width));
++	top = Math.max(skeleton.columnHeaderHeight, Math.min(top, skeleton.columnHeaderHeight + skeleton.rowTotalHeight - height));
++	const placed = {
++		...transform,
++		left,
++		top
++	};
++	const cells = {
++		...sheetTransform,
++		to: skeleton.getCellIndexAndOffsetByPosition(left + width, top + height)
++	};
++	return {
++		transform: placed,
++		sheetTransform: cells,
++		...axisAlignSheetTransform && { axisAlignSheetTransform: {
++			...axisAlignSheetTransform,
++			...axisAlignedCells(cells, placed, skeleton)
++		} }
++	};
++}
++/**
++* The crop counts pixels of the drawing as large as it is now. Measured anew by its cells when its sheet is opened or shown again (some of its rows
++* may be filtered out), the drawing changed its size and the crop did not, and what had been cropped away showed (UR-096).
++*/
++function scaleCropWithSize(drawing, transform) {
++	const { srcRect, transform: before } = drawing;
++	if (!srcRect || !before || !transform) return;
++	const times = (was, now) => was > 0 && now > 0 ? now / was : 1;
++	const [x, y] = [times(before.width, transform.width), times(before.height, transform.height)];
++	if (x === 1 && y === 1) return;
++	const { left = 0, top = 0, right = 0, bottom = 0 } = srcRect;
++	drawing.srcRect = {
++		...srcRect,
++		left: left * x,
++		top: top * y,
++		right: right * x,
++		bottom: bottom * y
++	};
++}
++/** Where a drawing anchored to cells belongs when its sheet is opened or shown again. */
++function anchoredDrawingToTransform(drawing, sheetSkeletonParam) {
++	const { transform, sheetTransform, anchorType = "0" } = drawing;
++	const measured = drawingPositionToTransform(sheetTransform, sheetSkeletonParam);
++	if (!measured || anchorType !== "0" || !(transform?.width > 0 && transform?.height > 0)) return measured;
++	const { left, top, width, height } = placeByFirstCell(drawing, sheetSkeletonParam).transform;
++	return {
++		...measured,
++		left,
++		top,
++		width,
++		height
++	};
++}
+ 
+ //#endregion
+ //#region src/services/sheet-drawing.service.ts
+@@ -1060,6 +1136,17 @@ const REFRESH_MUTATIONS = [
+ 	SetWorksheetRowIsAutoHeightMutation.id,
+ 	SetWorksheetColWidthMutation.id
+ ];
++/** These commands only change the layout: the cells a drawing hangs on stay the same, and the refresh after their mutations places it by them (UR-096). */
++const LAYOUT_COMMANDS = [
++	SetRowHiddenCommand.id,
++	SetSpecificRowsVisibleCommand.id,
++	SetColHiddenCommand.id,
++	SetSpecificColsVisibleCommand.id,
++	DeltaRowHeightCommand.id,
++	DeltaColumnWidthCommand.id,
++	SetRowHeightCommand.id,
++	SetColWidthCommand.id
++];
+ let SheetDrawingTransformAffectedController = class SheetDrawingTransformAffectedController extends Disposable {
+ 	constructor(_commandService, _sheetSkeletonService, _sheetInterceptorService, _selectionManagerService, _sheetDrawingService, _drawingManagerService, _univerInstanceService, _transformPlanService) {
+ 		super();
+@@ -1221,7 +1308,9 @@ let SheetDrawingTransformAffectedController = class SheetDrawingTransformAffecte
+ 			if (!patch.drawingId) return;
+ 			const original = originals.get(patch.drawingId);
+ 			if (!original) return;
+-			plan.updates.set(patch.drawingId, {
++			const { anchorType = "0" } = original;
++			if (mode === "command" && anchorType !== "2" && LAYOUT_COMMANDS.includes(command.id)) return;
++			const update = {
+ 				...original,
+ 				...patch,
+ 				transform: {
+@@ -1230,7 +1319,44 @@ let SheetDrawingTransformAffectedController = class SheetDrawingTransformAffecte
+ 				},
+ 				sheetTransform: patch.sheetTransform ?? original.sheetTransform,
+ 				axisAlignSheetTransform: patch.axisAlignSheetTransform ?? original.axisAlignSheetTransform
+-			});
++			};
++			// Changing the layout never turns or flips a drawing, but most branches build the new cells from scratch and lost both (as upstream 1.7.0
++			// does, take them from the original; a key it did not have stays absent, or undo and redo no longer apply).
++			for (const part of ["transform", "sheetTransform"]) {
++				if (!update[part] || !original[part] || update[part] === original[part]) continue;
++				const kept = { ...update[part] };
++				for (const key of [
++					"angle",
++					"flipX",
++					"flipY",
++					"skewX",
++					"skewY"
++				]) if (original[part][key] === void 0) delete kept[key];
++				else kept[key] = original[part][key];
++				update[part] = kept;
++			}
++			// Some branches left the axis-aligned cells behind. Nothing reads them in 1.0.1, but upstream 1.7.0 goes by them.
++			if (!original.axisAlignSheetTransform) delete update.axisAlignSheetTransform;
++			else if (patch.sheetTransform && !patch.axisAlignSheetTransform) update.axisAlignSheetTransform = {
++				...original.axisAlignSheetTransform,
++				...axisAlignedCells(update.sheetTransform, update.transform, skeleton)
++			};
++			if (mode === "command" && anchorType === "0" && update.sheetTransform) {
++				const { width, height } = original.transform ?? {};
++				Object.assign(update, placeByFirstCell({
++					...update,
++					transform: {
++						...update.transform,
++						width,
++						height
 +					}
-+					updateDrawings.push(updated);
++				}, {
++					unitId,
++					sheetId: subUnitId,
++					skeleton
++				}));
++			}
++			plan.updates.set(patch.drawingId, update);
+ 		});
+ 		const feature = this._transformPlanService.transform(plan);
+ 		if (mode === "refresh") {
+@@ -1942,19 +2068,20 @@ let SheetDrawingTransformAffectedController = class SheetDrawingTransformAffecte
+ 		let newTransform = null;
+ 		let axisAlignSheetTransform = null;
+ 		if (fromColumn >= colStartIndex) {
+-			const selectionCell = attachRangeWithCoord(skeleton, {
+-				startColumn: colStartIndex,
+-				endColumn: colEndIndex,
+-				startRow: from.row,
+-				endRow: to.row
+-			});
+-			newTransform = {
+-				...transform,
+-				left: (transform.left || 0) + selectionCell.endX - selectionCell.startX
++			newSheetTransform = {
++				...sheetTransform,
++				from: {
++					...from,
++					column: fromColumn + colCount
++				},
++				to: {
++					...to,
++					column: toColumn + colCount
++				}
+ 			};
+-			newSheetTransform = transformToDrawingPosition(newTransform, skeleton);
+-			axisAlignSheetTransform = transformToAxisAlignPosition(newTransform, skeleton);
+-		} else if (toColumn >= colEndIndex) {
++			newTransform = drawingPositionToTransform(newSheetTransform, sheetSkeletonParam);
++			axisAlignSheetTransform = axisAlignedCells(newSheetTransform, newTransform, skeleton);
++		} else if (toColumn >= colStartIndex) {
+ 			if (anchorType === "1") {
+ 				newSheetTransform = {
+ 					from: { ...from },
+@@ -1965,9 +2092,8 @@ let SheetDrawingTransformAffectedController = class SheetDrawingTransformAffecte
+ 				};
+ 				newTransform = drawingPositionToTransform(newSheetTransform, sheetSkeletonParam);
+ 			} else return {
+-				newSheetTransform: transformToDrawingPosition({ ...transform }, skeleton),
+-				newTransform: transform,
+-				axisAlignSheetTransform: transformToAxisAlignPosition({ ...transform }, skeleton)
++				newSheetTransform: sheetTransform,
++				newTransform: transform
+ 			};
+ 		}
+ 		if (newSheetTransform && newTransform) return {
+@@ -2004,7 +2130,7 @@ let SheetDrawingTransformAffectedController = class SheetDrawingTransformAffecte
+ 				}
+ 			};
+ 			newTransform = drawingPositionToTransform(newSheetTransform, sheetSkeletonParam);
+-		} else if (fromColumn >= colStartIndex && toColumn <= colEndIndex) return null;
++		} else if (anchorType === "1" && fromColumn >= colStartIndex && toColumn <= colEndIndex) return null;
+ 		else if (fromColumn < colStartIndex && toColumn > colEndIndex) {
+ 			if (anchorType === "1") {
+ 				newSheetTransform = {
+@@ -2016,9 +2142,8 @@ let SheetDrawingTransformAffectedController = class SheetDrawingTransformAffecte
+ 				};
+ 				newTransform = drawingPositionToTransform(newSheetTransform, sheetSkeletonParam);
+ 			} else return {
+-				newSheetTransform: transformToDrawingPosition({ ...transform }, skeleton),
+-				newTransform: transform,
+-				axisAlignSheetTransform: transformToAxisAlignPosition({ ...transform }, skeleton)
++				newSheetTransform: sheetTransform,
++				newTransform: transform
+ 			};
+ 		} else if (fromColumn >= colStartIndex && fromColumn <= colEndIndex) {
+ 			if (anchorType === "1") {
+@@ -2034,31 +2159,23 @@ let SheetDrawingTransformAffectedController = class SheetDrawingTransformAffecte
+ 					}
+ 				};
+ 				newTransform = drawingPositionToTransform(newSheetTransform, sheetSkeletonParam);
+-				axisAlignSheetTransform = transformToAxisAlignPosition(newTransform, skeleton);
+-			} else if (fromColumn === colStartIndex) newTransform = {
+-				...transform,
+-				left: (transform.left || 0) - sheetTransform.from.columnOffset
+-			};
+-			else {
+-				const selectionCell = attachRangeWithCoord(skeleton, {
+-					startColumn: colStartIndex,
+-					endColumn: fromColumn - 1,
+-					startRow: from.row,
+-					endRow: to.row
+-				});
+-				newTransform = {
+-					...transform,
+-					left: (transform.left || 0) - selectionCell.endX + selectionCell.startX - sheetTransform.from.columnOffset
++				axisAlignSheetTransform = axisAlignedCells(newSheetTransform, newTransform, skeleton);
++			} else {
++				newSheetTransform = {
++					...sheetTransform,
++					from: {
++						...from,
++						column: Math.min(colStartIndex, skeleton.worksheet.getColumnCount() - 1),
++						columnOffset: 0
++					}
+ 				};
+-			}
+-			if (!newSheetTransform) {
+-				newSheetTransform = transformToDrawingPosition(newTransform, skeleton);
+-				axisAlignSheetTransform = transformToAxisAlignPosition(newTransform, skeleton);
++				newTransform = transform;
+ 			}
+ 		} else if (toColumn >= colStartIndex && toColumn <= colEndIndex && anchorType === "1") {
++			const lastColumn = Math.min(colStartIndex, skeleton.worksheet.getColumnCount() - 1);
+ 			const selectionCell = attachRangeWithCoord(skeleton, {
+-				startColumn: colStartIndex - 1,
+-				endColumn: colStartIndex - 1,
++				startColumn: lastColumn,
++				endColumn: lastColumn,
+ 				startRow: from.row,
+ 				endRow: to.row
+ 			});
+@@ -2066,8 +2183,8 @@ let SheetDrawingTransformAffectedController = class SheetDrawingTransformAffecte
+ 				from: { ...from },
+ 				to: {
+ 					...to,
+-					column: colStartIndex - 1,
+-					columnOffset: selectionCell.endX - selectionCell.startX
++					column: lastColumn,
++					columnOffset: lastColumn < colStartIndex ? selectionCell.endX - selectionCell.startX : 0
+ 				}
+ 			};
+ 			newTransform = drawingPositionToTransform(newSheetTransform, sheetSkeletonParam);
+@@ -2095,19 +2212,21 @@ let SheetDrawingTransformAffectedController = class SheetDrawingTransformAffecte
+ 		let newTransform = null;
+ 		let axisAlignSheetTransform = null;
+ 		if (fromRow >= rowStartIndex) {
+-			const selectionCell = attachRangeWithCoord(skeleton, {
+-				startRow: rowStartIndex,
+-				endRow: rowEndIndex,
+-				startColumn: from.column,
+-				endColumn: to.column
+-			});
+-			newTransform = {
+-				...transform,
+-				top: (transform.top || 0) + selectionCell.endY - selectionCell.startY
++			// Count the rows instead of measuring them: a hidden or filtered row has no height (UR-096).
++			newSheetTransform = {
++				...sheetTransform,
++				from: {
++					...from,
++					row: fromRow + rowCount
++				},
++				to: {
++					...to,
++					row: toRow + rowCount
++				}
+ 			};
+-			newSheetTransform = transformToDrawingPosition(newTransform, skeleton);
+-			axisAlignSheetTransform = transformToAxisAlignPosition(newTransform, skeleton);
+-		} else if (toRow >= rowEndIndex) {
++			newTransform = drawingPositionToTransform(newSheetTransform, sheetSkeletonParam);
++			axisAlignSheetTransform = axisAlignedCells(newSheetTransform, newTransform, skeleton);
++		} else if (toRow >= rowStartIndex) {
+ 			if (anchorType === "1") {
+ 				newSheetTransform = {
+ 					from: { ...from },
+@@ -2118,9 +2237,8 @@ let SheetDrawingTransformAffectedController = class SheetDrawingTransformAffecte
+ 				};
+ 				newTransform = drawingPositionToTransform(newSheetTransform, sheetSkeletonParam);
+ 			} else return {
+-				newSheetTransform: transformToDrawingPosition({ ...transform }, skeleton),
+-				newTransform: transform,
+-				axisAlignSheetTransform: transformToAxisAlignPosition({ ...transform }, skeleton)
++				newSheetTransform: sheetTransform,
++				newTransform: transform
+ 			};
+ 		}
+ 		if (newSheetTransform && newTransform) return {
+@@ -2157,7 +2275,7 @@ let SheetDrawingTransformAffectedController = class SheetDrawingTransformAffecte
+ 				}
+ 			};
+ 			newTransform = drawingPositionToTransform(newSheetTransform, sheetSkeletonParam);
+-		} else if (fromRow >= rowStartIndex && toRow <= rowEndIndex) return null;
++		} else if (anchorType === "1" && fromRow >= rowStartIndex && toRow <= rowEndIndex) return null;
+ 		else if (fromRow < rowStartIndex && toRow > rowEndIndex) {
+ 			if (anchorType === "1") {
+ 				newSheetTransform = {
+@@ -2169,9 +2287,8 @@ let SheetDrawingTransformAffectedController = class SheetDrawingTransformAffecte
+ 				};
+ 				newTransform = drawingPositionToTransform(newSheetTransform, sheetSkeletonParam);
+ 			} else return {
+-				newSheetTransform: transformToDrawingPosition({ ...transform }, skeleton),
+-				newTransform: transform,
+-				axisAlignSheetTransform: transformToAxisAlignPosition({ ...transform }, skeleton)
++				newSheetTransform: sheetTransform,
++				newTransform: transform
+ 			};
+ 		} else if (fromRow >= rowStartIndex && fromRow <= rowEndIndex) {
+ 			if (anchorType === "1") {
+@@ -2187,40 +2304,32 @@ let SheetDrawingTransformAffectedController = class SheetDrawingTransformAffecte
+ 					}
+ 				};
+ 				newTransform = drawingPositionToTransform(newSheetTransform, sheetSkeletonParam);
+-				axisAlignSheetTransform = transformToAxisAlignPosition(newTransform, skeleton);
+-			} else if (fromRow === rowStartIndex) newTransform = {
+-				...transform,
+-				top: (transform.top || 0) - sheetTransform.from.rowOffset
+-			};
+-			else {
+-				const selectionCell = attachRangeWithCoord(skeleton, {
+-					startRow: rowStartIndex,
+-					endRow: fromRow - 1,
+-					startColumn: from.column,
+-					endColumn: to.column
+-				});
+-				newTransform = {
+-					...transform,
+-					top: (transform.top || 0) - selectionCell.endY + selectionCell.startY - sheetTransform.from.rowOffset
++				axisAlignSheetTransform = axisAlignedCells(newSheetTransform, newTransform, skeleton);
++			} else {
++				newSheetTransform = {
++					...sheetTransform,
++					from: {
++						...from,
++						row: Math.min(rowStartIndex, skeleton.worksheet.getRowCount() - 1),
++						rowOffset: 0
++					}
+ 				};
+-			}
+-			if (!newSheetTransform) {
+-				newSheetTransform = transformToDrawingPosition(newTransform, skeleton);
+-				axisAlignSheetTransform = transformToAxisAlignPosition(newTransform, skeleton);
++				newTransform = transform;
+ 			}
+ 		} else if (toRow >= rowStartIndex && toRow <= rowEndIndex && anchorType === "1") {
++			const lastRow = Math.min(rowStartIndex, skeleton.worksheet.getRowCount() - 1);
+ 			const selectionCell = attachRangeWithCoord(skeleton, {
+ 				startColumn: from.column,
+ 				endColumn: from.column,
+-				startRow: rowStartIndex - 1,
+-				endRow: rowStartIndex - 1
++				startRow: lastRow,
++				endRow: lastRow
+ 			});
+ 			newSheetTransform = {
+ 				from: { ...from },
+ 				to: {
+ 					...to,
+-					row: rowStartIndex - 1,
+-					rowOffset: selectionCell.endY - selectionCell.startY
++					row: lastRow,
++					rowOffset: lastRow < rowStartIndex ? selectionCell.endY - selectionCell.startY : 0
+ 				}
+ 			};
+ 			newTransform = drawingPositionToTransform(newSheetTransform, sheetSkeletonParam);
+@@ -2254,6 +2363,7 @@ let SheetDrawingTransformAffectedController = class SheetDrawingTransformAffecte
+ 	}
+ 	_refreshDrawingTransform(command, unitId, subUnitId, ranges) {
+ 		const sheetSkeletonParam = this._getCalculatedSkeletonParam(unitId, subUnitId);
++		if (!sheetSkeletonParam) return;
+ 		const drawingData = this._drawingManagerService.getDrawingData(unitId, subUnitId) ?? {};
+ 		const updateDrawings = [];
+ 		Object.keys(drawingData).forEach((drawingId) => {
+@@ -2277,18 +2387,23 @@ let SheetDrawingTransformAffectedController = class SheetDrawingTransformAffecte
+ 					startColumn: fromColumn,
+ 					endColumn: toColumn
+ 				}) || fromRow > endRow || fromColumn > endColumn) {
+-					const isPositionAnchor = anchorType === "0";
+-					const newTransform = drawingPositionToTransform(sheetTransform, sheetSkeletonParam);
+-					updateDrawings.push({
++					if (anchorType === "0") updateDrawings.push({
+ 						...drawing,
+-						transform: {
+-							...transform,
+-							left: newTransform === null || newTransform === void 0 ? void 0 : newTransform.left,
+-							top: newTransform === null || newTransform === void 0 ? void 0 : newTransform.top,
+-							width: isPositionAnchor ? transform === null || transform === void 0 ? void 0 : transform.width : newTransform === null || newTransform === void 0 ? void 0 : newTransform.width,
+-							height: isPositionAnchor ? transform === null || transform === void 0 ? void 0 : transform.height : newTransform === null || newTransform === void 0 ? void 0 : newTransform.height
+-						}
++						...placeByFirstCell(drawing, sheetSkeletonParam)
+ 					});
++					else {
++						const { left, top, width, height } = drawingPositionToTransform(sheetTransform, sheetSkeletonParam);
++						updateDrawings.push({
++							...drawing,
++							transform: {
++								...transform,
++								left,
++								top,
++								width,
++								height
++							}
++						});
++					}
  					break;
  				}
  			}
+@@ -2340,4 +2455,4 @@ UniverSheetsDrawingPlugin = __decorate([
+ ], UniverSheetsDrawingPlugin);
+ 
+ //#endregion
+-export { ClearSheetDrawingTransformerOperation, DrawingApplyType, ISheetDrawingService, InsertSheetDrawingCommand, RemoveSheetDrawingCommand, SHEET_DRAWING_PLUGIN, SetDrawingApplyMutation, SetDrawingArrangeCommand, SetSheetDrawingCommand, SetSheetDrawingPlacementCommand, SetWorksheetBackgroundImageCommand, SetWorksheetBackgroundImageMutation, SheetDrawingAnchorType, SheetDrawingService, SheetDrawingTransformPlanService, UniverSheetsDrawingPlugin, applySheetDrawingPlacement, drawingPositionToTransform, getSheetDrawingPlacement, isKnownSheetNonRotatableDrawingType, normalizeSheetDrawingPlacement, resolveSheetDrawingRotateEnabled, transformToAxisAlignPosition, transformToDrawingPosition };
+\ No newline at end of file
++export { ClearSheetDrawingTransformerOperation, DrawingApplyType, ISheetDrawingService, InsertSheetDrawingCommand, RemoveSheetDrawingCommand, SHEET_DRAWING_PLUGIN, SetDrawingApplyMutation, SetDrawingArrangeCommand, SetSheetDrawingCommand, SetSheetDrawingPlacementCommand, SetWorksheetBackgroundImageCommand, SetWorksheetBackgroundImageMutation, SheetDrawingAnchorType, SheetDrawingService, SheetDrawingTransformPlanService, UniverSheetsDrawingPlugin, applySheetDrawingPlacement, anchoredDrawingToTransform, scaleCropWithSize, drawingPositionToTransform, getSheetDrawingPlacement, isKnownSheetNonRotatableDrawingType, normalizeSheetDrawingPlacement, resolveSheetDrawingRotateEnabled, transformToAxisAlignPosition, transformToDrawingPosition };

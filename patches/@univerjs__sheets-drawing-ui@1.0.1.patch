@@ -1,14 +1,16 @@
 diff --git a/lib/es/index.js b/lib/es/index.js
-index 5acbaac49bceef1b32a7db66c98ea5ff634180a3..571344f1a869ac8402686767cab53e6f9c96cb1d 100644
+index 5acbaac49bceef1b32a7db66c98ea5ff634180a3..2d65cf2e6c8c7e677efbd30e9f4cb5c4b22d6be6 100644
 --- a/lib/es/index.js
 +++ b/lib/es/index.js
-@@ -1,4 +1,5 @@
+@@ -1,5 +1,6 @@
 -import { BooleanNumber, BuildTextUtils, CommandType, DOCS_FORMULA_BAR_EDITOR_UNIT_ID_KEY, DOCS_NORMAL_EDITOR_UNIT_ID_KEY, DependentOn, Direction, Disposable, DisposableCollection, DrawingTypeEnum, FOCUSING_COMMON_DRAWINGS, FOCUSING_FX_BAR_EDITOR, FOCUSING_PANEL_EDITOR, FOCUSING_SHAPE_TEXT_EDITOR, FOCUSING_SHEET, ICommandService, IConfigService, IContextService, IImageIoService, IPermissionService, IURLImageService, IUndoRedoService, IUniverInstanceService, ImageCacheMap, ImageSourceType, ImageUploadStatusType, Inject, Injector, InterceptorEffectEnum, LifecycleService, LifecycleStages, LocaleService, ObjectMatrix, Optional, Plugin, PositionedObjectLayoutType, RxDisposable, Tools, UniverInstanceType, UserManagerService, WrapTextType, createDocumentModelWithStyle, createIdentifier, fromEventSubject, generateRandomId, merge, mergeOverrideWithDependencies, registerDependencies, sequenceExecute, toDisposable, touchDependencies } from "@univerjs/core";
+-import { ClearSheetDrawingTransformerOperation, DrawingApplyType, ISheetDrawingService, InsertSheetDrawingCommand, RemoveSheetDrawingCommand, SetDrawingApplyMutation, SetDrawingArrangeCommand, SetSheetDrawingCommand, SetSheetDrawingPlacementCommand, SetWorksheetBackgroundImageCommand, SetWorksheetBackgroundImageMutation, SheetDrawingAnchorType, UniverSheetsDrawingPlugin, drawingPositionToTransform, getSheetDrawingPlacement, transformToAxisAlignPosition, transformToDrawingPosition } from "@univerjs/sheets-drawing";
 +// Modified by NerveOffice: instance-owned images and rendering lifecycle fixes (ADR-022).
 +import { BooleanNumber, BuildTextUtils, CommandType, DOCS_FORMULA_BAR_EDITOR_UNIT_ID_KEY, DOCS_NORMAL_EDITOR_UNIT_ID_KEY, DependentOn, Direction, Disposable, DisposableCollection, DrawingTypeEnum, FOCUSING_COMMON_DRAWINGS, FOCUSING_FX_BAR_EDITOR, FOCUSING_PANEL_EDITOR, FOCUSING_SHAPE_TEXT_EDITOR, FOCUSING_SHEET, ICommandService, IConfigService, IContextService, IImageIoService, IPermissionService, IURLImageService, IUndoRedoService, IUniverInstanceService, ImageCacheMap, ImageSourceType, ImageUploadStatusType, Inject, Injector, InterceptorEffectEnum, LifecycleService, LifecycleStages, LifecycleUnreachableError, LocaleService, ObjectMatrix, Optional, Plugin, PositionedObjectLayoutType, RxDisposable, Tools, UniverInstanceType, UserManagerService, WrapTextType, createDocumentModelWithStyle, createIdentifier, fromEventSubject, generateRandomId, merge, mergeOverrideWithDependencies, registerDependencies, sequenceExecute, toDisposable, touchDependencies } from "@univerjs/core";
- import { ClearSheetDrawingTransformerOperation, DrawingApplyType, ISheetDrawingService, InsertSheetDrawingCommand, RemoveSheetDrawingCommand, SetDrawingApplyMutation, SetDrawingArrangeCommand, SetSheetDrawingCommand, SetSheetDrawingPlacementCommand, SetWorksheetBackgroundImageCommand, SetWorksheetBackgroundImageMutation, SheetDrawingAnchorType, UniverSheetsDrawingPlugin, drawingPositionToTransform, getSheetDrawingPlacement, transformToAxisAlignPosition, transformToDrawingPosition } from "@univerjs/sheets-drawing";
++import { ClearSheetDrawingTransformerOperation, DrawingApplyType, ISheetDrawingService, InsertSheetDrawingCommand, RemoveSheetDrawingCommand, SetDrawingApplyMutation, SetDrawingArrangeCommand, SetSheetDrawingCommand, SetSheetDrawingPlacementCommand, SetWorksheetBackgroundImageCommand, SetWorksheetBackgroundImageMutation, SheetDrawingAnchorType, UniverSheetsDrawingPlugin, anchoredDrawingToTransform, scaleCropWithSize, drawingPositionToTransform, getSheetDrawingPlacement, transformToAxisAlignPosition, transformToDrawingPosition } from "@univerjs/sheets-drawing";
  import { CURSOR_TYPE, DEFAULT_TRANSFORMER_CONFIG, DRAWING_OBJECT_LAYER_INDEX, IRenderManagerService, Image, ObjectType, Rect, SHEET_EXTENSION_TYPE, SHEET_VIEWPORT_KEY, SheetExtension, UniverRenderEnginePlugin, Vector2, getCurrentTypeOfRenderer, getGroupState, transformObjectOutOfGroup } from "@univerjs/engine-render";
  import { Button, Checkbox, CheckboxGroup, FormLayout, MessageType, MobileSelect, Radio, RadioGroup, Select, clsx, render, unmount } from "@univerjs/design";
+ import { buildDocTransform, docDrawingPositionToTransform } from "@univerjs/docs";
 @@ -621,6 +622,8 @@ let SheetDrawingUpdateController = class SheetDrawingUpdateController extends Di
  		return this._insertCellImage(file, location);
  	}
@@ -117,6 +119,29 @@ index 5acbaac49bceef1b32a7db66c98ea5ff634180a3..571344f1a869ac8402686767cab53e6f
  	});
  }
  
+@@ -4225,7 +4250,8 @@ let SheetsDrawingRenderController = class SheetsDrawingRenderController extends
+ 				const { unitId, subUnitId } = drawingData;
+ 				const skeletonParam = this._sheetSkeletonService.getSkeletonParam(unitId, subUnitId);
+ 				if (skeletonParam && drawingData.sheetTransform && !drawingData.groupId && drawingData.anchorType !== SheetDrawingAnchorType.None) {
+-					const transform = drawingPositionToTransform(drawingData.sheetTransform, skeletonParam);
++					const transform = anchoredDrawingToTransform(drawingData, skeletonParam);
++					scaleCropWithSize(drawingData, transform);
+ 					drawingData.transform = transform && drawingData.drawingType === DrawingTypeEnum.DRAWING_GROUP ? {
+ 						...transform,
+ 						left: (transform.left ?? 0) - skeletonParam.skeleton.rowHeaderWidthAndMarginLeft,
+@@ -4562,7 +4588,11 @@ let SheetDrawingActiveRenderController = class SheetDrawingActiveRenderControlle
+ 					Object.keys(drawingData).forEach((drawingId) => {
+ 						if (unitId === showUnitId && subUnitId === showSubunitId) {
+ 							const drawing = drawingData[drawingId];
+-							if (drawing.sheetTransform && drawing.anchorType !== SheetDrawingAnchorType.None) drawing.transform = drawingPositionToTransform(drawing.sheetTransform, sheetSkeletonParam);
++							if (drawing.sheetTransform && drawing.anchorType !== SheetDrawingAnchorType.None) {
++								const transform = anchoredDrawingToTransform(drawing, sheetSkeletonParam);
++								scaleCropWithSize(drawing, transform);
++								drawing.transform = transform;
++							}
+ 							insertDrawings.push(drawingData[drawingId]);
+ 						} else removeDrawings.push(drawingData[drawingId]);
+ 					});
 diff --git a/lib/types/controllers/sheet-drawing-update.controller.d.ts b/lib/types/controllers/sheet-drawing-update.controller.d.ts
 index 9c1b388e8ce4391ead12bbc1d0ad6c26826162de..e8b0d0e08b09ad1c1965421232e1cffec143e988 100644
 --- a/lib/types/controllers/sheet-drawing-update.controller.d.ts

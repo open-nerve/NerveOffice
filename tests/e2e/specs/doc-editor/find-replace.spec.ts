@@ -11,6 +11,7 @@
 // - 查找还没搜完就回到正文（M6-P5 S1，DEF-106，UR-082）：查找框停下输入 500 毫秒才搜，搜完时光标已经在正文里，就只标出来、不带走光标；
 // - 替换面板里改了查找词，旧词的匹配当即作废，紧接着按回车找的就是新词（DEF-116，UR-092）：SDK 每 200 毫秒只看最后一次改了什么，手快时面板上
 //   是新词、“替换全部”换掉的却是旧词。时间停住再按，几下都落在同一个 200 毫秒里；
+// - 找到的词在正文里改掉，再查一个没有的词、按回车：什么也不选，页面照常响应（UR-097；原来整页卡死，按键这一步等不到回应）；
 // - 只读时只能查找：P2 的 read-only.spec.ts 已经覆盖（ADR-015 的 M6-P2 补充），这里不重复。
 // - 撤销：SDK 把 300 毫秒之内的编辑合成一步（docs 的 DEBOUNCE_DELAY），要分开的两步之间等 QUIET_MS。
 // - 页面错误由夹具在每条用例结束时核对一条也没有。
@@ -414,6 +415,26 @@ test.describe('US-M6-07 文字文档的查找与替换（M6-P3 S5）@test-build'
       await replaceAll(page, 2)
       expect(await stream(page)).toBe(original.replaceAll(`${TERM}在`, REPLACEMENT))
     })
+  })
+
+  test('US-M6-07 找到的词在正文里改掉，再查一个没有的词、按回车：什么也不选，页面照常响应，接着查别的词（UR-097）', async ({ page }) => {
+    await openSample(page, 'dfr-none')
+    await openFindFromRibbon(page)
+    await findInput(page).fill(TITLE)
+    await expect(findDialog(page)).toContainText('1/1')
+    await focusDoc(page)
+    await setDocSelection(page, TITLE, 0, TITLE.length)
+    await page.keyboard.insertText('改过的标题')
+    await expect(findDialog(page)).toContainText('无结果')
+    const edited = await stream(page)
+    await findInput(page).fill('没有的词')
+    // 停下输入半秒之后 SDK 才查；查完还是“无结果”，界面上看不出来，只能等过它
+    await wait(page, 900)
+    await findInput(page).press('Enter', { timeout: 10_000 })
+    await expect(findDialog(page)).toContainText('无结果')
+    expect(await stream(page), '正文不变').toBe(edited)
+    await findInput(page).fill(TERM)
+    await expect(findDialog(page)).toContainText('/6')
   })
 
   test('US-M6-07 替换不破坏相邻的格式与链接：Control+H 打开替换，全部替换之后粗体、斜体与三个链接各自仍只盖住原来的文字，链接资源与正文一致，服务端收下，重开一致', async ({ page }) => {

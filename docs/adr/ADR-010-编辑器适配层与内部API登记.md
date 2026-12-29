@@ -757,6 +757,17 @@ Codex 合并前评审 CX2：文字文档改了“段落设置”的行距之后�
 - **测试**：`find-replace-conditions.test.ts`、`doc-cut.test.ts`、`image-crop-frame.test.ts`、`sheet-image-crop.test.ts`、`engine-render-page-edge.test.ts`；浏览器 `doc-editor/find-replace`、`doc-editor/clipboard-entries`、`doc-editor/image-adjust`、`editor/features`、`editor/capabilities-formatting`、`editor/image-crop`。都先看到失败。
 - **移除条件**：同各自的 UR。
 
+### 需求方 2026-12-29 的第二条决定：复验查出的四处（UR-096～UR-099，DEF-121～DEF-125）
+
+打补丁的包仍是 18 个，都在已有的补丁里加。
+
+- **find-replace（UR-097，DEF-123）**：新的一次查找换掉全部模型之后，马上放掉上一次的那个；一处也没有找到时，“当前这一处”也清掉。ES 与 CJS，说明文件 `patches/univer-find-replace-focus.json`。两类编辑器共用。
+- **不打补丁的一处（UR-098，DEF-124）**：`removeRowsAroundFiltered`（`internal-api/filtered-row-removal.ts`，经 `ui.ts`，编辑时装）接管 `RemoveRowByRangeCommand`。筛选着删一段连着的行，由下往上逐段删，每一段都经 `SheetInterceptorService` 问一遍各个插件，合成一步撤销。公式与筛选自己会避开筛掉的行，照旧整段问一次：公式经 `UpdateFormulaController` 的私有方法 `_getUpdateFormula`，它不在时打开编辑器就报错；筛选的按三种变更的 id 认。逐段问它们，看得见的行零散成几百段时会卡几十秒。冻结只认“整行”的范围，而且一被问到就当场重画，所以逐段问时带着整行的标记，为筛选整段问的那一次不带。当中没有筛掉的行时，照旧执行 SDK 自己的。
+- **core（UR-099，DEF-125）**：`sliceMatrixArray` 留着空位，撤销删行、删列时行高、列宽与隐藏回到原来的行列。照 ADR-022 只改 ES。
+- **sheets-drawing、sheets-drawing-ui（UR-096，DEF-121、DEF-122）**：浮动图片只认格子，做法与理由见 ADR-022 的 M6-P6 补充。平台的 `scaleSheetImageCrops`（DEF-119）照旧接在摆放计划上；另改成按裁剪范围记住当时的大小：撤销、重做直接把裁剪范围换回去，不经过它，只记“最近一次有多大”会多乘一次。
+- **测试**：`find-replace-conditions.test.ts`、`filtered-row-removal.test.ts`、`undo-removed-rows.test.ts`、`sheet-image-cells.test.ts`、`sheet-image-crop.test.ts`（都用真实的 SDK 插件、命令与撤销）；浏览器 `doc-editor/find-replace`、`editor/features`、`editor/filter-remove-rows`、`editor/image-cells`。都先看到失败。
+- **移除条件**：同各自的 UR。
+
 ### Codex 评审（P3、P4）之后的改动（2026-12-28）
 
 - **剪贴板**（`doc-clipboard.ts`）：

@@ -1,25 +1,14 @@
 // 表格里裁剪过的图片，不拖把手而是别的办法改了大小（DEF-119）：真实的表格与图片插件、命令、撤销与行列变动
-import type { Workbook } from '@univerjs/core'
 import type { ISheetImage } from '@univerjs/sheets-drawing'
-import { DrawingTypeEnum, ICommandService, ImageSourceType, IUniverInstanceService, LocaleType, RANGE_TYPE, RedoCommand, UndoCommand, Univer, UniverInstanceType } from '@univerjs/core'
-import { IDrawingManagerService, UniverDrawingPlugin } from '@univerjs/drawing'
-import { UniverRenderEnginePlugin } from '@univerjs/engine-render'
-import { InsertColByRangeCommand, INTERCEPTOR_POINT, RemoveColByRangeCommand, SetColHiddenCommand, SetColWidthCommand, SetRowHeightCommand, SetRowHiddenCommand, SetSpecificColsVisibleCommand, SetSpecificRowsVisibleCommand, SetWorksheetRowAutoHeightMutation, SheetInterceptorService, SheetSkeletonService, UniverSheetsPlugin } from '@univerjs/sheets'
-import { drawingPositionToTransform, ISheetDrawingService, SetSheetDrawingCommand, SheetDrawingAnchorType, UniverSheetsDrawingPlugin } from '@univerjs/sheets-drawing'
+import { DrawingTypeEnum, RANGE_TYPE, RedoCommand, UndoCommand } from '@univerjs/core'
+import { InsertColByRangeCommand, InsertRowByRangeCommand, RemoveColByRangeCommand, SetColHiddenCommand, SetColWidthCommand, SetRowHeightCommand, SetRowHiddenCommand, SetSpecificColsVisibleCommand, SetSpecificRowsVisibleCommand, SetWorksheetRowAutoHeightMutation } from '@univerjs/sheets'
+import { SetSheetDrawingCommand, SheetDrawingAnchorType } from '@univerjs/sheets-drawing'
 import { afterEach, describe, expect, it } from 'vitest'
-import { editorIdentityOverride } from '../identity/editor-authz-io.service.ts'
-import { SHEET_ZH_CN } from '../profile/locale.ts'
-import { injectorOf } from './injector.ts'
 import { scaleSheetImageCrops } from './sheet-image-crop.ts'
+import { ALL, BOOK, openSheetImage, SEARCH, TARGET } from './sheet-image.test-support.ts'
 
-const BOOK = 'crop-book'
-const SHEET = 'sheet'
-const TARGET = { unitId: BOOK, subUnitId: SHEET }
-const SEARCH = { ...TARGET, drawingId: 'image' }
-/** 图片占着第 3～6 行、第 3～5 列，120×80；左边裁掉过 24，上边 8 */
-const ANCHOR = { from: { row: 2, column: 2, rowOffset: 0, columnOffset: 0 }, to: { row: 6, column: 4, rowOffset: 0, columnOffset: 20 } }
+/** 左边裁掉过 24，上边 8 */
 const CROP = { left: 24, top: 8, right: 0, bottom: 0 }
-const ALL = { startRow: 0, endRow: 19, startColumn: 0, endColumn: 9 }
 
 const opened: { dispose: () => void }[] = []
 afterEach(() => {
@@ -27,59 +16,19 @@ afterEach(() => {
     item.dispose()
 })
 
-/** 一张图片，placement 是它随不随单元格改变大小，srcRect 是裁剪范围 */
-function setup(placement: SheetDrawingAnchorType, { srcRect = CROP, scaled = true }: { readonly srcRect?: typeof CROP | null, readonly scaled?: boolean } = {}) {
-  const univer = new Univer({ locale: LocaleType.ZH_CN, locales: { [LocaleType.ZH_CN]: SHEET_ZH_CN }, override: editorIdentityOverride('edit') })
-  opened.push(univer)
-  univer.registerPlugin(UniverRenderEnginePlugin)
-  univer.registerPlugin(UniverSheetsPlugin)
-  univer.registerPlugin(UniverDrawingPlugin)
-  univer.registerPlugin(UniverSheetsDrawingPlugin)
-  const workbook = univer.createUnit<unknown, Workbook>(UniverInstanceType.UNIVER_SHEET, {
-    id: BOOK,
-    sheetOrder: [SHEET],
-    sheets: { [SHEET]: { id: SHEET, name: 'Sheet', rowCount: 20, columnCount: 10, defaultRowHeight: 20, defaultColumnWidth: 50 } },
-  })
-  const injector = injectorOf(univer)
-  injector.get(IUniverInstanceService).focusUnit(workbook.getUnitId())
-  const skeleton = injector.get(SheetSkeletonService).getSkeletonParam(BOOK, SHEET)
-  if (skeleton === undefined || skeleton === null)
-    throw new Error('缺少真实工作表布局')
-  skeleton.skeleton.calculate()
-  const drawing: ISheetImage = {
-    ...SEARCH,
-    drawingType: DrawingTypeEnum.DRAWING_IMAGE,
-    imageSourceType: ImageSourceType.URL,
-    source: '/api/assets/11111111-1111-4111-8111-111111111111',
-    anchorType: placement,
-    srcRect,
-    transform: drawingPositionToTransform(ANCHOR, skeleton),
-    sheetTransform: structuredClone(ANCHOR),
-    axisAlignSheetTransform: structuredClone(ANCHOR),
+/** 一张图片，placement 是它随不随单元格改变大小，srcRect 是裁剪范围，scaled 是装不装平台的这一段 */
+function setup(placement: SheetDrawingAnchorType, { srcRect = CROP, scaled = true }: { readonly srcRect?: ISheetImage['srcRect'], readonly scaled?: boolean } = {}) {
+  const { run, image, filterOut, dispose } = openSheetImage({ placement, srcRect, ...(scaled ? { install: univer => scaleSheetImageCrops(univer, BOOK) } : {}) })
+  opened.push({ dispose })
+  return {
+    run,
+    filterOut,
+    /** 图片数据里的尺寸与裁剪范围 */
+    image: () => {
+      const { transform, srcRect: crop } = image()
+      return { width: transform?.width, height: transform?.height, crop }
+    },
   }
-  const services = [injector.get(ISheetDrawingService), injector.get(IDrawingManagerService)]
-  for (const service of services)
-    service.setDrawingData(BOOK, SHEET, { image: structuredClone(drawing) })
-  if (scaled)
-    opened.unshift(scaleSheetImageCrops(univer, BOOK))
-  const commands = injector.get(ICommandService)
-  const run = async (id: string, params?: object): Promise<void> => {
-    expect(await commands.executeCommand(id, params)).toBe(true)
-    // 行列变动之后，SDK 在微任务里再按格子核对一遍
-    await new Promise(resolve => setTimeout(resolve, 0))
-  }
-  /** 两份图片数据里的尺寸与裁剪范围，应当一样 */
-  const image = () => {
-    const [first, second] = services.map(service => service.getDrawingByParam(SEARCH) as ISheetImage)
-    const { srcRect: cut, transform } = first ?? {}
-    expect(second).toMatchObject({ srcRect: cut, transform })
-    return { width: transform?.width, height: transform?.height, crop: cut }
-  }
-  /** 筛掉这几行：筛选插件就是这样告诉表格的，不经过命令 */
-  const filterOut = (rows: ReadonlySet<number>): void => {
-    opened.unshift(injector.get(SheetInterceptorService).intercept(INTERCEPTOR_POINT.ROW_FILTERED, { handler: (filtered, { row }) => filtered === true || rows.has(row) }))
-  }
-  return { run, image, filterOut }
 }
 
 const kept = (width: number, height: number) => ({ width, height, crop: { left: expect.closeTo(24 * width / 120) as number, top: expect.closeTo(8 * height / 80) as number, right: 0, bottom: 0 } })
@@ -150,6 +99,29 @@ describe('裁剪过的图片，不拖把手改了大小：裁剪范围按同样�
     expect(image()).toEqual({ ...kept(70, 80), height: 0 })
     await run(SetSpecificRowsVisibleCommand.id, ROWS)
     expect(image()).toEqual(kept(70, 80))
+  })
+
+  describe('随单元格：横跨的行列全隐藏着，又插入、删掉一列（行）', () => {
+    const SHOW_COLUMNS = [SetSpecificColsVisibleCommand.id, COLUMNS] as const
+    const SHOW_ROWS = [SetSpecificRowsVisibleCommand.id, ROWS] as const
+    const UNDO = [UndoCommand.id] as const
+    const REDO = [RedoCommand.id] as const
+    const INSERT_COLUMN = [InsertColByRangeCommand.id, MIDDLE] as const
+    const INSERT_ROW = [InsertRowByRangeCommand.id, { ...TARGET, range: { ...ALL, startRow: 4, endRow: 4, rangeType: RANGE_TYPE.ROW } }] as const
+    it.each([
+      ['插入一列，撤销，再显示', SetColHiddenCommand.id, COLUMNS, [INSERT_COLUMN, UNDO, SHOW_COLUMNS]],
+      ['插入一列，撤销，再撤销隐藏', SetColHiddenCommand.id, COLUMNS, [INSERT_COLUMN, UNDO, UNDO]],
+      ['插入一列，撤销、重做、再撤销，再显示', SetColHiddenCommand.id, COLUMNS, [INSERT_COLUMN, UNDO, REDO, UNDO, SHOW_COLUMNS]],
+      ['插入一行，撤销，再显示', SetRowHiddenCommand.id, ROWS, [INSERT_ROW, UNDO, SHOW_ROWS]],
+      ['插入一行，撤销，再撤销隐藏', SetRowHiddenCommand.id, ROWS, [INSERT_ROW, UNDO, UNDO]],
+      ['删掉中间一列，撤销，再显示', SetColHiddenCommand.id, COLUMNS, [[RemoveColByRangeCommand.id, MIDDLE], UNDO, SHOW_COLUMNS]],
+    ] as const)('%s：裁剪范围还是原来的', async (_name, hide, params, steps) => {
+      const { run, image } = setup(SheetDrawingAnchorType.Both)
+      await run(hide, params)
+      for (const [id, given] of steps)
+        await run(id, given)
+      expect(image()).toEqual(kept(120, 80))
+    })
   })
 
   it('随单元格：横跨的行全被筛掉，别处的自动行高才让 SDK 重算；不筛了，行高再变一次，裁剪范围还是原来的', async () => {

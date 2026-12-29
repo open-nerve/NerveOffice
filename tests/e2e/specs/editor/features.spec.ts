@@ -1,13 +1,14 @@
 // 常用的表格功能照常可用（P4 设计 §3.6.9，ADR-009，审查 B2）：编辑器的身份换成平台"全部允许"的授权服务、SDK 的当前用户保持匿名之后，
 // SDK 的权限检查照常放行：界面入口可用，命令照常执行，结果随保存写到服务器上。每项都经界面操作，按接口取回的快照核对。
 // 另有变更检测的两类（P4 设计 §3.6.5）：只改视图不算修改，改格式算修改。
-// M6-P3 S9 加查找面板展开替换之后在查找框里按回车（find-replace 补丁 UR-053，US-M5-04，测试构建）。
+// M6-P3 S9 加查找面板展开替换之后在查找框里按回车（find-replace 补丁 UR-053，US-M5-04，测试构建）；M6-P6 加查不到时按回车（UR-097）。
 import type { Page } from '@playwright/test'
 import { createUser } from '../../support/database.ts'
+import { wait } from '../../support/doc-editing.ts'
 import { commandMark, waitForCommand } from '../../support/editor-probe.ts'
 import { expect, test } from '../../support/fixtures.ts'
 import { loginThroughApi } from '../../support/session.ts'
-import { appendSheet, cellOf, createSheetThroughApi, EDITOR_TEST_TIMEOUT, openAndEnterEditing, reloadAndEnterEditing, resourceOf, ribbon, saveAndWait, savedContent, saveStatus, selectCell, selectRange, typeInCell } from '../../support/sheet.ts'
+import { appendSheet, cellOf, createSheetThroughApi, EDITOR_TEST_TIMEOUT, openAndEnterEditing, reloadAndEnterEditing, resourceOf, ribbon, saveAndWait, savedContent, saveStatus, selectCell, selectRange, sheetTab, typeInCell } from '../../support/sheet.ts'
 
 // 打开编辑器的用例：整份 spec 放宽时限（support/sheet.ts 里有实测数字与理由）
 test.describe.configure({ timeout: EDITOR_TEST_TIMEOUT })
@@ -156,6 +157,41 @@ test.describe('US-M5-04 查找面板展开替换之后，在查找框里按回�
       expect(['1', '2'], `${round}按回车之后面板上是第 1 或第 2 处`).toContain(last)
     }
   })
+})
+
+// 找到的内容清掉（或者切到没有它的工作表）之后，再查一个没有的词、按回车，SDK 一直找下去，整页卡死（find-replace 的补丁 UR-097，M6-P6）。
+// 卡死时按键这一步等不到回应
+test.describe('US-M5-04 查不到的时候按回车（find-replace 补丁 UR-097）', { tag: '@test-build' }, () => {
+  const GONE: readonly (readonly [string, (page: Page) => Promise<void>])[] = [
+    ['找到的一格清掉', async (page) => {
+      await selectCell(page, 'B1')
+      await page.keyboard.press('Delete')
+    }],
+    ['切到没有这个词的工作表', async page => appendSheet(page)],
+  ]
+  for (const [name, act] of GONE) {
+    test(`US-M5-04 ${name}，再查一个没有的词、按回车：什么也不选，页面照常响应，接着查别的词`, async ({ page }) => {
+      await openNewSheet(page, 'features-find-none')
+      await typeInCell(page, 'B1', 'apple')
+      await typeInCell(page, 'B2', 'pear')
+      await selectCell(page, 'F8')
+      await (await ribbon(page, '数据')).getByRole('button', { name: '查找替换' }).click()
+      const find = page.getByRole('dialog', { name: '查找' })
+      const input = find.getByRole('textbox', { name: '输入查找内容' })
+      await input.fill('apple')
+      await expect(find).toContainText('1/1')
+      await act(page)
+      await expect(find).toContainText('无结果')
+      await input.fill('zebra')
+      // 停下输入半秒之后 SDK 才查；查完还是“无结果”，界面上看不出来，只能等过它
+      await wait(page, 900)
+      await input.press('Enter', { timeout: 10_000 })
+      await expect(find).toContainText('无结果')
+      await sheetTab(page, '工作表1').click()
+      await input.fill('pear')
+      await expect(find).toContainText('1/1')
+    })
+  }
 })
 
 // SDK 每 200 毫秒只看最后一次改了什么，手快时面板上是新词、“替换全部”换掉的却是旧词（find-replace 的补丁 UR-092，DEF-116，M6-P6）。面板与查找服务

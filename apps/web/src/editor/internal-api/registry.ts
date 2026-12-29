@@ -911,9 +911,28 @@ export const INTERNAL_API_REGISTRY: readonly InternalApiEntry[] = [
     purpose: '表格里裁剪过的图片不拖把手而是别的办法改了大小（M6-P6，DEF-119）：右侧面板里填宽高，或者设成随单元格改大小之后行列变动，SDK 只写尺寸，裁掉的又露出一截。把裁剪范围按同样的倍数接进同一次变更（ED/sheet-editor.ts，编辑时装）；横跨的行列全隐藏时尺寸是 0，裁剪范围不动，再显示时同最近一次看得见的尺寸比',
     evidence: [
       '1.0.1 sheets-drawing 的 lib/es/index.js：SetSheetDrawingCommand 照参数里给的几样算变更与撤销（getBatchUpdateOp）；sheets-drawing-ui 收到 featurePluginUpdate$ 之后补齐尺寸与位置再执行它，拖把手、确定裁剪时参数里带着 srcRect，面板填的不带；',
-      'SheetDrawingTransformAffectedController 在行列变动之后按格子重算图片的尺寸与位置（_finalizePlan）：写进变更之前经 SheetDrawingTransformPlanService 问一遍登记的扩展，updates 可以改；自动行高、隐藏与显示行列（mode 为 refresh）不进撤销，refreshTransform 只把尺寸与位置直接写进数据，srcRect 不写；横跨的行列全隐藏或者被筛掉时，drawingPositionToTransform 把那一边算成 0',
+      'SheetDrawingTransformAffectedController 在行列变动之后按格子重算图片的尺寸与位置（_finalizePlan）：写进变更之前经 SheetDrawingTransformPlanService 问一遍登记的扩展，updates 可以改；自动行高、隐藏与显示行列、改行高列宽（mode 为 refresh；后几样在 UR-096 的补丁之前另由命令先算一遍）不进撤销，refreshTransform 只把尺寸与位置直接写进数据，srcRect 不写；横跨的行列全隐藏或者被筛掉时，drawingPositionToTransform 把那一边算成 0',
     ].join(''),
     regression: 'internal-api/sheet-image-crop.test.ts（真实的表格与图片插件、命令、撤销）；E2E tests/e2e/specs/editor/image-crop.spec.ts（US-M5-05）',
+  },
+  {
+    name: 'removeRowsAroundFiltered',
+    origin: '平台接管 @univerjs/sheets 的 RemoveRowByRangeCommand，另用 @univerjs/sheets-formula 的 UpdateFormulaController 的私有方法 _getUpdateFormula（经表格的界面出口 ui.ts）',
+    // commands.ts：换掉 SDK 登记的命令
+    sdk: {
+      '@univerjs/core': ['CommandType', 'IAccessor', 'ICommandInfo', 'ICommandService', 'IDisposable', 'IMutationInfo', 'IRange', 'IUndoRedoService', 'IUniverInstanceService', 'RANGE_TYPE', 'sequenceExecute', 'sliceMatrixArray', 'Univer'],
+      '@univerjs/sheets': ['getSheetCommandTarget', 'getVisibleRanges', 'InsertRowMutation', 'IRemoveRowByRangeCommandParams', 'RemoveRowByRangeCommand', 'RemoveRowCommand', 'RemoveRowMutation', 'SetRangeValuesMutation', 'SheetInterceptorService'],
+      '@univerjs/sheets-filter': ['RemoveSheetsFilterMutation', 'SetSheetsFilterCriteriaMutation', 'SetSheetsFilterRangeMutation'],
+      '@univerjs/sheets-formula': ['UpdateFormulaController'],
+    },
+    purpose: '筛选着删除一段连着的行（M6-P6，UR-098）：SDK 只删看得见的几段，通知各个插件时给的却是整段，留下来的行上的批注、数据验证、条件格式、合并与图片没有了，下面的数据验证、图片挪错行。换成由下往上逐段删，每一段各问一遍各个插件，合成一步撤销；公式与筛选照旧整段问一次，最上面一段删完再写（ED/sheet-editor.ts，编辑时装）',
+    evidence: [
+      '1.0.1 sheets 的 lib/es/index.js：RemoveRowByRangeCommand 用 getVisibleRanges 逐段生成变更，onCommandExecute 与 afterCommandExecute 的参数仍是原来的 range；RemoveRowCommand（右键菜单、快捷键）与 Facade 的 deleteRows 最后都执行它；',
+      '公式插件（_getUpdateFormula 经 getReferenceMoveParams）与筛选插件（_handleRemoveRowCommand 的 _getFilteredRowCount）自己会避开筛掉的行，整段问才对。逐段问的话，每一段都把下面的公式全改写一遍；筛选每改一次范围，_initZebraCrossingCacheListener 就多订阅一份、不撤，筛掉的行再变就多算一遍整张表；',
+      'sheets-ui 的冻结（HeaderFreezeRenderController._interceptorCommands）一被问到就当场重画冻结线，只认 rangeType 为整行的范围：逐段问时带着，为筛选整段问的那一次不带；',
+      '上游 1.7.0 改成每一段各通知一遍全部插件，公式也在内，问的范围里没有 rangeType，升级时先量零散的几百段要多久，并核对冻结',
+    ].join(''),
+    regression: 'internal-api/filtered-row-removal.test.ts（真实的筛选、公式、批注、数据验证与图片插件）；E2E tests/e2e/specs/editor/filter-remove-rows.spec.ts（US-M5-03）',
   },
   ...['docImageLayout', 'relayoutChangedImages'].map(name => ({
     name,

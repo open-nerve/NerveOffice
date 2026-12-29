@@ -1,5 +1,5 @@
 diff --git a/lib/cjs/index.js b/lib/cjs/index.js
-index 77339b1f4cbf9d3288c34ff56c25cef2aed7b46a..3cb61b5d88ab988097ce94f69ee1561d2172649b 100644
+index 77339b1f4cbf9d3288c34ff56c25cef2aed7b46a..aff31616b2883f3c25108dace61711bdcc124ba0 100644
 --- a/lib/cjs/index.js
 +++ b/lib/cjs/index.js
 @@ -114,10 +114,30 @@ function shouldStateUpdateTriggerResearch(statusUpdate) {
@@ -66,7 +66,22 @@ index 77339b1f4cbf9d3288c34ff56c25cef2aed7b46a..3cb61b5d88ab988097ce94f69ee1561d
  		const providers = Array.from(this._providers);
  		const findModels = this._findModels = (await Promise.all(providers.map((provider) => provider.find({
  			findString: this._state.findString,
-@@ -195,6 +220,7 @@ let FindReplaceModel = class FindReplaceModel extends _univerjs_core.Disposable
+@@ -177,10 +202,14 @@ let FindReplaceModel = class FindReplaceModel extends _univerjs_core.Disposable
+ 			matchesTheWholeCell: this._state.matchesTheWholeCell,
+ 			matchesTheWholeWord: this._state.matchesTheWholeWord
+ 		})))).flat();
++		// The matching model of the previous search is not one of these. Kept when nothing was found, Enter went on to look for the model after it
++		// and never came to an end: the whole page hung (UR-097).
++		this._matchingModel = null;
+ 		this._subscribeToModelsChanges(findModels);
+ 		const newMatches = this._matches = findModels.map((c) => c.getMatches()).flat();
+ 		this.replaceables$.next(newMatches.filter((m) => m.replaceable));
+ 		if (!newMatches.length) {
++			this.currentMatch$.next(null);
+ 			this._state.changeState({
+ 				matchesCount: 0,
+ 				matchesPosition: 0
+@@ -195,6 +224,7 @@ let FindReplaceModel = class FindReplaceModel extends _univerjs_core.Disposable
  	_stopSearching() {
  		var _this$_currentSearchi;
  		this._providers.forEach((provider) => provider.terminate());
@@ -74,7 +89,7 @@ index 77339b1f4cbf9d3288c34ff56c25cef2aed7b46a..3cb61b5d88ab988097ce94f69ee1561d
  		this._findModels = [];
  		this._matches = [];
  		this._matchingModel = null;
-@@ -231,10 +257,12 @@ let FindReplaceModel = class FindReplaceModel extends _univerjs_core.Disposable
+@@ -231,10 +261,12 @@ let FindReplaceModel = class FindReplaceModel extends _univerjs_core.Disposable
  		disposables.add((0, _univerjs_core.toDisposable)(matchesUpdateSubscription));
  	}
  	async replace() {
@@ -87,7 +102,7 @@ index 77339b1f4cbf9d3288c34ff56c25cef2aed7b46a..3cb61b5d88ab988097ce94f69ee1561d
  		const result = await Promise.all(this._findModels.map((m) => m.replaceAll(this._state.replaceString))).then((results) => results.reduce((acc, cur) => {
  			acc.success += cur.success;
  			acc.failure += cur.failure;
-@@ -621,7 +649,7 @@ let FindReplaceService = class FindReplaceService extends _univerjs_core.Disposa
+@@ -621,7 +653,7 @@ let FindReplaceService = class FindReplaceService extends _univerjs_core.Disposa
  	}
  	moveToNextMatch() {
  		if (!this._model) return;
@@ -96,7 +111,7 @@ index 77339b1f4cbf9d3288c34ff56c25cef2aed7b46a..3cb61b5d88ab988097ce94f69ee1561d
  			this._state.changeState({ findString: this._state.inputtingFindString });
  			this._model.start();
  		} else this._model.moveToNextMatch();
-@@ -629,7 +657,7 @@ let FindReplaceService = class FindReplaceService extends _univerjs_core.Disposa
+@@ -629,7 +661,7 @@ let FindReplaceService = class FindReplaceService extends _univerjs_core.Disposa
  	}
  	moveToPreviousMatch() {
  		if (!this._model) return;
@@ -105,7 +120,7 @@ index 77339b1f4cbf9d3288c34ff56c25cef2aed7b46a..3cb61b5d88ab988097ce94f69ee1561d
  			this._state.changeState({ findString: this._state.inputtingFindString });
  			this._model.start();
  		} else this._model.moveToPreviousMatch();
-@@ -1813,7 +1841,9 @@ function FindReplaceDialog() {
+@@ -1813,7 +1845,9 @@ function FindReplaceDialog() {
  			var _dialogContainerRef$c;
  			if (event.target && ((_dialogContainerRef$c = dialogContainerRef.current) === null || _dialogContainerRef$c === void 0 ? void 0 : _dialogContainerRef$c.contains(event.target))) setDialogContainerFocus(true);
  			else setDialogContainerFocus(false);
@@ -117,7 +132,7 @@ index 77339b1f4cbf9d3288c34ff56c25cef2aed7b46a..3cb61b5d88ab988097ce94f69ee1561d
  		});
  		(_focusRef$current = focusRef.current) === null || _focusRef$current === void 0 || _focusRef$current.focus();
 diff --git a/lib/es/index.js b/lib/es/index.js
-index b261e7b0c7ee4a95bf2c62d380cc08a2ab0101e9..c765ff0f39a187dd95fad8a4186410ed64245486 100644
+index b261e7b0c7ee4a95bf2c62d380cc08a2ab0101e9..5ad8a3ef7f13024b8e770effda93eafbcf8c1c2f 100644
 --- a/lib/es/index.js
 +++ b/lib/es/index.js
 @@ -113,10 +113,30 @@ function shouldStateUpdateTriggerResearch(statusUpdate) {
@@ -184,7 +199,22 @@ index b261e7b0c7ee4a95bf2c62d380cc08a2ab0101e9..c765ff0f39a187dd95fad8a4186410ed
  		const providers = Array.from(this._providers);
  		const findModels = this._findModels = (await Promise.all(providers.map((provider) => provider.find({
  			findString: this._state.findString,
-@@ -194,6 +219,7 @@ let FindReplaceModel = class FindReplaceModel extends Disposable {
+@@ -176,10 +201,14 @@ let FindReplaceModel = class FindReplaceModel extends Disposable {
+ 			matchesTheWholeCell: this._state.matchesTheWholeCell,
+ 			matchesTheWholeWord: this._state.matchesTheWholeWord
+ 		})))).flat();
++		// The matching model of the previous search is not one of these. Kept when nothing was found, Enter went on to look for the model after it
++		// and never came to an end: the whole page hung (UR-097).
++		this._matchingModel = null;
+ 		this._subscribeToModelsChanges(findModels);
+ 		const newMatches = this._matches = findModels.map((c) => c.getMatches()).flat();
+ 		this.replaceables$.next(newMatches.filter((m) => m.replaceable));
+ 		if (!newMatches.length) {
++			this.currentMatch$.next(null);
+ 			this._state.changeState({
+ 				matchesCount: 0,
+ 				matchesPosition: 0
+@@ -194,6 +223,7 @@ let FindReplaceModel = class FindReplaceModel extends Disposable {
  	_stopSearching() {
  		var _this$_currentSearchi;
  		this._providers.forEach((provider) => provider.terminate());
@@ -192,7 +222,7 @@ index b261e7b0c7ee4a95bf2c62d380cc08a2ab0101e9..c765ff0f39a187dd95fad8a4186410ed
  		this._findModels = [];
  		this._matches = [];
  		this._matchingModel = null;
-@@ -230,10 +256,12 @@ let FindReplaceModel = class FindReplaceModel extends Disposable {
+@@ -230,10 +260,12 @@ let FindReplaceModel = class FindReplaceModel extends Disposable {
  		disposables.add(toDisposable(matchesUpdateSubscription));
  	}
  	async replace() {
@@ -205,7 +235,7 @@ index b261e7b0c7ee4a95bf2c62d380cc08a2ab0101e9..c765ff0f39a187dd95fad8a4186410ed
  		const result = await Promise.all(this._findModels.map((m) => m.replaceAll(this._state.replaceString))).then((results) => results.reduce((acc, cur) => {
  			acc.success += cur.success;
  			acc.failure += cur.failure;
-@@ -620,7 +648,7 @@ let FindReplaceService = class FindReplaceService extends Disposable {
+@@ -620,7 +652,7 @@ let FindReplaceService = class FindReplaceService extends Disposable {
  	}
  	moveToNextMatch() {
  		if (!this._model) return;
@@ -214,7 +244,7 @@ index b261e7b0c7ee4a95bf2c62d380cc08a2ab0101e9..c765ff0f39a187dd95fad8a4186410ed
  			this._state.changeState({ findString: this._state.inputtingFindString });
  			this._model.start();
  		} else this._model.moveToNextMatch();
-@@ -628,7 +656,7 @@ let FindReplaceService = class FindReplaceService extends Disposable {
+@@ -628,7 +660,7 @@ let FindReplaceService = class FindReplaceService extends Disposable {
  	}
  	moveToPreviousMatch() {
  		if (!this._model) return;
@@ -223,7 +253,7 @@ index b261e7b0c7ee4a95bf2c62d380cc08a2ab0101e9..c765ff0f39a187dd95fad8a4186410ed
  			this._state.changeState({ findString: this._state.inputtingFindString });
  			this._model.start();
  		} else this._model.moveToPreviousMatch();
-@@ -1812,7 +1840,9 @@ function FindReplaceDialog() {
+@@ -1812,7 +1844,9 @@ function FindReplaceDialog() {
  			var _dialogContainerRef$c;
  			if (event.target && ((_dialogContainerRef$c = dialogContainerRef.current) === null || _dialogContainerRef$c === void 0 ? void 0 : _dialogContainerRef$c.contains(event.target))) setDialogContainerFocus(true);
  			else setDialogContainerFocus(false);

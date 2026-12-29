@@ -34,6 +34,7 @@ overrides:
 patchedDependencies:
   # ADR-022：单元格元素缓存走平台鉴权与实例登记；取消不回退原 URL，先登记再等待读取。
   # DEF-081：浮图锚点按工作表绝对坐标换算，视口的滚动与缩放不进入存下的锚点。
+  # UR-099：撤销删行、删列时，行高、列宽与隐藏回到原来的行列（原来没有改过的跳过，后面的往前挤）。
   '@univerjs/core@1.0.1': patches/@univerjs__core@1.0.1.patch
   # ADR-010、UR-048：对话框关上、焦点落空时还给打开之前的元素（文档与表格的隐藏输入框），调用方已移走焦点时不动。
   '@univerjs/design@1.0.1': patches/@univerjs__design@1.0.1.patch
@@ -61,7 +62,8 @@ patchedDependencies:
   # UR-076：紧挨在表格下面的那一段，打字、删除之后画面与正文一致（原来打的字排到下一行，删掉的字还画着）；
   # UR-080：被合并盖住的格子用盖住它的那一格的位置（原来找不到，最后一格被合并掉的表格拖选、全选都选不中，复制会少掉它）。
   '@univerjs/engine-render@1.0.1': patches/@univerjs__engine-render@1.0.1.patch
-  # ADR-010、UR-053：查找面板展开“替换 / 高级查找”之后，按焦点所在的元素本身判断查找框有没有焦点（原来新查找框自动取得焦点时判断不出，回车不跳到下一处）。
+  # ADR-010、UR-053：查找面板展开“替换 / 高级查找”之后，按焦点所在的元素本身判断查找框有没有焦点（原来新查找框自动取得焦点时判断不出，回车不跳到下一处）；
+  # UR-092：查找条件变了，手上的匹配就作废；UR-097：一处也找不到时不再留着上一次的模型（原来按回车整页卡死）。
   '@univerjs/find-replace@1.0.1': patches/@univerjs__find-replace@1.0.1.patch
   # ADR-010、UR-038：公式条件确认依据当前文本，修正后不被旧错误状态拦截。
   '@univerjs/sheets-conditional-formatting-ui@1.0.1': patches/@univerjs__sheets-conditional-formatting-ui@1.0.1.patch
@@ -70,8 +72,10 @@ patchedDependencies:
   # ADR-010、DEF-056：真实输入/退役取消旧任务；公式结果更新代次，共享等待最终结论及真实错误。
   '@univerjs/sheets-data-validation@1.0.1': patches/@univerjs__sheets-data-validation@1.0.1.patch
   # ADR-022、UR-031：插入量尺寸走实例 IO，切表/销毁后取消；Ready 只静默正常退役。
+  # UR-096：打开文档、切换工作表时，默认设置的图片用存下的宽高，不照格子重新量。
   '@univerjs/sheets-drawing-ui@1.0.1': patches/@univerjs__sheets-drawing-ui@1.0.1.patch
-  # ADR-022、UR-009：Position 自动行高重算起止锚点，保持尺寸和原属性的缺省状态。
+  # ADR-022、UR-009：Position 自动行高重算末尾的锚点，保持尺寸和原属性的缺省状态。
+  # UR-096：浮动图片锚在哪一格只认存下的格子，不照画面位置倒推（原来行列隐藏或筛选着时推错，图片没了或者挪位）。
   '@univerjs/sheets-drawing@1.0.1': patches/@univerjs__sheets-drawing@1.0.1.patch
   # ADR-010、UR-036：范围高亮配对使用当前文本和解析结果，避免快速输入被旧语法树覆盖。
   '@univerjs/sheets-formula-ui@1.0.1': patches/@univerjs__sheets-formula-ui@1.0.1.patch

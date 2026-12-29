@@ -71,7 +71,7 @@ import { createPlatformImageIo } from './images/platform-image-io.ts'
 import { closeImagePreview, invalidateImageRendering, keepCropFrame } from './internal-api/common-ui.ts'
 import { createResourceLoadGuard } from './internal-api/common.ts'
 import { FORMULA_PROTOCOL } from './internal-api/index.ts'
-import { installRichLinkShortcut, scaleSheetImageCrops } from './internal-api/ui.ts'
+import { installRichLinkShortcut, removeRowsAroundFiltered, scaleSheetImageCrops } from './internal-api/ui.ts'
 import { watchLifecycle } from './lifecycle-watch.ts'
 import { watchPanelDebounces } from './panel-debounce-watch.ts'
 import { installEntryGuards } from './profile/entry-guards.ts'
@@ -516,6 +516,9 @@ async function mount(options: CreateSheetEditorOptions, snapshot: WorkbookSnapsh
     // 裁剪过的图片在右侧面板里填宽高、随单元格改大小，SDK 只写尺寸：裁剪范围按同样的倍数跟着变（DEF-119）
     const cropRanges = scaleSheetImageCrops(univer, snapshot.unitId)
     cleanup.defer(() => cropRanges.dispose())
+    // 筛选着删行：SDK 只删看得见的，却告诉各个插件整段都删了，留下来的行上的批注、数据验证、合并与图片跟着没了（UR-098）
+    const rowRemoval = removeRowsAroundFiltered(univer)
+    cleanup.defer(() => rowRemoval.dispose())
   }
   if (import.meta.env.MODE === 'e2e') {
     const { installImageInputControl } = await importTesting(async () => import('./testing/image-input-control.ts'))

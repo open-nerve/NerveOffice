@@ -7,9 +7,9 @@
       "entry": "lib/es/index.js",
       "originalEsSha256": "581dc1255b096691e9f493ddc0d288e21f10039cdb82fa40a3d0ffb88e930351",
       "originalCjsSha256": "90cbd2e7bd0c4e928302c2949ee7755e011b4835b102b1ddd7c00afe5a93b048",
-      "patchedEsSha256": "3d01c872ffadb5a6c5c7fa9bcaaa69aab6c8cbb6e3ecdbfc9798ef56579111f6",
+      "patchedEsSha256": "e92eb7f4204ede3dd0f75b9d143292f4c79f8f2d8d9388ecff6e0923fbeec4c4",
       "patch": "patches/@univerjs__core@1.0.1.patch",
-      "patchSha256": "c5e465928adec6c4aa5d50b84d189cef70aa6491e80d8467a83f288c22d95cd1"
+      "patchSha256": "985470585be8e44ac55fc10b8ba8fda6697f770be36c378cb252a4dc6f2e898e"
     },
     {
       "package": "@univerjs/drawing",
@@ -47,9 +47,9 @@
       "entry": "lib/es/index.js",
       "originalEsSha256": "97a32a05cf2df41bc07031983b94aaa80a2d2dc194487c2396ae396919ab2283",
       "originalCjsSha256": "d2ed42425cfc47653c5898e466842d6910a586e6a21ffdff8e91a2d7ce661715",
-      "patchedEsSha256": "f795618ee005a679afc2b0c3d0fbeba7017aeb08bdc3ebaad6e9bfa043726ef9",
+      "patchedEsSha256": "f3a6f543f27e12b242eb2f495040b11fe743ee745432a483bd5e25d5d133b5fa",
       "patch": "patches/@univerjs__sheets-drawing@1.0.1.patch",
-      "patchSha256": "0c922020b3889b49303a1721666b474133c198c65d8c2c3278c9900054488155"
+      "patchSha256": "60b4183c7572f76e2a228172fdd056faf632b9225baa8bbcd73a8c4c22f3cbad"
     },
     {
       "package": "@univerjs/sheets-drawing-ui",
@@ -57,9 +57,9 @@
       "entry": "lib/es/index.js",
       "originalEsSha256": "3e2617d336aeed5f61d6cceab17eb45dd4f6349527b4fc2c3986dc678e3a01cc",
       "originalCjsSha256": "418a59d5c78b4ee56022723bebd83c691834a23c36a3db07b4b2985d69d36400",
-      "patchedEsSha256": "a2ff279c8a134656e65977ddf306cddae230f00d7f4c291b508cf22686e090ed",
+      "patchedEsSha256": "b3821d797c9943385814fea1d8c4d8dc9127ea81f124738bdc9b923e48c1e4ce",
       "patch": "patches/@univerjs__sheets-drawing-ui@1.0.1.patch",
-      "patchSha256": "439f805cf2aa79e4346e41aab698516c3b39482c0d3a0ffe816e025f6418722f"
+      "patchSha256": "c8fcc0c7c98521e106bf51e0233884260c3ff4c5757c4321a87ebafe092b4b9b"
     },
     {
       "package": "@univerjs/sheets-formula",

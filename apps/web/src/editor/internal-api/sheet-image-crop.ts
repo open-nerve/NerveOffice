@@ -3,7 +3,8 @@
 // - 图片设成“与单元格一起移动和调整大小”之后，行列一变（改行高列宽、插入删除行列、自动行高），按格子重算尺寸。
 // 数据里的裁剪范围还是原来的像素数，裁掉的又露出一截。这里按同样的倍数接进同一次变更，撤销、重做仍各一步。
 // 横跨的行列全隐藏了（或者被筛掉），SDK 把那一边的尺寸算成 0，有时是负的，当即写进数据，不进撤销。照 0 倍去乘，裁剪范围就没有了，再显示也回不来：
-// 这时先不动，记着看得见的时候多大，再显示出来同它比。隐藏着存下、重开之后才显示的，按没有改过大小算
+// 这时先不动，记着看得见的时候多大，再显示出来同它比。撤销、重做不经过这里，直接把裁剪范围换回去，所以记的是“裁掉这么多时有多大”，不是最近一次
+// 有多大。隐藏着存下、重开之后才显示的，按没有改过大小算
 import type { IDisposable, ISrcRect, Nullable, Univer } from '@univerjs/core'
 import type { ISheetImage } from '@univerjs/sheets-drawing'
 import type { ImageSize } from './crop-range.ts'
@@ -29,13 +30,25 @@ export function scaleSheetImageCrops(univer: Univer, unitId: string): IDisposabl
   if (!injector.has(SheetDrawingTransformPlanService))
     return toDisposable(() => {})
   const services = [injector.get(ISheetDrawingService), injector.get(IDrawingManagerService)]
-  /** 每张图片最近一次看得见的尺寸 */
-  const seen = new Map<string, ImageSize>()
+  /** 每张图片裁掉这么多时，看得见的尺寸：左右裁多少对着宽，上下裁多少对着高 */
+  const widths = new Map<string, Nullable<number>>()
+  const heights = new Map<string, Nullable<number>>()
+  const across = (key: string, { left, right }: ISrcRect): string => `${key} ${left ?? 0} ${right ?? 0}`
+  const down = (key: string, { top, bottom }: ISrcRect): string => `${key} ${top ?? 0} ${bottom ?? 0}`
+  const remember = (key: string, crop: ISrcRect, { width, height }: ImageSize): void => {
+    widths.set(across(key, crop), width)
+    heights.set(down(key, crop), height)
+  }
   /** 这张图片的尺寸要写成 size，裁剪范围该是多少；用不着改的为 undefined */
   const croppedAt = (key: string, image: Nullable<Image>, size: Nullable<ImageSize>): ISrcRect | undefined => {
-    const before = visibleSize(image?.transform, seen.get(key))
-    seen.set(key, visibleSize(size, before))
-    return scaledCrop(image?.srcRect, before, size)
+    const crop = image?.srcRect
+    if (crop === undefined || crop === null)
+      return undefined
+    const before = visibleSize(image?.transform, { width: widths.get(across(key, crop)), height: heights.get(down(key, crop)) })
+    const srcRect = scaledCrop(crop, before, size)
+    remember(key, crop, before)
+    remember(key, srcRect ?? crop, visibleSize(size, before))
+    return srcRect
   }
   const kept = new DisposableCollection()
   kept.add(beforeCommand(univer, SetSheetDrawingCommand.id, (params) => {
