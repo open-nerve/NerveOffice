@@ -425,10 +425,10 @@ describe('收尾（settle）', () => {
 })
 
 /**
- * 模拟普通组字（不含 DEF-170 的背景色高亮）：选区变了就取消，结束派发给那一刻的当前元素（用系统的 WebKit 实测，P6 实施记录）。27.2 及以前文字是空的，没有当前
+ * 模拟系统 WebKit 的组字。普通组字在选区变化时取消，带背景色的在第二次选区变化才收到结束（DEF-170）。结束派发给当时的当前元素。27.2 及以前文字是空的，没有当前
  * 元素时不派发；27.3 起带着组字的文字，没有当前元素时派发给原来的输入框（组字的文字还在里面时）
  */
-function webkitComposition(version: '27.2' | '27.3', text: string): { readonly selectionChanged: () => void, readonly composing: () => boolean } {
+function webkitComposition(version: '27.2' | '27.3', text: string, highlighted = false): { readonly selectionChanged: () => void, readonly composing: () => boolean } {
   const selection = document.getSelection()
   if (selection === null)
     throw new Error('没有选区')
@@ -436,6 +436,10 @@ function webkitComposition(version: '27.2' | '27.3', text: string): { readonly s
   const selectionChanged = (): void => {
     if (!composing)
       return
+    if (highlighted) {
+      highlighted = false
+      return
+    }
     composing = false
     const current = document.activeElement === document.body ? undefined : document.activeElement
     if (version === '27.3')
@@ -445,10 +449,16 @@ function webkitComposition(version: '27.2' | '27.3', text: string): { readonly s
   }
   const removeAllRanges = selection.removeAllRanges.bind(selection)
   const spy = vi.spyOn(selection, 'removeAllRanges').mockImplementation(() => {
-    selectionChanged()
+    if (selection.rangeCount > 0)
+      selectionChanged()
     removeAllRanges()
   })
-  cleanups.push(() => spy.mockRestore())
+  const collapse = selection.collapse.bind(selection)
+  const restore = vi.spyOn(selection, 'collapse').mockImplementation((node, offset) => {
+    selectionChanged()
+    collapse(node, offset)
+  })
+  cleanups.push(() => spy.mockRestore(), () => restore.mockRestore())
   return { selectionChanged, composing: () => composing }
 }
 
@@ -479,6 +489,21 @@ describe('撤回还没选定的组字（withdraw）', () => {
     await commitWebkit(h(), '好')
     await vi.advanceTimersByTimeAsync(0)
     expect(compositionsAtSdk(h())).toEqual(['compositionstart:', 'compositionupdate:hao', 'compositionupdate:好（补）', 'compositionend:好（补）'])
+  })
+
+  it.each(['27.2', '27.3'] as const)('DEF-170 Safari %s：恢复光标时才结束高亮组字，SDK 只撤回一次，下一次组字照常提交', async (version) => {
+    h().input.tabIndex = -1
+    h().input.focus()
+    await compose(h(), ['ce shi'])
+    const browser = webkitComposition(version, 'ce shi', true)
+    h().received.splice(0)
+    h().normalizer.withdraw()
+    expect(browser.composing()).toBe(false)
+    expect(document.getSelection()?.anchorNode).toBe(h().input)
+    expect(compositionsAtSdk(h())).toEqual(['compositionend:（补）'])
+    await compose(h(), ['xin'])
+    await commitChrome(h(), '新')
+    expect(compositionsAtSdk(h()).slice(-2)).toEqual(['compositionupdate:新', 'compositionend:新'])
   })
 
   it('没有在组字、键盘焦点不在这个输入框里：不动选区', async () => {
@@ -776,6 +801,23 @@ describe('没选词，键盘焦点就移到页面别处（DEF-168）：模拟旧
     await moveAway()
     expect(browser.composing()).toBe(false)
     expect(types()).toEqual(['compositionend:ni', 'blur', 'focusout'])
+  })
+
+  it.each(['27.2', '27.3'] as const)('DEF-170 Safari %s：高亮组字也在焦点移到编辑栏之前结束，编辑栏收不到上一个框的提交', async (version) => {
+    const browser = webkitComposition(version, 'ni', true)
+    const ends: string[] = []
+    // 新框得焦时 jsdom 自己会把光标放进去。在旧框失焦时检查归一没有留下临时选区。
+    const atBlur: number[] = []
+    h().input.addEventListener('blur', () => atBlur.push(document.getSelection()?.rangeCount ?? -1))
+    h().second.addEventListener('compositionend', event => ends.push(dataOf(event)))
+    await moveAway(h().second)
+    browser.selectionChanged()
+    await vi.runAllTimersAsync()
+    expect(ends).toEqual([])
+    expect(types()).toEqual(['compositionend:ni', 'blur', 'focusout'])
+    expect(atBlur).toEqual([0])
+    expect(document.activeElement).toBe(h().second)
+    expect(document.getSelection()?.anchorNode).toBe(h().second)
   })
 
   it.each(['27.2', '27.3'] as const)('Safari %s：移到另一个认得的输入框（单元格编辑器到编辑栏），这次组字的结束不派发到那边，文字不写两遍', async (version) => {

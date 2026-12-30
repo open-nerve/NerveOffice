@@ -31,8 +31,8 @@
 // - 接管点出错时接住、上报，按没有接管走；commit 出错时上报（SDK 的组字已撤回，这次提交的文字没有写进正文）
 // 撤回还没选定的组字（withdraw，停止输入时用：文字文档 M6-P5 S6，表格 S8）：组字中 SDK 已经把拼音写进文档，靠组字结束那次修改之后的捕获覆盖
 // （计划书 §7.3）；编辑权交出、失去之后没有下一次捕获，拼音就留在文档里。补发文字为空的 end，与接管点同一条路：SDK 撤回写进去的文字、恢复组字之前的
-// 选区，不进历史。也要让浏览器结束组字，否则可能丢掉接下来的键入。撤掉选区时拦下浏览器的结束，再把光标放回输入框。
-// 已知缺口（DEF-170）：系统 WebKit 在组字带背景色时可能稍后才派发结束。实测两次结束都到达文档捕获层，撤回时正文受损。
+// 选区，不进历史。也要让浏览器结束组字，否则可能丢掉接下来的键入。撤掉选区和放回光标期间，都要拦下浏览器的结束。
+// 系统 WebKit 的高亮组字（DEF-170）：移除选区时没收到结束，恢复光标时才收到。恢复光标时的结束再交给 SDK，会重复撤回，删掉后面的正文。
 // 鼠标按下“退出编辑”“交出”时，只有网页收到 mousedown 时仍在组字，才阻止焦点移走，让离开时能撤回。
 // 浏览器或输入法先提交的字母按普通文字保存。没有在组字时照常移走焦点，编辑器里有几处靠失焦才存。
 // 没有见到开始的组字，先补发一次 compositionstart，否则 SDK 不知道写在哪里，整段丢掉。
@@ -43,8 +43,8 @@
 //   focus 同样清空输入框）。focusout 不扣：SDK 不听它，组合观察、`/` 菜单照常收到；
 // - 键盘焦点移到页面别处：Chrome 先结束组字、再派发 blur。系统 WebKit 小程序里可见焦点先移走，组字还留着，等选区变了才取消，结束派发给那一刻的当前元素：27.2 及以前
 //   文字是空的，没有当前元素时不派发；修好之后（WebKit bug 304068，27.3 起）带着组字的文字，没有当前元素时派发给原来的输入框（文字还在里面时）。
-//   不管它，SDK 等不到结束；SDK 清空了输入框，浏览器却以为还在组字，回来的键入也都丢；按修复后的源码看，结束也可能派发到新的输入框（单元格编辑器到
-//   编辑栏），文字写两遍。所以照 Chrome 的先后：blur 到时还没有结束的，抢在 SDK 收到之前撤掉选区，促使浏览器结束组字（修好之后的可能派发给
+//   不管它，SDK 等不到结束；SDK 清空了输入框，浏览器却以为还在组字，回来的键入也都丢；高亮组字的空结束还会发到新输入框（单元格编辑器到编辑栏）。
+//   按 27.3 的源码推测，非空结束发到新框可能写两遍。所以照 Chrome 的先后：blur 到时还没有结束的，抢在 SDK 收到之前撤掉选区，促使浏览器结束组字（修好之后的可能派发给
 //   原来的输入框）；仍没有等到结束的，替它给一个，文字与最后一次 update 相同，SDK 照“文字相同即收尾”，写进去的留着
 
 import { LEAVES_EDITING } from '../../shared/lib/leave-editing.ts'
@@ -157,11 +157,11 @@ export function normalizeImeEvents(view: Window, options: ImeNormalizeOptions): 
     abandoning = target
     try {
       selection.removeAllRanges()
+      selection.collapse(target, 0)
     }
     finally {
       abandoning = undefined
     }
-    selection.collapse(target, 0)
   }
 
   const dropBlur = (): void => {
@@ -294,7 +294,15 @@ export function normalizeImeEvents(view: Window, options: ImeNormalizeOptions): 
       heldBlur = { target, cancel: () => {} }
     }
     else {
-      view.getSelection()?.removeAllRanges()
+      const selection = view.getSelection()
+      selection?.removeAllRanges()
+      // DEF-170：高亮组字需要第二次选区变化。趁焦点还没移到新输入框，在不可编辑的 body 上临时放一下光标，
+      // 再清空选区。放回原输入框会抢回焦点，等新输入框接手才结束又会把旧组字发到新输入框。
+      const body = view.document.body
+      if (selection !== null && composing === target && view.document.activeElement === body) {
+        selection.collapse(body, 0)
+        selection.removeAllRanges()
+      }
       endComposition(lastUpdate)
     }
   })

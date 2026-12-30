@@ -17,8 +17,9 @@ import { autosaveLog, capturesOf, holdSaves, logNow, pausedNow, pauseTime, recor
 import { startComposition } from '../../support/composition.ts'
 import { clickNeedingConnection } from '../../support/connection-click.ts'
 import { createUser } from '../../support/database.ts'
+import { QUIET_MS, wait } from '../../support/doc-editing.ts'
 import { bodyOf, expectSavedAndReopened, offsetOf } from '../../support/doc-format.ts'
-import { commitGroup, comparableDocContent, composeAcrossWindowSwitch, composeHalfway, composeInDoc, composeThenLeaveInput, composingGroups, def013Replays, dispatchImeGroups, redoByShortcut, replayGroups, safariPunctuationGroups, undoByShortcut } from '../../support/doc-ime.ts'
+import { commitGroup, comparableDocContent, composeAcrossWindowSwitch, composeHalfway, composeInDoc, composeThenLeaveInput, composingGroups, def013Replays, dispatchImeGroups, endOnCaretRestore, redoByShortcut, replayGroups, safariPunctuationGroups, undoByShortcut } from '../../support/doc-ime.ts'
 import { docSnapshot, focusDoc, setDocSelection } from '../../support/doc-probe.ts'
 import { createRoundtripDocument, uploadRoundtripImages } from '../../support/doc-roundtrip-documents.ts'
 import { convergedTemplate } from '../../support/doc-roundtrip.ts'
@@ -342,6 +343,11 @@ test.describe('US-M6-10 拼音打到一半就开始离开编辑（装着输入�
    */
   async function exitWhileComposing(page: Page, prefix: string, compose: () => Promise<void>, press: 'in-place' | 'mouse' = 'in-place'): Promise<{ readonly typed: string, readonly caret: number }> {
     const { documentId, typed, caret } = await stopHalfway(page, prefix, compose)
+    await expectFailedExit(page, documentId, typed, press)
+    return { typed, caret }
+  }
+
+  async function expectFailedExit(page: Page, documentId: string, typed: string, press: 'in-place' | 'mouse'): Promise<void> {
     const isContent = (url: URL): boolean => url.pathname === `/api/documents/${documentId}/content`
     await page.route(isContent, async route => route.request().method() === 'PUT' ? route.abort('internetdisconnected') : route.continue())
     await clickNeedingConnection(page, exitEditButton(page), '退出编辑', {
@@ -352,8 +358,34 @@ test.describe('US-M6-10 拼音打到一半就开始离开编辑（装着输入�
     await waitForEditorAccess(page, 'edit')
     await page.unroute(isContent)
     expect(bodyOf(await docSnapshot(page)).dataStream, '拼音撤回，打好的字都在').toBe(typed)
-    return { typed, caret }
   }
+
+  test('DEF-170 恢复光标时才结束高亮组字：退出没成，副标题和换段保留，接着打字、撤销重做、保存重开一致', async ({ page }) => {
+    const documentId = await openDocAll(page, 'ime-highlight')
+    const title = '文档标题'
+    await setDocSelection(page, title, title.length)
+    const before = await docSnapshot(page)
+    const at = offsetOf(bodyOf(before), title) + title.length
+    const typed = inserted(bodyOf(before).dataStream, at, 'xy')
+    await page.keyboard.insertText('xy')
+    await wait(page, QUIET_MS)
+    const beforeComposition = await docSnapshot(page)
+    await dispatchImeGroups(page, composingGroups(['c', 'ce', 'ce shi']))
+    await expect.poll(async () => bodyOf(await docSnapshot(page)).dataStream).toBe(inserted(typed, at + 2, 'ce shi'))
+    const ended = await endOnCaretRestore(page)
+    await expectFailedExit(page, documentId, typed, 'in-place')
+    expect(await ended(), '恢复光标时确实派发了第二个结束').toBe(true)
+    const restored = await docSnapshot(page)
+    expect(comparableDocContent(restored), '撤回后全文和样式与组字前相同').toEqual(comparableDocContent(beforeComposition))
+    expect(paragraphCount(restored)).toBe(paragraphCount(before))
+    await page.keyboard.insertText('abc')
+    await expect.poll(async () => bodyOf(await docSnapshot(page)).dataStream).toBe(inserted(typed, at + 2, 'abc'))
+    const edited = await docSnapshot(page)
+    await undoBackTo(page, restored, '撤销接着打的字')
+    await redoByShortcut(page)
+    expect(comparableDocContent(await docSnapshot(page))).toEqual(comparableDocContent(edited))
+    await expectSavedAndReopened(page, documentId)
+  })
 
   // 自动化点击只覆盖网页收到 mousedown 时仍在组字的情况。真实鼠标按下时，输入法可能先提交拼音（DEF-107）。
   test('按下时仍在组字，点“退出编辑”：拼音撤掉，存上的是打好的字', async ({ page, browserName }) => {
