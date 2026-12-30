@@ -25,7 +25,7 @@ import { createRoundtripDocument, uploadRoundtripImages } from '../../support/do
 import { convergedTemplate } from '../../support/doc-roundtrip.ts'
 import { expect, test } from '../../support/fixtures.ts'
 import { loginThroughApi } from '../../support/session.ts'
-import { EDITOR_TEST_TIMEOUT, enterEditButton, enterEditing, exitEditButton, exitEditing, exitingStarted, openAndEnterEditing, savedContent, saveStatus, startExitInPlace, waitForEditorAccess } from '../../support/sheet.ts'
+import { blockExitSave, EDITOR_TEST_TIMEOUT, enterEditButton, enterEditing, exitEditButton, exitEditing, openAndEnterEditing, savedContent, saveStatus, startExitInPlace, waitForEditorAccess } from '../../support/sheet.ts'
 
 // 打开编辑器的用例：整份 spec 放宽时限（support/sheet.ts 里有实测数字与理由）
 test.describe.configure({ timeout: EDITOR_TEST_TIMEOUT })
@@ -300,16 +300,15 @@ test.describe('US-M6-10 组字刚选定就开始离开编辑（装着输入策�
   test('WebKit 的顺序：选定之后、补发的组字结束发出之前就开始退出编辑，先补发、再挂屏障；退出没成（保存失败、留在编辑）之后接着键入，字照常进正文', async ({ page }) => {
     const documentId = await openDocAll(page, 'ime-exit')
     await setDocSelection(page, PLAIN_SPOT.text, PLAIN_SPOT.offset)
-    const isContent = (url: URL): boolean => url.pathname === `/api/documents/${documentId}/content`
-    await page.route(isContent, async route => route.request().method() === 'PUT' ? route.abort('internetdisconnected') : route.continue())
+    const saves = await blockExitSave(page, documentId)
     // 组字、选定，派发完最后一个事件就在同一个任务里点“退出编辑”（只有 click，焦点不离开正文）：这时补发的结束还没发出
     await clickNeedingConnection(page, exitEditButton(page), '退出编辑', {
-      started: async () => exitingStarted(page),
+      started: saves.started,
       trigger: async () => dispatchImeGroups(page, [...composingGroups(PINYIN.updates), commitGroup('webkit', PINYIN.commit)], { thenClick: await exitEditButton(page).elementHandle() }),
     })
     await expect(saveStatus(page), '保存失败，留在编辑').toHaveText('保存失败，稍后自动重试')
     await waitForEditorAccess(page, 'edit')
-    await page.unroute(isContent)
+    await saves.unblock()
     const composed = bodyOf(await docSnapshot(page)).dataStream
     const landed = `${PINYIN.commit}${PLAIN_SPOT.text}`
     expect(composed, '“你好”上屏在落笔处').toContain(landed)
@@ -348,15 +347,14 @@ test.describe('US-M6-10 拼音打到一半就开始离开编辑（装着输入�
   }
 
   async function expectFailedExit(page: Page, documentId: string, typed: string, press: 'in-place' | 'mouse'): Promise<void> {
-    const isContent = (url: URL): boolean => url.pathname === `/api/documents/${documentId}/content`
-    await page.route(isContent, async route => route.request().method() === 'PUT' ? route.abort('internetdisconnected') : route.continue())
+    const saves = await blockExitSave(page, documentId)
     await clickNeedingConnection(page, exitEditButton(page), '退出编辑', {
-      started: async () => exitingStarted(page),
+      started: saves.started,
       ...(press === 'in-place' ? { trigger: async () => exitEditButton(page).evaluate((button: HTMLElement) => button.click()) } : {}),
     })
     await expect(saveStatus(page), '保存失败，留在编辑').toHaveText('保存失败，稍后自动重试')
     await waitForEditorAccess(page, 'edit')
-    await page.unroute(isContent)
+    await saves.unblock()
     expect(bodyOf(await docSnapshot(page)).dataStream, '拼音撤回，打好的字都在').toBe(typed)
   }
 

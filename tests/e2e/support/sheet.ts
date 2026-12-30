@@ -227,6 +227,27 @@ export async function exitingStarted(page: Page): Promise<boolean> {
   return state === 'loading' || access === 'read' || status === CHECKING_SESSION || status === '正在退出编辑…'
 }
 
+/**
+ * DEF-171：只用于组字中退出、故意让保存失败的用例。定时上传按测试夹具的默认设置暂停。
+ * 保存失败得很快时，助手看页头的那一刻已经回到编辑、还有离线说明。既然当前文档的 PUT 已经到了，
+ * 退出就确实开始过，不能按“离线时忽略了点击”再点一次。查询页面之后再读标记，覆盖查询期间到的请求。
+ */
+export async function blockExitSave(page: Page, documentId: string): Promise<{ readonly started: () => Promise<boolean>, readonly unblock: () => Promise<void> }> {
+  const isContent = (url: URL): boolean => url.pathname === `/api/documents/${documentId}/content`
+  let sawPut = false
+  const handler = async (route: Route): Promise<void> => {
+    if (route.request().method() !== 'PUT')
+      return route.continue()
+    sawPut = true
+    await route.abort('internetdisconnected')
+  }
+  await page.route(isContent, handler)
+  return {
+    started: async () => await exitingStarted(page) || sawPut,
+    unblock: async () => page.unroute(isContent, handler),
+  }
+}
+
 /** 点"保存"开始了的样子：页头的保存状态是正在确认登录状态、保存中、已保存到云端，或只差公式的结果（修改都已存上） */
 const SAVE_STARTED = new Set([CHECKING_SESSION, '保存中…', '已保存到云端', '公式结果尚未保存（算完之后自动保存）'])
 
@@ -297,9 +318,9 @@ export async function exitEditing(page: Page, stage: 'ready' | 'steady' = 'ready
  * 不经指针开始退出编辑（M6-P3 S10）：调用"退出编辑"的 click()——只派发 click，没有 pointerdown、mousedown，焦点也不离开正文或单元格的隐藏输入框，
  * 同空闲释放、被接管这些不经点击的离开。不等退出完成；点击时短暂离线同"退出编辑"（DEF-096）
  */
-export async function startExitInPlace(page: Page): Promise<void> {
+export async function startExitInPlace(page: Page, started: () => Promise<boolean> = async () => exitingStarted(page)): Promise<void> {
   await clickNeedingConnection(page, exitEditButton(page), '退出编辑', {
-    started: async () => exitingStarted(page),
+    started,
     trigger: async () => exitEditButton(page).evaluate((button) => {
       if (!(button instanceof HTMLElement))
         throw new Error('"退出编辑"不是 HTML 元素')

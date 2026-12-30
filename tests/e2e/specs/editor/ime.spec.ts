@@ -37,7 +37,7 @@ import { pressUniverShortcut } from '../../support/keyboard.ts'
 import { CONDITIONAL_FORMULA_BOX, DATA_VALIDATION_FORMULA_BOX, DATA_VALIDATION_RANGE_BOX, focusedPanelBox, panelText } from '../../support/panel-editors.ts'
 import { formulaBarEditor, formulaBarInput } from '../../support/read-only-checks.ts'
 import { loginThroughApi } from '../../support/session.ts'
-import { blockSaves, cellOf, copiedDocumentId, createSheetThroughApi, disconnectTab, EDITOR_TEST_TIMEOUT, exitEditButton, exitEditing, exitingStarted, lostNotice, openAndEnterEditing, openCellEditor, openReader, requestEditButton, requestPrompt, saveAndWait, savedContent, saveStatus, selectCell, startExitInPlace, statusRegion, takeOverHere, typeInCell, waitForEditorAccess } from '../../support/sheet.ts'
+import { blockExitSave, cellOf, copiedDocumentId, createSheetThroughApi, disconnectTab, EDITOR_TEST_TIMEOUT, exitEditButton, exitEditing, lostNotice, openAndEnterEditing, openCellEditor, openReader, requestEditButton, requestPrompt, saveAndWait, savedContent, saveStatus, selectCell, startExitInPlace, statusRegion, takeOverHere, typeInCell, waitForEditorAccess } from '../../support/sheet.ts'
 
 // 打开编辑器的用例：整份 spec 放宽时限（support/sheet.ts 里有实测数字与理由）
 test.describe.configure({ timeout: EDITOR_TEST_TIMEOUT })
@@ -202,16 +202,15 @@ test.describe('DEF-097 组字刚选定就开始退出编辑（装着输入法事
     await openAndEnterEditing(page, documentId, 'steady')
     await selectCell(page, CELL)
     await expect(page.locator(`[id="${CELL_EDITOR_INPUT}"]`)).toBeFocused()
-    const isContent = (url: URL): boolean => url.pathname === `/api/documents/${documentId}/content`
-    await page.route(isContent, async route => route.request().method() === 'PUT' ? route.abort('internetdisconnected') : route.continue())
+    const saves = await blockExitSave(page, documentId)
     // 组字、选定，派发完最后一个事件就在同一个任务里点“退出编辑”（只有 click，焦点不离开单元格编辑器）：这时补发的结束还没发出
     await clickNeedingConnection(page, exitEditButton(page), '退出编辑', {
-      started: async () => exitingStarted(page),
+      started: saves.started,
       trigger: async () => dispatchImeGroups(page, [...composingGroups(['n', 'ni', 'ni h', 'ni ha', 'ni hao']), commitGroup('webkit', '你好')], { inputId: CELL_EDITOR_INPUT, thenClick: await exitEditButton(page).elementHandle() }),
     })
     await expect(saveStatus(page), '保存失败，留在编辑').toHaveText('保存失败，稍后自动重试')
     await waitForEditorAccess(page, 'edit')
-    await page.unroute(isContent)
+    await saves.unblock()
     // 退出先提交了单元格编辑（断网之后再点的一次另组了一次字，DEF-096）
     await expect.poll(async () => cellText(page, CELL), { message: '退出时先提交了单元格编辑' }).toMatch(/^(?:你好)+$/)
     await typeInCell(page, 'C3', 'x')
@@ -373,12 +372,12 @@ test.describe('DEF-107 拼音打到一半、还没选词时离开编辑（装着
   })
 
   test('只选中有内容的单元格、直接打拼音，退出编辑没成（保存失败、留在编辑）：原来的内容还在；同一次组字接着打完，照常换掉它', async ({ page }) => {
-    await openFilled(page, await createUser('sheet-half-exit', '作者'))
+    const documentId = await openFilled(page, await createUser('sheet-half-exit', '作者'))
     // 另有没保存的修改，退出时才要保存
     await setCellValue(page, 'D4', '没保存的')
-    const saves = await blockSaves(page)
     await DIRECT_ON_CELL.stop(page)
-    await startExitInPlace(page)
+    const saves = await blockExitSave(page, documentId)
+    await startExitInPlace(page, saves.started)
     await expect(saveStatus(page), '保存失败，留在编辑').toHaveText('保存失败，稍后自动重试')
     await waitForEditorAccess(page, 'edit')
     await saves.unblock()
@@ -391,10 +390,10 @@ test.describe('DEF-107 拼音打到一半、还没选词时离开编辑（装着
 
   // 边界：离开时已经照回车提交，选中的格移到下一格；同一次组字接着选定，词进下一格的编辑器，看得见，按 Esc 可以不要
   test('双击打开单元格、打了字接着打拼音，退出编辑没成：打好的字已经在这一格里；同一次组字接着选定，词在下一格的编辑器里，没有丢', async ({ page }) => {
-    await openFilled(page, await createUser('sheet-half-next', '作者'))
-    const saves = await blockSaves(page)
+    const documentId = await openFilled(page, await createUser('sheet-half-next', '作者'))
     await IN_CELL.stop(page)
-    await startExitInPlace(page)
+    const saves = await blockExitSave(page, documentId)
+    await startExitInPlace(page, saves.started)
     await expect(saveStatus(page), '保存失败，留在编辑').toHaveText('保存失败，稍后自动重试')
     await waitForEditorAccess(page, 'edit')
     await saves.unblock()
