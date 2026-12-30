@@ -57,6 +57,15 @@ describe('主线程在忙、在等还是闲着', () => {
     expect(describeProcess(103, [thread(103, 'WPEWebProcess', 100, 'S', 'ep_poll')], [thread(103, 'WPEWebProcess', 280, 'S', 'ep_poll')], 2000)).toContain('主线程在忙')
   })
 
+  it('在跑、只是没分到多少 CPU（机器忙）：不说成在等', () => {
+    expect(describeProcess(103, [thread(103, 'WPEWebProcess', 100, 'R', '')], [thread(103, 'WPEWebProcess', 190, 'R', '')], 2000)).toBe('网页进程 103：主线程在跑，没分到多少 CPU，2000 毫秒里 WPEWebProcess（R）用了 900 毫秒；别的线程 都没有用 CPU（共 1 个线程）')
+  })
+
+  it('没有用 CPU、又读不到停在哪里：照实写，不断定是在等锁', () => {
+    const unknown = [thread(103, 'WPEWebProcess', 100, 'S', '')]
+    expect(describeProcess(103, unknown, unknown, 2000)).toBe('网页进程 103：主线程没有在跑，读不到停在哪里，2000 毫秒里 WPEWebProcess（S）用了 0 毫秒；别的线程 都没有用 CPU（共 1 个线程）')
+  })
+
   it('主线程已经不在时照实写', () => {
     expect(describeProcess(103, [], [], 2000)).toBe('网页进程 103 的主线程已经不在')
   })

@@ -47,6 +47,17 @@ export function parseThread(tid: number, stat: string, waitingIn: string): Threa
   return { tid, name: stat.slice(open + 1, close), state: fields[0], waitingIn: waitingIn === '0' ? '' : waitingIn, cpuTicks }
 }
 
+/** 主线程在做什么。机器忙的时候在跑的线程也分不到多少 CPU，不能说成在等；读不到停在哪里时也不断定 */
+function verdictOf(main: ThreadUse, usedMs: number, sampleMs: number): string {
+  if (usedMs >= sampleMs / 2)
+    return '在忙'
+  if (main.state === 'R')
+    return '在跑，没分到多少 CPU'
+  if (main.waitingIn === '')
+    return '没有在跑，读不到停在哪里'
+  return WAITING_FOR_EVENTS.test(main.waitingIn) ? '闲着' : '在等'
+}
+
 /** 一个网页进程隔 sampleMs 看两次：主线程在忙、在等还是闲着，另列这段时间里用 CPU 最多的几个线程 */
 export function describeProcess(pid: number, before: readonly ThreadUse[], after: readonly ThreadUse[], sampleMs: number): string {
   const earlier = new Map(before.map(thread => [thread.tid, thread.cpuTicks]))
@@ -56,9 +67,7 @@ export function describeProcess(pid: number, before: readonly ThreadUse[], after
   if (main === undefined)
     return `网页进程 ${pid} 的主线程已经不在`
   const busiest = after.filter(thread => thread.tid !== pid && used(thread) > 0).sort((a, b) => used(b) - used(a)).slice(0, 4)
-  const resting = WAITING_FOR_EVENTS.test(main.waitingIn) ? '闲着' : '在等'
-  const verdict = used(main) >= sampleMs / 2 ? '在忙' : resting
-  return `网页进程 ${pid}：主线程${verdict}，${sampleMs} 毫秒里 ${written(main)}；别的线程 ${busiest.length === 0 ? '都没有用 CPU' : busiest.map(written).join('、')}（共 ${after.length} 个线程）`
+  return `网页进程 ${pid}：主线程${verdictOf(main, used(main), sampleMs)}，${sampleMs} 毫秒里 ${written(main)}；别的线程 ${busiest.length === 0 ? '都没有用 CPU' : busiest.map(written).join('、')}（共 ${after.length} 个线程）`
 }
 
 export interface FrozenPageSources {

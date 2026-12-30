@@ -106,9 +106,7 @@ async function readBytes(response: Response): Promise<Uint8Array<ArrayBuffer>> {
       throw error
     throw new NetworkError('图片响应读取中断', { cause: error })
   }
-  finally {
-    reader.releaseLock()
-  }
+  // 读完不放读取器的锁：这份正文没有别人再读；WebKit 上放锁那一刻正好开始回收内存时，整个页面从此停住（DEF-167）
 }
 
 function imageTypeOf(response: Response): AssetMimeType {

@@ -550,6 +550,28 @@ describe('US-M1-11 lint 规则的自测：弹窗类的 Radix 原语只在 shared
   })
 }, LINT_TIMEOUT)
 
+describe('US-M1-11 lint 规则的自测：流的读取器用完不调用 releaseLock()（DEF-167）', () => {
+  const MESSAGE = '流的读取器用完不要调用 releaseLock()'
+  /** 平台页面、入口、功能模块、共享层、弹窗的文件、编辑器适配层与内部 API 各有自己的配置块 */
+  const FILES = [WEB_FILE, PLATFORM_ENTRY, WEB_FEATURE_FILE, WEB_SHARED_FILE, 'apps/web/src/shared/ui/dialog.tsx', 'apps/web/src/shared/outbox/draft-codec.ts', 'apps/web/src/editor/index.ts', 'apps/web/src/editor/internal-api/registry.ts']
+  const using = (call: string): string => `export async function drain(stream: ReadableStream): Promise<void> {\n  const reader = stream.getReader()\n  const bodyReader = reader\n  await bodyReader.read()\n  ${call}\n}\n`
+
+  it('名字以 reader 结尾的变量上调用都拦下，可选链也算；web 的每类文件都生效', async () => {
+    for (const file of FILES) {
+      for (const call of ['reader.releaseLock()', 'bodyReader.releaseLock()', 'reader?.releaseLock()']) {
+        const report = await lint(using(call), file)
+        expect(report.rules, `${file} ${call}`).toContain('no-restricted-syntax')
+        expect(report.messages.join('\n'), `${file} ${call}`).toContain(MESSAGE)
+      }
+    }
+  })
+
+  it('取消读取照常；编辑会话的 releaseLock() 放的是另一种锁，照常', async () => {
+    expect((await lint(using('await reader.cancel()'), WEB_SHARED_FILE)).messages.join('\n')).not.toContain(MESSAGE)
+    expect((await lint('export function leave(editing: { releaseLock: () => void }): void {\n  editing.releaseLock()\n}\n', WEB_FEATURE_FILE)).messages.join('\n')).not.toContain(MESSAGE)
+  })
+}, LINT_TIMEOUT)
+
 describe('US-M1-11 lint 规则的自测：人名经 PersonName 显示，显示名不和登录名、别的文字拼成一段（规范 §2.4，M2-P6 第 6 片复核 S5）', () => {
   const PERSON_NAME_MESSAGE = '人名经 PersonName（shared/ui）显示，纯文字里用 messages.people.text'
   /** 各种拼法：模板字符串、+、JSX 里和文字、字符串、登录名同在一个元素里（显示名在前在后都算） */

@@ -1,6 +1,6 @@
 import type { ObserveResult } from '../outbox/draft-writer.ts'
 import type { RecoveryFacts } from './recovery-decision.ts'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ApiError, NetworkError } from '../api/index.ts'
 import { gzipBytes } from '../outbox/draft-codec.ts'
 import { NOW, sampleMeta } from '../outbox/draft-record.test-support.ts'
@@ -78,6 +78,10 @@ describe('一次原观察的恢复核对', () => {
 })
 
 describe('恢复正文的完整解码', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
   it('中文与多字节文本完整解码，不解析/改写原快照', async () => {
     const snapshot = '{"name":"恢复🙂","sheets":{}}'
     const bytes = new TextEncoder().encode(snapshot)
@@ -90,5 +94,15 @@ describe('恢复正文的完整解码', () => {
     const gzip = change === 'gzip' ? new Uint8Array([1, 2]) : await gzipBytes(raw)
     const rawBytes = change === 'size' ? 1 : change === 'limit' ? Number.MAX_SAFE_INTEGER : raw.length
     expect(await decodeRecovery({ kind: 'draft', meta: { ...META, rawBytes }, gzip })).toEqual({ kind: 'corrupted' })
+  })
+
+  // 放锁那一刻正好开始回收内存时，Safari（已知 26.6.2、27.0）的整个页面从此停住（WebKit bug 326046、330031，DEF-167）
+  it.each(['decoded', 'corrupted'] as const)('不调用读取器的 releaseLock()，解完（%s）只取消：WebKit 上它会让整个页面停住', async (kind) => {
+    const release = vi.spyOn(ReadableStreamDefaultReader.prototype, 'releaseLock')
+    const cancel = vi.spyOn(ReadableStreamDefaultReader.prototype, 'cancel')
+    const raw = new TextEncoder().encode('完整快照')
+    expect(await decodeRecovery({ kind: 'draft', meta: { ...META, rawBytes: kind === 'decoded' ? raw.length : 1 }, gzip: await gzipBytes(raw) })).toMatchObject({ kind })
+    expect(cancel).toHaveBeenCalledTimes(1)
+    expect(release).not.toHaveBeenCalled()
   })
 })

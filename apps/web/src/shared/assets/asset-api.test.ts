@@ -244,6 +244,22 @@ describe('图片读取字节客户端', () => {
     installFakeApi({ [`GET ${SOURCE}`]: () => new Response(body, { headers: { 'content-type': 'image/png', 'x-asset-status': '200' } }) })
     await expect(readAsset(SOURCE)).rejects.toBeInstanceOf(NetworkError)
   })
+
+  // 放锁那一刻正好开始回收内存时，Safari（已知 26.6.2、27.0）的整个页面从此停住（WebKit bug 326046、330031，DEF-167）
+  it('读完、超限、断流都不调用读取器的 releaseLock()：WebKit 上它会让整个页面停住', async () => {
+    const release = vi.spyOn(ReadableStreamDefaultReader.prototype, 'releaseLock')
+    const answers = [
+      () => imageResponse(),
+      () => imageResponse(new Uint8Array(ASSET_MAX_BYTES + 1)),
+      () => new Response(new ReadableStream({ pull: controller => controller.error(new TypeError('controlled disconnect')) }), { headers: { 'content-type': 'image/png', 'x-asset-status': '200' } }),
+    ]
+    installFakeApi({ [`GET ${SOURCE}`]: () => answers.shift()?.() ?? imageResponse() })
+    await expect(readAsset(SOURCE)).resolves.toEqual({ data: DATA, mimeType: 'image/png' })
+    await expect(readAsset(SOURCE)).rejects.toBeInstanceOf(ResponseFormatError)
+    await expect(readAsset(SOURCE)).rejects.toBeInstanceOf(NetworkError)
+    expect(answers).toHaveLength(0)
+    expect(release).not.toHaveBeenCalled()
+  })
 })
 
 describe('核对图片还能不能读的客户端（M6-P5，DEF-088）', () => {
