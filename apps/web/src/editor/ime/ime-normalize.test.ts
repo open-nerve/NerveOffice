@@ -424,9 +424,8 @@ describe('收尾（settle）', () => {
   })
 })
 
-// 停止输入时用（文字文档 M6-P5 S6，表格 S8）：组字中 SDK 已经把拼音写进文档，编辑权交出、失去之后没有下一次捕获来覆盖它
 /**
- * WebKit 自己的组字：跟着选区走，选区变了才取消，结束派发给那一刻的当前元素（用系统的 WebKit 实测，P6 实施记录）。27.2 及以前文字是空的，没有当前
+ * 模拟普通组字（不含 DEF-170 的背景色高亮）：选区变了就取消，结束派发给那一刻的当前元素（用系统的 WebKit 实测，P6 实施记录）。27.2 及以前文字是空的，没有当前
  * 元素时不派发；27.3 起带着组字的文字，没有当前元素时派发给原来的输入框（组字的文字还在里面时）
  */
 function webkitComposition(version: '27.2' | '27.3', text: string): { readonly selectionChanged: () => void, readonly composing: () => boolean } {
@@ -453,6 +452,7 @@ function webkitComposition(version: '27.2' | '27.3', text: string): { readonly s
   return { selectionChanged, composing: () => composing }
 }
 
+// 停止输入时用（文字文档 M6-P5 S6，表格 S8）：组字中 SDK 已经把拼音写进文档，编辑权交出、失去之后没有下一次捕获来覆盖它
 describe('撤回还没选定的组字（withdraw）', () => {
   it('组字中：SDK 收到补发的、文字为空的 end（它据此撤回写进正文的拼音），组合观察随之结束；可以重复调用', async () => {
     await compose(h(), ['ni', 'ni hao'])
@@ -512,7 +512,7 @@ describe('撤回还没选定的组字（withdraw）', () => {
     expect(h().composing(), '别的元素上的组字还在').toBe(true)
   })
 
-  it('撤回之后同一次组字接着来（浏览器不知道已经撤回，不再派发开始）：先补发开始，再放行；选定照常归一', async () => {
+  it('撤回后模拟没有新开始的更新：先补发开始，再放行；选定照常归一', async () => {
     await compose(h(), ['ni'])
     h().normalizer.withdraw()
     h().received.length = 0
@@ -561,8 +561,6 @@ describe('撤回还没选定的组字（withdraw）', () => {
   })
 })
 
-// 交互屏障排在归一之前（M6-P3 S10）：正在存上再离开的当口才开始的组字，开始被它拦下，这里与 SDK 都没有见到；离开没成、留在编辑之后，
-// 同一次组字接着来，SDK 不知道写在哪里，整段丢掉（M6-P5 S8，独立审查 B-3；两类编辑器共用）
 describe('组字途中按下离开编辑的控件（页头的“退出编辑”“交出”，DEF-107）', () => {
   /** 页头的按钮，里面有图标；带不带离开编辑的标记 */
   function button(marked: boolean): HTMLElement {
@@ -595,6 +593,8 @@ describe('组字途中按下离开编辑的控件（页头的“退出编辑”�
   })
 })
 
+// 交互屏障排在归一之前（M6-P3 S10）：正在存上再离开的当口才开始的组字，开始被它拦下，这里与 SDK 都没有见到；离开没成、留在编辑之后，
+// 同一次组字接着来，SDK 不知道写在哪里，整段丢掉（M6-P5 S8，独立审查 B-3；两类编辑器共用）
 describe('没有见到开始的组字（屏障挂着时才开始的）', () => {
   it('接着来的 update：先补发开始，再放行；选定照常归一；之后可以照样撤回', async () => {
     await h().native(h().input, composition('compositionupdate', 'ni hao'))
@@ -735,7 +735,7 @@ describe('组字途中窗口失去焦点（没选词就切到别的应用，DEF-
   })
 })
 
-describe('没选词，键盘焦点就移到页面别处（DEF-168）：Safari 27.2 及以前不给组字的结束', () => {
+describe('没选词，键盘焦点就移到页面别处（DEF-168）：模拟旧版 WebKit 没有当前元素、未派发组字结束', () => {
   /** 组字“ni”打到一半，键盘焦点移到别处（浏览器派发 blur、focusout） */
   async function moveAway(to: HTMLElement = h().other): Promise<void> {
     h().input.tabIndex = -1

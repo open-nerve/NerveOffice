@@ -338,7 +338,7 @@ test.describe('US-M6-10 拼音打到一半就开始离开编辑（装着输入�
 
   /**
    * 拼音打到一半时开始退出，保存的请求按断网失败：退出没成，留在编辑。交回还没有组字时的正文与光标的位置。press：in-place 只派发 click，焦点不离开
-   * 正文（同空闲释放、被接管）；mouse 真的用鼠标点
+   * 正文（同空闲释放、被接管）；mouse 由 Playwright 点击
    */
   async function exitWhileComposing(page: Page, prefix: string, compose: () => Promise<void>, press: 'in-place' | 'mouse' = 'in-place'): Promise<{ readonly typed: string, readonly caret: number }> {
     const { documentId, typed, caret } = await stopHalfway(page, prefix, compose)
@@ -355,15 +355,15 @@ test.describe('US-M6-10 拼音打到一半就开始离开编辑（装着输入�
     return { typed, caret }
   }
 
-  // 真的用鼠标点（DEF-107 的补充，2026-12-31）：按下时键盘焦点要留在正文。焦点一移走，浏览器就把拼音当成打好的字，离开之前撤不掉
-  test('用鼠标点“退出编辑”：拼音撤掉，存上的是打好的字', async ({ page, browserName }) => {
+  // 自动化点击只覆盖网页收到 mousedown 时仍在组字的情况。真实鼠标按下时，输入法可能先提交拼音（DEF-107）。
+  test('按下时仍在组字，点“退出编辑”：拼音撤掉，存上的是打好的字', async ({ page, browserName }) => {
     const { documentId, typed } = await stopHalfway(page, 'ime-exit-click', async () => composeHalfway(page, browserName, ['n', 'ni']))
     await exitEditing(page, 'steady')
     expect(bodyOf(await docSnapshot(page)).dataStream, '回到阅读看到的').toBe(typed)
     expect(bodyOf((await savedContent(page, documentId)).text).dataStream, '存到云端的').toBe(typed)
   })
 
-  test('用鼠标点“退出编辑”没成、留在编辑：拼音撤掉，不用再点一下正文，接着打的字照常进去', async ({ page, browserName }) => {
+  test('按下时仍在组字，点“退出编辑”没成、留在编辑：拼音撤掉，不用再点一下正文，接着打的字照常进去', async ({ page, browserName }) => {
     const { typed, caret } = await exitWhileComposing(page, 'ime-exit-click-fail', async () => composeHalfway(page, browserName, ['n', 'ni']), 'mouse')
     await page.keyboard.type('x')
     await expect.poll(async () => bodyOf(await docSnapshot(page)).dataStream).toBe(inserted(typed, caret, 'x'))
@@ -371,7 +371,7 @@ test.describe('US-M6-10 拼音打到一半就开始离开编辑（装着输入�
 
   test('退出没成、留在编辑：拼音已经撤回；同一次组字接着来，选定之后上屏在原处，之后照常打字', async ({ page }) => {
     const { typed, caret } = await exitWhileComposing(page, 'ime-exit-half', async () => dispatchImeGroups(page, composingGroups(['n', 'ni'])))
-    // 浏览器不知道已经撤回：没有新的 compositionstart，直接是下一次 update
+    // 模拟撤回后没有新的 compositionstart，直接是下一次 update
     const [, ...rest] = composingGroups(['ni', 'ni hao'])
     await dispatchImeGroups(page, [...rest, commitGroup('webkit', PINYIN.commit)])
     const composed = inserted(typed, caret, PINYIN.commit)
@@ -418,7 +418,7 @@ test.describe('US-M6-10 拼音打到一半就开始离开编辑（装着输入�
 // 没选词就走开（DEF-168，2026-12-30 的人工核对查出）：SDK 等不到 compositionend，停在组字中，回来之后打的字一概不收。表格的同一组在
 // specs/editor/ime.spec.ts
 // - 切到别的应用：窗口失去焦点时 SDK 清空隐藏输入框，浏览器的组字断在半路，不再派发 compositionend；
-// - 键盘焦点移到页面别处：Safari 27.2 及以前不派发 compositionend
+// - 键盘焦点移到页面别处：模拟旧版 WebKit 没有当前元素、未派发 compositionend 的情形
 test.describe('US-M6-10 拼音没选词就走开，再回来接着打（装着输入策略，DEF-168）', { tag: '@test-build' }, () => {
   test('切到别的应用再切回来：没选词的拼音留在原处，不用再点一下，接着打的字跟在它后面；保存重开一致', async ({ page, browserName }) => {
     const documentId = await openDocAll(page, 'ime-switch')

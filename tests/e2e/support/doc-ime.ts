@@ -270,8 +270,8 @@ export async function composeThenLeaveInput(page: Page, updates: readonly string
 }
 
 /**
- * 在有键盘焦点的隐藏输入框里打拼音，停在那里、没选词，之后由用例用鼠标点页面别处。Chromium 内核是浏览器自己的组字（CDP）：键盘焦点一移走，它就
- * 自己结束组字，拼音成了打好的字，同真实的 Chrome；WebKit 没有驱动输入法的接口，是合成的
+ * 让网页收到自动化点击时仍在组字。Chromium 内核经 CDP 组字和点击，绕过系统鼠标按下时浏览器先请求提交组字的步骤。
+ * WebKit 用合成事件。两者都不能证明真实输入法在点击前没有提交字母。
  */
 export async function composeHalfway(page: Page, browserName: string, updates: readonly string[]): Promise<void> {
   if (browserName === 'chromium') {

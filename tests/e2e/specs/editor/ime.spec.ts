@@ -319,12 +319,12 @@ test.describe('DEF-107 拼音打到一半、还没选词时离开编辑（装着
     })
   }
 
-  // 真的用鼠标点（2026-12-31 补）：按下时键盘焦点要留在编辑器里。焦点一移走，浏览器就把拼音当成打好的字，离开之前撤不掉
+  // 自动化点击只覆盖网页收到 mousedown 时仍在组字的情况。真实鼠标按下时，输入法可能先提交拼音（DEF-107）。
   for (const { title, edit, base, kept } of [
     { title: '双击打开单元格，打了字接着打', edit: editInCell, base: `${BASE}${TYPED}`, kept: `${BASE}${TYPED}` },
     { title: '只选中有内容的单元格，直接打', edit: selectFilledCell, base: '', kept: BASE },
   ]) {
-    test(`用鼠标点“退出编辑”（${title}）：存上的单元格里是“${kept}”，没有拼音`, async ({ page, browserName }) => {
+    test(`按下时仍在组字，点“退出编辑”（${title}）：存上的单元格里是“${kept}”，没有拼音`, async ({ page, browserName }) => {
       const documentId = await openFilled(page, await createUser('sheet-half-click', '作者'))
       await edit(page)
       await page.keyboard.insertText(base.slice(BASE.length))
@@ -336,7 +336,7 @@ test.describe('DEF-107 拼音打到一半、还没选词时离开编辑（装着
     })
   }
 
-  test('别人请求编辑，只选中有内容的单元格、直接打拼音时用鼠标点“交出”：对方接着编辑的是原来的内容，没有拼音', async ({ page, anotherDevice, browserName }) => {
+  test('别人请求编辑，只选中有内容的单元格、直接打拼音，按下“交出”时仍在组字：对方接着编辑的是原来的内容，没有拼音', async ({ page, anotherDevice, browserName }) => {
     const author = await createUser('sheet-half-owner', '作者')
     const other = await createUser('sheet-half-asker', '另一位编辑者')
     const documentId = await openFilled(page, author)
@@ -383,7 +383,7 @@ test.describe('DEF-107 拼音打到一半、还没选词时离开编辑（装着
     await waitForEditorAccess(page, 'edit')
     await saves.unblock()
     expect(await cellText(page, CELL), '原来的内容还在').toBe(BASE)
-    // 浏览器不知道已经撤回：没有新的 compositionstart
+    // 模拟撤回后没有新的 compositionstart
     await dispatchImeGroups(page, [commitGroup('webkit', DIRECT)], { inputId: CELL_EDITOR_INPUT })
     await page.keyboard.press('Enter')
     await expect.poll(async () => cellText(page, CELL), { message: '选好的词换掉了原来的内容' }).toBe(DIRECT)
