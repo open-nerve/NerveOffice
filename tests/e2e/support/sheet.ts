@@ -295,7 +295,7 @@ export async function exitEditing(page: Page, stage: 'ready' | 'steady' = 'ready
 
 /**
  * 不经指针开始退出编辑（M6-P3 S10）：调用"退出编辑"的 click()——只派发 click，没有 pointerdown、mousedown，焦点也不离开正文或单元格的隐藏输入框，
- * 同 WebKit 上点按钮不移走焦点，也同空闲释放、被接管这些不经点击的离开。不等退出完成；点击时短暂离线同"退出编辑"（DEF-096）
+ * 同空闲释放、被接管这些不经点击的离开。不等退出完成；点击时短暂离线同"退出编辑"（DEF-096）
  */
 export async function startExitInPlace(page: Page): Promise<void> {
   await clickNeedingConnection(page, exitEditButton(page), '退出编辑', {

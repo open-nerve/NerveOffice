@@ -18,13 +18,13 @@ import { startComposition } from '../../support/composition.ts'
 import { clickNeedingConnection } from '../../support/connection-click.ts'
 import { createUser } from '../../support/database.ts'
 import { bodyOf, expectSavedAndReopened, offsetOf } from '../../support/doc-format.ts'
-import { commitGroup, comparableDocContent, composeInDoc, composingGroups, def013Replays, dispatchImeGroups, redoByShortcut, replayGroups, safariPunctuationGroups, undoByShortcut } from '../../support/doc-ime.ts'
+import { commitGroup, comparableDocContent, composeAcrossWindowSwitch, composeHalfway, composeInDoc, composeThenLeaveInput, composingGroups, def013Replays, dispatchImeGroups, redoByShortcut, replayGroups, safariPunctuationGroups, undoByShortcut } from '../../support/doc-ime.ts'
 import { docSnapshot, focusDoc, setDocSelection } from '../../support/doc-probe.ts'
 import { createRoundtripDocument, uploadRoundtripImages } from '../../support/doc-roundtrip-documents.ts'
 import { convergedTemplate } from '../../support/doc-roundtrip.ts'
 import { expect, test } from '../../support/fixtures.ts'
 import { loginThroughApi } from '../../support/session.ts'
-import { EDITOR_TEST_TIMEOUT, enterEditButton, enterEditing, exitEditButton, exitingStarted, openAndEnterEditing, savedContent, saveStatus, startExitInPlace, waitForEditorAccess } from '../../support/sheet.ts'
+import { EDITOR_TEST_TIMEOUT, enterEditButton, enterEditing, exitEditButton, exitEditing, exitingStarted, openAndEnterEditing, savedContent, saveStatus, startExitInPlace, waitForEditorAccess } from '../../support/sheet.ts'
 
 // 打开编辑器的用例：整份 spec 放宽时限（support/sheet.ts 里有实测数字与理由）
 test.describe.configure({ timeout: EDITOR_TEST_TIMEOUT })
@@ -322,8 +322,8 @@ test.describe('US-M6-10 组字刚选定就开始离开编辑（装着输入策�
 // 还没选定就开始离开编辑（M6-P5 S6）：组字中 SDK 已经把拼音写在正文里，离开之后没有下一次捕获来覆盖它，所以输入策略收尾时先撤回这次组字。
 // 离开成了的在 reliability.spec.ts（交接、被接管、空闲释放）；这里是退出没成、留在编辑
 test.describe('US-M6-10 拼音打到一半就开始离开编辑（装着输入策略）', { tag: '@test-build' }, () => {
-  /** 打了字、保存的请求按断网失败，拼音打到一半时开始退出：退出没成，留在编辑。交回还没有组字时的正文与光标的位置 */
-  async function exitWhileComposing(page: Page, prefix: string, compose: () => Promise<void>): Promise<{ readonly typed: string, readonly caret: number }> {
+  /** 打了字，拼音打到一半（ni）停在那里。交回还没有组字时的正文与光标的位置 */
+  async function stopHalfway(page: Page, prefix: string, compose: () => Promise<void>): Promise<{ readonly documentId: string, readonly typed: string, readonly caret: number }> {
     const documentId = await openDocAll(page, prefix)
     await setDocSelection(page, PLAIN_SPOT.text, PLAIN_SPOT.offset)
     const before = await docSnapshot(page)
@@ -333,12 +333,20 @@ test.describe('US-M6-10 拼音打到一半就开始离开编辑（装着输入�
     const caret = at + '先打的字'.length
     await compose()
     await expect.poll(async () => bodyOf(await docSnapshot(page)).dataStream, { message: '组字中 SDK 把拼音写进正文' }).toBe(inserted(typed, caret, 'ni'))
+    return { documentId, typed, caret }
+  }
+
+  /**
+   * 拼音打到一半时开始退出，保存的请求按断网失败：退出没成，留在编辑。交回还没有组字时的正文与光标的位置。press：in-place 只派发 click，焦点不离开
+   * 正文（同空闲释放、被接管）；mouse 真的用鼠标点
+   */
+  async function exitWhileComposing(page: Page, prefix: string, compose: () => Promise<void>, press: 'in-place' | 'mouse' = 'in-place'): Promise<{ readonly typed: string, readonly caret: number }> {
+    const { documentId, typed, caret } = await stopHalfway(page, prefix, compose)
     const isContent = (url: URL): boolean => url.pathname === `/api/documents/${documentId}/content`
     await page.route(isContent, async route => route.request().method() === 'PUT' ? route.abort('internetdisconnected') : route.continue())
-    // 只派发 click，焦点不离开正文：输入法不会因为失焦自己结束组字
     await clickNeedingConnection(page, exitEditButton(page), '退出编辑', {
       started: async () => exitingStarted(page),
-      trigger: async () => exitEditButton(page).evaluate((button: HTMLElement) => button.click()),
+      ...(press === 'in-place' ? { trigger: async () => exitEditButton(page).evaluate((button: HTMLElement) => button.click()) } : {}),
     })
     await expect(saveStatus(page), '保存失败，留在编辑').toHaveText('保存失败，稍后自动重试')
     await waitForEditorAccess(page, 'edit')
@@ -346,6 +354,20 @@ test.describe('US-M6-10 拼音打到一半就开始离开编辑（装着输入�
     expect(bodyOf(await docSnapshot(page)).dataStream, '拼音撤回，打好的字都在').toBe(typed)
     return { typed, caret }
   }
+
+  // 真的用鼠标点（DEF-107 的补充，2026-12-31）：按下时键盘焦点要留在正文。焦点一移走，浏览器就把拼音当成打好的字，离开之前撤不掉
+  test('用鼠标点“退出编辑”：拼音撤掉，存上的是打好的字', async ({ page, browserName }) => {
+    const { documentId, typed } = await stopHalfway(page, 'ime-exit-click', async () => composeHalfway(page, browserName, ['n', 'ni']))
+    await exitEditing(page, 'steady')
+    expect(bodyOf(await docSnapshot(page)).dataStream, '回到阅读看到的').toBe(typed)
+    expect(bodyOf((await savedContent(page, documentId)).text).dataStream, '存到云端的').toBe(typed)
+  })
+
+  test('用鼠标点“退出编辑”没成、留在编辑：拼音撤掉，不用再点一下正文，接着打的字照常进去', async ({ page, browserName }) => {
+    const { typed, caret } = await exitWhileComposing(page, 'ime-exit-click-fail', async () => composeHalfway(page, browserName, ['n', 'ni']), 'mouse')
+    await page.keyboard.type('x')
+    await expect.poll(async () => bodyOf(await docSnapshot(page)).dataStream).toBe(inserted(typed, caret, 'x'))
+  })
 
   test('退出没成、留在编辑：拼音已经撤回；同一次组字接着来，选定之后上屏在原处，之后照常打字', async ({ page }) => {
     const { typed, caret } = await exitWhileComposing(page, 'ime-exit-half', async () => dispatchImeGroups(page, composingGroups(['n', 'ni'])))
@@ -390,6 +412,34 @@ test.describe('US-M6-10 拼音打到一半就开始离开编辑（装着输入�
     await waitForEditorAccess(page, 'edit')
     await dispatchImeGroups(page, [commitGroup('webkit', PINYIN.commit)])
     await expect.poll(async () => bodyOf(await docSnapshot(page)).dataStream, { message: '选定之后上屏在原处' }).toBe(inserted(typed, at + '先打的字'.length, PINYIN.commit))
+  })
+})
+
+// 没选词就走开（DEF-168，2026-12-30 的人工核对查出）：SDK 等不到 compositionend，停在组字中，回来之后打的字一概不收。表格的同一组在
+// specs/editor/ime.spec.ts
+// - 切到别的应用：窗口失去焦点时 SDK 清空隐藏输入框，浏览器的组字断在半路，不再派发 compositionend；
+// - 键盘焦点移到页面别处：Safari 27.2 及以前不派发 compositionend
+test.describe('US-M6-10 拼音没选词就走开，再回来接着打（装着输入策略，DEF-168）', { tag: '@test-build' }, () => {
+  test('切到别的应用再切回来：没选词的拼音留在原处，不用再点一下，接着打的字跟在它后面；保存重开一致', async ({ page, browserName }) => {
+    const documentId = await openDocAll(page, 'ime-switch')
+    await setDocSelection(page, PLAIN_SPOT.text, PLAIN_SPOT.offset)
+    const before = await docSnapshot(page)
+    await composeAcrossWindowSwitch(page, browserName, { updates: ['c', 'ce', 'ce s', 'ce sh', 'ce shi'], commit: 'ceshi' })
+    await page.keyboard.type('abc')
+    await expect.poll(async () => bodyOf(await docSnapshot(page)).dataStream).toBe(inserted(bodyOf(before).dataStream, spotOffset(before, PLAIN_SPOT), 'ceshiabc'))
+    await expectSavedAndReopened(page, documentId)
+  })
+
+  test('键盘焦点移到页面别处，浏览器没有给组字的结束：没选词的拼音留着，点回来接着打的字照常进正文；保存重开一致', async ({ page }) => {
+    const documentId = await openDocAll(page, 'ime-away')
+    await setDocSelection(page, PLAIN_SPOT.text, PLAIN_SPOT.offset)
+    const before = await docSnapshot(page)
+    await composeThenLeaveInput(page, ['n', 'ni'])
+    await focusDoc(page)
+    await setDocSelection(page, 'ni', 2)
+    await page.keyboard.type('abc')
+    await expect.poll(async () => bodyOf(await docSnapshot(page)).dataStream).toBe(inserted(bodyOf(before).dataStream, spotOffset(before, PLAIN_SPOT), 'niabc'))
+    await expectSavedAndReopened(page, documentId)
   })
 })
 

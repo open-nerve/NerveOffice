@@ -71,6 +71,7 @@ import { ApiError, describeError, isAuthenticationError, isCsrfTokenError } from
 import { messages } from '../../shared/i18n/index.ts'
 import { editorMessages } from '../../shared/i18n/zh-cn/editor.ts'
 import { formatClockTime, formatRecentClockTime } from '../../shared/lib/format.ts'
+import { LEAVES_EDITING } from '../../shared/lib/leave-editing.ts'
 import { LOCAL_DRAFTS_PATH } from '../../shared/lib/local-drafts-path.ts'
 import { LOGIN_PATH } from '../../shared/lib/login-path.ts'
 import { HOME_PATH, SHARED_PATH, spacePath } from '../../shared/lib/space-paths.ts'
@@ -87,6 +88,9 @@ import { CONNECTION_WARNING_MS, localSaveIndicator } from './local-save-indicato
 import { RecoveryNotice } from './recovery/recovery-notice.tsx'
 import { ANNOUNCEMENT_MS, announcementKey, saveIndicator } from './save-indicator.ts'
 import { EditorShareEntry } from './share-entry.tsx'
+
+/** 按下就离开编辑的两个按钮（“退出编辑”“交出”）的标记，见 leave-editing.ts */
+const LEAVING = { [LEAVES_EDITING]: '' }
 
 /**
  * 页头的插槽（M6-P1 S8c，S8 spec §3.2）：一类文档在通用骨架里专有的 7 处，经页面扩展交给使用方的成员 chrome 给出；M6-P2 S4 加第 8 处
@@ -384,7 +388,7 @@ function SaveControls({ available, page, save, confirming, leaving, apple }: { a
         {editorMessages.save}
       </Button>
       {/* 退出编辑：先保存（没存上就留在编辑，说明由保存的状态给出），释放编辑权，回到阅读 */}
-      <Button size="sm" variant="outline" aria-disabled={!available || confirming || leaving !== undefined} aria-busy={exiting} onClick={() => available && void page.exitEditing()}>
+      <Button {...LEAVING} size="sm" variant="outline" aria-disabled={!available || confirming || leaving !== undefined} aria-busy={exiting} onClick={() => available && void page.exitEditing()}>
         {exiting ? editorMessages.mode.exiting : editorMessages.mode.exit}
       </Button>
     </>
@@ -1000,7 +1004,7 @@ function RequestPrompt({ available, page, request, leaving, handingOver, confirm
         <p>{failure.action === 'handover' ? editorMessages.editing.handOverFailed(describeError(failure.error).message) : editorMessages.editing.declineFailed(describeError(failure.error).message)}</p>
       )}
       <div className="mt-2 flex flex-wrap gap-2">
-        <Button size="sm" aria-disabled={busy} aria-busy={handingOver} onClick={() => available && void page.handOver()}>
+        <Button {...LEAVING} size="sm" aria-disabled={busy} aria-busy={handingOver} onClick={() => available && void page.handOver()}>
           {handingOver ? editorMessages.editing.handingOver : editorMessages.editing.handOver}
         </Button>
         <Button size="sm" variant="outline" aria-disabled={busy} aria-busy={request.declining} onClick={() => available && void page.keepEditing()}>

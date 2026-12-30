@@ -23,6 +23,7 @@ import { SNAPSHOT_MAX_RAW_BYTES, SNAPSHOT_WARN_RAW_BYTES } from '@nerve-office/c
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, expectTypeOf, it, vi } from 'vitest'
 import { ApiError, describeError } from '../../shared/api/index.ts'
+import { LEAVES_EDITING } from '../../shared/lib/leave-editing.ts'
 import { EditorChrome } from './editor-chrome.tsx'
 
 /** 编辑模式视图里扩展的部分（表格是 formulaRecovery）：假插槽按它决定挡不挡、播报什么、说明什么 */
@@ -251,6 +252,14 @@ describe('骨架自己能走通各个模式', () => {
     expect(fake.page.exitEditing).toHaveBeenCalledOnce()
     fake.set({ save: CLEAN })
     expect(headerStatus()).toHaveTextContent('已保存到云端')
+  })
+
+  it('离开编辑的两个按钮带着标记：没选词的拼音还开着时，编辑器的输入法归一据此不让键盘焦点移走（DEF-107）；页头自己不拦', () => {
+    const request: IncomingRequest = { id: 'request', requester: AMY, declining: false, failure: undefined }
+    renderChrome({ mode: { kind: 'editing', request }, save: DIRTY })
+    const marked = screen.getAllByRole('button').filter(button => button.hasAttribute(LEAVES_EDITING)).map(button => button.textContent)
+    expect(marked.toSorted()).toEqual(['交出', '退出编辑'])
+    expect(fireEvent.mouseDown(screen.getByRole('button', { name: '退出编辑' }))).toBe(true)
   })
 
   it('失去编辑权：另存为副本；放弃本页的修改先确认', async () => {

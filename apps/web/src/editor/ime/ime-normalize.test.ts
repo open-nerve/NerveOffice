@@ -3,6 +3,7 @@
 import type { ImeReplay, ReplayEvent } from '../testing/ime-records.ts'
 import type { ImeNormalizer, ImeTakeover } from './ime-normalize.ts'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { LEAVES_EDITING } from '../../shared/lib/leave-editing.ts'
 import { watchComposition } from '../composition-watch.ts'
 import { def013Replays } from '../testing/def013-records.test-support.ts'
 import { normalizeImeEvents } from './ime-normalize.ts'
@@ -14,7 +15,7 @@ async function drainMicrotasks(): Promise<void> {
 }
 
 /** SDK 在隐藏输入框上收的事件（docs-ui 的 _initInputEvents），另加几种补发时机的事件，用来核对先后 */
-const SDK_EVENTS = ['compositionstart', 'compositionupdate', 'compositionend', 'keydown', 'keyup', 'beforeinput', 'input', 'paste', 'cut', 'drop', 'pointerdown', 'mousedown', 'blur', 'focusout'] as const
+const SDK_EVENTS = ['compositionstart', 'compositionupdate', 'compositionend', 'keydown', 'keyup', 'beforeinput', 'input', 'paste', 'cut', 'drop', 'pointerdown', 'mousedown', 'blur', 'focus', 'focusout'] as const
 
 /** SDK 收到的一个事件 */
 interface Received {
@@ -37,6 +38,8 @@ function dataOf(event: Event): string {
 
 interface Harness {
   readonly input: HTMLElement
+  /** 另一个认得的隐藏输入框（表格的编辑栏之于单元格编辑器） */
+  readonly second: HTMLElement
   readonly other: HTMLInputElement
   /** SDK 的替身收到的事件，按先后 */
   readonly received: Received[]
@@ -55,8 +58,11 @@ const cleanups: (() => void)[] = []
 function setup(): Harness {
   const input = document.createElement('div')
   input.contentEditable = 'true'
+  const second = document.createElement('div')
+  second.contentEditable = 'true'
+  second.tabIndex = -1
   const other = document.createElement('input')
-  document.body.append(input, other)
+  document.body.append(input, second, other)
   const natives = new WeakSet<Event>()
   const received: Received[] = []
   const log: string[] = []
@@ -81,10 +87,11 @@ function setup(): Harness {
   }
   const watch = watchComposition(document)
   cleanups.push(watch.onChange(() => log.push(watch.composing() ? 'watch:组字中' : 'watch:结束')), watch.dispose)
-  const normalizer = normalizeImeEvents(window, { isDocInput: target => target === input, report: error => reported.push(error) })
+  const normalizer = normalizeImeEvents(window, { isDocInput: target => target === input || target === second, report: error => reported.push(error) })
   cleanups.push(normalizer.dispose)
   return {
     input,
+    second,
     other,
     received,
     log,
@@ -418,6 +425,34 @@ describe('收尾（settle）', () => {
 })
 
 // 停止输入时用（文字文档 M6-P5 S6，表格 S8）：组字中 SDK 已经把拼音写进文档，编辑权交出、失去之后没有下一次捕获来覆盖它
+/**
+ * WebKit 自己的组字：跟着选区走，选区变了才取消，结束派发给那一刻的当前元素（用系统的 WebKit 实测，P6 实施记录）。27.2 及以前文字是空的，没有当前
+ * 元素时不派发；27.3 起带着组字的文字，没有当前元素时派发给原来的输入框（组字的文字还在里面时）
+ */
+function webkitComposition(version: '27.2' | '27.3', text: string): { readonly selectionChanged: () => void, readonly composing: () => boolean } {
+  const selection = document.getSelection()
+  if (selection === null)
+    throw new Error('没有选区')
+  let composing = true
+  const selectionChanged = (): void => {
+    if (!composing)
+      return
+    composing = false
+    const current = document.activeElement === document.body ? undefined : document.activeElement
+    if (version === '27.3')
+      (current ?? h().input).dispatchEvent(composition('compositionend', text))
+    else
+      current?.dispatchEvent(composition('compositionend', ''))
+  }
+  const removeAllRanges = selection.removeAllRanges.bind(selection)
+  const spy = vi.spyOn(selection, 'removeAllRanges').mockImplementation(() => {
+    selectionChanged()
+    removeAllRanges()
+  })
+  cleanups.push(() => spy.mockRestore())
+  return { selectionChanged, composing: () => composing }
+}
+
 describe('撤回还没选定的组字（withdraw）', () => {
   it('组字中：SDK 收到补发的、文字为空的 end（它据此撤回写进正文的拼音），组合观察随之结束；可以重复调用', async () => {
     await compose(h(), ['ni', 'ni hao'])
@@ -426,6 +461,33 @@ describe('撤回还没选定的组字（withdraw）', () => {
     expect(compositionsAtSdk(h())).toEqual(['compositionstart:', 'compositionupdate:ni', 'compositionupdate:ni hao', 'compositionend:（补）'])
     expect(h().received.at(-1)?.previous, 'SDK 记下的是最后一次组字的文字：撤回的就是它').toBe('ni hao')
     expect(h().composing()).toBe(false)
+  })
+
+  it.each(['27.2', '27.3'] as const)('Safari %s：浏览器也了结它的组字（不然它以为还在组字，离开没成、留在编辑时接着打的字都丢），它给的结束不交给 SDK；光标放回输入框', async (version) => {
+    h().input.tabIndex = -1
+    h().input.focus()
+    await compose(h(), ['n', 'ni'])
+    const browser = webkitComposition(version, 'ni')
+    h().normalizer.withdraw()
+    expect(browser.composing()).toBe(false)
+    expect(compositionsAtSdk(h())).toEqual(['compositionstart:', 'compositionupdate:n', 'compositionupdate:ni', 'compositionend:（补）'])
+    expect(document.activeElement).toBe(h().input)
+    expect(document.getSelection()?.anchorNode).toBe(h().input)
+    // 之后是一次新的组字，照常
+    h().received.splice(0)
+    await compose(h(), ['hao'])
+    await commitWebkit(h(), '好')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(compositionsAtSdk(h())).toEqual(['compositionstart:', 'compositionupdate:hao', 'compositionupdate:好（补）', 'compositionend:好（补）'])
+  })
+
+  it('没有在组字、键盘焦点不在这个输入框里：不动选区', async () => {
+    const browser = webkitComposition('27.3', 'ni')
+    h().normalizer.withdraw()
+    await compose(h(), ['ni'])
+    h().other.focus()
+    h().normalizer.withdraw()
+    expect(browser.composing()).toBe(true)
   })
 
   it('选定了、end 还待发：照收尾补发待发的那一次，不撤回', async () => {
@@ -501,6 +563,38 @@ describe('撤回还没选定的组字（withdraw）', () => {
 
 // 交互屏障排在归一之前（M6-P3 S10）：正在存上再离开的当口才开始的组字，开始被它拦下，这里与 SDK 都没有见到；离开没成、留在编辑之后，
 // 同一次组字接着来，SDK 不知道写在哪里，整段丢掉（M6-P5 S8，独立审查 B-3；两类编辑器共用）
+describe('组字途中按下离开编辑的控件（页头的“退出编辑”“交出”，DEF-107）', () => {
+  /** 页头的按钮，里面有图标；带不带离开编辑的标记 */
+  function button(marked: boolean): HTMLElement {
+    const element = document.createElement('button')
+    element.append(document.createElement('span'))
+    element.toggleAttribute(LEAVES_EDITING, marked)
+    document.body.append(element)
+    return element
+  }
+  /** 按下，交回浏览器会不会移走键盘焦点（mousedown 的默认行为） */
+  const press = (target: Element): boolean => target.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, composed: true }))
+
+  it('不让键盘焦点移走：移走了，浏览器就把拼音当成打好的字，离开之前撤不掉。按在里面的图标上也一样', async () => {
+    const exit = button(true)
+    await compose(h(), ['ni'])
+    expect(press(exit)).toBe(false)
+    expect(press(exit.firstElementChild ?? exit)).toBe(false)
+  })
+
+  it('其余照旧：没有在组字（正在改的标签名、数字框靠失焦才存）、选定了、按别的按钮、在不认得的输入框里组字', async () => {
+    const exit = button(true)
+    expect(press(exit)).toBe(true)
+    await compose(h(), ['ni'])
+    expect(press(button(false))).toBe(true)
+    await commitChrome(h(), '你')
+    expect(press(exit)).toBe(true)
+    await h().native(h().other, composition('compositionstart', ''))
+    await h().native(h().other, composition('compositionupdate', 'ni'))
+    expect(press(exit)).toBe(true)
+  })
+})
+
 describe('没有见到开始的组字（屏障挂着时才开始的）', () => {
   it('接着来的 update：先补发开始，再放行；选定照常归一；之后可以照样撤回', async () => {
     await h().native(h().input, composition('compositionupdate', 'ni hao'))
@@ -531,6 +625,170 @@ describe('没有见到开始的组字（屏障挂着时才开始的）', () => {
     await h().native(h().other, composition('compositionupdate', 'ni'))
     await h().native(h().other, composition('compositionend', '你'))
     expect(compositionsAtSdk(h())).toEqual(['compositionupdate:', 'compositionend:'])
+  })
+})
+
+const left = (): FocusEvent => new FocusEvent('blur', { composed: true })
+const back = (): FocusEvent => new FocusEvent('focus', { composed: true })
+/** SDK 收到的组字、焦点与按下的键，按先后（补发的标上“补”） */
+function seen(): string[] {
+  const kept = h().received.filter(item => item.type.startsWith('composition') || ['blur', 'focus', 'keydown'].includes(item.type))
+  return kept.map(item => `${item.type}${item.data === '' ? '' : `:${item.data}`}${item.native ? '' : '（补）'}`)
+}
+
+describe('组字途中窗口失去焦点（没选词就切到别的应用，DEF-168）：键盘焦点还在输入框上', () => {
+  beforeEach(() => {
+    h().input.tabIndex = -1
+    h().input.focus()
+    h().received.splice(0)
+  })
+
+  it('先失焦、输入法后交出文字：组字结束之前不让 SDK 知道失焦（它会清空输入框，组字就断了），也不动选区（浏览器会取消组字）；结束之后再补一次失焦', async () => {
+    const removeAllRanges = vi.spyOn(document.defaultView?.getSelection() ?? new Selection(), 'removeAllRanges')
+    cleanups.push(() => removeAllRanges.mockRestore())
+    await compose(h(), ['ce', 'ce shi'])
+    await h().native(h().input, left())
+    expect(seen()).toEqual(['compositionstart', 'compositionupdate:ce', 'compositionupdate:ce shi'])
+    expect(removeAllRanges).not.toHaveBeenCalled()
+    await commitWebkit(h(), 'ceshi')
+    await vi.runAllTimersAsync()
+    expect(seen().slice(3)).toEqual(['compositionupdate:ceshi（补）', 'compositionend:ceshi（补）', 'blur（补）'])
+    await h().native(h().input, back())
+    expect(seen().at(-1)).toBe('focus')
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('Chrome 的顺序、取消组字（文字为空）：SDK 收到结束之后，再补失焦', async () => {
+    await compose(h(), ['ceshi'])
+    await h().native(h().input, left())
+    await commitChrome(h(), 'ceshi')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(seen().slice(-2)).toEqual(['compositionend:ceshi', 'blur（补）'])
+    h().received.splice(0)
+    await h().native(h().input, back())
+    await compose(h(), ['ni'])
+    await h().native(h().input, left())
+    await h().native(h().input, composition('compositionend', ''))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(seen()).toEqual(['focus', 'compositionstart', 'compositionupdate:ni', 'compositionend', 'blur（补）'])
+  })
+
+  it('回来时组字还没有结束：失焦、得焦都不告诉 SDK，接着组字、选定照常，之后也不补', async () => {
+    await compose(h(), ['ni'])
+    await h().native(h().input, left())
+    await h().native(h().input, back())
+    await h().native(h().input, composition('compositionupdate', 'ni hao'))
+    await commitWebkit(h(), '你好')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(seen()).toEqual(['compositionstart', 'compositionupdate:ni', 'compositionupdate:ni hao', 'compositionupdate:你好（补）', 'compositionend:你好（补）'])
+  })
+
+  it('结束之后、补失焦之前就回来了：不补失焦，得焦原样放行', async () => {
+    await compose(h(), ['ceshi'])
+    await h().native(h().input, left())
+    await commitChrome(h(), 'ceshi')
+    await h().native(h().input, back())
+    await vi.advanceTimersByTimeAsync(0)
+    expect(seen().slice(-2)).toEqual(['compositionend:ceshi', 'focus'])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('WebKit 的顺序，补发的结束还没有发出就回来了：先补发结束，再放行得焦，不补失焦', async () => {
+    await compose(h(), ['ce shi'])
+    await h().native(h().input, left())
+    await commitWebkit(h(), 'ceshi')
+    await h().native(h().input, back())
+    await vi.advanceTimersByTimeAsync(0)
+    expect(seen().slice(2)).toEqual(['compositionupdate:ceshi（补）', 'compositionend:ceshi（补）', 'focus'])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('走开时撤回没选词的拼音（空闲释放、被接管）：SDK 先收到文字为空的结束，再收到失焦', async () => {
+    await compose(h(), ['ni'])
+    await h().native(h().input, left())
+    h().normalizer.withdraw()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(seen()).toEqual(['compositionstart', 'compositionupdate:ni', 'compositionend（补）', 'blur（补）'])
+  })
+
+  it('没有在组字时，失焦与得焦原样放行；在组字时，别的元素上的也原样放行', async () => {
+    await h().native(h().input, left())
+    await h().native(h().input, back())
+    await compose(h(), ['ni'])
+    const others: string[] = []
+    for (const type of ['blur', 'focus'])
+      h().other.addEventListener(type, event => others.push(event.type))
+    await h().native(h().other, left())
+    await h().native(h().other, back())
+    await vi.runAllTimersAsync()
+    expect(seen()).toEqual(['blur', 'focus', 'compositionstart', 'compositionupdate:ni'])
+    expect(others).toEqual(['blur', 'focus'])
+  })
+
+  it('销毁时有扣着的失焦：不再补，也不留计时器', async () => {
+    await compose(h(), ['ni'])
+    await h().native(h().input, left())
+    h().normalizer.dispose()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(seen()).toEqual(['compositionstart', 'compositionupdate:ni'])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+})
+
+describe('没选词，键盘焦点就移到页面别处（DEF-168）：Safari 27.2 及以前不给组字的结束', () => {
+  /** 组字“ni”打到一半，键盘焦点移到别处（浏览器派发 blur、focusout） */
+  async function moveAway(to: HTMLElement = h().other): Promise<void> {
+    h().input.tabIndex = -1
+    h().input.focus()
+    await compose(h(), ['n', 'ni'])
+    h().received.splice(0)
+    to.focus()
+    await drainMicrotasks()
+  }
+
+  const types = (): string[] => h().received.map(item => `${item.type}${item.data === '' ? '' : `:${item.data}`}`)
+
+  it('失焦到 SDK 之前先替浏览器给一个结束（同 Chrome 的先后），写进去的文字留着；回来之后得焦、键入照常', async () => {
+    await moveAway()
+    expect(types()).toEqual(['compositionend:ni', 'blur', 'focusout'])
+    expect(h().composing()).toBe(false)
+    h().received.splice(0)
+    h().input.focus()
+    await h().native(h().input, key('keydown', 'a', 65))
+    await compose(h(), ['hao'])
+    await commitWebkit(h(), '好')
+    await vi.runAllTimersAsync()
+    expect(seen().map(item => item.replace('（补）', ''))).toEqual(['focus', 'keydown', 'compositionstart', 'compositionupdate:hao', 'compositionupdate:好', 'compositionend:好'])
+  })
+
+  it('浏览器在失焦之前就给了结束（Chrome）：不再补', async () => {
+    h().input.tabIndex = -1
+    h().input.focus()
+    await compose(h(), ['ni'])
+    await h().native(h().input, composition('compositionend', 'ni'))
+    h().received.splice(0)
+    h().other.focus()
+    expect(types()).toEqual(['blur', 'focusout'])
+  })
+
+  it.each(['27.2', '27.3'] as const)('Safari %s：让浏览器当场了结它的组字（不然它以为还在组字，回来的键入都丢），SDK 只收到一个结束，在失焦之前', async (version) => {
+    const browser = webkitComposition(version, 'ni')
+    await moveAway()
+    expect(browser.composing()).toBe(false)
+    expect(types()).toEqual(['compositionend:ni', 'blur', 'focusout'])
+  })
+
+  it.each(['27.2', '27.3'] as const)('Safari %s：移到另一个认得的输入框（单元格编辑器到编辑栏），这次组字的结束不派发到那边，文字不写两遍', async (version) => {
+    const browser = webkitComposition(version, 'ni')
+    const atSecond: string[] = []
+    for (const type of ['compositionstart', 'compositionupdate', 'compositionend'])
+      h().second.addEventListener(type, event => atSecond.push(`${type}:${dataOf(event)}`))
+    await moveAway(h().second)
+    // 焦点到了新的输入框，浏览器才把选区放过去
+    browser.selectionChanged()
+    await vi.runAllTimersAsync()
+    expect(types()).toEqual(['compositionend:ni', 'blur', 'focusout'])
+    expect(atSecond).toEqual([])
   })
 })
 

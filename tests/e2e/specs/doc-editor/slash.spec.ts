@@ -1049,7 +1049,7 @@ test.describe('US-M6-09 `/` 不吞字与平台菜单（装着输入策略）', {
     const typed = await docSnapshot(page)
     const release = await holdLeaseRelease(page, documentId)
     try {
-      // 不经指针开始退出：焦点留在隐藏输入框，也没有菜单之外的 pointerdown（WebKit 上点按钮不移走焦点；空闲释放、被接管时没有点击）
+      // 不经指针开始退出：焦点留在隐藏输入框，也没有菜单之外的 pointerdown（同空闲释放、被接管：没有点击）
       await startExitInPlace(page)
       await expect(editorSurface(page), '退出已经开始：交互屏障挂着').toHaveAttribute('data-editor-state', 'loading')
       await expect(slashMenu(page), '开始退出时菜单关上（输入策略收尾）').toHaveCount(0)

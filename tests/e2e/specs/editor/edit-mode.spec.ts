@@ -438,7 +438,7 @@ test.describe('US-M3-01 退出编辑的过程中编辑器收不到输入（M6-P3
     const focused = await page.evaluate(() => document.activeElement?.id)
     const release = await holdLeaseRelease(page, documentId)
     try {
-      // 不经指针开始退出：焦点留在单元格编辑器的隐藏输入框（WebKit 上点按钮不移走焦点；空闲释放、被接管时没有点击）
+      // 不经指针开始退出：焦点留在单元格编辑器的隐藏输入框（同空闲释放、被接管：没有点击）
       await startExitInPlace(page)
       await expect(editorSurface(page), '退出已经开始：交互屏障挂着').toHaveAttribute('data-editor-state', 'loading')
       await expect.poll(release.seen, { message: '没有修改：已经捕获，释放编辑权的请求在途（被扣住）' }).toBe(true)

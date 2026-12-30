@@ -315,7 +315,7 @@ test.describe('US-M6-12 查看者与阅读中的编辑者只能看文字文档�
     const before = await docSnapshot(page)
     const release = await holdLeaseRelease(page, s.documentId)
     try {
-      // 不经指针开始退出：焦点留在正文的隐藏输入框（WebKit 上点按钮不移走焦点；空闲释放、被接管时没有点击）
+      // 不经指针开始退出：焦点留在正文的隐藏输入框（同空闲释放、被接管：没有点击）
       await startExitInPlace(page)
       await expect(editorSurface(page), '退出已经开始：交互屏障挂着').toHaveAttribute('data-editor-state', 'loading')
       await expect.poll(release.seen, { message: '没有修改：已经捕获，释放编辑权的请求在途（被扣住）' }).toBe(true)

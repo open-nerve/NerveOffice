@@ -31,13 +31,27 @@
 // - 接管点出错时接住、上报，按没有接管走；commit 出错时上报（SDK 的组字已撤回，这次提交的文字没有写进正文）
 // 撤回还没选定的组字（withdraw，停止输入时用：文字文档 M6-P5 S6，表格 S8）：组字中 SDK 已经把拼音写进文档，靠组字结束那次修改之后的捕获覆盖
 // （计划书 §7.3）；编辑权交出、失去之后没有下一次捕获，拼音就留在文档里。补发文字为空的 end，与接管点同一条路：SDK 撤回写进去的文字、恢复组字之前的
-// 选区，不进历史。
+// 选区，不进历史。浏览器也要了结它的组字（DEF-168）：SDK 清空了输入框，Safari 却以为还在组字，离开没成、留在编辑时接着打的字都丢。所以撤掉选区让它
+// 当场取消，它给的结束不交给 SDK，再把光标放回输入框。
+// 用鼠标点“退出编辑”“交出”时，组字要撑到离开的那一刻才撤得掉：键盘焦点一移走，浏览器就把拼音当成打好的字。所以组字途中按下离开编辑的控件
+// （shared/lib/leave-editing.ts 的标记），不让焦点移走；没有在组字时照常移走，编辑器里有几处靠失焦才存
 // 没有见到开始的组字：SDK 没有开始就不知道写在哪里，整段丢掉，所以先补发一次 compositionstart。两种情形：
 // - 撤回了，浏览器不知道：离开没成、留在编辑时，同一次组字接着来，没有新的开始；
 // - 交互屏障挂着时才开始的（正在存上再离开）：开始被它拦下，离开没成、留在编辑之后接着来（M6-P5 S8）
+// 没选词就走开（DEF-168）：SDK 只在 compositionend 里结束组字，在那之前的键入都丢掉。两种情形它等不到：
+// - 切到别的应用、别的标签页：窗口失去焦点，键盘焦点还在输入框上，浏览器先派发 blur，随后才结束组字。SDK 一收到 blur 就清空输入框，浏览器正在组的字
+//   跟着没了，不再派发 compositionend。所以先扣下 blur，等 SDK 收完这次组字的结束再补给它；结束之前就回来的，blur 与 focus 都不告诉它（它收到
+//   focus 同样清空输入框）。focusout 不扣：SDK 不听它，组合观察、`/` 菜单照常收到；
+// - 键盘焦点移到页面别处：Chrome 先结束组字、再派发 blur。Safari 焦点先移走，组字还留着，等选区变了才取消，结束派发给那一刻的当前元素：27.2 及以前
+//   文字是空的，没有当前元素时不派发；修好之后（WebKit bug 304068，27.3 起）带着组字的文字，没有当前元素时派发给原来的输入框（文字还在里面时）。
+//   不管它，SDK 等不到结束；SDK 清空了输入框，浏览器却以为还在组字，回来的键入也都丢；修好之后的还会把结束派发到新的输入框（单元格编辑器到
+//   编辑栏），文字写两遍。所以照 Chrome 的先后：blur 到时还没有结束的，抢在 SDK 收到之前撤掉选区，浏览器当场了结这次组字（修好之后的这时就派发给
+//   原来的输入框）；仍没有等到结束的，替它给一个，文字与最后一次 update 相同，SDK 照“文字相同即收尾”，写进去的留着
+
+import { LEAVES_EDITING } from '../../shared/lib/leave-editing.ts'
 
 /** 待发期间先补发、再放行的事件：不论目标在哪里（组字事件与页面隐藏另行处理） */
-const FLUSH_EVENTS = ['keydown', 'keyup', 'beforeinput', 'input', 'pointerdown', 'mousedown', 'paste', 'cut', 'drop', 'blur', 'focusout', 'pagehide'] as const
+const FLUSH_EVENTS = ['keydown', 'keyup', 'beforeinput', 'input', 'pointerdown', 'mousedown', 'paste', 'cut', 'drop', 'blur', 'focusout', 'focus', 'pagehide'] as const
 const COMPOSITION_EVENTS = ['compositionstart', 'compositionupdate', 'compositionend'] as const
 
 /** 归一的接管点（S3 spec §3.4）：都由装配的一方给出 */
@@ -88,6 +102,12 @@ interface PendingEnd {
   readonly cancel: () => void
 }
 
+/** 组字途中扣下、还没有告诉 SDK 的失焦（见文件头）；cancel 取消排好的补发，组字还没有结束时没有排 */
+interface HeldBlur {
+  readonly target: EventTarget
+  readonly cancel: () => void
+}
+
 /** 在 view（编辑器所在的窗口）上装上归一 */
 export function normalizeImeEvents(view: Window, options: ImeNormalizeOptions): ImeNormalizer {
   const schedule = options.schedule ?? nextMacrotask
@@ -100,6 +120,9 @@ export function normalizeImeEvents(view: Window, options: ImeNormalizeOptions): 
   /** 正在组字的输入框（认得的）；没有组字、已经撤回、没有见到开始时为 undefined */
   let composing: EventTarget | undefined
   let pending: PendingEnd | undefined
+  let heldBlur: HeldBlur | undefined
+  /** 撤回之后正让浏览器了结组字的输入框：它给的结束不交给 SDK，SDK 已经收到补的那一个 */
+  let abandoning: EventTarget | undefined
   let disposed = false
 
   const guarded = (run: () => void): void => {
@@ -116,6 +139,48 @@ export function normalizeImeEvents(view: Window, options: ImeNormalizeOptions): 
     ours.add(event)
     target.dispatchEvent(event)
   }
+
+  /** 还在组字的，替浏览器给 SDK 一个结束：data 与最后一次 update 相同时写进去的文字留着，为空时由 SDK 撤回 */
+  const endComposition = (data: string): void => {
+    const target = composing
+    if (target === undefined)
+      return
+    composing = undefined
+    lastUpdate = ''
+    supply(target, 'compositionend', data)
+  }
+
+  /** 撤回之后，让浏览器也了结它在 target 里的组字（见文件头）。键盘焦点不在这里时不动：选区是别处的，焦点移走时已经了结 */
+  const abandonInBrowser = (target: EventTarget): void => {
+    const selection = view.getSelection()
+    if (selection === null || !(target instanceof Node) || target !== view.document.activeElement)
+      return
+    abandoning = target
+    try {
+      selection.removeAllRanges()
+    }
+    finally {
+      abandoning = undefined
+    }
+    selection.collapse(target, 0)
+  }
+
+  const dropBlur = (): void => {
+    heldBlur?.cancel()
+    heldBlur = undefined
+  }
+
+  /** 组字的结束（原生的、补发的）到了 SDK 之后，冒泡回窗口：有扣着的失焦，等它收完（只经过微任务）再补 */
+  const onEnded = (event: Event): void => guarded(() => {
+    if (heldBlur === undefined || heldBlur.target !== event.target)
+      return
+    const { target } = heldBlur
+    const cancel = schedule(() => guarded(() => {
+      heldBlur = undefined
+      target.dispatchEvent(new FocusEvent('blur', { composed: true }))
+    }))
+    heldBlur = { target, cancel }
+  })
 
   /** 补发待发的 compositionend（没有时什么也不做）：先清掉待发，补发时再到来的事件不会再补一次 */
   const flush = (): void => {
@@ -176,6 +241,10 @@ export function normalizeImeEvents(view: Window, options: ImeNormalizeOptions): 
   const onComposition = (event: Event): void => guarded(() => {
     if (ours.has(event))
       return
+    if (abandoning !== undefined && event.target === abandoning) {
+      event.stopImmediatePropagation()
+      return
+    }
     flush()
     if (!(event instanceof CompositionEvent) || !options.isDocInput(event.target))
       return
@@ -216,6 +285,36 @@ export function normalizeImeEvents(view: Window, options: ImeNormalizeOptions): 
       flush()
   })
 
+  /** 组字途中失焦（见文件头）：键盘焦点还在输入框上，只是窗口失去焦点，先扣下；真的移走了，先了结这次组字，再放行。没有在组字的原样放行 */
+  const onBlur = (event: Event): void => guarded(() => {
+    const { target } = event
+    if (target === null || target !== composing)
+      return
+    if (target === view.document.activeElement) {
+      event.stopImmediatePropagation()
+      heldBlur = { target, cancel: () => {} }
+    }
+    else {
+      view.getSelection()?.removeAllRanges()
+      endComposition(lastUpdate)
+    }
+  })
+
+  /** 窗口回来了：组字还没有结束的，SDK 不必知道走开过；已经结束、还没有补的，不再补失焦 */
+  const onFocus = (event: Event): void => guarded(() => {
+    if (event.target !== heldBlur?.target)
+      return
+    if (event.target === composing)
+      event.stopImmediatePropagation()
+    dropBlur()
+  })
+
+  /** 组字途中按下离开编辑的控件：不让键盘焦点移走（见文件头） */
+  const onMouseDown = (event: Event): void => guarded(() => {
+    if (composing !== undefined && event.target instanceof Element && event.target.closest(`[${LEAVES_EDITING}]`) !== null)
+      event.preventDefault()
+  })
+
   const onVisibility = (): void => guarded(() => {
     if (view.document.visibilityState === 'hidden')
       flush()
@@ -224,10 +323,14 @@ export function normalizeImeEvents(view: Window, options: ImeNormalizeOptions): 
   const listeners: readonly (readonly [string, (event: Event) => void])[] = [
     ...COMPOSITION_EVENTS.map(type => [type, onComposition] as const),
     ...FLUSH_EVENTS.map(type => [type, onFlushEvent] as const),
+    ['blur', onBlur],
+    ['focus', onFocus],
+    ['mousedown', onMouseDown],
     ['visibilitychange', onVisibility],
   ]
   for (const [type, listener] of listeners)
     view.addEventListener(type, listener, { capture: true })
+  view.addEventListener('compositionend', onEnded)
 
   return {
     settle: () => guarded(flush),
@@ -236,17 +339,18 @@ export function normalizeImeEvents(view: Window, options: ImeNormalizeOptions): 
       const target = composing
       if (target === undefined)
         return
-      composing = undefined
-      lastUpdate = ''
-      supply(target, 'compositionend', '')
+      endComposition('')
+      abandonInBrowser(target)
     }),
     dispose() {
       if (disposed)
         return
       disposed = true
+      dropBlur()
       guarded(flush)
       for (const [type, listener] of listeners)
         view.removeEventListener(type, listener, { capture: true })
+      view.removeEventListener('compositionend', onEnded)
     },
   }
 }
