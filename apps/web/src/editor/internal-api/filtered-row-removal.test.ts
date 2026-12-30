@@ -20,6 +20,7 @@ import { editorIdentityOverride } from '../identity/editor-authz-io.service.ts'
 import { SHEET_ZH_CN } from '../profile/locale.ts'
 import { removeRowsAroundFiltered } from './filtered-row-removal.ts'
 import { injectorOf } from './injector.ts'
+import { disposalSafeLocaleOverride } from './locale-service.ts'
 
 const BOOK = 'book'
 const SHEET = 'sheet'
@@ -64,7 +65,8 @@ interface Opened {
 }
 
 async function openFiltered({ rows = ROWS, filtered = FILTERED, filterEnd = rows - 1, installed = true }: Opened = {}) {
-  const univer = new Univer({ locale: LocaleType.ZH_CN, locales: { [LocaleType.ZH_CN]: SHEET_ZH_CN }, override: editorIdentityOverride('edit') })
+  // 语言服务同产品（UR-029）：关掉时还有一轮没算完的话，公式插件的进度计时器随后到点，SDK 自己的那个会抛出没人接住的异常
+  const univer = new Univer({ locale: LocaleType.ZH_CN, locales: { [LocaleType.ZH_CN]: SHEET_ZH_CN }, override: [...editorIdentityOverride('edit'), ...disposalSafeLocaleOverride()] })
   opened.push(univer)
   for (const plugin of [UniverRenderEnginePlugin, UniverDrawingPlugin, UniverFormulaEnginePlugin, UniverSheetsPlugin, UniverSheetsFormulaPlugin, UniverSheetsFilterPlugin, UniverSheetsNotePlugin, UniverDataValidationPlugin, UniverSheetsDataValidationPlugin, UniverSheetsDrawingPlugin])
     univer.registerPlugin(plugin as typeof UniverSheetsPlugin)
