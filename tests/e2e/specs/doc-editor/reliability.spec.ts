@@ -19,7 +19,7 @@ import { expect, test } from '../../support/fixtures.ts'
 import { currentLocalKey, diskSnapshot, readLocalDisk } from '../../support/local-draft.ts'
 import { openLogoutPreview } from '../../support/logout.ts'
 import { loginThroughApi } from '../../support/session.ts'
-import { closeWithoutRelease, confirmRecovery, copiedDocumentId, disconnectTab, EDITOR_TEST_TIMEOUT, enterEditing, lostNotice, openAndEnterEditing, openReader, requestEditButton, requestPrompt, saveAndWait, savedContent, saveStatus, statusRegion, takeOverHere, waitForEditorAccess } from '../../support/sheet.ts'
+import { closeWithoutRelease, confirmRecovery, copiedDocumentId, disconnectTab, EDITOR_TEST_TIMEOUT, enterEditing, lostNotice, openAndEnterEditing, openReader, requestEditButton, requestPrompt, saveAfterLosingLease, saveAndWait, savedContent, saveStatus, statusRegion, takeOverHere, waitForEditorAccess } from '../../support/sheet.ts'
 
 test.describe.configure({ timeout: EDITOR_TEST_TIMEOUT })
 test.use({ viewport: DOC_VIEWPORT })
@@ -301,8 +301,7 @@ test.describe('US-M6-15 文字文档的可靠性（M6-P5）', { tag: '@test-buil
     await expectTypingAt(anotherDevice, await toParagraphEnd(anotherDevice), '接手的人写的')
     await saveAndWait(anotherDevice)
 
-    await asleep.reconnect()
-    await page.keyboard.press('ControlOrMeta+s')
+    await saveAfterLosingLease(page, documentId, asleep.reconnect)
     const lost = lostNotice(page)
     await expect(lost).toContainText('本页的修改没有保存：可以另存为副本，或者放弃这些修改。')
     await waitForEditorAccess(page, 'read', 'steady')

@@ -661,6 +661,18 @@ export async function disconnectTab(page: Page): Promise<{ readonly reconnect: (
   }
 }
 
+/**
+ * disconnectTab 断开的一页，编辑权已经被别人接手：恢复（reconnect）之后按保存，等到服务器告诉它（409）。
+ * 恢复之后不是当即就问：页面按 2、4、8……秒的间隔重试，断开得越久等得越久，光这一段就可能超过断言默认的 5 秒
+ * （M6-P6 实施记录，托管 Mac #33 的 conflict.spec.ts）。失去编辑权的说明从得知的这一刻起，照断言自己的时限等
+ */
+export async function saveAfterLosingLease(page: Page, documentId: string, reconnect: () => Promise<void>): Promise<void> {
+  await Promise.all([
+    page.waitForResponse(response => response.status() === 409 && new URL(response.url()).pathname.startsWith(`/api/documents/${documentId}/`), { timeout: 60_000 }),
+    reconnect().then(async () => page.keyboard.press('ControlOrMeta+s')),
+  ])
+}
+
 /** 拨钟的一步（毫秒）：远小于页面给编辑权请求设的 10 秒时限（editor-api.ts 的 LEASE_REQUEST_TIMEOUT_MS） */
 const LEASE_CLOCK_STEP_MS = 500
 
