@@ -6,6 +6,7 @@ import { expect, test } from '../../support/fixtures.ts'
 import { S3_WAITER_STEPS, selftestScene, serverProblemsOf } from '../../support/selftest-plan.ts'
 import { reportOf, startSelftest } from '../../support/selftest-run.ts'
 import { runWaiterVariant, waiterVariantReceipt } from '../../support/selftest-waiter-variants.ts'
+import { cancelRequestButton, statusRegion } from '../../support/sheet.ts'
 
 async function visibility(page: Page, value: DocumentVisibilityState): Promise<void> {
   await page.evaluate((value) => {
@@ -17,6 +18,21 @@ async function visibility(page: Page, value: DocumentVisibilityState): Promise<v
 async function prepareCalibration(page: Page, cancelled: boolean): Promise<void> {
   if (cancelled)
     await page.clock.install()
+}
+
+/**
+ * DEF-172：协作者已经看到请求，本页可能还没收到回复，或还在等下一次检查。
+ * 先等到页面自检 request.waiter.send 要看的按钮和说明。它每 50 ms 看一次等待状态和界面，
+ * 前两个检查周期按原顺序执行计时器，再跳过余下的时间。这样不会把十分钟都算进发送检查的 15 秒。
+ */
+async function advanceWaiterIdle(page: Page, ms: number): Promise<void> {
+  await Promise.all([
+    expect(cancelRequestButton(page)).toBeVisible(),
+    expect(statusRegion(page)).toHaveText(/^已请求编辑，等待/),
+  ])
+  const checks = 2 * 50
+  await page.clock.runFor(checks)
+  await page.clock.fastForward(ms - checks)
 }
 
 for (const definition of S3_WAITER_STEPS) {
@@ -34,7 +50,7 @@ for (const definition of S3_WAITER_STEPS) {
       show: async () => visibility(page, 'visible'),
       report: async until => reportOf(delivered, Math.max(1, until - Date.now())),
     }
-    const run = await runWaiterVariant({ origin: e2eOrigin(), documentId: step.documentId, holder: scene.peer, waiter: scene.author, stage, deadline: Date.now() + 280_000 }, cancelled ? 'request-waiter-cancelled' : 'request-waiter-expired', cancelled ? { mode: 'clock-calibration', advanceIdle: async ms => page.clock.fastForward(ms) } : { mode: 'native' })
+    const run = await runWaiterVariant({ origin: e2eOrigin(), documentId: step.documentId, holder: scene.peer, waiter: scene.author, stage, deadline: Date.now() + 280_000 }, cancelled ? 'request-waiter-cancelled' : 'request-waiter-expired', cancelled ? { mode: 'clock-calibration', advanceIdle: async ms => advanceWaiterIdle(page, ms) } : { mode: 'native' })
     await testInfo.attach('waiter-variant-evidence', { body: JSON.stringify(waiterVariantReceipt(run), null, 2), contentType: 'application/json' })
     expect(run.judgement.problems).toEqual([])
     expect((await serverProblemsOf(step, run.report?.path)).problems).toEqual([])
