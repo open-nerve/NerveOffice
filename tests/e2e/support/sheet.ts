@@ -405,9 +405,19 @@ function cellPoint(a1: string): { x: number, y: number } {
   }
 }
 
-/** 点击单元格 */
+/** 每个页面上一次点的是哪一格、有没有挪开 */
+const lastClicks = new WeakMap<Page, { readonly a1: string, readonly isShifted: boolean }>()
+
+/**
+ * 点击单元格。接连点同一格时，第二次往左挪几个像素，还在这一格里：SDK 把 500 毫秒内、相距不到 2 像素的两次点击当成双击，
+ * 会打开编辑框，接着键入的字跟在原来的内容后面
+ */
 export async function selectCell(page: Page, a1: string, options: { button?: 'left' | 'right' } = {}): Promise<void> {
-  await sheetCanvas(page).click({ button: options.button, position: cellPoint(a1) })
+  const last = lastClicks.get(page)
+  const isShifted = last?.a1 === a1 && !last.isShifted
+  lastClicks.set(page, { a1, isShifted })
+  const { x, y } = cellPoint(a1)
+  await sheetCanvas(page).click({ button: options.button, position: { x: isShifted ? x - 8 : x, y } })
 }
 
 /** 鼠标移到单元格上（例如让批注的浮层弹出来）。force 的含义同 openCellEditor */
