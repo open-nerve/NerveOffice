@@ -25,6 +25,7 @@ import { applyAutosaveMode, autosaveModeScript } from './autosave.ts'
 import { watchContextCloseDiagnostic } from './context-close-diagnostic.ts'
 import { createViolationLog, isLeavingImageRequest } from './csp-violations.ts'
 import { prepareFirstPages } from './first-navigation.ts'
+import { noteFrozenPages } from './frozen-page.ts'
 import { isLoginPopupTarget, watchLoginPopupDiagnostic } from './login-popup-diagnostic.ts'
 import { watchPageErrors } from './page-errors.ts'
 import { profileDirFor } from './persistent-profile.ts'
@@ -179,6 +180,7 @@ export const test = base.extend<{ cspViolations: CspViolations, pageErrors: Page
     }
     finally {
       diagnostic?.stop()
+      await noteFrozenPages(persistent, profile, testInfo)
       try {
         await persistent.close()
       }
@@ -205,24 +207,27 @@ export const test = base.extend<{ cspViolations: CspViolations, pageErrors: Page
   /** 再开一台设备（见 NewDevice）：每次调用一个新的浏览器上下文，用例结束时一起关闭 */
   newDevice: async ({ browser, browserName, playwright, webkitStorage, cspViolations, pageErrors, autosave }, provide, testInfo) => {
     const { baseURL, ignoreHTTPSErrors, locale, timezoneId } = testInfo.project.use
-    const contexts: BrowserContext[] = []
+    const devices: { readonly context: BrowserContext, readonly profile: string | undefined }[] = []
     await provide(async () => {
       const options = { baseURL, ignoreHTTPSErrors, locale, timezoneId }
-      const profile = browserName === 'webkit' && webkitStorage === 'persistent' ? profileDirFor(testInfo, `device-${contexts.length}`) : undefined
+      const profile = browserName === 'webkit' && webkitStorage === 'persistent' ? profileDirFor(testInfo, `device-${devices.length}`) : undefined
       const context = profile !== undefined
         ? await playwright.webkit.launchPersistentContext(profile, options)
         : await browser.newContext(options)
       if (profile !== undefined)
         await isolateWebkitStorage(context, profile, testInfo)
       prepareFirstPages(context, testInfo)
-      contexts.push(context)
+      devices.push({ context, profile })
       await cspViolations.watch(context)
       pageErrors.watch(context)
       await chooseAutosave(context, autosave)
       return context.newPage()
     })
-    for (const context of contexts)
+    for (const { context, profile } of devices) {
+      if (profile !== undefined)
+        await noteFrozenPages(context, profile, testInfo)
       await context.close()
+    }
   },
   pageErrors: [async ({ context }, use) => {
     const collector = pageErrorCollector()
