@@ -4,7 +4,7 @@ import type { DraftKey } from '../../support/outbox-probe.ts'
 import type { Workbook } from '../../support/sheet.ts'
 import { randomUUID } from 'node:crypto'
 import { acquiredEditLeaseSchema } from '@nerve-office/contracts'
-import { recordWrites, saveParam } from '../../support/autosave.ts'
+import { holdAutosave, recordWrites, saveParam } from '../../support/autosave.ts'
 import { mirrorDigests } from '../../support/cleanup-fault.ts'
 import { CURRENT_CLIENT } from '../../support/client-format.ts'
 import { clickNeedingConnection, controlChanged } from '../../support/connection-click.ts'
@@ -21,13 +21,8 @@ import { cellOf, clickToEdit, createSheetThroughApi, EDITOR_TEST_TIMEOUT, enterE
 
 test.describe.configure({ timeout: EDITOR_TEST_TIMEOUT })
 
-/** 核实不了时的说明 */
+/** 核实不了时的说明。断着网时读本机草稿的 Worker 脚本也载得到：Playwright 的 WebKit 从 27.2 起才是这样，26.6 说的是“暂时无法读取本机草稿” */
 const UNREACHABLE = '当前无法连接服务器，本机修改仍保留，联网后可以重新检查'
-
-/** 断着网核实时的说明：Playwright 的 WebKit 这时连读本机草稿的 Worker 脚本也加载不了，说的是读不出来 */
-function offlineReason(browserName: string): string {
-  return browserName === 'webkit' ? '暂时无法读取本机草稿，可以稍后重新检查' : UNREACHABLE
-}
 
 async function documentFor(page: Page, prefix: string) {
   const owner = await createUser(prefix)
@@ -59,6 +54,9 @@ async function failVerification(page: Page, documentId: string, answer: (route: 
 async function goneWhileEditing(page: Page, prefix: string, answer: (route: Route) => Promise<void>) {
   const h = await documentFor(page, prefix)
   await openAndEnterEditing(page, h.documentId, 'steady')
+  // 这一组照常自动保存：写进本机之后约一秒就传上云端、本机随之清掉，看的间隔一长就错过（托管 Mac #28）。要的是没同步的那一份，
+  // 只暂停定时的上传；捕获、写进本机与按保存照常
+  await holdAutosave(page)
   await typeInCell(page, 'A1', '还没同步的')
   await expect.poll(async () => (await readLocalDisk(page, h.key)).draft, { message: '已经存在本机' }).not.toBeNull()
   await actAs(page, 'DELETE', `/api/documents/${h.documentId}`)
@@ -316,6 +314,7 @@ test.describe('US-M4-03 手动恢复与冲突处理', { tag: '@test-build' }, ()
   test('编辑中得知读不到了（文档被删除，保存得到 404）：没同步的那一份当场清掉、说明原因；页面上还是自己写的，可以复制出来', async ({ page }) => {
     const h = await documentFor(page, 'recovery-gone-edit')
     await openAndEnterEditing(page, h.documentId, 'steady')
+    await holdAutosave(page)
     await typeInCell(page, 'A1', '还没同步的')
     await expect.poll(async () => (await readLocalDisk(page, h.key)).draft, { message: '已经存在本机' }).not.toBeNull()
     await expect.poll(async () => (await mirrorDigests(page, h.key)).length, { message: '备份也写了' }).toBeGreaterThan(0)
@@ -330,12 +329,12 @@ test.describe('US-M4-03 手动恢复与冲突处理', { tag: '@test-build' }, ()
   })
 
   // 清掉之前要向服务端核实一次：没有得出结论就不能动原件，也不能从此不管（S9 的独立复核）
-  test('编辑中得知读不到了、核实时断了网：没同步的那一份先留着、说明原因；恢复联网之后当即清掉', async ({ page, context, browserName }) => {
+  test('编辑中得知读不到了、核实时断了网：没同步的那一份先留着、说明原因；恢复联网之后当即清掉', async ({ page, context }) => {
     const h = await goneWhileEditing(page, 'recovery-gone-offline', async (route) => {
       await context.setOffline(true)
       await route.abort('internetdisconnected')
     })
-    await expect(notice(page).getByText(offlineReason(browserName))).toBeVisible()
+    await expect(notice(page).getByText(UNREACHABLE)).toBeVisible()
     expect((await readLocalDisk(page, h.key)).draft, '没有核实就不动').not.toBeNull()
     await h.verification.restore()
     await context.setOffline(false)

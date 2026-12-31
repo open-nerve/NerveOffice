@@ -11,6 +11,7 @@ import type { CspViolations, PageErrors } from './fixtures.ts'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import process from 'node:process'
+import { openOwnPage, prepareFirstPages } from './first-navigation.ts'
 import { isolateWebkitStorage } from './webkit-storage.ts'
 
 /** 用例的夹具：另开的上下文同样挂上 CSP 违规与页面错误的收集 */
@@ -68,6 +69,7 @@ export async function launchPersistentProfile(browserType: BrowserType, testInfo
   const context = await browserType.launchPersistentContext(profile, { channel, baseURL, locale, timezoneId, ignoreHTTPSErrors })
   if (!nativeStorage)
     await isolateWebkitStorage(context, profile, testInfo)
+  prepareFirstPages(context, testInfo)
   await watchers.cspViolations.watch(context)
   watchers.pageErrors.watch(context)
   return context
@@ -75,7 +77,11 @@ export async function launchPersistentProfile(browserType: BrowserType, testInfo
 
 /** 持久上下文开着时自带的那一页（没有就新开一页） */
 export async function firstPage(context: BrowserContext): Promise<Page> {
-  return context.pages()[0] ?? context.newPage()
+  const own = context.pages()[0]
+  if (own === undefined)
+    return context.newPage()
+  await openOwnPage(context, own)
+  return own
 }
 
 /**

@@ -1,7 +1,7 @@
 // US-M6-04、US-M6-11 有合并的格子的表格（M6-P4 S11 spec §7）：从网页粘来的表格里常有合并的表头，SDK 1.0.1 增删行列、Tab 都不认它。
 // 走真实的右键菜单与按键：合并的范围随着行列变大变小，剩下的格子里的字一个不丢，新的格子点得进去、打得了字；每一步撤销重做；保存重开一致。
 // S7 另加 SDK 补丁的用例（UR-080）：选中碰到合并的几格时，退格、剪切、复制、加粗、粘贴都按画出来的几格；最后一格被合并掉的表格，从外面拖过去、
-// 全选都选得中，复制出去不会少了它；方向键照旧跳过被合并掉的格子。
+// 全选都选得中，复制出去不会少了它；方向键照旧跳过被合并掉的格子。P6 另加：选中整行、整张表格，贴的东西什么也不剩时，表格不能被删掉。
 // 各种位置的组合在单元测试里（apps/web/src/editor/doc-tables/）。
 // 用到探针与测试构建：标签 @test-build
 import type { Page } from '@playwright/test'
@@ -9,6 +9,7 @@ import { DOC_TABLE_TOKENS } from '@nerve-office/contracts'
 import { clickAt, openDoc, QUIET_MS, stream, wait } from '../../support/doc-editing.ts'
 import { bodyOf, expectSavedAndReopened, stylesOf } from '../../support/doc-format.ts'
 import { redoByShortcut, undoByShortcut } from '../../support/doc-ime.ts'
+import { docMessages, recordDocMessages } from '../../support/doc-messages.ts'
 import { copySelected, recordClipboard } from '../../support/doc-paste.ts'
 import { docSnapshot, docViewState, setDocSelection } from '../../support/doc-probe.ts'
 import { pasteIntoDoc } from '../../support/doc-read-only.ts'
@@ -45,6 +46,17 @@ async function openWithTable(page: Page, prefix: string, html = TABLE): Promise<
 
 async function drawn(page: Page): Promise<string[][]> {
   return drawnTable(await docSnapshot(page))
+}
+
+/** 撤销一次回到 before，重做一次回到 after（画出来的样子） */
+async function expectOneStep(page: Page, before: string[][], after: string[][]): Promise<void> {
+  await wait(page, QUIET_MS)
+  await undoByShortcut(page)
+  await expect.poll(async () => drawn(page), { message: '一步撤销' }).toEqual(before)
+  await wait(page, QUIET_MS)
+  await redoByShortcut(page)
+  await expect.poll(async () => drawn(page), { message: '重做回来' }).toEqual(after)
+  await wait(page, QUIET_MS)
 }
 
 /** text 所在的格子里的偏移，在它的字后面 */
@@ -126,13 +138,13 @@ test.describe('US-M6-04 有合并的格子的表格（M6-P4 S11）@test-build', 
     await expectSavedAndReopened(page, documentId)
   })
 
-  test('US-M6-04 拖着选中碰到合并的几格，删除行、删除列：画出来的几行、几列都删；保存重开一致', async ({ page }) => {
+  test('US-M6-04 拖着选中碰到合并的几格，删除行、删除列：画出来的几行、几列都删，各一步撤销重做；保存重开一致', async ({ page }) => {
     const documentId = await openWithTable(page, 'merges-drag')
     // 从丙拖到甲：画出来是两整行
     const rows = await dragAcrossCells(page, await after(page, '丙'), await after(page, '甲'))
     await openCellMenu(page, rows, ['表格删除', '删除行'])
     await expect.poll(async () => drawn(page)).toEqual([['标题', '←', '←'], ['己', '庚', '←']])
-    await wait(page, QUIET_MS)
+    await expectOneStep(page, DRAWN, [['标题', '←', '←'], ['己', '庚', '←']])
     await undoByShortcut(page)
     await expect.poll(async () => drawn(page)).toEqual(DRAWN)
     await wait(page, QUIET_MS)
@@ -140,10 +152,11 @@ test.describe('US-M6-04 有合并的格子的表格（M6-P4 S11）@test-build', 
     const columns = await dragAcrossCells(page, await after(page, '丁'), await after(page, '甲'))
     await openCellMenu(page, columns, ['表格删除', '删除列'])
     await expect.poll(async () => drawn(page)).toEqual([['标题'], ['丙'], ['戊'], ['庚']])
+    await expectOneStep(page, DRAWN, [['标题'], ['丙'], ['戊'], ['庚']])
     await expectSavedAndReopened(page, documentId)
   })
 
-  test('US-M6-04 Tab 依次走过看得见的格子，合并掉的跳过；最后一格再按在下面插入一行，接着打字；Shift+Tab 往回走', async ({ page }) => {
+  test('US-M6-04 Tab 依次走过看得见的格子，合并掉的跳过；最后一格再按在下面插入一行，一步撤销重做，接着打字；Shift+Tab 往回走；保存重开一致', async ({ page }) => {
     const documentId = await openWithTable(page, 'merges-tab')
     await setDocSelection(page, '标题', 2)
     await wait(page, QUIET_MS)
@@ -154,10 +167,11 @@ test.describe('US-M6-04 有合并的格子的表格（M6-P4 S11）@test-build', 
       await page.keyboard.type(String(index))
       await wait(page, QUIET_MS)
     }
-    expect(await drawn(page)).toEqual([['标题', '←', '←'], ['1', '2', '3'], ['↑', '4', '5'], ['6', '7', '←']])
+    const walked = [['标题', '←', '←'], ['1', '2', '3'], ['↑', '4', '5'], ['6', '7', '←']]
+    expect(await drawn(page)).toEqual(walked)
     await page.keyboard.press('Tab')
     await expect.poll(async () => drawn(page), { message: '最后一格再按：下面插入一行' }).toHaveLength(5)
-    await wait(page, QUIET_MS)
+    await expectOneStep(page, walked, await drawn(page))
     await page.keyboard.type('8')
     await expect.poll(async () => (await drawn(page))[4]).toEqual(['8', '', ''])
     await wait(page, QUIET_MS)
@@ -227,7 +241,7 @@ test.describe('US-M6-04 选中的几格碰到合并的格子（M6-P4 S7，UR-080
     await expect.poll(async () => drawn(page), { message: '选中的是标题到甲占的三行，不是标题自己的字' }).toEqual([['己', '庚', '←']])
   })
 
-  test('US-M6-04 退格、剪切、复制、加粗、粘贴：都按画出来的几格，一步撤销；保存重开一致', async ({ page }) => {
+  test('US-M6-04 退格、剪切、复制、加粗、粘贴：都按画出来的几格，一步撤销、一步重做；保存重开一致', async ({ page }) => {
     const documentId = await openWithTable(page, 'merges-select')
     await recordClipboard(page)
 
@@ -235,9 +249,9 @@ test.describe('US-M6-04 选中的几格碰到合并的格子（M6-P4 S7，UR-080
       await selectMerged(page)
       await page.keyboard.press('Backspace')
       await expect.poll(async () => drawn(page)).toEqual(EMPTIED)
-      await wait(page, QUIET_MS)
+      await expectOneStep(page, DRAWN, EMPTIED)
       await undoByShortcut(page)
-      await expect.poll(async () => drawn(page), { message: '一步撤销' }).toEqual(DRAWN)
+      await expect.poll(async () => drawn(page)).toEqual(DRAWN)
     })
 
     await test.step('复制、剪切：带走的也是这几格', async () => {
@@ -247,18 +261,18 @@ test.describe('US-M6-04 选中的几格碰到合并的格子（M6-P4 S7，UR-080
       expect(await drawn(page), '复制不改正文').toEqual(DRAWN)
       await pressUniverShortcut(page, 'X')
       await expect.poll(async () => drawn(page), { message: '剪切' }).toEqual(EMPTIED)
-      await wait(page, QUIET_MS)
+      await expectOneStep(page, DRAWN, EMPTIED)
       await undoByShortcut(page)
-      await expect.poll(async () => drawn(page), { message: '一步撤销' }).toEqual(DRAWN)
+      await expect.poll(async () => drawn(page)).toEqual(DRAWN)
     })
 
     await test.step('粘贴文字：换掉这几格，写进第一格', async () => {
       await selectMerged(page)
       await pasteIntoDoc(page, { text: '新' })
       await expect.poll(async () => (await drawn(page)).map(row => row.map(text => text.trim()))).toEqual([['标题', '←', '←'], ['新', '', '丙'], ['↑', '', '戊'], ['己', '庚', '←']])
-      await wait(page, QUIET_MS)
+      await expectOneStep(page, DRAWN, await drawn(page))
       await undoByShortcut(page)
-      await expect.poll(async () => drawn(page), { message: '一步撤销' }).toEqual(DRAWN)
+      await expect.poll(async () => drawn(page)).toEqual(DRAWN)
     })
 
     await test.step('加粗：只有这几格；接着再按一次，还是这几格', async () => {
@@ -317,6 +331,30 @@ test.describe('US-M6-04 选中的几格碰到合并的格子（M6-P4 S7，UR-080
       await expect.poll(async () => (await stream(page)).split('一').length - 1, { message: '两张表格' }).toBe(2)
     })
 
+    await expectSavedAndReopened(page, documentId)
+  })
+})
+
+test.describe('US-M6-11 选中整行、整张表格再粘贴@test-build', () => {
+  test('US-M6-11 贴的东西清洗之后什么也不剩（几段都只有别处的图片）：表格原样留着，说明没有可以粘贴的；保存重开一致', async ({ page }) => {
+    const grid = [['甲', '乙'], ['丙', '庚']]
+    const documentId = await openWithTable(page, 'merges-paste-nothing', '<table><tr><td>甲</td><td>乙</td></tr><tr><td>丙</td><td>庚</td></tr></table>')
+    expect(await drawn(page)).toEqual(grid)
+    const before = await stream(page)
+    await recordDocMessages(page)
+    const pictures = Array.from({ length: 3 }).fill('<p><img src="https://third.example/a.png" width="90" height="90"></p>').join('<p><br></p>')
+    for (const [index, [name, last]] of ([['整行', '乙'], ['整张表格', '庚']] as const).entries()) {
+      await test.step(name, async () => {
+        await wait(page, QUIET_MS)
+        await dragAcrossCells(page, await after(page, '甲'), await after(page, last))
+        await wait(page, QUIET_MS)
+        await pasteIntoDoc(page, { html: pictures, text: '' })
+        await expect.poll(async () => (await docMessages(page)).length, { message: '粘贴做完，说了一次' }).toBe(index + 1)
+        expect(await stream(page), '正文没有变').toBe(before)
+        expect(await drawn(page), '表格还在').toEqual(grid)
+        expect((await docMessages(page)).at(-1)).toContain('没有可以粘贴的内容')
+      })
+    }
     await expectSavedAndReopened(page, documentId)
   })
 })

@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto'
 import { constants, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { open } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { z } from 'zod'
 import { materialFilePath, materialFileSchema, noticeIndexSchema, sourceManifestSchema, uniqueMaterialPaths, validateNativeMaterials, validateNativeMetadata } from './native-image-materials.ts'
 
@@ -21,6 +22,25 @@ export interface BundleOptions {
   readonly output: string
   readonly cache: string
   readonly fetcher?: typeof fetch
+  /** 再试之前等一会儿（毫秒） */
+  readonly pause?: (ms: number) => Promise<unknown>
+  /** 再试之前说一句，写进构建日志 */
+  readonly note?: (text: string) => void
+}
+
+/** 一份原件最多下几次 */
+const DOWNLOAD_ATTEMPTS = 3
+/** 第一次再试之前等多久（毫秒），之后加倍 */
+const RETRY_DELAY_MS = 2_000
+
+/** 网络或对方服务器一时出错，换一次还可能成；下到的东西不对（大小、摘要）与 4xx 不是这一种，当场拒绝 */
+class TransientFailure extends Error {
+  readonly reason: unknown
+
+  constructor(reason: unknown) {
+    super('材料下载一时没成')
+    this.reason = reason
+  }
 }
 
 function hasCode(error: unknown, code: string): boolean {
@@ -102,26 +122,65 @@ async function* responseChunks(response: Response): AsyncIterable<Uint8Array> {
   const reader = response.body.getReader()
   try {
     while (true) {
-      const next = await reader.read()
+      const next = await transient(async () => reader.read())
       if (next.done)
         return
       yield next.value
     }
   }
   finally {
-    await reader.cancel()
+    // 已经出错的流，取消时会把同一个错误再抛一次，盖掉上面标好的
+    await reader.cancel().catch(() => {})
     reader.releaseLock()
   }
 }
 
-async function download(source: NativeSource, path: string, fetcher: typeof fetch): Promise<void> {
+/** 做一件连着网络的事，出错时标成一时的 */
+async function transient<T>(work: () => Promise<T>): Promise<T> {
+  try {
+    return await work()
+  }
+  catch (error) {
+    throw new TransientFailure(error)
+  }
+}
+
+/** 构建日志里的原因：Node 的 fetch 只说 fetch failed，连接的错误码在 cause 里 */
+function describeReason(reason: unknown): string {
+  if (!(reason instanceof Error))
+    return '未知原因'
+  const code = reason.cause instanceof Error && 'code' in reason.cause && typeof reason.cause.code === 'string' ? `（${reason.cause.code}）` : ''
+  return `${reason.message}${code}`
+}
+
+/** 构建镜像要下约 380 份原件，碰上一次断网就整个失败（线上 #134）：一时出错的隔一会儿再试，次数有限，最后一次的原因照原样报出 */
+async function download(source: NativeSource, path: string, { fetcher = fetch, pause = sleep, note = () => {} }: BundleOptions): Promise<void> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      await downloadOnce(source, path, fetcher)
+      return
+    }
+    catch (error) {
+      if (!(error instanceof TransientFailure))
+        throw error
+      if (attempt === DOWNLOAD_ATTEMPTS)
+        throw error.reason instanceof Error ? error.reason : error
+      const delay = RETRY_DELAY_MS * 2 ** (attempt - 1)
+      note(`材料下载没成，${delay / 1000} 秒之后再试（${source.path}，第 ${attempt} 次）：${describeReason(error.reason)}`)
+      await pause(delay)
+    }
+  }
+}
+
+async function downloadOnce(source: NativeSource, path: string, fetcher: typeof fetch): Promise<void> {
   let url = source.url
   const signal = AbortSignal.timeout(120_000)
   for (let redirects = 0; redirects <= 8; redirects += 1) {
     const parsed = new URL(url)
     if (parsed.protocol !== 'https:' || parsed.username !== '' || parsed.password !== '')
       throw new Error('材料来源及重定向只接受不带凭据的 HTTPS')
-    const response = await fetcher(url, { redirect: 'manual', signal })
+    const target = url
+    const response = await transient(async () => fetcher(target, { redirect: 'manual', signal }))
     if ([301, 302, 303, 307, 308].includes(response.status)) {
       await response.body?.cancel()
       const location = response.headers.get('location')
@@ -132,7 +191,8 @@ async function download(source: NativeSource, path: string, fetcher: typeof fetc
     }
     if (!response.ok) {
       await response.body?.cancel()
-      throw new Error(`材料下载失败：${source.path} HTTP ${response.status}`)
+      const failure = new Error(`材料下载失败：${source.path} HTTP ${response.status}`)
+      throw response.status >= 500 ? new TransientFailure(failure) : failure
     }
     await checkStream(responseChunks(response), source, path)
     return
@@ -151,7 +211,7 @@ async function sourcePath(input: NativeMaterials, source: NativeSource, options:
       throw error
   }
   const path = destination(options.cache, source.path)
-  await download(source, path, options.fetcher ?? fetch)
+  await download(source, path, options)
   return path
 }
 

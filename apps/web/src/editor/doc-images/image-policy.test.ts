@@ -101,6 +101,8 @@ function open(dataStream = '甲乙丙\r\n', count = 1) {
   const commands = injector.get(ICommandService)
   const sdk = vi.fn(() => true)
   commands.registerCommand({ id: DOC_IMAGE_COMMANDS.start, type: CommandType.COMMAND, handler: sdk })
+  const closeCrop = vi.fn((_accessor: unknown, _params?: object) => true)
+  commands.registerCommand({ id: 'sheet.operation.close-image-crop', type: CommandType.OPERATION, handler: closeCrop })
 
   const selections = injector.get(DocSelectionManagerService)
   const select = (start: number, end = start): void => selections.__replaceTextRangesWithNoRefresh({ textRanges: [{ startOffset: start, endOffset: end, collapsed: start === end, segmentId: '', isActive: true }], rectRanges: [], segmentId: '', segmentPage: -1, isEditing: false, style: undefined } as never, { unitId: UNIT, subUnitId: UNIT })
@@ -174,6 +176,7 @@ function open(dataStream = '甲乙丙\r\n', count = 1) {
     container,
     steps,
     sdk,
+    closeCrop,
     select,
     images,
     upload,
@@ -487,7 +490,7 @@ describe('不能插的时候', () => {
   })
 
   it.each([
-    ['cancel', (h: ReturnType<typeof open>) => h.images.cancel()],
+    ['离开编辑', (h: ReturnType<typeof open>) => h.images.settle()],
     ['撤权', (h: ReturnType<typeof open>) => h.changeUser(undefined)],
     ['销毁', (h: ReturnType<typeof open>) => h.images.dispose()],
   ])('上传期间%s：不再插', async (_label, stop) => {
@@ -502,6 +505,15 @@ describe('不能插的时候', () => {
     await new Promise(resolve => setTimeout(resolve, 10))
     expect(h.text()).toBe('甲乙丙\r\n')
     expect(h.failed).not.toHaveBeenCalled()
+  })
+})
+
+describe('离开编辑之前收尾（M6-P6）', () => {
+  it('裁剪框照按回车那样关上：开着的写进文档（没有开着时 SDK 什么也不做），不带“取消”', () => {
+    const h = open()
+    h.images.settle()
+    expect(h.closeCrop).toHaveBeenCalledOnce()
+    expect(h.closeCrop.mock.calls[0]?.[1]).toBeUndefined()
   })
 })
 

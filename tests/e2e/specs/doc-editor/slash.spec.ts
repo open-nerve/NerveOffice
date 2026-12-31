@@ -20,7 +20,7 @@ import { startComposition } from '../../support/composition.ts'
 import { createUser } from '../../support/database.ts'
 import { bodyOf, expectSavedAndReopened } from '../../support/doc-format.ts'
 import { chooseImages } from '../../support/doc-images.ts'
-import { commitGroup, comparableDocContent, composingGroups, dispatchImeGroups, redoByShortcut, safariPunctuationGroups, undoByShortcut } from '../../support/doc-ime.ts'
+import { commitGroup, comparableDocContent, composingGroups, contentWithoutParagraphIds, dispatchImeGroups, redoByShortcut, safariPunctuationGroups, undoByShortcut } from '../../support/doc-ime.ts'
 import { docCanvas, docSnapshot, docViewState, executeDocCommand, focusDoc, setDocSelection } from '../../support/doc-probe.ts'
 import { createRoundtripDocument, uploadRoundtripImages } from '../../support/doc-roundtrip-documents.ts'
 import { convergedTemplate } from '../../support/doc-roundtrip.ts'
@@ -29,7 +29,7 @@ import { expect, test } from '../../support/fixtures.ts'
 import { pressUniverShortcut } from '../../support/keyboard.ts'
 import { nextFrames } from '../../support/read-only.ts'
 import { loginThroughApi } from '../../support/session.ts'
-import { EDITOR_TEST_TIMEOUT, editorSurface, enterEditButton, enterEditing, holdLeaseRelease, openAndEnterEditing, saveStatus, startExitInPlace, waitForEditorAccess } from '../../support/sheet.ts'
+import { createDocumentThroughApi, EDITOR_TEST_TIMEOUT, editorSurface, enterEditButton, enterEditing, holdLeaseRelease, openAndEnterEditing, saveStatus, startExitInPlace, waitForEditorAccess } from '../../support/sheet.ts'
 
 // 打开编辑器的用例：整份 spec 放宽时限（support/sheet.ts 里有实测数字与理由）
 test.describe.configure({ timeout: EDITOR_TEST_TIMEOUT })
@@ -316,12 +316,9 @@ const COMPOSITION_SEQUENCES: readonly { readonly updates: readonly string[], rea
   { updates: ['n', 'ni'], commit: '你' },
 ]
 
-/**
- * 比较用的内容（comparableDocContent），去掉段落的 id：选区不折叠时换成 `/` 要与键入的结果逐项相同，整篇替换时 SDK 给新起的段落随机的 id
- */
-async function contentWithoutParagraphIds(page: Page): Promise<unknown> {
-  const content = comparableDocContent(await docSnapshot(page))
-  return JSON.parse(JSON.stringify(content), (key: string, value: unknown) => (key === 'paragraphId' ? undefined : value)) as unknown
+/** 比较用的内容：选区不折叠时换成 `/` 要与键入的结果逐项相同，整篇替换时 SDK 给新起的段落随机的 id */
+async function replacedContent(page: Page): Promise<unknown> {
+  return contentWithoutParagraphIds(await docSnapshot(page))
 }
 
 /** 全选到整篇：光标放在“正文段落”的开头，按四次全选（SDK 的全选逐级扩大：段落、整篇，到整篇之后不再变，docs-ui 的 DocSelectAllCommand） */
@@ -360,6 +357,9 @@ const TABLE_END = '\u000F'
 
 /** 菜单的一项 */
 type MenuLabel = typeof MENU_LABELS[number]
+
+/** 选了就生效的九项。“插入表格”“插入图片”另经对话框与上传，它们的撤销、重做与重开在 tables.spec.ts、images.spec.ts */
+const DIRECT_LABELS: readonly MenuLabel[] = MENU_LABELS.filter(label => label !== '插入表格' && label !== '插入图片')
 
 /** SDK 的菜单（sdkMenu 交回的） */
 interface SdkMenuState {
@@ -740,6 +740,31 @@ test.describe('US-M6-09 `/` 不吞字与平台菜单（装着输入策略）', {
     expect(await sdkMenu(page)).toEqual(NO_SDK_MENU)
   })
 
+  test('US-M6-09 选了就生效的九项（标题1～5、三种列表、水平分割线）：各撤销一次 `/` 回来、这一段回到原来的样子，重做一次这一项回来；保存重开一致', async ({ page }) => {
+    const documentId = await openDocAll(page, 'slash-redo')
+    for (const label of DIRECT_LABELS) {
+      await test.step(label, async () => {
+        const at = await emptyParagraphAfter(page, '正文段落')
+        const base = await stream(page)
+        const blank = await paragraphFrom(page, at)
+        await page.keyboard.type('/')
+        await expect(slashMenu(page)).toBeVisible()
+        // 键入 `/` 与选这一项之间等过合并历史的间隔：两步分得开
+        await wait(page, QUIET_MS)
+        await chooseByKeys(page, label)
+        await expectItemApplied(page, label, at, base)
+        await wait(page, QUIET_MS)
+        await undoByShortcut(page)
+        await expect.poll(async () => stream(page), { message: '撤销一次：`/` 回来' }).toBe(inserted(base, at, '/'))
+        expect({ ...await paragraphFrom(page, at), startIndex: at }, '这一段回到原来的样子').toEqual(blank)
+        await redoByShortcut(page)
+        await expectItemApplied(page, label, at, base)
+        await wait(page, QUIET_MS)
+      })
+    }
+    await expectSavedAndReopened(page, documentId)
+  })
+
   test('US-M6-09 选一项之后撤销：键入与选之间隔 400 毫秒时，撤销一次 `/` 回来、这一项撤回，再撤销一次 `/` 去掉；立即选时撤销一次全部撤回', async ({ page }) => {
     await openDocAll(page, 'slash-undo')
     expect(await undoAfterPicking(page, QUIET_MS), '隔 400 毫秒').toEqual(['|4', '撤销1:/|原样', '撤销2:|原样'])
@@ -908,6 +933,19 @@ test.describe('US-M6-09 `/` 不吞字与平台菜单（装着输入策略）', {
     expect(await sdkMenu(page)).toEqual(NO_SDK_MENU)
   })
 
+  test('US-M6-09 菜单开着时下一个字只有 input（听写等不经按键与组字的输入）：进正文，菜单随之关上；接着按回车照常换段', async ({ page }) => {
+    await openDocAll(page, 'slash-input-only')
+    const at = await emptyParagraphAfter(page, '正文段落')
+    const before = await stream(page)
+    await page.keyboard.type('/')
+    await expect(slashMenu(page)).toBeVisible()
+    await dispatchImeGroups(page, [[{ type: 'input', inputType: 'insertText', data: 'a', isComposing: false }]])
+    await expect.poll(async () => stream(page), { message: '字进了正文' }).toBe(inserted(before, at, '/a'))
+    await expect(slashMenu(page), '菜单随第二个字关上').toHaveCount(0)
+    await page.keyboard.press('Enter')
+    await expect.poll(async () => stream(page), { message: '回车换段' }).toBe(inserted(before, at, '/a\r'))
+  })
+
   test('US-M6-09 先键入 `/` 再组字，与先键入 a 再组字相比（两种提交顺序）：逐次撤销、重做的样子相同', async ({ page }) => {
     await openDocAll(page, 'slash-menu-undo')
     for (const order of ['chrome', 'webkit'] as const) {
@@ -938,26 +976,51 @@ test.describe('US-M6-09 `/` 不吞字与平台菜单（装着输入策略）', {
         await spot.select(page)
         await page.keyboard.type('/')
         await expect.poll(async () => stream(page), { message: `${spot.name}：键入 \`/\` 换掉选区` }).toBe(spot.typed(original))
-        const typed = await contentWithoutParagraphIds(page)
+        const typed = await replacedContent(page)
         await wait(page, QUIET_MS)
         await undoByShortcut(page)
         await expect.poll(async () => stream(page), { message: `${spot.name}：撤销一次复原` }).toBe(original)
-        const undone = await contentWithoutParagraphIds(page)
+        const undone = await replacedContent(page)
         for (const order of ['chrome', 'webkit'] as const) {
           for (const updates of [['/'], ['/', '/f']]) {
             const label = `${spot.name}：${updates.join(',')} 之后按 ${order} 的顺序提交 \`/\``
             await spot.select(page)
             await composeWithDom(page, { updates, commit: '/', order, dom: 'before' })
-            await expect.poll(async () => contentWithoutParagraphIds(page), { message: `${label}：与键入 \`/\` 相同` }).toEqual(typed)
+            await expect.poll(async () => replacedContent(page), { message: `${label}：与键入 \`/\` 相同` }).toEqual(typed)
             expect(await sdkMenu(page), `${label}：SDK 的菜单不开`).toEqual(NO_SDK_MENU)
             await expect(slashMenu(page), `${label}：平台菜单不开`).toHaveCount(0)
             await wait(page, QUIET_MS)
             await undoByShortcut(page)
-            await expect.poll(async () => contentWithoutParagraphIds(page), { message: `${label}：撤销一次复原（同键入之后撤销）` }).toEqual(undone)
+            await expect.poll(async () => replacedContent(page), { message: `${label}：撤销一次复原（同键入之后撤销）` }).toEqual(undone)
           }
         }
       })
     }
+  })
+
+  test('US-M6-09 全选几个空段落再键入 `/`（SDK 给每一段一个长度为零的选区，当前的那一个看上去只是光标）：与键入 a 一样换掉整篇，两种菜单都不开，撤销一次复原', async ({ page }) => {
+    await loginThroughApi(page, await createUser('slash-empty-all', '作者'))
+    await openAndEnterEditing(page, await createDocumentThroughApi(page, 'doc'), 'steady')
+    await focusDoc(page)
+    await page.keyboard.press('Enter')
+    await page.keyboard.press('Enter')
+    await expect.poll(async () => stream(page), { message: '前提：三个空段落' }).toBe('\r\r\r\n')
+    for (const key of ['a', '/']) {
+      await test.step(key, async () => {
+        await wait(page, QUIET_MS)
+        await pressUniverShortcut(page, 'A')
+        await wait(page, 150)
+        await pressUniverShortcut(page, 'A')
+        await wait(page, 150)
+        await page.keyboard.type(key)
+        await expect.poll(async () => stream(page), { message: '换掉整篇' }).toBe(`${key}\r\n`)
+        await expect(slashMenu(page)).toHaveCount(0)
+        await wait(page, QUIET_MS)
+        await undoByShortcut(page)
+        await expect.poll(async () => stream(page), { message: '撤销一次复原' }).toBe('\r\r\r\n')
+      })
+    }
+    expect(await sdkMenu(page)).toEqual(NO_SDK_MENU)
   })
 
   test('US-M6-09 快速连打：空段落里 `/a`，非空段落里 `a/b`、`x//y`、`/q/`，顺序不乱', async ({ page }) => {
@@ -986,7 +1049,7 @@ test.describe('US-M6-09 `/` 不吞字与平台菜单（装着输入策略）', {
     const typed = await docSnapshot(page)
     const release = await holdLeaseRelease(page, documentId)
     try {
-      // 不经指针开始退出：焦点留在隐藏输入框，也没有菜单之外的 pointerdown（WebKit 上点按钮不移走焦点；空闲释放、被接管时没有点击）
+      // 不经指针开始退出：焦点留在隐藏输入框，也没有菜单之外的 pointerdown（同空闲释放、被接管：没有点击）
       await startExitInPlace(page)
       await expect(editorSurface(page), '退出已经开始：交互屏障挂着').toHaveAttribute('data-editor-state', 'loading')
       await expect(slashMenu(page), '开始退出时菜单关上（输入策略收尾）').toHaveCount(0)

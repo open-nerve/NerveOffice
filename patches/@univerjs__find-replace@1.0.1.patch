@@ -1,8 +1,126 @@
 diff --git a/lib/cjs/index.js b/lib/cjs/index.js
-index 77339b1f4cbf9d3288c34ff56c25cef2aed7b46a..e315b2ab6578d350ca4fff1c8f34aaa880a73965 100644
+index 77339b1f4cbf9d3288c34ff56c25cef2aed7b46a..aff31616b2883f3c25108dace61711bdcc124ba0 100644
 --- a/lib/cjs/index.js
 +++ b/lib/cjs/index.js
-@@ -1813,7 +1813,9 @@ function FindReplaceDialog() {
+@@ -114,10 +114,30 @@ function shouldStateUpdateTriggerResearch(statusUpdate) {
+ 	if (typeof statusUpdate.findBy !== "undefined") return true;
+ 	return false;
+ }
++/** What decides the matches (UR-092). */
++function findConditionsOf(state, findString) {
++	return JSON.stringify([
++		findString,
++		state.findDirection,
++		state.findScope,
++		state.findBy,
++		state.caseSensitive,
++		state.matchesTheWholeCell,
++		state.matchesTheWholeWord
++	]);
++}
+ let FindReplaceModel = class FindReplaceModel extends _univerjs_core.Disposable {
+ 	get searched() {
+ 		return this._findModels.length > 0;
+ 	}
++	/**
++	* The panel no longer shows what the matches on hand were found with. The replace panel searches on demand, so there it is the word being
++	* typed that counts; clearing it there clears `findString` as well. The facade's text finder has no panel and only sets `findString` (UR-092).
++	*/
++	get outdated() {
++		const { findString, inputtingFindString, replaceRevealed } = this._state;
++		return this._searchedConditions !== null && this._searchedConditions !== findConditionsOf(this._state, replaceRevealed && inputtingFindString ? inputtingFindString : findString);
++	}
+ 	constructor(_state, _providers, _univerInstanceService, _commandService) {
+ 		super();
+ 		this._state = _state;
+@@ -126,6 +146,7 @@ let FindReplaceModel = class FindReplaceModel extends _univerjs_core.Disposable
+ 		this._commandService = _commandService;
+ 		_defineProperty(this, "currentMatch$", new rxjs.BehaviorSubject(null));
+ 		_defineProperty(this, "replaceables$", new rxjs.BehaviorSubject([]));
++		_defineProperty(this, "_searchedConditions", null);
+ 		_defineProperty(this, "_findModels", []);
+ 		_defineProperty(this, "_matchingModel", null);
+ 		_defineProperty(this, "_matches", []);
+@@ -135,11 +156,14 @@ let FindReplaceModel = class FindReplaceModel extends _univerjs_core.Disposable
+ 			trailing: true
+ 		})).subscribe(async (stateUpdate) => {
+ 			const state = this._state.state;
+-			if (shouldStateUpdateTriggerResearch(stateUpdate)) {
++			// Only the last update of each 200 ms window arrives here. A search word changed before it went unnoticed, and "replace all" went on
++			// replacing the previous word; judged by the update alone, a search already done with the new word was thrown away, too. Compare with
++			// the conditions of the last search instead (UR-092).
++			if (this._searchedConditions === null ? shouldStateUpdateTriggerResearch(stateUpdate) : this.outdated) {
+ 				if (state.findString !== "" && !state.replaceRevealed) {
+ 					await this._startSearching();
+ 					this._state.changeState({ findCompleted: true });
+-				} else if (stateUpdate.replaceRevealed !== true) this._stopSearching();
++				} else if (this._searchedConditions !== null || stateUpdate.replaceRevealed !== true) this._stopSearching();
+ 			}
+ 		}));
+ 	}
+@@ -166,6 +190,7 @@ let FindReplaceModel = class FindReplaceModel extends _univerjs_core.Disposable
+ 	/** Call this method to start a `searching`. */
+ 	async _startSearching() {
+ 		if (!this._state.findString) return { results: [] };
++		this._searchedConditions = findConditionsOf(this._state, this._state.findString);
+ 		const providers = Array.from(this._providers);
+ 		const findModels = this._findModels = (await Promise.all(providers.map((provider) => provider.find({
+ 			findString: this._state.findString,
+@@ -177,10 +202,14 @@ let FindReplaceModel = class FindReplaceModel extends _univerjs_core.Disposable
+ 			matchesTheWholeCell: this._state.matchesTheWholeCell,
+ 			matchesTheWholeWord: this._state.matchesTheWholeWord
+ 		})))).flat();
++		// The matching model of the previous search is not one of these. Kept when nothing was found, Enter went on to look for the model after it
++		// and never came to an end: the whole page hung (UR-097).
++		this._matchingModel = null;
+ 		this._subscribeToModelsChanges(findModels);
+ 		const newMatches = this._matches = findModels.map((c) => c.getMatches()).flat();
+ 		this.replaceables$.next(newMatches.filter((m) => m.replaceable));
+ 		if (!newMatches.length) {
++			this.currentMatch$.next(null);
+ 			this._state.changeState({
+ 				matchesCount: 0,
+ 				matchesPosition: 0
+@@ -195,6 +224,7 @@ let FindReplaceModel = class FindReplaceModel extends _univerjs_core.Disposable
+ 	_stopSearching() {
+ 		var _this$_currentSearchi;
+ 		this._providers.forEach((provider) => provider.terminate());
++		this._searchedConditions = null;
+ 		this._findModels = [];
+ 		this._matches = [];
+ 		this._matchingModel = null;
+@@ -231,10 +261,12 @@ let FindReplaceModel = class FindReplaceModel extends _univerjs_core.Disposable
+ 		disposables.add((0, _univerjs_core.toDisposable)(matchesUpdateSubscription));
+ 	}
+ 	async replace() {
++		if (this.outdated) this._stopSearching();
+ 		if (!this._matchingModel) return false;
+ 		return this._matchingModel.replace(this._state.replaceString);
+ 	}
+ 	async replaceAll() {
++		if (this.outdated) this._stopSearching();
+ 		const result = await Promise.all(this._findModels.map((m) => m.replaceAll(this._state.replaceString))).then((results) => results.reduce((acc, cur) => {
+ 			acc.success += cur.success;
+ 			acc.failure += cur.failure;
+@@ -621,7 +653,7 @@ let FindReplaceService = class FindReplaceService extends _univerjs_core.Disposa
+ 	}
+ 	moveToNextMatch() {
+ 		if (!this._model) return;
+-		if (this._state.replaceRevealed && !this._model.searched) {
++		if (this._state.replaceRevealed && (!this._model.searched || this._model.outdated)) {
+ 			this._state.changeState({ findString: this._state.inputtingFindString });
+ 			this._model.start();
+ 		} else this._model.moveToNextMatch();
+@@ -629,7 +661,7 @@ let FindReplaceService = class FindReplaceService extends _univerjs_core.Disposa
+ 	}
+ 	moveToPreviousMatch() {
+ 		if (!this._model) return;
+-		if (this._state.replaceRevealed && !this._model.searched) {
++		if (this._state.replaceRevealed && (!this._model.searched || this._model.outdated)) {
+ 			this._state.changeState({ findString: this._state.inputtingFindString });
+ 			this._model.start();
+ 		} else this._model.moveToPreviousMatch();
+@@ -1813,7 +1845,9 @@ function FindReplaceDialog() {
  			var _dialogContainerRef$c;
  			if (event.target && ((_dialogContainerRef$c = dialogContainerRef.current) === null || _dialogContainerRef$c === void 0 ? void 0 : _dialogContainerRef$c.contains(event.target))) setDialogContainerFocus(true);
  			else setDialogContainerFocus(false);
@@ -14,10 +132,128 @@ index 77339b1f4cbf9d3288c34ff56c25cef2aed7b46a..e315b2ab6578d350ca4fff1c8f34aaa8
  		});
  		(_focusRef$current = focusRef.current) === null || _focusRef$current === void 0 || _focusRef$current.focus();
 diff --git a/lib/es/index.js b/lib/es/index.js
-index b261e7b0c7ee4a95bf2c62d380cc08a2ab0101e9..9c8fbf0a4bcf245b1f9b2f607813c3b9f372a4da 100644
+index b261e7b0c7ee4a95bf2c62d380cc08a2ab0101e9..5ad8a3ef7f13024b8e770effda93eafbcf8c1c2f 100644
 --- a/lib/es/index.js
 +++ b/lib/es/index.js
-@@ -1812,7 +1812,9 @@ function FindReplaceDialog() {
+@@ -113,10 +113,30 @@ function shouldStateUpdateTriggerResearch(statusUpdate) {
+ 	if (typeof statusUpdate.findBy !== "undefined") return true;
+ 	return false;
+ }
++/** What decides the matches (UR-092). */
++function findConditionsOf(state, findString) {
++	return JSON.stringify([
++		findString,
++		state.findDirection,
++		state.findScope,
++		state.findBy,
++		state.caseSensitive,
++		state.matchesTheWholeCell,
++		state.matchesTheWholeWord
++	]);
++}
+ let FindReplaceModel = class FindReplaceModel extends Disposable {
+ 	get searched() {
+ 		return this._findModels.length > 0;
+ 	}
++	/**
++	* The panel no longer shows what the matches on hand were found with. The replace panel searches on demand, so there it is the word being
++	* typed that counts; clearing it there clears `findString` as well. The facade's text finder has no panel and only sets `findString` (UR-092).
++	*/
++	get outdated() {
++		const { findString, inputtingFindString, replaceRevealed } = this._state;
++		return this._searchedConditions !== null && this._searchedConditions !== findConditionsOf(this._state, replaceRevealed && inputtingFindString ? inputtingFindString : findString);
++	}
+ 	constructor(_state, _providers, _univerInstanceService, _commandService) {
+ 		super();
+ 		this._state = _state;
+@@ -125,6 +145,7 @@ let FindReplaceModel = class FindReplaceModel extends Disposable {
+ 		this._commandService = _commandService;
+ 		_defineProperty(this, "currentMatch$", new BehaviorSubject(null));
+ 		_defineProperty(this, "replaceables$", new BehaviorSubject([]));
++		_defineProperty(this, "_searchedConditions", null);
+ 		_defineProperty(this, "_findModels", []);
+ 		_defineProperty(this, "_matchingModel", null);
+ 		_defineProperty(this, "_matches", []);
+@@ -134,11 +155,14 @@ let FindReplaceModel = class FindReplaceModel extends Disposable {
+ 			trailing: true
+ 		})).subscribe(async (stateUpdate) => {
+ 			const state = this._state.state;
+-			if (shouldStateUpdateTriggerResearch(stateUpdate)) {
++			// Only the last update of each 200 ms window arrives here. A search word changed before it went unnoticed, and "replace all" went on
++			// replacing the previous word; judged by the update alone, a search already done with the new word was thrown away, too. Compare with
++			// the conditions of the last search instead (UR-092).
++			if (this._searchedConditions === null ? shouldStateUpdateTriggerResearch(stateUpdate) : this.outdated) {
+ 				if (state.findString !== "" && !state.replaceRevealed) {
+ 					await this._startSearching();
+ 					this._state.changeState({ findCompleted: true });
+-				} else if (stateUpdate.replaceRevealed !== true) this._stopSearching();
++				} else if (this._searchedConditions !== null || stateUpdate.replaceRevealed !== true) this._stopSearching();
+ 			}
+ 		}));
+ 	}
+@@ -165,6 +189,7 @@ let FindReplaceModel = class FindReplaceModel extends Disposable {
+ 	/** Call this method to start a `searching`. */
+ 	async _startSearching() {
+ 		if (!this._state.findString) return { results: [] };
++		this._searchedConditions = findConditionsOf(this._state, this._state.findString);
+ 		const providers = Array.from(this._providers);
+ 		const findModels = this._findModels = (await Promise.all(providers.map((provider) => provider.find({
+ 			findString: this._state.findString,
+@@ -176,10 +201,14 @@ let FindReplaceModel = class FindReplaceModel extends Disposable {
+ 			matchesTheWholeCell: this._state.matchesTheWholeCell,
+ 			matchesTheWholeWord: this._state.matchesTheWholeWord
+ 		})))).flat();
++		// The matching model of the previous search is not one of these. Kept when nothing was found, Enter went on to look for the model after it
++		// and never came to an end: the whole page hung (UR-097).
++		this._matchingModel = null;
+ 		this._subscribeToModelsChanges(findModels);
+ 		const newMatches = this._matches = findModels.map((c) => c.getMatches()).flat();
+ 		this.replaceables$.next(newMatches.filter((m) => m.replaceable));
+ 		if (!newMatches.length) {
++			this.currentMatch$.next(null);
+ 			this._state.changeState({
+ 				matchesCount: 0,
+ 				matchesPosition: 0
+@@ -194,6 +223,7 @@ let FindReplaceModel = class FindReplaceModel extends Disposable {
+ 	_stopSearching() {
+ 		var _this$_currentSearchi;
+ 		this._providers.forEach((provider) => provider.terminate());
++		this._searchedConditions = null;
+ 		this._findModels = [];
+ 		this._matches = [];
+ 		this._matchingModel = null;
+@@ -230,10 +260,12 @@ let FindReplaceModel = class FindReplaceModel extends Disposable {
+ 		disposables.add(toDisposable(matchesUpdateSubscription));
+ 	}
+ 	async replace() {
++		if (this.outdated) this._stopSearching();
+ 		if (!this._matchingModel) return false;
+ 		return this._matchingModel.replace(this._state.replaceString);
+ 	}
+ 	async replaceAll() {
++		if (this.outdated) this._stopSearching();
+ 		const result = await Promise.all(this._findModels.map((m) => m.replaceAll(this._state.replaceString))).then((results) => results.reduce((acc, cur) => {
+ 			acc.success += cur.success;
+ 			acc.failure += cur.failure;
+@@ -620,7 +652,7 @@ let FindReplaceService = class FindReplaceService extends Disposable {
+ 	}
+ 	moveToNextMatch() {
+ 		if (!this._model) return;
+-		if (this._state.replaceRevealed && !this._model.searched) {
++		if (this._state.replaceRevealed && (!this._model.searched || this._model.outdated)) {
+ 			this._state.changeState({ findString: this._state.inputtingFindString });
+ 			this._model.start();
+ 		} else this._model.moveToNextMatch();
+@@ -628,7 +660,7 @@ let FindReplaceService = class FindReplaceService extends Disposable {
+ 	}
+ 	moveToPreviousMatch() {
+ 		if (!this._model) return;
+-		if (this._state.replaceRevealed && !this._model.searched) {
++		if (this._state.replaceRevealed && (!this._model.searched || this._model.outdated)) {
+ 			this._state.changeState({ findString: this._state.inputtingFindString });
+ 			this._model.start();
+ 		} else this._model.moveToPreviousMatch();
+@@ -1812,7 +1844,9 @@ function FindReplaceDialog() {
  			var _dialogContainerRef$c;
  			if (event.target && ((_dialogContainerRef$c = dialogContainerRef.current) === null || _dialogContainerRef$c === void 0 ? void 0 : _dialogContainerRef$c.contains(event.target))) setDialogContainerFocus(true);
  			else setDialogContainerFocus(false);

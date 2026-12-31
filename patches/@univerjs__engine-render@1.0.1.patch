@@ -1,5 +1,5 @@
 diff --git a/lib/es/index.js b/lib/es/index.js
-index 554b9bc2843d3752f5e064bca3f8d10cce2843ff..017df5526b92660e83c9125ab4eccae6ec2e931b 100644
+index 554b9bc2843d3752f5e064bca3f8d10cce2843ff..74d9ed10ee5950766a8d887bf806e397cd437cd8 100644
 --- a/lib/es/index.js
 +++ b/lib/es/index.js
 @@ -1,3 +1,4 @@
@@ -125,7 +125,25 @@ index 554b9bc2843d3752f5e064bca3f8d10cce2843ff..017df5526b92660e83c9125ab4eccae6
  		const skeletonData = this.getSkeletonData();
  		if (!skeletonData) return;
  		const pages = skeletonData.pages;
-@@ -32389,7 +32426,9 @@ var Image$1 = class extends Shape {
+@@ -32346,6 +32383,17 @@ var Image$1 = class extends Shape {
+ 	get srcRect() {
+ 		return this._props.srcRect;
+ 	}
++	/** srcRect as it shows on the canvas: a flipped picture shows its left inset on the right, its top one at the bottom (UR-094). */
++	get shownSrcRect() {
++		if (this.srcRect == null) return this.srcRect;
++		const { left = 0, top = 0, right = 0, bottom = 0 } = this.srcRect;
++		return {
++			left: this.flipX ? right : left,
++			top: this.flipY ? bottom : top,
++			right: this.flipX ? left : right,
++			bottom: this.flipY ? top : bottom
++		};
++	}
+ 	get prstGeom() {
+ 		return this._props.prstGeom;
+ 	}
+@@ -32389,7 +32437,9 @@ var Image$1 = class extends Shape {
  		this._transformCalculateSrcRect = true;
  	}
  	changeSource(url) {
@@ -136,7 +154,25 @@ index 554b9bc2843d3752f5e064bca3f8d10cce2843ff..017df5526b92660e83c9125ab4eccae6
  		this._native.onload = () => {
  			this.makeDirty(true);
  		};
-@@ -32516,7 +32555,7 @@ var Image$1 = class extends Shape {
+@@ -32448,7 +32498,7 @@ var Image$1 = class extends Shape {
+ 			height: imageHeight,
+ 			angle: this.angle
+ 		};
+-		const { left = 0, top = 0, right = 0, bottom = 0 } = this.srcRect;
++		const { left = 0, top = 0, right = 0, bottom = 0 } = this.shownSrcRect;
+ 		return {
+ 			left: imageLeft - left,
+ 			top: imageTop - top,
+@@ -32459,7 +32509,7 @@ var Image$1 = class extends Shape {
+ 	}
+ 	_transformBySrcRect() {
+ 		if (this.srcRect == null) return;
+-		const { left = 0, top = 0, right = 0, bottom = 0 } = this.srcRect;
++		const { left = 0, top = 0, right = 0, bottom = 0 } = this.shownSrcRect;
+ 		const { width: imageWidth, height: imageHeight } = this;
+ 		let { left: newLeft, top: newTop, width, height } = this.calculateTransformWithSrcRect();
+ 		if (this.angle !== 0) {
+@@ -32516,7 +32566,7 @@ var Image$1 = class extends Shape {
  	}
  	_draw(ctx, _bounds, renderWidth, renderHeight) {
  		const native = this._native;
@@ -145,3 +181,23 @@ index 554b9bc2843d3752f5e064bca3f8d10cce2843ff..017df5526b92660e83c9125ab4eccae6
  		const w = renderWidth ?? this.width;
  		const h = renderHeight ?? this.height;
  		if (this._shouldRasterCache()) {
+@@ -36729,13 +36779,15 @@ var Transformer = class Transformer extends Disposable {
+ 			if (this._getConfig(moveObject).moveBoundaryEnabled === false) continue;
+ 			const { left, top, width, height } = moveObject;
+ 			const newTransform = {};
+-			if (left + ancestorLeft < this.zeroLeft) {
++			// An object that lies entirely beyond the edge stays where it was dragged: measured from the boundary its size would be negative (UR-095).
++			if (left + ancestorLeft < this.zeroLeft && left + width + ancestorLeft > this.zeroLeft) {
+ 				newTransform.left = this.zeroLeft - ancestorLeft;
+-				newTransform.width = width + left;
++				// The opposite edge stays where it is: measure from the boundary, which is not at 0 in a document (UR-095; upstream 1.7.0 does the same).
++				newTransform.width = width + left + ancestorLeft - this.zeroLeft;
+ 			} else if (left + width + ancestorLeft > topSceneWidth + this.zeroLeft) newTransform.width = this.zeroLeft + topSceneWidth - left - ancestorLeft;
+-			if (top + ancestorTop < this.zeroTop) {
++			if (top + ancestorTop < this.zeroTop && top + height + ancestorTop > this.zeroTop) {
+ 				newTransform.top = this.zeroTop - ancestorTop;
+-				newTransform.height = height + top;
++				newTransform.height = height + top + ancestorTop - this.zeroTop;
+ 			} else if (top + height + ancestorTop > topSceneHeight + this.zeroTop) newTransform.height = this.zeroTop + topSceneHeight - top - ancestorTop;
+ 			moveObject.transformByState(newTransform);
+ 		}

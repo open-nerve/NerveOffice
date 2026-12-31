@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { runCloseFixtureModel, runReportFifoReplacementModel } from './context-close-diagnostic.test-support.ts'
 import { isContextCloseTarget, watchContextCloseDiagnostic } from './context-close-diagnostic.ts'
-import { PROTOCOL_FILE } from './context-close-protocol.ts'
+import { PROTOCOL_CORE_VERSION, PROTOCOL_FILE } from './context-close-protocol.ts'
 
 const TARGET = {
   file: '/repo/tests/e2e/specs/local-drafts/catalog-boundaries.spec.ts',
@@ -343,7 +343,7 @@ describe('固定 Chrome、Edge 默认上下文关闭的有界补证', () => {
     expect(result.protocols).toHaveLength(1)
     expect(result.protocols[0]).toMatchObject({
       version: 1,
-      coreVersion: '1.63.0',
+      coreVersion: PROTOCOL_CORE_VERSION,
       state: 'closed',
       incomplete: true,
       reasons: ['dispose-not-sent'],

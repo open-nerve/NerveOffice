@@ -278,8 +278,8 @@ describe('表格', () => {
   it('合并的格子、列宽、底色与边框；表名成一段；表头加粗居中；嵌套的表格拆成文字', () => {
     const { content } = read([
       '<table><caption>表名</caption><colgroup><col width="100"><col width="200"></colgroup>',
-      '<thead><tr><th rowspan="2">A</th><th>B</th><th>C</th></tr></thead>',
-      '<tbody><tr><td colspan="2" style="background:#eee;border:1px dashed red;vertical-align:middle">合<br>并</td></tr>',
+      '<tbody><tr><th rowspan="2">A</th><th>B</th><th>C</th></tr>',
+      '<tr><td colspan="2" style="background:#eee;border:1px dashed red;vertical-align:middle">合<br>并</td></tr>',
       '<tr><td>1</td><td><table><tr><td>内1</td><td>内2</td></tr></table></td><td><ul><li>点</li></ul></td></tr></tbody></table>',
     ].join(''))
     expect(contentLines(content)).toEqual([
@@ -337,6 +337,23 @@ describe('表格', () => {
     expect(contentLines(content)).toEqual(['表格 2×2', 'a | b', 'c | '])
     const [table] = content.blocks
     expect(table?.kind === 'table' ? table.source.tableColumns.map(({ size }) => size.width.v) : []).toEqual([450, 210])
+  })
+
+  it('往下跨的格子只到自己那一组（表头、每一个表体、表尾）的末尾，不挤走下一组的格子；rowspan 为 0 是一直到这一组的末尾', () => {
+    expect(lines('<table><thead><tr><th rowspan="3">甲</th><th>乙</th></tr></thead><tbody><tr><td rowspan="0">1</td><td>2</td></tr><tr><td>3</td></tr></tbody><tbody><tr><td>4</td><td>5</td></tr></tbody></table>')).toEqual([
+      '表格 4×2',
+      'horizontalAlign:2: 甲{bl:1} | horizontalAlign:2: 乙{bl:1}',
+      '<2行1列>1 | 2',
+      '<0行0列> | 3',
+      '4 | 5',
+    ])
+    // 中间一行藏起来的：跨的是看得见的行
+    expect(lines('<table><tbody><tr><td rowspan="2">1</td><td>2</td></tr><tr hidden><td>藏</td></tr><tr><td>3</td></tr></tbody><tfoot><tr><td>4</td><td>5</td></tr></tfoot></table>')).toEqual(['表格 3×2', '<2行1列>1 | 2', '<0行0列> | 3', '4 | 5'])
+  })
+
+  it('整组藏起来的行（表头、表体）不要，写在标签上、样式里的都算', () => {
+    for (const attribute of ['hidden', 'style="display:none"', 'style="mso-hide:all"'])
+      expect(lines(`<table><thead ${attribute}><tr><th>藏</th><th>藏</th></tr></thead><tbody><tr><td>a</td><td>b</td></tr></tbody></table>`)).toEqual(['表格 1×2', 'a | b'])
   })
 
   it('只有一格的是它的内容；列数太多的按文字，一行一段', () => {

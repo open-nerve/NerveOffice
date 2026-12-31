@@ -16,7 +16,7 @@ import { confirmLink, linkDialog, linkFields, linkPopup, linkTexts, popupEdit, p
 import { docMessages, messagesGone, recordDocMessages } from '../../support/doc-messages.ts'
 import { docCommandMark, docSnapshot, expectDocUnchanged, setDocSelection, waitForDocCommand } from '../../support/doc-probe.ts'
 import { docScene } from '../../support/doc-read-only.ts'
-import { caretPointAt, focusInDocInput, ribbonTab } from '../../support/doc-tables.ts'
+import { caretPointAt, focusInDocInput, pointAt, ribbonTab } from '../../support/doc-tables.ts'
 import { expect, test } from '../../support/fixtures.ts'
 import { pressUniverShortcut, univerIsMac } from '../../support/keyboard.ts'
 import { loginThroughApi } from '../../support/session.ts'
@@ -68,9 +68,9 @@ async function expectOneUndoStep(page: Page, before: string, label: string): Pro
   await wait(page, QUIET_MS)
 }
 
-/** 鼠标移到偏移 at 的字上（光标随之挪到那里），等 SDK 的信息弹窗出来。先移开：鼠标一直没有离开这条链接时，SDK 不再弹 */
+/** 鼠标移到偏移 at 的字上（光标不动），等 SDK 的信息弹窗出来。先移开：鼠标一直没有离开这条链接时，SDK 不再弹 */
 async function hoverLink(page: Page, at: number, url: string): Promise<Locator> {
-  const point = await caretPointAt(page, at)
+  const point = await pointAt(page, at)
   await page.mouse.move(point.x, point.y - 200)
   await page.mouse.move(point.x + 3, point.y + LINE_INSET)
   await page.mouse.move(point.x + 5, point.y + LINE_INSET)
@@ -115,8 +115,8 @@ test.describe('US-M6-06 插入链接（M6-P4 S3）@test-build', () => {
     await expectSavedAndReopened(page, documentId)
   })
 
-  test('US-M6-06 没有选中文字，按 Ctrl/Cmd+K：填文字与地址，回车提交；光标停在它后面；不填文字时显示地址；撤销一步去掉', async ({ page }) => {
-    await openDoc(page, 'links-insert')
+  test('US-M6-06 没有选中文字，按 Ctrl/Cmd+K：填文字与地址，回车提交；光标停在它后面；不填文字时显示地址；撤销一步去掉；保存重开一致', async ({ page }) => {
+    const documentId = await openDoc(page, 'links-insert')
     const base = await stream(page)
     const at = base.indexOf('居中段落') + 2
     await clickAt(page, at)
@@ -139,6 +139,7 @@ test.describe('US-M6-06 插入链接（M6-P4 S3）@test-build', () => {
     await linkFields(second).address.fill('mailto:team@example.com')
     await confirmLink(second)
     expect((await links(page)).slice(0, 2)).toEqual([{ text: '平台首页', url: '/' }, { text: 'mailto:team@example.com', url: 'mailto:team@example.com' }])
+    await expectSavedAndReopened(page, documentId)
   })
 
   test('US-M6-06 地址不能用：说明在地址栏下面，输入留着，改对之后能写进去；按 Esc、点“取消”不改文档，焦点回到正文原来的地方', async ({ page }) => {
@@ -180,8 +181,9 @@ test.describe('US-M6-06 插入链接（M6-P4 S3）@test-build', () => {
     expect(await stream(page)).toBe(inserted(base, at, '甲乙示例'))
   })
 
-  test('US-M6-06 选中文字之后，浮动工具栏与右键菜单里的“添加链接”打开同一个对话框', async ({ page }) => {
-    await openDoc(page, 'links-menus')
+  test('US-M6-06 选中文字之后，浮动工具栏与右键菜单里的“添加链接”打开同一个对话框，都加得上，各一步撤销重做；保存重开一致', async ({ page }) => {
+    const documentId = await openDoc(page, 'links-menus')
+    const before = await docSnapshot(page)
     const at = (await stream(page)).indexOf('居中段落')
     const from = await caretPointAt(page, at)
     const to = await caretPointAt(page, at + 2)
@@ -191,9 +193,14 @@ test.describe('US-M6-06 插入链接（M6-P4 S3）@test-build', () => {
     await page.mouse.up()
     await page.locator('[data-doc-float-toolbar]').locator('.univerjs-icon-link-icon').click()
     const dialog = await opened(page, '插入链接')
-    await dialog.getByRole('button', { name: '取消', exact: true }).click()
-    await expect(dialog).toHaveCount(0)
+    await linkFields(dialog).address.fill('https://example.com/bar')
+    await confirmLink(dialog)
+    expect((await links(page))[0]).toEqual({ text: '居中', url: 'https://example.com/bar' })
+    await expectOneUndoStep(page, before, '浮动工具栏')
+    await undoByShortcut(page)
+    await expect.poll(async () => links(page), { message: '去掉，再从右键菜单加' }).toEqual([WEB, MAIL])
 
+    await setDocSelection(page, '居中段落', 0, 2)
     await page.mouse.click(from.x + 5, from.y + LINE_INSET, { button: 'right' })
     // 右键菜单的面板（ui 的 ContextMenuPanel，tabIndex -1 的根）
     await page.locator('div[tabindex="-1"]').filter({ has: page.getByText('段落设置', { exact: true }) }).last().getByText('添加链接', { exact: true }).click()
@@ -201,6 +208,8 @@ test.describe('US-M6-06 插入链接（M6-P4 S3）@test-build', () => {
     await linkFields(again).address.fill('https://example.com')
     await confirmLink(again)
     expect((await links(page))[0]).toEqual({ text: '居中', url: 'https://example.com/' })
+    await expectOneUndoStep(page, before, '右键菜单')
+    await expectSavedAndReopened(page, documentId)
   })
 
   test('US-M6-06 查找面板开着时加链接：对话框一次就打开；确定、按 Esc 之后查找面板都还在、还能接着找，关上之后能再打开', async ({ page }) => {
@@ -278,8 +287,8 @@ test.describe('US-M6-06 插入链接（M6-P4 S3）@test-build', () => {
 })
 
 test.describe('US-M6-06 编辑与取消链接（M6-P4 S3）@test-build', () => {
-  test('US-M6-06 光标在链接里按 Ctrl/Cmd+K：只改地址时文字与格式不变；改了文字就换成新的；各一步撤销', async ({ page }) => {
-    await openDoc(page, 'links-edit')
+  test('US-M6-06 光标在链接里按 Ctrl/Cmd+K：只改地址时文字与格式不变；改了文字就换成新的；各一步撤销；保存重开一致', async ({ page }) => {
+    const documentId = await openDoc(page, 'links-edit')
     const at = (await stream(page)).indexOf(WEB.text)
     // 中间两个字加粗：SDK 把链接拆成三截，画面上仍是一条
     await setDocSelection(page, WEB.text, 1, 3)
@@ -311,10 +320,11 @@ test.describe('US-M6-06 编辑与取消链接（M6-P4 S3）@test-build', () => {
     expect(await links(page)).toEqual([{ text: '官网', url: 'https://example.com/new' }, MAIL])
     await expectCaret(page, at + 2, '光标在新文字后面')
     await expectOneUndoStep(page, changed, '改文字')
+    await expectSavedAndReopened(page, documentId)
   })
 
-  test('US-M6-06 悬停在链接上：信息弹窗的“编辑”改这一条，不看光标原来在哪儿；“取消链接”去掉整条（中间加粗过也一样），文字留着；对话框里的“去掉链接”同样', async ({ page }) => {
-    await openDoc(page, 'links-popup')
+  test('US-M6-06 悬停在链接上：信息弹窗的“编辑”改这一条、“取消链接”去掉这一条（中间加粗过也是整条），光标在另一条链接里也一样，文字留着；对话框里的“去掉链接”同样；各一步撤销；保存重开一致', async ({ page }) => {
+    const documentId = await openDoc(page, 'links-popup')
     const base = await stream(page)
     await setDocSelection(page, WEB.text, 1, 3)
     const bold = await docCommandMark(page)
@@ -322,6 +332,8 @@ test.describe('US-M6-06 编辑与取消链接（M6-P4 S3）@test-build', () => {
     await waitForDocCommand(page, bold, { phase: 'executed', id: 'doc.command.set-inline-format-bold' })
     await wait(page, QUIET_MS)
 
+    const before = await docSnapshot(page)
+    await setDocSelection(page, WEB.text, 2)
     await popupEdit(await hoverLink(page, base.indexOf(MAIL.text) + 1, MAIL.url)).click()
     const dialog = linkDialog(page, '编辑链接')
     await expect(dialog).toBeVisible()
@@ -330,18 +342,23 @@ test.describe('US-M6-06 编辑与取消链接（M6-P4 S3）@test-build', () => {
     await confirmLink(dialog)
     const edited = await docSnapshot(page)
     expect(linkTexts(edited)).toEqual([WEB, { text: MAIL.text, url: 'mailto:other@example.com' }])
+    await expectOneUndoStep(page, before, '弹窗里的“编辑”')
 
+    await setDocSelection(page, MAIL.text, 1)
     await popupUnlink(await hoverLink(page, base.indexOf(WEB.text) + 2, WEB.url)).click()
     await expect.poll(async () => links(page), { message: '取消链接：整条都去掉' }).toEqual([{ text: MAIL.text, url: 'mailto:other@example.com' }])
     expect(await stream(page), '文字留着').toBe(base)
     await expectOneUndoStep(page, edited, '取消链接')
 
+    const unlinked = await docSnapshot(page)
     await setDocSelection(page, MAIL.text, 1)
     const last = await openByShortcut(page, '编辑链接')
     await last.getByRole('button', { name: '去掉链接', exact: true }).click()
     await expect(last).toHaveCount(0)
     expect(await links(page)).toEqual([])
     expect(await stream(page)).toBe(base)
+    await expectOneUndoStep(page, unlinked, '对话框里的“去掉链接”')
+    await expectSavedAndReopened(page, documentId)
   })
 
   test('US-M6-06 在链接中间按回车：两半都还是链接，能保存、重开一致；撤销之后合回一条', async ({ page }) => {

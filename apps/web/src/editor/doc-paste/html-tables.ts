@@ -61,10 +61,26 @@ function cellData(element: HTMLTableCellElement, spans: { readonly rowSpan: numb
   }
 }
 
-/** 表格里看得见的行，连同各行看得见的格子 */
-export function visibleRows(table: HTMLTableElement): { readonly element: HTMLTableRowElement, readonly cells: readonly HTMLTableCellElement[] }[] {
+/** 看得见的一行 */
+interface VisibleRow {
+  readonly element: HTMLTableRowElement
+  readonly cells: readonly HTMLTableCellElement[]
+}
+
+/** 表格里看得见的行，连同各行看得见的格子；表头、表体整组藏起来的，里面的行都不要 */
+export function visibleRows(table: HTMLTableElement): VisibleRow[] {
   const shown = (element: Element): boolean => !isHidden(element, ownStyle(element))
-  return [...table.rows].filter(shown).map(element => ({ element, cells: [...element.cells].filter(shown) }))
+  return [...table.rows]
+    .filter(row => shown(row) && (row.parentElement === null || row.parentElement === table || shown(row.parentElement)))
+    .map(element => ({ element, cells: [...element.cells].filter(shown) }))
+}
+
+/** 每一行所在的一组（表头、每一个表体、表尾）到哪一行为止，不含那一行 */
+function groupEnds(rows: readonly VisibleRow[]): number[] {
+  const ends: number[] = []
+  for (const [row, { element }] of [...rows.entries()].toReversed())
+    ends[row] = element.parentElement === rows[row + 1]?.element.parentElement ? ends[row + 1] ?? rows.length : row + 1
+  return ends
 }
 
 /** 一个格子放在哪里；列数是网页里写的，还没有去掉多出来的 */
@@ -76,9 +92,13 @@ interface PlacedCell {
   readonly columnSpan: number
 }
 
-/** 按 HTML 的规矩放：每一行从左往右找空着的列；跨列碰上从上面跨下来的格子时到它为止。列太多时为 undefined */
-function placeCells(rows: readonly { readonly cells: readonly HTMLTableCellElement[] }[]): PlacedCell[] | undefined {
+/**
+ * 按 HTML 的规矩放：每一行从左往右找空着的列；跨列碰上从上面跨下来的格子时到它为止；往下跨的不出自己那一组（表头、每一个表体、表尾）。
+ * 列太多时为 undefined
+ */
+function placeCells(rows: readonly VisibleRow[]): PlacedCell[] | undefined {
   const placed: PlacedCell[] = []
+  const ends = groupEnds(rows)
   const starts = new Set<number>()
   /** 每一列从哪一行起空着 */
   const free: number[] = []
@@ -94,8 +114,8 @@ function placeCells(rows: readonly { readonly cells: readonly HTMLTableCellEleme
       let columnSpan = 1
       while (columnSpan < element.colSpan && !taken(column + columnSpan))
         columnSpan += 1
-      // rowspan 为 0 是一直到最后一行
-      const rowSpan = Math.min(rows.length - row, element.rowSpan === 0 ? Number.POSITIVE_INFINITY : element.rowSpan)
+      // rowspan 为 0 是一直到这一组的最后一行
+      const rowSpan = Math.min((ends[row] ?? rows.length) - row, element.rowSpan === 0 ? Number.POSITIVE_INFINITY : element.rowSpan)
       for (let right = column; right < column + columnSpan; right += 1)
         free[right] = row + rowSpan
       placed.push({ element, row, column, rowSpan, columnSpan })

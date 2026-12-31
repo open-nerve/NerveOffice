@@ -8,9 +8,10 @@ import type { Page } from '@playwright/test'
 import type { SelftestReport } from '../../../apps/web/src/editor/testing/selftest-report.ts'
 import type { ResultCollector } from './selftest-collector.ts'
 import type { SelftestStep } from './selftest-plan.ts'
-import { decodeSelftestReport, RESULT_PARAM } from '../../../apps/web/src/editor/testing/selftest-report.ts'
+import process from 'node:process'
+import { decodeSelftestReport, RESULT_PARAM, stallText } from '../../../apps/web/src/editor/testing/selftest-report.ts'
 import { e2eOrigin } from './environment.ts'
-import { expect } from './fixtures.ts'
+import { expect, test } from './fixtures.ts'
 import { selftestPageUrl } from './selftest-plan.ts'
 
 /** 结果交回的地址：本机的源（被测站点自己的源）加一个没有的路径 */
@@ -66,10 +67,24 @@ async function decodeDelivered(url: string): Promise<SelftestReport> {
   return decodeSelftestReport(encoded ?? '')
 }
 
+/**
+ * 整页停住过的记进用例报告，也打到标准错误（同 support/connection-click.ts，M6-P6）。校准里本来不该有：不是机器停过，就是页面自己占住了
+ * 10 秒以上。不直接判不通过：托管 Mac 的 WebKit 连着跑上千个浏览器之后也停过十几秒（M6-P2 实施记录）
+ */
+function noteStalls(report: SelftestReport): void {
+  const text = stallText(report.stalls)
+  if (text === undefined)
+    return
+  test.info().annotations.push({ type: '整页停住', description: `${report.scenario}：${text}` })
+  process.stderr.write(`[整页停住] ${test.info().titlePath.join(' › ')}：${report.scenario}，${text}\n`)
+}
+
 /** 等结果交回，解开 */
 export async function reportOf(delivered: readonly string[], timeoutMs = REPORT_TIMEOUT_MS): Promise<SelftestReport> {
   await expect.poll(() => delivered.length, { message: '等自检把结果交回', timeout: timeoutMs }).toBe(1)
-  return decodeDelivered(delivered[0] ?? '')
+  const report = await decodeDelivered(delivered[0] ?? '')
+  noteStalls(report)
+  return report
 }
 
 /**

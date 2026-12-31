@@ -19,7 +19,7 @@ import { expect, test } from '../../support/fixtures.ts'
 import { currentLocalKey, diskSnapshot, readLocalDisk } from '../../support/local-draft.ts'
 import { shownName } from '../../support/people.ts'
 import { loginThroughApi } from '../../support/session.ts'
-import { awaitLostLeaseHeartbeat, cellOf, createSheetThroughApi, disconnectTab, editingNotice, EDITOR_TEST_TIMEOUT, enterEditButton, enterEditing, expectFoundOnce, headerAnnouncement, isSaveRequest, leaveEditor, lostNotice, openAndEnterEditing, openReader, requestEditButton, saveAndWait, saveButton, savedContent, saveStatus, takeOverHereButton, typeInCell, waitForEditorAccess, waitForLostToReading } from '../../support/sheet.ts'
+import { awaitLostLeaseHeartbeat, cellOf, createSheetThroughApi, disconnectTab, editingNotice, EDITOR_TEST_TIMEOUT, enterEditButton, enterEditing, expectFoundOnce, headerAnnouncement, isSaveRequest, leaveEditor, lostNotice, openAndEnterEditing, openReader, requestEditButton, saveAfterLosingLease, saveAndWait, saveButton, savedContent, saveStatus, takeOverHereButton, typeInCell, waitForEditorAccess, waitForLostToReading } from '../../support/sheet.ts'
 import { recordStatusWrites, spokenWrites } from '../../support/status-writes.ts'
 
 // 打开编辑器的用例：整份 spec 放宽时限（support/sheet.ts 里有实测数字与理由）
@@ -232,8 +232,7 @@ test.describe('US-M3-11 过期的会话不能覆盖别人的保存：编辑权�
     // 甲恢复、按保存（或者自动保存的重试先发出）：被拒（编辑权已在乙手里，续上时被占用），什么也没存进去；本页换成只读、显示本页的内容，
     // 说明是乙在编辑，还读得到，给"另存为副本"与"放弃本页的修改"
     const lostFrom = Date.now()
-    await asleep.reconnect()
-    await page.keyboard.press('ControlOrMeta+s')
+    await saveAfterLosingLease(page, documentId, asleep.reconnect)
     const lost = lostNotice(page)
     await expect(lost).toContainText(`编辑权已失效：${shownName(second)} 正在编辑这份文档`)
     await expect(lost).toContainText('本页的修改没有保存：可以另存为副本，或者放弃这些修改。')

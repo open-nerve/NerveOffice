@@ -1,9 +1,9 @@
 import type { ResourceCapture } from './container-e2e-resources.ts'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, expect, it } from 'vitest'
-import { LinuxBrowserCache } from './linux-browser-cache.ts'
+import { afterEach, describe, expect, it } from 'vitest'
+import { assertNoOutstandingImageCache, LinuxBrowserCache } from './linux-browser-cache.ts'
 import { GIB, PLAYWRIGHT_IMAGE } from './linux-browser.ts'
 
 const roots: string[] = []
@@ -123,4 +123,32 @@ it('拉取后及借用时仍预留 5 GiB；不能用压缩 inspect 字节降低�
   state.present = true
   state.logicalSize = '6GB'
   expect(() => cache.acquired()).toThrow()
+})
+
+describe('升级 Playwright 之后，原来那份镜像的台账', () => {
+  const OLD_IMAGE = `mcr.microsoft.com/playwright@sha256:${'b'.repeat(64)}`
+
+  /** 一轮运行的台账：引用换成 ref，状态换成 state */
+  function runs(ref: string, state: string): string {
+    const { cache, directory } = fixture(true)
+    cache.reserve()
+    const root = mkdtempSync(join(tmpdir(), 'nerve-linux-runs-'))
+    roots.push(root)
+    mkdirSync(join(root, 'run-one'))
+    const record = JSON.parse(readFileSync(join(directory, 'linux-browser-image.json'), 'utf8')) as Record<string, unknown>
+    writeFileSync(join(root, 'run-one', 'linux-browser-image.json'), JSON.stringify({ ...record, ref, state }))
+    return root
+  }
+
+  it.each(['borrowed', 'released'])('已经了结的（%s）不挡新的一轮', (state) => {
+    expect(() => assertNoOutstandingImageCache(runs(OLD_IMAGE, state))).not.toThrow()
+  })
+
+  it.each(['intent', 'acquired', 'uncertain'])('没有了结的（%s）照样要先处理', (state) => {
+    expect(() => assertNoOutstandingImageCache(runs(OLD_IMAGE, state))).toThrow('image-cache-requires-reconciliation')
+  })
+
+  it.each([`example.com/playwright@sha256:${'b'.repeat(64)}`, 'mcr.microsoft.com/playwright:v1.64.1-noble'])('不是按摘要钉住的 Playwright 镜像：拒绝（%s）', (ref) => {
+    expect(() => assertNoOutstandingImageCache(runs(ref, 'released'))).toThrow()
+  })
 })

@@ -16,7 +16,7 @@
 import type { Locator, Page } from '@playwright/test'
 import type { DocBody, DocParagraph } from '../../support/doc-format.ts'
 import { HYPERLINK_RANGE_TYPE } from '@nerve-office/contracts'
-import { clickAt } from '../../support/doc-editing.ts'
+import { clickAt, expectCaret } from '../../support/doc-editing.ts'
 import { bodyOf, docRibbonItem, expectSavedAndReopened } from '../../support/doc-format.ts'
 import { redoByShortcut, undoByShortcut } from '../../support/doc-ime.ts'
 import { docCommandMark, docContentOf, docSnapshot, expectDocUnchanged, focusDoc, setDocSelection, waitForDocCommand } from '../../support/doc-probe.ts'
@@ -200,6 +200,8 @@ async function dragParagraph(page: Page, from: number, to: number): Promise<void
   await showParagraphHandle(page, from)
   const grip = paragraphHandle(page).getByRole('button', { name: '拖动块', exact: true })
   await expect(grip, '段落把手上有“拖动块”').toBeVisible()
+  // SDK 的弹出层先挂在屏幕外，下一个动画帧才挪过来
+  await expect(grip).toBeInViewport()
   const box = await grip.boundingBox()
   if (box === null)
     throw new Error('看不到“拖动块”')
@@ -356,21 +358,26 @@ test.describe('附加能力：分割线、符号与表情、段落把手（M6-P3
     await expect(exitEditButton(page), '退出了编辑').toHaveCount(0)
   })
 
-  test('附加能力 段落把手：复制（文档不变）、剪切、删除，拖动“拖动块”把一段移到另一段之前；每一步撤销重做；保存重开一致', async ({ page, context, browserName }) => {
+  test('附加能力 段落把手：复制（文档不变）、剪切、删除，动的都是把手那一段，光标在哪里都一样（UR-087）；拖动“拖动块”把一段移到另一段之前；每一步撤销重做；保存重开一致', async ({ page, context, browserName }) => {
     await grantClipboard(context, browserName)
     const documentId = await openSample(page, 'dex-handle')
 
-    await test.step('复制“居中段落”：文档不变；剪贴板里是这一段的文字', async () => {
-      const base = await docSnapshot(page)
-      const mark = await docCommandMark(page)
-      await chooseParagraphAction(page, offsetIn(bodyOf(base).dataStream, '居中段落') + 1, '复制', 'doc.command.copy-current-paragraph')
-      await expectDocUnchanged(page, base, mark, '复制：')
-      await expectClipboardParagraph(page, browserName, '居中段落')
-    })
-
-    await test.step('剪切“右对齐段落”：这一段连同段落结尾拿掉；剪贴板里是这一段的文字；撤销、重做', async () => {
+    await test.step('光标在上面的“一级标题”里，复制“居中段落”：文档不变，光标留在原处；剪贴板里是“居中段落”的文字', async () => {
       const base = await docSnapshot(page)
       const s = bodyOf(base).dataStream
+      const caret = offsetIn(s, '一级标题') + 2
+      await placeCaret(page, caret)
+      const mark = await docCommandMark(page)
+      await chooseParagraphAction(page, offsetIn(s, '居中段落') + 1, '复制', 'doc.command.copy-current-paragraph')
+      await expectDocUnchanged(page, base, mark, '复制：')
+      await expectClipboardParagraph(page, browserName, '居中段落')
+      await expectCaret(page, caret, '光标留在原处')
+    })
+
+    await test.step('光标在“一级标题”里，剪切“右对齐段落”：这一段连同段落结尾拿掉；剪贴板里是这一段的文字；撤销、重做', async () => {
+      const base = await docSnapshot(page)
+      const s = bodyOf(base).dataStream
+      await placeCaret(page, offsetIn(s, '一级标题') + 2)
       await chooseParagraphAction(page, offsetIn(s, '右对齐段落') + 1, '剪切', 'doc.command.cut-current-paragraph')
       const cut = await docSnapshot(page)
       expect(bodyOf(cut).dataStream, '这一段拿掉了').toBe(withoutParagraph(s, '右对齐段落'))
@@ -378,9 +385,10 @@ test.describe('附加能力：分割线、符号与表情、段落把手（M6-P3
       await expectUndoRedo(page, base, cut, '剪切')
     })
 
-    await test.step('删除“二级标题”：这一段连同段落结尾拿掉；撤销、重做', async () => {
+    await test.step('光标在下面的“五级标题”里，删除“二级标题”：这一段连同段落结尾拿掉；撤销、重做', async () => {
       const base = await docSnapshot(page)
       const s = bodyOf(base).dataStream
+      await placeCaret(page, offsetIn(s, '五级标题') + 2)
       await chooseParagraphAction(page, offsetIn(s, '二级标题') + 1, '删除', 'doc.command.delete-current-paragraph')
       const deleted = await docSnapshot(page)
       expect(bodyOf(deleted).dataStream, '这一段拿掉了').toBe(withoutParagraph(s, '二级标题'))

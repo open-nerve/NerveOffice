@@ -57,6 +57,16 @@ async function newEmptyParagraph(page: Page): Promise<number> {
   return at + 1
 }
 
+/** 表格插进来之后：撤销一次回到 before，重做一次回到 after */
+async function expectOneStep(page: Page, before: string, after: string): Promise<void> {
+  await wait(page, QUIET_MS)
+  await undoByShortcut(page)
+  await expect.poll(async () => stream(page), { message: '一步撤销' }).toBe(before)
+  await redoByShortcut(page)
+  await expect.poll(async () => stream(page), { message: '重做回来' }).toBe(after)
+  await wait(page, QUIET_MS)
+}
+
 /** 等 mark 之后 id 在执行前被取消，并且弹出说明 message（之前已弹出 shown） */
 async function expectCanceled(page: Page, mark: number, id: string, shown: readonly string[], message: string): Promise<void> {
   await waitForDocCommand(page, mark, { phase: 'before', id, canceled: true })
@@ -173,7 +183,7 @@ test.describe('US-M6-04 文字文档的表格（M6-P3 S4）@test-build', () => {
     await expectSavedAndReopened(page, documentId)
   })
 
-  test('US-M6-04 段落把手的“在下方插入 → 插入表格”（对话框）、空段落把手的“插入表格”（直接插入）、`/` 菜单的“插入表格”（对话框）', async ({ page }) => {
+  test('US-M6-04 段落把手的“在下方插入 → 插入表格”（对话框）、空段落把手的“插入表格”（直接插入）、`/` 菜单的“插入表格”（对话框）：各一步撤销重做；保存重开一致', async ({ page }) => {
     const documentId = await openDoc(page, 'tables-entries')
 
     await test.step('段落把手：在“正文段落”下方插入（对话框，默认 3 行 5 列）', async () => {
@@ -181,9 +191,10 @@ test.describe('US-M6-04 文字文档的表格（M6-P3 S4）@test-build', () => {
       const below = paragraphEnd(base, '正文段落') + 1
       await chooseFromParagraphMenu(page, base.indexOf('正文段落') + 1, ['在下方插入', '插入表格'])
       await confirmTableDialog(page)
-      await expect.poll(async () => stream(page), { message: '表格插在这一段的下面' }).toBe(inserted(base, below, `${emptyTableStream(3, 5)}\r`))
+      const withTable = inserted(base, below, `${emptyTableStream(3, 5)}\r`)
+      await expect.poll(async () => stream(page), { message: '表格插在这一段的下面' }).toBe(withTable)
       await expectCaret(page, below + 3, '光标在第一格')
-      await wait(page, QUIET_MS)
+      await expectOneStep(page, base, withTable)
     })
 
     await test.step('空段落把手：样本表格之后的空段落，“插入表格”直接插入 3 行 5 列', async () => {
@@ -192,18 +203,24 @@ test.describe('US-M6-04 文字文档的表格（M6-P3 S4）@test-build', () => {
       expect(base.charAt(empty), '前提：表格之后是空段落').toBe('\r')
       await chooseFromParagraphMenu(page, empty, ['插入表格'])
       await expect(tableDialog(page), '不经对话框').toHaveCount(0)
-      await expect.poll(async () => stream(page), { message: '表格插在这个空段落的下面' }).toBe(inserted(base, empty + 1, `${emptyTableStream(3, 5)}\r`))
+      const withTable = inserted(base, empty + 1, `${emptyTableStream(3, 5)}\r`)
+      await expect.poll(async () => stream(page), { message: '表格插在这个空段落的下面' }).toBe(withTable)
       await expectCaret(page, empty + 4, '光标在第一格')
-      await wait(page, QUIET_MS)
+      await expectOneStep(page, base, withTable)
     })
 
     await test.step('`/` 菜单：新起的空段落里键入 `/`，按键选“插入表格”，回车（对话框，默认 3 行 5 列）', async () => {
       const at = await newEmptyParagraph(page)
       const base = await stream(page)
       await openTableDialogFromSlashMenu(page)
+      // `/` 在打开对话框时就删去了：等过合并历史的间隔，插入表格自成一步
+      await expect(tableDialog(page)).toBeVisible()
+      await wait(page, QUIET_MS)
       await confirmTableDialog(page)
-      await expect.poll(async () => stream(page), { message: '`/` 删去，表格插在这个空段落的位置' }).toBe(inserted(base, at, `${emptyTableStream(3, 5)}\r`))
+      const withTable = inserted(base, at, `${emptyTableStream(3, 5)}\r`)
+      await expect.poll(async () => stream(page), { message: '`/` 删去，表格插在这个空段落的位置' }).toBe(withTable)
       await expectCaret(page, at + 3, '光标在第一格')
+      await expectOneStep(page, base, withTable)
     })
 
     await expectSavedAndReopened(page, documentId)

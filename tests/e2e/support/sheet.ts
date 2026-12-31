@@ -227,6 +227,27 @@ export async function exitingStarted(page: Page): Promise<boolean> {
   return state === 'loading' || access === 'read' || status === CHECKING_SESSION || status === '正在退出编辑…'
 }
 
+/**
+ * DEF-171：只用于组字中退出、故意让保存失败的用例。定时上传按测试夹具的默认设置暂停。
+ * 保存失败得很快时，助手看页头的那一刻已经回到编辑、还有离线说明。既然当前文档的 PUT 已经到了，
+ * 退出就确实开始过，不能按“离线时忽略了点击”再点一次。查询页面之后再读标记，覆盖查询期间到的请求。
+ */
+export async function blockExitSave(page: Page, documentId: string): Promise<{ readonly started: () => Promise<boolean>, readonly unblock: () => Promise<void> }> {
+  const isContent = (url: URL): boolean => url.pathname === `/api/documents/${documentId}/content`
+  let sawPut = false
+  const handler = async (route: Route): Promise<void> => {
+    if (route.request().method() !== 'PUT')
+      return route.continue()
+    sawPut = true
+    await route.abort('internetdisconnected')
+  }
+  await page.route(isContent, handler)
+  return {
+    started: async () => await exitingStarted(page) || sawPut,
+    unblock: async () => page.unroute(isContent, handler),
+  }
+}
+
 /** 点"保存"开始了的样子：页头的保存状态是正在确认登录状态、保存中、已保存到云端，或只差公式的结果（修改都已存上） */
 const SAVE_STARTED = new Set([CHECKING_SESSION, '保存中…', '已保存到云端', '公式结果尚未保存（算完之后自动保存）'])
 
@@ -295,11 +316,11 @@ export async function exitEditing(page: Page, stage: 'ready' | 'steady' = 'ready
 
 /**
  * 不经指针开始退出编辑（M6-P3 S10）：调用"退出编辑"的 click()——只派发 click，没有 pointerdown、mousedown，焦点也不离开正文或单元格的隐藏输入框，
- * 同 WebKit 上点按钮不移走焦点，也同空闲释放、被接管这些不经点击的离开。不等退出完成；点击时短暂离线同"退出编辑"（DEF-096）
+ * 同空闲释放、被接管这些不经点击的离开。不等退出完成；点击时短暂离线同"退出编辑"（DEF-096）
  */
-export async function startExitInPlace(page: Page): Promise<void> {
+export async function startExitInPlace(page: Page, started: () => Promise<boolean> = async () => exitingStarted(page)): Promise<void> {
   await clickNeedingConnection(page, exitEditButton(page), '退出编辑', {
-    started: async () => exitingStarted(page),
+    started,
     trigger: async () => exitEditButton(page).evaluate((button) => {
       if (!(button instanceof HTMLElement))
         throw new Error('"退出编辑"不是 HTML 元素')
@@ -405,9 +426,19 @@ function cellPoint(a1: string): { x: number, y: number } {
   }
 }
 
-/** 点击单元格 */
+/** 每个页面上一次点的是哪一格、有没有挪开 */
+const lastClicks = new WeakMap<Page, { readonly a1: string, readonly isShifted: boolean }>()
+
+/**
+ * 点击单元格。接连点同一格时，第二次往左挪几个像素，还在这一格里：SDK 把 500 毫秒内、相距不到 2 像素的两次点击当成双击，
+ * 会打开编辑框，接着键入的字跟在原来的内容后面
+ */
 export async function selectCell(page: Page, a1: string, options: { button?: 'left' | 'right' } = {}): Promise<void> {
-  await sheetCanvas(page).click({ button: options.button, position: cellPoint(a1) })
+  const last = lastClicks.get(page)
+  const isShifted = last?.a1 === a1 && !last.isShifted
+  lastClicks.set(page, { a1, isShifted })
+  const { x, y } = cellPoint(a1)
+  await sheetCanvas(page).click({ button: options.button, position: { x: isShifted ? x - 8 : x, y } })
 }
 
 /** 鼠标移到单元格上（例如让批注的浮层弹出来）。force 的含义同 openCellEditor */
@@ -561,6 +592,21 @@ export async function leaveEditor(page: Page, documentId: string): Promise<void>
 }
 
 /**
+ * 关掉编辑页，放开编辑权的那次请求送不到服务端（断着网关页、浏览器没来得及发）：编辑权还记在这一页名下，等服务端按到期收回。
+ * 先像离开页面那样派发 pagehide，看着放开的请求失败，再关页（放开只发一次，关页时不再发）。不能只是断着网直接关：关页时发的保活请求，
+ * 可能赶上随后恢复的联网送到服务端（M6-P6，WebKit 27.2 上碰到）
+ */
+export async function closeWithoutRelease(page: Page, documentId: string): Promise<void> {
+  const path = `/api/documents/${documentId}/edit-lease`
+  await page.route(url => url.pathname === path, async route => route.request().method() === 'DELETE' ? route.abort('internetdisconnected') : route.fallback())
+  const release = page.waitForEvent('requestfailed', request => request.method() === 'DELETE' && new URL(request.url()).pathname === path)
+  await page.evaluate(() => window.dispatchEvent(new Event('pagehide')))
+  await release
+  await page.close()
+  expect(await editLeaseEndReason(documentId), '编辑权没有放开').toBeNull()
+}
+
+/**
  * 记下这个页面之后发出的释放编辑权（DELETE …/edit-lease）的请求（地址），按先后。续上只在换过登录时先释放本页那一代
  * （M3-P5 审查 A3：到期、代次过时的直接申请），用例据此核对续上的过程里有没有释放
  */
@@ -634,6 +680,18 @@ export async function disconnectTab(page: Page): Promise<{ readonly reconnect: (
       await page.unroute(lease, handler)
     },
   }
+}
+
+/**
+ * disconnectTab 断开的一页，编辑权已经被别人接手：恢复（reconnect）之后按保存，等到服务器告诉它（409）。
+ * 恢复之后不是当即就问：页面按 2、4、8……秒的间隔重试，断开得越久等得越久，光这一段就可能超过断言默认的 5 秒
+ * （M6-P6 实施记录，托管 Mac #33 的 conflict.spec.ts）。失去编辑权的说明从得知的这一刻起，照断言自己的时限等
+ */
+export async function saveAfterLosingLease(page: Page, documentId: string, reconnect: () => Promise<void>): Promise<void> {
+  await Promise.all([
+    page.waitForResponse(response => response.status() === 409 && new URL(response.url()).pathname.startsWith(`/api/documents/${documentId}/`), { timeout: 60_000 }),
+    reconnect().then(async () => page.keyboard.press('ControlOrMeta+s')),
+  ])
 }
 
 /** 拨钟的一步（毫秒）：远小于页面给编辑权请求设的 10 秒时限（editor-api.ts 的 LEASE_REQUEST_TIMEOUT_MS） */

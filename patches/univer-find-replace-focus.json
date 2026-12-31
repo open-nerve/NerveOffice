@@ -2,19 +2,19 @@
   "adr": "docs/adr/ADR-010-编辑器适配层与内部API登记.md",
   "package": "@univerjs/find-replace",
   "version": "1.0.1",
-  "reason": "UR-053：查找面板点“替换 / 高级查找”换成替换面板时，新的查找框带 autoFocus，在替换面板交出 focusRef 之前就取得焦点；对话框的 focusin 处理此时取不到 focusRef，判成查找框没有焦点，之后焦点一直在框里、不再有 focusin，回车跳到下一处的快捷键一直不满足前提。改为按焦点所在的元素本身判断（与 selectHasFocus 认的是同一种元素），不经 focusRef；文字文档与表格的查找替换一并生效，直接打开的查找、替换面板不变。",
+  "reason": "UR-053：查找面板点“替换 / 高级查找”换成替换面板时，新的查找框带 autoFocus，在替换面板交出 focusRef 之前就取得焦点；对话框的 focusin 处理此时取不到 focusRef，判成查找框没有焦点，之后焦点一直在框里、不再有 focusin，回车跳到下一处的快捷键一直不满足前提。改为按焦点所在的元素本身判断（与 selectHasFocus 认的是同一种元素），不经 focusRef；文字文档与表格的查找替换一并生效，直接打开的查找、替换面板不变。 UR-092：查找条件变了，手上的匹配就作废。SDK 每 200 毫秒只看最后一次改了什么，中间改的查找词会漏掉，面板上是新词、“替换全部”换掉的却是旧词；改为记下上次搜索用的条件，每次更新以及替换、跳到下一处之前都与面板上现在的比；经 Facade 查找没有面板，不设正在输入的词，比查找词本身。 UR-097：新的一次查找换掉全部模型之后，马上放掉上一次的那个；一处也没有找到时，当前这一处也清掉。原来一处也没有找到就提前返回，“当前的模型”还指着上一次的，按回车找它后面的模型时循环永远不停。",
   "files": [
     {
       "path": "lib/es/index.js",
       "originalSha256": "f5dcd34066a8425567e25eb5db39644b9313a9f09507ccc9446de18ea429529b",
-      "patchedSha256": "4fa98e68ecfa7c264cbba2504662b5706e474c04271f6c75a2862d8d177f110c"
+      "patchedSha256": "d8601d0cb2ab2466160e82da5d39ca6ea4fdb9f54bc1fee357365eda42ba3506"
     },
     {
       "path": "lib/cjs/index.js",
       "originalSha256": "aa519d3c8155ead9b8cbe2569315f0011a3babe99f01f017399addf9afdc0b9e",
-      "patchedSha256": "959ed74c61f8cf695693514ba17618e880f701970b9c6b616964cbbee3c4b565"
+      "patchedSha256": "91368594183ee2912e9f68e3ba65aca3f5f255688d913a242c37c280401cf5af"
     }
   ],
   "patch": "patches/@univerjs__find-replace@1.0.1.patch",
-  "patchSha256": "fe873a37e9c656a81f28731dac327ca11bce1b1a3cb80d50b4b7e3d5ee64b5fd"
+  "patchSha256": "60311c3c5ff175a19917f91396f2eb1e4dc211758bf7e8bc6976f7d0c4e846b5"
 }

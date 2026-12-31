@@ -18,8 +18,8 @@ name: Mac
 
 on:
   push:
-    # 当期 Phase 的唯一分支（ADR-026 的 M6 附录：M6 各 Phase 要跑托管 Mac 时改为当期分支，M6-P1 起；现为 M6-P3）
-    branches: [m6-p3-input-editing]
+    # 当期 Phase 的唯一分支（ADR-026 的 M6 附录：M6 各 Phase 要跑托管 Mac 时改为当期分支，M6-P1 起；现为 M6-P6）
+    branches: [m6-p6-closeout]
   workflow_dispatch:
 
 permissions:
@@ -495,7 +495,7 @@ jobs:
 
   # 真实 Safari（M6-P2 S10 spec §6）：先探测托管 Mac 能不能跑真实 Safari 的页面自检（safari:probe），能跑就跑文字文档的全部六步（safari:selftest；M6-P3 S7 加 doc-slash，M6-P4 S8 加 doc-paste）。
   # 两步都经 run.py 按 native 登记（会话保护守着桌面会话），照开发机的方式运行（CI 置空、资源工具是严格本机模式）。不改 Safari 的设置，
-  # 不用“允许远程自动化”，只用 open -a。探测为不能跑时以注解说明原因、照常结束：不能跑是托管机的事实，不是失败，由需求方批准之后在本机跑；
+  # 不用“允许远程自动化”，只用 open -a。探测之前另有一步先把 Safari 启动一次（M6-P6 S7）。探测为不能跑时以注解说明原因、照常结束：不能跑是托管机的事实，不是失败，由需求方批准之后在本机跑；
   # 探测本身出错、没有交回结论（下面核对的一步）、自检不通过（含准备阶段失败与作废）都让 job 失败，照“未知异常即停止”处理，不重跑。
   # 探测与自检之间隔着自检的构建（几分钟），这期间桌面变了由自检自己的空闲、锁屏与页面在后台的检查报出来。
   # 托管机上没有人操作：空闲的门槛只等很短（--idle 10、--idle-wait 120，探测与自检相同）；自检带 --front（探测也是在前台量的）
@@ -563,6 +563,13 @@ jobs:
           version="$("$bin/psql" -h 127.0.0.1 -p "$POSTGRES_PORT" -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc 'show server_version')"
           echo "PostgreSQL $version"
           test "${version%% *}" = "$POSTGRES_VERSION"
+
+      # 刚开的虚拟机第一次启动 Safari 时，整台机器会停几秒，会话保护读进程表跟着慢：历次探测最慢的一次 0.5～5.5 秒，#29 是 15.9 秒，超过它的 10 秒
+      # 时限，照规则停下了那一轮。启动过一次之后没有再见过这样的停，所以先在会话保护之外启动一次，等读进程表连续 20 秒都快了再往下走，等不到就失败；
+      # 会话保护的时限与规则不变（mac-workflow.test.ts）
+      - name: 先启动一次 Safari，等这台机器缓过来
+        timeout-minutes: 10
+        run: python3 -B tools/test-resources/ci_mac_safari.py warm
 
       # 结论写进这一步的输出（usable、reason）与注解；不能跑时下一步跳过
       - name: 探测真实 Safari 能不能跑页面自检（safari:probe）

@@ -42,68 +42,90 @@ async function put(page: Page, database: string, entries: Record<string, string>
   }, { database, entries })
 }
 
-/**
- * 这个来源现有的库与各自的键（库名 → 键，按字面排序）。Chromium 发现日志损坏的那一次打开报 UnknownError（随即删库重建），
- * 再问一次就是删过之后的样子：出错时记下、最多问三次
- */
-async function contents(page: Page): Promise<{ readonly errors: readonly string[], readonly databases: Record<string, string[]> }> {
-  const errors: string[] = []
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    try {
-      const databases = await page.evaluate(async () => {
-        const result: Record<string, string[]> = {}
-        for (const { name } of await indexedDB.databases()) {
-          if (name === undefined)
-            continue
-          result[name] = await new Promise<string[]>((resolve, reject) => {
-            const opening = indexedDB.open(name)
-            opening.onerror = () => reject(opening.error ?? new Error('打不开库'))
-            opening.onsuccess = () => {
-              const db = opening.result
-              try {
-                const keys = db.transaction('s').objectStore('s').getAllKeys()
-                keys.onsuccess = () => {
-                  db.close()
-                  resolve((keys.result as string[]).sort())
-                }
-                keys.onerror = () => {
-                  db.close()
-                  reject(keys.error ?? new Error('读不出'))
-                }
-              }
-              catch (error) {
-                db.close()
-                reject(error)
-              }
+/** 库名 → 键 → 值 */
+type Databases = Readonly<Record<string, Readonly<Record<string, unknown>>>>
+
+interface Contents {
+  /** 打不开、读不出时浏览器给的错误名（DOMException 的 name） */
+  readonly errors: readonly string[]
+  /** 与 errors 一一对应的说明，只写进失败时的报错 */
+  readonly reasons: readonly string[]
+  readonly databases: Databases
+}
+
+/** 读一遍这个来源现有的库，键与值在同一个事务里读；浏览器报的错连名字交回，别的异常照样抛出 */
+async function readDatabases(page: Page): Promise<{ readonly databases: Databases } | { readonly error: string, readonly reason: string }> {
+  return page.evaluate(async () => {
+    async function entriesOf(name: string): Promise<Record<string, unknown>> {
+      return new Promise((resolve, reject) => {
+        const opening = indexedDB.open(name)
+        opening.onerror = () => reject(opening.error ?? new Error('打不开库'))
+        opening.onsuccess = () => {
+          const db = opening.result
+          try {
+            const tx = db.transaction('s')
+            const [keys, values] = [tx.objectStore('s').getAllKeys(), tx.objectStore('s').getAll()]
+            tx.oncomplete = () => {
+              db.close()
+              resolve(Object.fromEntries(keys.result.map((key, index) => [String(key), values.result[index] as unknown])))
             }
-          })
+            tx.onabort = () => {
+              db.close()
+              reject(tx.error ?? new Error('读不出'))
+            }
+          }
+          catch (error) {
+            db.close()
+            reject(error)
+          }
         }
-        return result
       })
-      return { errors, databases }
+    }
+    try {
+      const databases: Record<string, Record<string, unknown>> = {}
+      for (const { name } of await indexedDB.databases()) {
+        if (name !== undefined)
+          databases[name] = await entriesOf(name)
+      }
+      return { databases }
     }
     catch (error) {
-      errors.push(String(error).split('\n')[0] ?? '')
+      if (error instanceof DOMException)
+        return { error: error.name, reason: error.message }
+      throw error
     }
-  }
-  throw new Error(`三次都读不出：${errors.join('；')}`)
+  })
 }
 
 /**
+ * 这个来源现有的库与内容。Chromium 发现日志损坏的那一次打开报 UnknownError（随即删库重建），再问一次就是删过之后的样子：出错时记下、最多问三次
+ */
+async function contents(page: Page): Promise<Contents> {
+  const [errors, reasons]: [string[], string[]] = [[], []]
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const read = await readDatabases(page)
+    if ('databases' in read)
+      return { errors, reasons, databases: read.databases }
+    errors.push(read.error)
+    reasons.push(read.reason)
+  }
+  throw new Error(`三次都读不出：${errors.map((name, index) => `${name}（${reasons[index]}）`).join('；')}`)
+}
+
+/** 补半条记录之前写下的两个库，与之后接着写的一条 */
+const BEFORE_TORN = { 'nerve-crash-log-a': { k1: 'one', k2: 'two' }, 'nerve-crash-log-b': { other: 'kept?' } } as const
+const WRITTEN_AFTER = { k3: 'x'.repeat(200) } as const
+
+/**
  * 补过半条记录、之后写过一次并结束，再打开时应当看到的：只有这两种，按那次结束之后日志结尾的状态定，别的都算失败。
- * reused 是日志还是补过半条的那一个；errors 只留错误的名字
+ * reused 是日志还是补过半条的那一个；errors 是浏览器给的错误名
  */
 const AFTER_TORN = {
   /** 接着用旧日志：新写的接在那半条后面，校验和不符。第一次问报错，之后这个来源一个库都没有（两个库都被删） */
   corrupt: { reused: true, mismatch: true, errors: ['UnknownError'], databases: {} },
-  /** 不再接着用旧日志：那半条随旧日志一起没了，日志是新起的。数据一条不少，含刚写的 */
-  clean: { reused: false, mismatch: false, errors: [], databases: { 'nerve-crash-log-a': ['k1', 'k2', 'k3'], 'nerve-crash-log-b': ['other'] } },
+  /** 不再接着用旧日志：那半条随旧日志一起没了，日志是新起的。数据一条不少、内容不变，含刚写的 */
+  clean: { reused: false, mismatch: false, errors: [], databases: { ...BEFORE_TORN, 'nerve-crash-log-a': { ...BEFORE_TORN['nerve-crash-log-a'], ...WRITTEN_AFTER } } },
 } as const
-
-/** 删库那一次打开报的错只留名字；别的错原样留着，对不上就失败 */
-function errorName(message: string): string {
-  return message.includes('UnknownError') ? 'UnknownError' : message
-}
 
 /** 以同一个目录重开、打开同源空白夹具页 */
 async function relaunched(crashTool: CrashTool, launch: PersistentLaunch, report: CrashReport): Promise<PersistentLaunch> {
@@ -143,8 +165,8 @@ test.describe('崩溃工具：IndexedDB 的日志', () => {
     test.skip(browserName === 'webkit', 'WebKit 的 IndexedDB 是 SQLite，没有这个缺陷')
     let launch = await crashTool.launch()
     await openStoragePage(launch.page)
-    await put(launch.page, 'nerve-crash-log-a', { k1: 'one', k2: 'two' })
-    await put(launch.page, 'nerve-crash-log-b', { other: 'kept?' })
+    for (const [database, entries] of Object.entries(BEFORE_TORN))
+      await put(launch.page, database, entries)
     let report = await crashTool.crash(launch)
     expectCrashed(report)
     const torn = crashTool.tearIndexedDbLog(launch, report)
@@ -153,8 +175,8 @@ test.describe('崩溃工具：IndexedDB 的日志', () => {
 
     // 下一次打开：那半条被悄悄丢掉，数据都在；接着写一条（提交了）
     launch = await relaunched(crashTool, launch, report)
-    expect(await contents(launch.page)).toEqual({ errors: [], databases: { 'nerve-crash-log-a': ['k1', 'k2'], 'nerve-crash-log-b': ['other'] } })
-    await put(launch.page, 'nerve-crash-log-a', { k3: 'x'.repeat(200) })
+    expect(await contents(launch.page)).toEqual({ errors: [], reasons: [], databases: BEFORE_TORN })
+    await put(launch.page, 'nerve-crash-log-a', WRITTEN_AFTER)
     report = await crashTool.crash(launch)
     expectCrashed(report)
     const log = indexedDbLogOf(report, baseURL)
@@ -166,8 +188,8 @@ test.describe('崩溃工具：IndexedDB 的日志', () => {
     expect({
       reused: log.log === torn.log,
       mismatch: log.tail.detail.includes('checksum mismatch'),
-      errors: after.errors.map(errorName),
+      errors: after.errors,
       databases: after.databases,
-    }, `日志 ${torn.log} → ${log.log}，结尾 ${JSON.stringify(log.tail)}`).toEqual(AFTER_TORN[log.tail.status as keyof typeof AFTER_TORN])
+    }, `日志 ${torn.log} → ${log.log}，结尾 ${JSON.stringify(log.tail)}，报的错 ${JSON.stringify(after.reasons)}`).toEqual(AFTER_TORN[log.tail.status as keyof typeof AFTER_TORN])
   })
 })

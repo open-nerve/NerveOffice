@@ -6,7 +6,7 @@ import type { LocalKey } from '@nerve-office/contracts'
 import type { Page } from '@playwright/test'
 import type { TestUser } from '../../support/database.ts'
 import type { DraftKey } from '../../support/outbox-probe.ts'
-import { recordWrites, releaseAutosave } from '../../support/autosave.ts'
+import { autosaveLog, holdSaves, pauseTime, recordWrites, releaseAutosave, skipAhead, uploadsOf } from '../../support/autosave.ts'
 import { clickNeedingConnection } from '../../support/connection-click.ts'
 import { createUser, editLeaseEndReason, expireEditLease, grantDocument, revisionOf, revokeGrant, withDatabase } from '../../support/database.ts'
 import { clickAt, DOC_VIEWPORT, expectTypingAt, inserted, openDoc, paragraphEnd, stream } from '../../support/doc-editing.ts'
@@ -19,7 +19,7 @@ import { expect, test } from '../../support/fixtures.ts'
 import { currentLocalKey, diskSnapshot, readLocalDisk } from '../../support/local-draft.ts'
 import { openLogoutPreview } from '../../support/logout.ts'
 import { loginThroughApi } from '../../support/session.ts'
-import { confirmRecovery, copiedDocumentId, disconnectTab, EDITOR_TEST_TIMEOUT, enterEditing, lostNotice, openAndEnterEditing, openReader, requestEditButton, requestPrompt, saveAndWait, savedContent, saveStatus, statusRegion, takeOverHere, waitForEditorAccess } from '../../support/sheet.ts'
+import { closeWithoutRelease, confirmRecovery, copiedDocumentId, disconnectTab, EDITOR_TEST_TIMEOUT, enterEditing, lostNotice, openAndEnterEditing, openReader, requestEditButton, requestPrompt, saveAfterLosingLease, saveAndWait, savedContent, saveStatus, statusRegion, takeOverHere, waitForEditorAccess } from '../../support/sheet.ts'
 
 test.describe.configure({ timeout: EDITOR_TEST_TIMEOUT })
 test.use({ viewport: DOC_VIEWPORT })
@@ -78,6 +78,7 @@ async function unsyncedDoc(page: Page, author: TestUser, title: string, text: st
   try {
     await editor.keyboard.insertText(text)
     await expectLocalStream(editor, key, secret, expected)
+    await closeWithoutRelease(editor, documentId)
   }
   finally {
     await editor.close()
@@ -93,7 +94,7 @@ async function storedType(documentId: string): Promise<{ readonly type: string, 
 }
 
 test.describe('US-M6-15 文字文档的可靠性（M6-P5）', { tag: '@test-build' }, () => {
-  test('US-M6-15 断网时接着写：拼音打到一半断的网，选定的字照样进正文；存在本机、说明已离线，过了一分钟也不发保存；恢复联网之后自动同步一次，一个字不少', async ({ page, context }) => {
+  test('US-M6-15 A15：断网时接着写了十分钟——拼音打到一半断的网，选定的字照样进正文；每一分钟的都存在本机、说明已离线，不发保存；编辑权到期、没有人接手，恢复联网之后自动同步一次，一个字不少', async ({ page, context }) => {
     await page.clock.install()
     const author = await createUser('doc-offline', '作者')
     const documentId = await openDoc(page, 'doc-offline', undefined, author)
@@ -103,25 +104,67 @@ test.describe('US-M6-15 文字文档的可靠性（M6-P5）', { tag: '@test-buil
     const base = await stream(page)
     const at = await toParagraphEnd(page)
     await leaveComposing(page, base, at)
-    const expected = inserted(base, at, '你好，断网时写的')
+    let written = '你好，断网时写的'
+    const expectKept = async () => {
+      await expectLocalStream(page, { userId: author.id, documentId }, secret, inserted(base, at, written))
+      await expect(page.locator('[data-slot="local-save-status"] summary')).toHaveText('已离线，修改已保存在本机')
+    }
     await context.setOffline(true)
     try {
       await dispatchImeGroups(page, [commitGroup('webkit', '你好')])
       await page.keyboard.insertText('，断网时写的')
-      expect(await stream(page)).toBe(expected)
-      await expectLocalStream(page, { userId: author.id, documentId }, secret, expected)
-      await expect(page.locator('[data-slot="local-save-status"] summary')).toHaveText('已离线，修改已保存在本机')
-      // 停下 2 秒就该上传了：拨过一分钟再看
-      await page.clock.fastForward(60_000)
-      await expect(page.locator('[data-slot="local-save-status"] summary')).toHaveText('已离线，修改已保存在本机')
+      expect(await stream(page)).toBe(inserted(base, at, written))
+      for (let minute = 1; minute <= 10; minute += 1) {
+        await expectKept()
+        // 停下 2 秒就该上传了：每次拨过一分钟，再接着写
+        await page.clock.fastForward(60_000)
+        const more = `，第 ${minute} 分钟`
+        await page.keyboard.insertText(more)
+        written += more
+      }
+      await expectKept()
       expect(writes.saves, '断网时不发保存').toHaveLength(0)
+      // 页面的时钟不代表数据库的时间：让真实的编辑权也到期
+      await expireEditLease(documentId)
     }
     finally {
       await context.setOffline(false)
     }
     await expect(saveStatus(page)).toHaveText('已保存到云端')
     expect(writes.saves, '同步一次').toHaveLength(1)
+    expect(await savedStream(page, documentId)).toBe(inserted(base, at, written))
+  })
+
+  test('US-M6-15 A08：保存在途时接着写——回包之后仍是“有未保存的修改”，云端是捕获那一刻的内容；停下之后再存一次，后来写的也在', async ({ page }) => {
+    await page.clock.install()
+    const documentId = await openDoc(page, 'doc-in-flight')
+    const writes = recordWrites(page, documentId)
+    const saves = await holdSaves(page)
+    await releaseAutosave(page)
+    const base = await stream(page)
+    const at = await toParagraphEnd(page)
+    const start = await pauseTime(page)
+    await page.keyboard.insertText('先写的')
+    await expect.poll(async () => stream(page)).toBe(inserted(base, at, '先写的'))
+    await skipAhead(page, 2_000)
+    await expect.poll(saves.held).toBe(1)
+    await expect(saveStatus(page)).toHaveText('保存中…')
+
+    await page.keyboard.insertText('，后写的')
+    const expected = inserted(base, at, '先写的，后写的')
+    await expect.poll(async () => stream(page), { message: '保存在途时照常写' }).toBe(expected)
+    saves.release()
+    const uploads = async () => uploadsOf(await autosaveLog(page)).map(({ trigger, startedAt, outcome }) => [trigger, startedAt - start, outcome.kind])
+    await expect.poll(uploads).toEqual([['quiet', 2_000, 'saved']])
+    await expect(saveStatus(page), '已保存的只到捕获时的那一处').toHaveText('有未保存的修改')
+    expect(await savedStream(page, documentId), '云端是捕获那一刻的').toBe(inserted(base, at, '先写的'))
+    expect(await stream(page), '回包不动正在写的').toBe(expected)
+
+    await skipAhead(page, 2_000)
+    await expect(saveStatus(page)).toHaveText('已保存到云端')
+    await expect.poll(uploads).toEqual([['quiet', 2_000, 'saved'], ['quiet', 4_000, 'saved']])
     expect(await savedStream(page, documentId)).toBe(expected)
+    expect(writes.saves).toHaveLength(2)
   })
 
   test('US-M6-15 断着网刷新了页面：联网之后从本机草稿页打开，先阅读云端的内容，说明本机有没同步的修改；明确接手才恢复，内容逐字一致，自动同步', async ({ page, context }) => {
@@ -258,8 +301,7 @@ test.describe('US-M6-15 文字文档的可靠性（M6-P5）', { tag: '@test-buil
     await expectTypingAt(anotherDevice, await toParagraphEnd(anotherDevice), '接手的人写的')
     await saveAndWait(anotherDevice)
 
-    await asleep.reconnect()
-    await page.keyboard.press('ControlOrMeta+s')
+    await saveAfterLosingLease(page, documentId, asleep.reconnect)
     const lost = lostNotice(page)
     await expect(lost).toContainText('本页的修改没有保存：可以另存为副本，或者放弃这些修改。')
     await waitForEditorAccess(page, 'read', 'steady')

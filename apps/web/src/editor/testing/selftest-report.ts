@@ -221,6 +221,24 @@ export interface SelftestTiming {
  */
 export type SelftestFact = string | number | boolean | null
 
+/** 自检期间整页停住的总数（M6-P6，托管 Mac 的虚拟机里真实 Safari 会这样）：一次没停、也没有再点过时结果里不带 */
+export interface SelftestStalls {
+  /** 停了几次 */
+  readonly count: number
+  /** 一共停了多久（毫秒） */
+  readonly ms: number
+  /** 停住时没做成、等能按了又点了几次（./selftest-session.ts 的 pressChromeButton） */
+  readonly clickedAgain: number
+}
+
+/** 停顿的总数怎么说：驱动脚本与校准打印、写进注解；没有停过时 undefined */
+export function stallText(stalls: SelftestStalls | undefined): string | undefined {
+  if (stalls === undefined)
+    return undefined
+  const again = stalls.clickedAgain === 0 ? '' : `；停住时没做成、等能按了又点了 ${stalls.clickedAgain} 次`
+  return `整页停住过 ${stalls.count} 次，共 ${Math.round(stalls.ms / 100) / 10} 秒${again}`
+}
+
 /** 一项检查的结果 */
 export interface SelftestCheck {
   /** 稳定的标识（例如 facade.筛选、shortcut.undo）：驱动脚本与报告按它对照不同浏览器的结果 */
@@ -274,6 +292,8 @@ export interface SelftestReport {
   readonly timeline?: readonly SelftestTimelineEntry[] | undefined
   /** 真实浏览器的前置复核（PROBE_SCENARIOS，M4-P1）：事实（SelftestFact）；计时在 timings 里 */
   readonly facts?: Readonly<Record<string, SelftestFact>> | undefined
+  /** 整页停住过的总数（SelftestStalls，M6-P6） */
+  readonly stalls?: SelftestStalls | undefined
   /** 自检本身没能跑完的原因（编辑器没就绪、自检抛错）；跑完时没有 */
   readonly failure?: string | undefined
 }
@@ -442,6 +462,10 @@ function isPage(value: unknown): value is SelftestPage {
     && (value.detail === undefined || typeof value.detail === 'string')
 }
 
+function isStalls(value: unknown): value is SelftestStalls {
+  return isObject(value) && [value.count, value.ms, value.clickedAgain].every(item => typeof item === 'number' && Number.isFinite(item))
+}
+
 const REQUIRED_STRINGS = ['scenario', 'documentId', 'userAgent', 'startedAt', 'finishedAt'] as const
 const REQUIRED_STRING_ARRAYS = ['visibility', 'pageErrors', 'consoleErrors', 'ignoredNotices'] as const
 
@@ -471,6 +495,8 @@ export function parseSelftestReport(value: unknown): SelftestReport {
     throw new SelftestReportError('结果的 timeline 不对')
   if (value.facts !== undefined && (!isObject(value.facts) || !Object.values(value.facts).every(isFact)))
     throw new SelftestReportError('结果的 facts 不对（值只能是字符串、有限的数、真假或 null）')
+  if (value.stalls !== undefined && !isStalls(value.stalls))
+    throw new SelftestReportError('结果的 stalls 不对')
   if (value.failure !== undefined && typeof value.failure !== 'string')
     throw new SelftestReportError('结果的 failure 不是字符串')
   return value as unknown as SelftestReport

@@ -45,6 +45,13 @@ describe('哪些克隆是这次启动留下的（clonesOfLaunch）', () => {
     }
   })
 
+  it('新出现的不止一份：一次启动只做一份，另一次启动的也已经崩溃、进程表里看不到了，照样全部留着并说明', () => {
+    const decided = clonesOfLaunch(launch, ['code_sign_clone.aaaaaa', 'code_sign_clone.bbbbbb', 'code_sign_clone.cccccc'], [])
+    expect(decided.remove).toEqual([])
+    expect(decided.note).toContain('2 份')
+    expect(decided.note).toContain('分不清是谁的')
+  })
+
   it('这次启动自己的根、辅助进程、已经退出的、别的程序都不算“别的 Chrome”', () => {
     const table = [
       row(ROOT, CHROME, LAUNCHED_AT + 500),
@@ -81,7 +88,7 @@ describe('列出与删除（chromeClones）', () => {
     expect(clones.list()).toEqual(['code_sign_clone.aaaaaa'])
   })
 
-  it('删掉点名的那几份；内容里有别的东西的、是链接的、已经不在的不动，并说明', () => {
+  it('删掉点名的那几份；内容里有别的东西的、空的、是链接的、已经不在的不动，并说明', () => {
     const outside = join(root, 'outside')
     mkdirSync(outside)
     writeFileSync(join(outside, 'keep'), 'x')
@@ -89,11 +96,11 @@ describe('列出与删除（chromeClones）', () => {
     clone('code_sign_clone.bbbbbb')
     clone('code_sign_clone.cccccc', 'something-else')
     symlinkSync(outside, join(dir, 'code_sign_clone.dddddd'))
-    const notes = chromeClones(dir).remove(['code_sign_clone.aaaaaa', 'code_sign_clone.cccccc', 'code_sign_clone.dddddd', 'code_sign_clone.eeeeee'])
-    expect(readdirSync(dir).sort()).toEqual(['code_sign_clone.bbbbbb', 'code_sign_clone.cccccc', 'code_sign_clone.dddddd'])
+    mkdirSync(join(dir, 'code_sign_clone.ffffff'))
+    const notes = chromeClones(dir).remove(['aaaaaa', 'cccccc', 'dddddd', 'eeeeee', 'ffffff'].map(suffix => `code_sign_clone.${suffix}`))
+    expect(readdirSync(dir).sort()).toEqual(['bbbbbb', 'cccccc', 'dddddd', 'ffffff'].map(suffix => `code_sign_clone.${suffix}`))
     expect(existsSync(join(outside, 'keep'))).toBe(true)
-    expect(notes).toHaveLength(2)
-    expect(notes.join('\n')).toMatch(/cccccc[\s\S]*dddddd/)
+    expect(notes.map(note => /code_sign_clone\.(\w+)/.exec(note)?.[1])).toEqual(['cccccc', 'dddddd', 'ffffff'])
   })
 })
 

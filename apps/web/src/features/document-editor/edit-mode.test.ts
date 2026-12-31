@@ -12,13 +12,13 @@ import type { OpenCheck, OpenCheckContext } from './open-check-report.ts'
 import { EDIT_TAB_HANDOVER_ACK_MS } from '@nerve-office/contracts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { clientFormatOf } from '../../shared/api/client-format.ts'
-import { ApiError } from '../../shared/api/index.ts'
+import { ApiError, NetworkError } from '../../shared/api/index.ts'
 import { createConnectionState } from '../../shared/lib/connection-state.ts'
 import { gunzipBytes } from '../../shared/outbox/draft-codec.ts'
 import { fakeLeaseClock, settle } from '../../shared/outbox/fake-lease-clock.test-support.ts'
 import { DEFAULT_AUTOSAVE_LIMITS } from './autosave.ts'
 import { HEARTBEAT_MS } from './edit-lease.ts'
-import { createEditMode } from './edit-mode.ts'
+import { createEditMode, TAKEOVER_STEAL_WAIT_MS } from './edit-mode.ts'
 import { deferred } from './editing-session.test-support.ts'
 import { memoryIssuedRequest } from './issued-request.test-support.ts'
 import { READING_CHECK_INTERVAL_MS } from './reading-checks.ts'
@@ -813,6 +813,158 @@ describe('读不到了：本机没同步的那一份当即交给恢复流程清�
     await settle()
     expect(modeOf(copied)).toMatchObject({ kind: 'reading', gone: false })
     expect(copying.discover).toHaveBeenCalledTimes(2)
+  })
+
+  // 先因为不能编辑了（403）失去编辑权，接着核对上一次结果未知的保存（原样重发）时才读不到（Codex 评审 P5P6 的 CX2）
+  it.each([
+    ['得到 404：说明随之更新，本机的那一份交给它', NOT_FOUND, false, 1],
+    ['仍没有结果：不当作读不到了', new NetworkError('断网'), true, 0],
+    ['确定没有提交：同样', DENIED, true, 0],
+  ] as const)('失去编辑权之后核对结果未知的保存，%s', async (_name, answer, readable, asked) => {
+    const recovery = fakeRecovery()
+    const context = setup({ recovery })
+    await editing(context)
+    context.factory.last().edit('本页的')
+    context.api.save.mockRejectedValueOnce(new NetworkError('断网'))
+    await context.mode.save()
+    context.api.save.mockRejectedValueOnce(answer)
+    context.editLease.renew.mockRejectedValue(DENIED)
+    await context.time.advance(HEARTBEAT_MS)
+    await settle()
+    expect(context.api.save).toHaveBeenCalledTimes(2)
+    expect(modeOf(context)).toMatchObject({ kind: 'lost', loss: { kind: 'denied' }, checking: false, unsaved: true, readable })
+    expect(context.factory.last().input).toMatchObject({ access: 'read', snapshot: textOf('本页的') })
+    expect(recovery.discover).toHaveBeenCalledTimes(asked)
+  })
+
+  // 编辑权被人拿走、服务端没说是谁时，失去编辑权之后补查一次现在谁在编辑；这一查才得知读不到的，也不能再当作读得到（M6-P6 产品代码的复验 N2）
+  describe('失去编辑权之后补查现在谁在编辑', () => {
+    /** 编辑权被拿走的三种，都要补查 */
+    const TAKEN = [
+      ['被强制接管', { reason: 'taken_over', forced: true }, 'forced'],
+      ['被本人接管', { reason: 'taken_over', forced: false }, 'taken-over'],
+      ['被换了代', { reason: 'replaced' }, 'lease'],
+    ] as const
+
+    /** 改了一处，接着编辑权被拿走；补查得到 answer。换了代的由断网之后重新联网的核对得知，另两种由心跳得知 */
+    async function taken(details: { readonly reason: string, readonly forced?: boolean }, answer: () => Promise<FetchedEditStatus>) {
+      const recovery = fakeRecovery()
+      const connection = createConnectionState({ online: true, now: () => 0 })
+      const context = setup({ recovery, connection })
+      await editing(context)
+      context.factory.last().edit('本页的')
+      context.editLease.renew.mockRejectedValue(new ApiError(409, 'EDIT_LEASE_LOST', '编辑权已失效', { details }))
+      context.api.editStatus.mockImplementation(answer)
+      const lose = async (): Promise<void> => {
+        if (details.reason === 'replaced') {
+          connection.setBrowserOnline(false)
+          connection.setBrowserOnline(true)
+          // 核对有了回答：连得上服务端
+          connection.succeeded(connection.beginRequest())
+        }
+        else {
+          await context.time.advance(HEARTBEAT_MS)
+          // 被本人接管的，本机的锁有没有被抢走也等一等再说在哪
+          await context.time.advance(TAKEOVER_STEAL_WAIT_MS)
+        }
+        await settle()
+      }
+      return { ...context, recovery, lose }
+    }
+
+    it.each(TAKEN)('%s，补查得到 404：说明读不到了，不给副本；本机的那一份交给它，只交一次', async (_name, details, kind) => {
+      const context = await taken(details, async () => Promise.reject(NOT_FOUND))
+      let modeAtDiscover: string | undefined
+      context.recovery.discover.mockImplementationOnce(async () => {
+        modeAtDiscover = modeOf(context).kind
+        context.recovery.set({ decision: { kind: 'none' } })
+      })
+      await context.lose()
+      expect(modeOf(context)).toMatchObject({ kind: 'lost', loss: { kind }, readable: false, unsaved: true })
+      expect(context.factory.last().input).toMatchObject({ access: 'read', snapshot: textOf('本页的') })
+      expect([context.recovery.discover.mock.calls.length, modeAtDiscover]).toEqual([1, 'lost'])
+      await context.mode.saveCopy()
+      expect(context.api.conflictCopy).not.toHaveBeenCalled()
+      await context.time.advance(HEARTBEAT_MS * 3)
+      expect(context.recovery.discover).toHaveBeenCalledOnce()
+    })
+
+    describe.each(TAKEN)('%s', (_name, details, kind) => {
+      it.each([['断网', new NetworkError('断网')], ['403', DENIED]])('补查得到%s：不当作读不到了', async (_failed, failure) => {
+        const context = await taken(details, async () => Promise.reject(failure))
+        await context.lose()
+        expect(modeOf(context)).toMatchObject({ kind: 'lost', loss: { kind }, readable: true, unsaved: true })
+        expect(context.recovery.discover).not.toHaveBeenCalled()
+      })
+    })
+
+    it('说明已经给出来之后，补查才得到 404：说明随之改，再清理；已经开始另存为副本的不打断', async () => {
+      const answer = deferred<FetchedEditStatus>()
+      const context = await taken({ reason: 'replaced' }, async () => answer.promise)
+      await context.lose()
+      expect(modeOf(context)).toMatchObject({ kind: 'lost', readable: true })
+      const copy = deferred<CreatedDocument>()
+      context.api.conflictCopy.mockImplementationOnce(async () => copy.promise)
+      const saving = context.mode.saveCopy()
+      await settle()
+      answer.reject(NOT_FOUND)
+      await settle()
+      expect(modeOf(context)).toMatchObject({ kind: 'lost', readable: false, copy: { kind: 'saving' } })
+      expect(context.recovery.discover).toHaveBeenCalledOnce()
+      copy.reject(NOT_FOUND)
+      await saving
+      expect(modeOf(context)).toMatchObject({ kind: 'lost', readable: false, copy: { kind: 'failed' } })
+    })
+
+    it('正在核对结果未知的保存时，补查得到 404：核对完再说明、清理，只清一次', async () => {
+      const answer = deferred<FetchedEditStatus>()
+      const context = await taken({ reason: 'taken_over', forced: true }, async () => answer.promise)
+      context.api.save.mockRejectedValueOnce(new NetworkError('断网'))
+      await context.mode.save()
+      const replay = deferred<SaveContentResponse>()
+      context.api.save.mockImplementationOnce(async () => replay.promise)
+      await context.lose()
+      expect(modeOf(context)).toMatchObject({ kind: 'lost', checking: true, readable: true })
+      answer.reject(NOT_FOUND)
+      await settle()
+      expect(context.recovery.discover, '在途的还没有结果').not.toHaveBeenCalled()
+      replay.reject(new NetworkError('断网'))
+      await settle()
+      expect(modeOf(context)).toMatchObject({ kind: 'lost', checking: false, readable: false })
+      expect(context.recovery.discover).toHaveBeenCalledOnce()
+    })
+
+    it('核对结果未知的保存先得到 404，补查的 404 随后才到：已经说明、清理过，不再清一次', async () => {
+      const answer = deferred<FetchedEditStatus>()
+      const context = await taken({ reason: 'taken_over', forced: true }, async () => answer.promise)
+      context.api.save.mockRejectedValueOnce(new NetworkError('断网'))
+      await context.mode.save()
+      context.api.save.mockRejectedValueOnce(NOT_FOUND)
+      await context.lose()
+      const before = modeOf(context)
+      expect(before).toMatchObject({ kind: 'lost', checking: false, readable: false })
+      expect(context.recovery.discover).toHaveBeenCalledOnce()
+      answer.reject(NOT_FOUND)
+      await settle()
+      expect(modeOf(context)).toBe(before)
+      expect(context.recovery.discover).toHaveBeenCalledOnce()
+    })
+
+    it('已经重新加载、回到阅读之后，旧的补查才得到 404：不动现在的', async () => {
+      const answer = deferred<FetchedEditStatus>()
+      const context = await taken({ reason: 'replaced' }, async () => answer.promise)
+      await context.lose()
+      context.api.editStatus.mockResolvedValue(status(3))
+      await context.mode.discard()
+      await settle()
+      const before = modeOf(context)
+      expect(before).toMatchObject({ kind: 'reading', gone: false })
+      const asked = context.recovery.discover.mock.calls.length
+      answer.reject(NOT_FOUND)
+      await settle()
+      expect(modeOf(context)).toBe(before)
+      expect(context.recovery.discover).toHaveBeenCalledTimes(asked)
+    })
   })
 
   it('点“编辑”申请编辑权得到 404：同样', async () => {

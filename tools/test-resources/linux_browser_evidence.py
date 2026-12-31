@@ -42,6 +42,14 @@ def pinned_pnpm(repo):
     return match[1]
 
 
+def pinned_playwright(repo):
+    """工作区目录（pnpm-workspace.yaml 的 catalog）写明的 Playwright 版本；浏览器镜像与它一起升级（linux-browser.ts 的 PLAYWRIGHT_IMAGE）。"""
+    pins = re.findall(r"^  '@playwright/test': (\S+)$", (Path(repo) / 'pnpm-workspace.yaml').read_text(encoding='utf-8'), re.M)
+    if len(pins) != 1 or re.fullmatch(r'\d+\.\d+\.\d+', pins[0]) is None:
+        raise ValueError('playwright-pin')
+    return pins[0]
+
+
 FULL_SUITES = ('chromium', 'webkit')
 SUITES = ('calibration', 'selftest', *FULL_SUITES)
 
@@ -279,8 +287,12 @@ def validate_results(value, count):
 
 
 def validate_full(value, browser, part=None):
-    """全套：条数随用例增减，不写死。这一段的每个项目都要跑到，全部首次通过；按平台跳过的逐条列出来给人看。"""
+    """全套：条数随用例增减，不写死。这一段的每个项目都要跑到，全部首次通过；按平台跳过的逐条列出来给人看。
+    分了片的，几片的项目同名、条数只能与自己那份报告比，所以另按报告里写的第几片核对（Playwright 写在 config.shard，没有分片时是空的）。"""
     report_safety._configuration(json.dumps(value))
+    shard = re.fullmatch(r'browsers:(\d+)/(\d+)', part or '')
+    if value.get('config', {}).get('shard') != (None if shard is None else {'current': int(shard[1]), 'total': int(shard[2])}):
+        raise ValueError('test-results-shard')
     stats = value.get('stats', {})
     if value.get('errors') or any(stats.get(key) != 0 for key in ('unexpected', 'flaky')):
         raise ValueError('test-results-failed')
@@ -392,7 +404,7 @@ def validate_guest_evidence(root, suite='calibration'):
     if not host or evidence('patches-before.json') != host or evidence('patches-after.json') != host:
         raise ValueError('guest-sdk-proof')
     versions = evidence('versions.json')
-    expected_versions = {'platform': 'Linux', 'machine': 'aarch64', 'node': 'v24.21.0', 'pnpm': pinned_pnpm(REPO), 'playwright': '1.63.0'}
+    expected_versions = {'platform': 'Linux', 'machine': 'aarch64', 'node': 'v24.21.0', 'pnpm': pinned_pnpm(REPO), 'playwright': pinned_playwright(REPO)}
     if any(versions.get(key) != value for key, value in expected_versions.items()) or 'VERSION_ID="24.04"' not in versions.get('osRelease', ''):
         raise ValueError('guest-version-proof')
     for phase in ('before-install', 'after-pnpm'):

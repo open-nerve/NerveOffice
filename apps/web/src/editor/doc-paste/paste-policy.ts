@@ -2,7 +2,7 @@
 // - 入口：只有图片文件的交给图片流程；夹带 data: 图片的先逐张上传；其余交给 SDK，做完之后把没能照原样带进来的说清楚；
 // - 转换：SDK 把 HTML 转成正文的那一步换成平台的（html-blocks.ts）；内部片段、同页刚复制的内容仍由 SDK 还原；
 // - 清洗：写进文档之前都经过 paste-clean.ts。粘贴选项切换方式时 SDK 重新粘贴，同样经过；
-// - 什么也不剩时在命令执行前取消：SDK 不看正文是不是空的，会把选中的文字删掉；
+// - 什么也不剩时在命令执行前取消：SDK 不看正文是不是空的，会把选中的文字、整行、整张表格删掉；
 // - 写到一半出错（SDK 排不出来）时把正文退回粘贴之前：SDK 自己不退，会照常自动保存，这份文档就再也打不开；
 // - 说明：粘贴做完时说一次。粘贴选项换一种方式不经过入口，这时才少了的在写进文档之后补说，说过的不再说；
 // - 复制：阅读时也能复制，所以两种打开方式都装（copied-cells.ts）。
@@ -15,7 +15,7 @@ import type { PasteReport } from './paste-clean.ts'
 import { createCleanupStack } from '../cleanup-stack.ts'
 import { docPositionAt } from '../doc-structure.ts'
 import { docTextArea, docTextSelections, dropDocFragment, hookDocClipboard, interceptDocPaste, replaceDocHtmlConverter, transformCopiedHtml, undoBrokenDocPaste } from '../internal-api/common-ui.ts'
-import { docImageDrawing, docPartialCellsSelected, docSelectionKey, platformImage } from '../internal-api/common.ts'
+import { docImageDrawing, docPartialCellsSelected, docSelectionKey, onDocBodyChange, platformImage } from '../internal-api/common.ts'
 import { DOC_PASTE_TEXTS } from '../profile/doc-locale.ts'
 import { prepareCopiedHtml, shiftCopiedCells } from './copied-cells.ts'
 import { buildDocFragment } from './doc-fragment.ts'
@@ -91,14 +91,21 @@ export function installDocPaste(univer: Univer, univerAPI: FUniver, options: Doc
     report.cellImages += cellImages
     return buildDocFragment(content) as Partial<IDocumentData>
   }))
+  /** 清洗之后什么也不剩的。到命令执行前再看正文就晚了：没有文字选区时（选中了整行、整张表格），SDK 在清洗之后还会给它补一个段落结尾 */
+  const emptied = new WeakSet<object>()
   defer(hookDocClipboard(univer, {
-    beforePaste: (pasted, data) => cleanPaste(pasted, data, reading, report),
+    beforePaste: (pasted, data) => {
+      const cleaned = cleanPaste(pasted, data, reading, report)
+      if (cleaned.dataStream === '')
+        emptied.add(cleaned)
+      return cleaned
+    },
     copied: shiftCopiedCells,
   }))
   const pastesHere = (event: { readonly id: string, readonly params?: unknown }): boolean => event.id === INNER_PASTE && (event.params as { readonly unitId?: string } | undefined)?.unitId === unitId
   defer(univerAPI.addEvent(univerAPI.Event.BeforeCommandExecute, (event) => {
     const { doc } = (event.params ?? {}) as { readonly doc?: Partial<IDocumentData> }
-    if (pastesHere(event) && doc?.body?.dataStream === '')
+    if (pastesHere(event) && doc?.body !== undefined && emptied.has(doc.body))
       event.cancel = true
   }))
   defer(univerAPI.addEvent(univerAPI.Event.CommandExecuted, (event) => {
@@ -128,8 +135,6 @@ export function installDocPaste(univer: Univer, univerAPI: FUniver, options: Doc
     say(done)
     return done
   }
-  /** 正文与选区现在的样子：上传图片期间变了没有 */
-  const place = (): string => `${docSelectionKey(univer, unitId)}\n${dataStream()}`
 
   defer(interceptDocPaste(univer, async (payload, next) => {
     const { files, text = '', internalJson = '' } = payload
@@ -152,17 +157,22 @@ export function installDocPaste(univer: Univer, univerAPI: FUniver, options: Doc
     const inline = payload.mode === 'text' || images === undefined || internalJson !== '' ? undefined : inlineImages(html, reading.intoCell())
     if (images === undefined || inline === undefined)
       return settle(async () => next(content))
-    const before = place()
+    // 上传期间正文改过、光标动过就不贴，请用户再粘贴一次。只改了格式的也算：选区与文字都没变，贴上去会盖掉刚改的
+    const selected = docSelectionKey(univer, unitId)
+    let edited = false
+    const stop = onDocBodyChange(univer, unitId, () => {
+      edited = true
+    })
     // 当即交回、不等上传：右键那条路上，SDK 的命令还没结束时，别的修改会被算到它名下
     void images.uploadThen(inline.files, async (uploaded) => {
-      if (place() !== before) {
+      if (edited || docSelectionKey(univer, unitId) !== selected) {
         notify(DOC_PASTE_TEXTS.moved)
         return false
       }
       const replaced = inline.replace(uploaded)
       // 另带的完整片段里还是原来的地址
       return settle(async () => next({ ...content, html: uploaded.some(image => image !== undefined) ? dropDocFragment(replaced) : replaced }))
-    })
+    }).finally(stop)
     return true
   }))
   return cleanup.run

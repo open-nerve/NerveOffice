@@ -3,8 +3,10 @@
 // 重读或重新打开。这里定期向服务端核对正在显示的图片，不下载字节；读不到了的当即清掉像素、换成占位。
 // - 每 30 秒一次；页面隐藏、断网、没有许可（会话还没确认、已暂停）或者没有图片时不问；回到前台、恢复联网时立即问一次；
 // - 同一时刻至多一次在途；许可变了（暂停、重新确认、换人），在途的那一次作废——恢复时本来就会重读；
+// - 服务端一次至多答一百张，多的逐批问：哪一批答了当即处理那一批，有一批没问成不耽误别的批；
 // - 没有答复（断网、服务端忙、登录失效）不算读不到：不清像素，下一次再问。登录失效由会话的统一处理接手。
 // 表格与文字文档的编辑器、历史预览的图片都由 platform-image-io.ts 读取，核对放在那里，三处一并覆盖，不必各接一遍
+import { READABLE_ASSETS_MAX_IDS } from '@nerve-office/contracts'
 
 /** 同阅读时的检查（document-editor/reading-checks.ts） */
 export const IMAGE_PERMISSION_CHECK_MS = 30_000
@@ -43,7 +45,7 @@ export interface ImagePermissionCheckOptions {
   /** 现在有许可：会话确认过、没有暂停 */
   readonly allowed: () => boolean
   readonly displayed: () => DisplayedImages
-  /** 这些地址里现在还能读的 */
+  /** 这些地址（至多 READABLE_ASSETS_MAX_IDS 个）里现在还能读的 */
   readonly readable: (sources: readonly string[], signal: AbortSignal) => Promise<ReadonlySet<string>>
   /** 这些读不到了 */
   readonly revoke: (lost: DisplayedImages) => void
@@ -72,22 +74,31 @@ export function createImagePermissionChecks({ allowed, displayed, readable, revo
     later()
     if (pending !== undefined || page.hidden() || !page.online() || !allowed())
       return
-    const asked = displayed()
-    if (asked.size === 0)
+    const asked = [...displayed()]
+    if (asked.length === 0)
       return
     const current = new AbortController()
     pending = current
-    const settle = (answer?: ReadonlySet<string>): void => {
-      if (pending !== current)
-        return
-      pending = undefined
-      if (answer === undefined)
-        return
-      const lost = new Map([...asked].filter(([source]) => !answer.has(source)))
-      if (lost.size > 0)
-        revoke(lost)
+    void ask(asked, current)
+  }
+
+  /** 逐批问。作废了（current 中止了）的，迟到的答复不处理，剩下的不再问 */
+  async function ask(asked: readonly (readonly [string, object])[], current: AbortController): Promise<void> {
+    try {
+      for (let from = 0; from < asked.length; from += READABLE_ASSETS_MAX_IDS) {
+        const batch = asked.slice(from, from + READABLE_ASSETS_MAX_IDS)
+        const answer = await readable(batch.map(([source]) => source), current.signal).catch(() => undefined)
+        if (current.signal.aborted)
+          return
+        const lost = new Map(batch.filter(([source]) => answer?.has(source) === false))
+        if (lost.size > 0)
+          revoke(lost)
+      }
     }
-    readable([...asked.keys()], current.signal).then(settle, () => settle())
+    finally {
+      if (pending === current)
+        pending = undefined
+    }
   }
 
   function abandon(): void {

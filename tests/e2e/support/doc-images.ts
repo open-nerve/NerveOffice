@@ -2,10 +2,12 @@
 // tables.spec.ts）：
 // 选文件、粘贴与拖放文件、上传的个数与扣住上传、页头的一行提示、正文里的图片、画出来的像素，选中图片与之后的浮动工具栏、图片面板
 import type { Locator, Page } from '@playwright/test'
+import type { Color } from './crop-colors.ts'
 import { Buffer } from 'node:buffer'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import sharp from 'sharp'
+import { cropMismatches, selectionOnWhite } from './crop-colors.ts'
 import { clickCanvas, drawingRect, pressPointOf } from './doc-editing.ts'
 import { docDrawingRect, docSnapshot } from './doc-probe.ts'
 import { expect } from './fixtures.ts'
@@ -175,13 +177,19 @@ export function docImages(snapshotText: string): DocImage[] {
   })
 }
 
+/**
+ * 截图比图片的矩形往里收几像素：选中图片时 SDK 的控制框（蓝色）紧贴着图片的边，图片又可能落在半个像素上（随字体与平台），
+ * 照原样截会把控制框的边带进来，数成图片里的蓝色
+ */
+const SELECTION_FRAME = 2
+
 /** 图片在页面上画出来的红色与蓝色像素、占位的灰线（看真实的截图：WebKit 不让读画布的像素）；画布上还没有这张图片时都是 0 */
 async function imageColors(page: Page, drawingId: string): Promise<{ readonly red: number, readonly blue: number, readonly placeholder: number }> {
   const rect = await docDrawingRect(page, drawingId)
   if (rect === undefined)
     return { red: 0, blue: 0, placeholder: 0 }
-  const { x, y, width, height } = rect
-  const { data } = await sharp(await page.screenshot({ clip: { x, y, width, height }, scale: 'css' })).ensureAlpha().raw().toBuffer({ resolveWithObject: true })
+  const clip = { x: rect.x + SELECTION_FRAME, y: rect.y + SELECTION_FRAME, width: rect.width - 2 * SELECTION_FRAME, height: rect.height - 2 * SELECTION_FRAME }
+  const { data } = await sharp(await page.screenshot({ clip, scale: 'css' })).ensureAlpha().raw().toBuffer({ resolveWithObject: true })
   let red = 0
   let blue = 0
   for (let offset = 0; offset < data.length; offset += 4) {
@@ -200,6 +208,54 @@ export async function expectImagePainted(page: Page, drawingId: string, present 
     const { red, blue } = await imageColors(page, drawingId)
     return present ? red > 10 && blue > 10 : red === 0 && blue === 0
   }, { message: `图片 ${drawingId} ${present ? '画出来了' : '没有画出来'}` }).toBe(true)
+}
+
+/** 快照里一张图片的裁剪、尺寸、角度与绕排 */
+export interface DrawingData {
+  /** 从整张图的四边各裁掉多少，随现在的尺寸算 */
+  readonly srcRect?: { readonly left?: number, readonly top?: number, readonly right?: number, readonly bottom?: number } | null
+  readonly docTransform: { readonly size: { readonly width: number, readonly height: number }, readonly angle?: number }
+  readonly wrapText?: number
+  readonly distT?: number
+  readonly distL?: number
+  readonly distB?: number
+  readonly distR?: number
+}
+
+export function drawingIn(snapshotText: string, drawingId: string): DrawingData {
+  const drawing = (JSON.parse(snapshotText) as { drawings?: Record<string, DrawingData> }).drawings?.[drawingId]
+  if (drawing === undefined)
+    throw new Error(`快照里没有图片 ${drawingId}`)
+  return drawing
+}
+
+/** 选中的图片底下铺的颜色：照 SDK 的取法（engine-render 的 getSystemHighlightColor）在页面里读系统的选中色 */
+async function selectionColor(page: Page): Promise<Color> {
+  return selectionOnWhite(await page.evaluate(() => {
+    const probe = document.createElement('div')
+    probe.style.backgroundColor = 'highlight'
+    document.body.append(probe)
+    const { backgroundColor } = getComputedStyle(probe)
+    probe.remove()
+    return backgroundColor
+  }))
+}
+
+/** 等画出来的正是数据里裁剪之后留下的那一块（图片是 rgba-text.png、没有旋转）：照裁剪范围与尺寸算出各处应当是什么颜色，与真实的截图比（crop-colors.ts） */
+export async function expectCropPainted(page: Page, drawingId: string, message: string): Promise<void> {
+  const selection = await selectionColor(page)
+  await expect.poll(async () => {
+    const rect = await docDrawingRect(page, drawingId)
+    if (rect === undefined)
+      return ['没有画出来']
+    const { srcRect, docTransform: { size } } = drawingIn(await docSnapshot(page), drawingId)
+    const { left = 0, top = 0, right = 0, bottom = 0 } = srcRect ?? {}
+    const clip = { x: Math.ceil(rect.x) + SELECTION_FRAME, y: Math.ceil(rect.y) + SELECTION_FRAME, width: Math.floor(rect.width) - 2 * SELECTION_FRAME - 1, height: Math.floor(rect.height) - 2 * SELECTION_FRAME - 1 }
+    const { data } = await sharp(await page.screenshot({ clip, scale: 'css' })).ensureAlpha().raw().toBuffer({ resolveWithObject: true })
+    const wrong = cropMismatches({ data, width: clip.width, height: clip.height, x: clip.x - rect.x, y: clip.y - rect.y, left, top, fullWidth: size.width + left + right, fullHeight: size.height + top + bottom }, selection)
+    // 差得多时只留几处，报错看得清
+    return wrong.length > 3 ? [`${wrong.length} 处不对`, ...wrong.slice(0, 3)] : wrong
+  }, { message }).toEqual([])
 }
 
 /** 等图片换成占位：图片还在原处，红蓝两色都没有了，画的是占位的灰线 */
@@ -285,9 +341,9 @@ export async function chooseWrapOption(page: Page, label: string): Promise<void>
   await wrapOptions(page).filter({ hasText: label }).click()
 }
 
-/** 图片面板（浮动工具栏的“编辑”打开） */
+/** 图片面板（浮动工具栏的“编辑”打开）：右侧的侧栏；左边的大纲也是这个角色，按名字认 */
 export function imagePanel(page: Page): Locator {
-  return page.getByRole('complementary')
+  return page.getByRole('complementary', { name: '侧边栏' })
 }
 
 /** 图片面板里的环绕方式单选（读选中与否） */

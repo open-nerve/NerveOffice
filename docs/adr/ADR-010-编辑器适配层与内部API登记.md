@@ -709,3 +709,105 @@ Codex 合并前评审 CX2：文字文档改了“段落设置”的行距之后�
 - 分块的根各一个：`sheet-preview.ts` 引用 `index.ts`，`doc-preview.ts` 引用 `doc.ts` 与 `load-errors.ts`，各用各的，不能互引。组装入口、控制器与装配表（`preview-editors.ts`）都不引用编辑器，由 lint 与 `tools/src/lint/doc-editor-closure.test.ts` 核对。
 - “这种失败还能不能预览”由分块的根判定（`isDataFailure`）：组装入口不认识任何一类编辑器的错误。
 - 只读打开用的是同一个 `createDocEditor`、`createSheetEditor`，适配层没有为预览另开接口。
+
+## M6-P6 的补充：裁剪过的图片、把手里的命令、点了没反应的菜单项（2026-12-28）
+
+- **问题**：逐个核对看得见的入口时查出的几处，SDK 1.0.1 的做法不对，而命令、菜单与服务都够得着，不用打补丁：
+  - 裁剪过的图片一改尺寸，裁剪范围对不上（[UR-083](../upstream/UR-083-crop-range-not-scaled-with-size.md)）；裁剪框开着就退出编辑，刚裁的丢掉；裁剪框开着时页面重新居中、撤销图片的缩放，框留在原地（[UR-088](../upstream/UR-088-crop-frame-stays-when-page-recenters.md)）；
+  - 把手菜单里的几条命令，没有落在把手对着的那一块上（[UR-085](../upstream/UR-085-table-handle-insert-below-lands-after-next-paragraph.md)、[UR-087](../upstream/UR-087-handle-cut-copy-delete-act-on-caret-paragraph.md)）；
+  - 右键菜单与分割线的把手各有一项点了没有反应（[UR-084](../upstream/UR-084-paste-options-in-context-menu-does-nothing.md)、[UR-086](../upstream/UR-086-divider-handle-colors-do-nothing.md)）；
+  - “搜索功能”列得出把手菜单里的标题与缩进，选了却只抛错：那三条没有登记成命令（[UR-089](../upstream/UR-089-feature-search-lists-unregistered-commands.md)）。
+- **新增登记**（`common-ui.ts`）：
+  - `scaleDocImageCrops`、`keepDocImageCrops`、`docImageCropOpen`（`internal-api/doc-image-crop.ts`）：把裁剪范围接进改尺寸的同一次变更；SDK 摆好图片之后，照数据放回画布上的裁剪范围，正在裁剪的让裁剪框始终框着图片上的同一块；裁剪框开着没有；
+  - `docHandleBlock`、`moveDocCaret`（`internal-api/doc-handle.ts`）：把手的菜单正用在哪一段、哪一张表格上；挪光标，画面不跟着滚；
+  - `hideDeadDocMenuItems`（`internal-api/doc-menu.ts`）：照菜单的层级只藏一处，别处同一个键的照旧。
+- **新增登记**（`common.ts`）：
+  - `setDocInsertPosition`（`internal-api/doc-insert-range.ts`）：替表格的把手补记插入位置；
+  - `addCommand`（`internal-api/commands.ts`）：补登记一条 SDK 的菜单里有、却没有登记的命令。SDK 自己登记了就抛错，提醒去掉平台的。
+- **依赖的 SDK 行为**：
+  - **先后**：docs-ui 的菜单表、drawing-ui 对图片服务的订阅，都在插件的 `onRendered` 里才有。藏菜单项、放回裁剪范围要排在它们后面，所以装在渲染完成之后（`DocContent.rendered`），早了会被盖回去；
+  - 裁剪框是画布上的一个对象，名字是图片的键加 `-crop`。确定时先交出结果，文档当场改写、图片当场重摆，最后才去掉它。所以“正在裁剪”只算到确定的命令执行之前：按裁剪框在不在来认，会把刚裁好的图片又画成整张；
+  - 段落菜单服务公开 `activeTarget`（把手对着哪一块），命令执行完才清掉；版面交互服务公开 `isActive`，鼠标进了把手或它的菜单时为真。“搜索功能”列得出同样的命令，靠它分清是从哪里来的；
+  - `DocSelectionManagerService.replaceDocRanges` 当场生效。把手菜单里的样式、列表、对齐本来就这样先换选区再执行。
+- **测试**：`doc-image-crop`、`doc-handle`、`doc-menu`（docs-ui 真实的菜单表）、`doc-insert-range` 各一份，`doc-images/image-crop.test.ts`、`doc-block-handle.test.ts` 用真实的 docs 插件；E2E `image-adjust`、`entries`、`extras`、`clipboard-entries`、`feature-search` 五份。核对画出来的颜色见 `tests/e2e/support/crop-colors.ts`。`doc-image-crop.test.ts` 用 SDK 真实的画布、把手与裁剪控制器（没有导出，从插件登记的依赖里取）：照它写的替身漏过“确定时先重摆图片、后去掉裁剪框”这一步，是浏览器用例查出来的。
+- **移除条件**：上游修好对应的一处，去掉这一处之后上述浏览器用例仍通过。裁剪框开着就退出编辑那一处与上游无关，留着。
+
+### 需求方 2026-12-28 的决定：两处补丁、裁剪框两类编辑器共用
+
+打补丁的包仍是 18 个，都在已有的补丁里加。
+
+- **design（UR-048 的补充，DEF-111）**：对话框打开之前的焦点元素，改在渲染“由关变开”的那一刻记。原来只在 Radix 的 `onOpenAutoFocus` 里记，里面有输入框自己取走焦点的对话框（两类编辑器的“搜索功能”）不会通知它，关上之后接着打的字丢了。还给谁、什么时候不还照旧。说明文件 `patches/univer-dialog-focus.json`。
+- **docs-ui（UR-091，DEF-114）**：`disableMenuWhenNoDocRange` 一订阅就按现在的选区先算一次。说明文件 `patches/univer-native-focus.json`。
+- **不打补丁的一处**：`keepCropFrame`（`internal-api/image-crop-frame.ts`，经 `common-ui.ts`）从 `doc-image-crop.ts` 里分出来，两类编辑器共用。图片摆在哪里、多大只看画布上的结果，裁剪范围照数据放回画布；由调用处说明这类编辑器里 SDK 重摆图片之后的通知是哪几种。表格退出编辑之前先关上裁剪框、写进去（DEF-113）。
+- **拖图片自己**（产品代码的复验 N1）：裁剪框开着时，SDK 一松手就把画着的整张写进数据。`keepCropFrame` 另听画布把手的 `changeStart$`、`changeEnd$`，这期间写位置与尺寸的四条命令不让执行（`cancelCommands`，`internal-api/commands.ts`：命令执行之前先问，与 Facade 的取消一样抛 `CanceledError`）；转图片时只把角度写进数据，怎么写由调用处给。`changeEnd$` 在按下之后才订阅：SDK 各处的订阅都更早，轮到平台时它们已经写过了。
+- **跨模块**：design、docs-ui 两类编辑器共用，表格的对话框、查找、面板编辑框、图片用例一起回归（Chromium 159 条）。
+- **测试**：`design-dialog-focus.test.tsx` 加 4 条、`doc-format-menu-disabled.test.ts`、`image-crop-frame.test.ts`；浏览器 `doc-editor/feature-search`、`editor/dialog-focus`、`editor/image-crop`。都先看到失败。
+- **移除条件**：同各自的 UR。
+
+### 需求方 2026-12-29 的决定：Codex 评审查出的三处（UR-092～UR-094），复验时查出的两处
+
+打补丁的包仍是 18 个，都在已有的补丁里加。
+
+- **find-replace（UR-092，DEF-116）**：`FindReplaceModel` 记下上次搜索用的条件，面板上现在的与它不同就作废；经 Facade 查找没有面板，比查找词本身。ES 与 CJS，说明文件 `patches/univer-find-replace-focus.json`。
+- **docs-ui 与 ui（UR-093，DEF-117）**：浏览器没有让写剪贴板时，`IClipboardInterfaceService.write` 交回 `false`；剪切据此不删，等写的时候正文变了也不删。`write` 的声明没有改，只有剪切看它。docs-ui 是 ES 与 CJS（`patches/univer-native-focus.json`），ui 照 ADR-022 只改 ES（`patches/univer-images.json`）。
+- **drawing-ui 与 engine-render（UR-094，DEF-118）**：图片的裁剪范围记的是图片自己的上下左右；`Image` 加 `shownSrcRect`，给出画面上的，裁剪框的打开与写回按它换算。照 ADR-022 只改 ES。平台的 `keepCropFrame` 另认翻转。
+- **engine-render（UR-095，DEF-120）**：图片的把手拖过边线之后，宽高从边线量起，照上游 1.7.0 的公式；整张已经在边线外面的不夹，1.7.0 没有这个条件。
+- **不打补丁的一处（DEF-119）**：`scaleSheetImageCrops`（`internal-api/sheet-image-crop.ts`，经 `ui.ts`）让表格里裁剪过的图片在不拖把手改大小时，裁剪范围跟着变。换算与文字文档共用（`crop-range.ts`），横竖各算各的；随单元格改大小的一条用 SDK 留的扩展口 `SheetDrawingTransformPlanService`。横跨的行列全隐藏时 SDK 把尺寸算成 0，裁剪范围不动，再显示时同最近一次看得见的尺寸比。
+- **跨模块**：五个包两类编辑器共用，查找替换、剪切、裁剪的用例两边一起回归。
+- **测试**：`find-replace-conditions.test.ts`、`doc-cut.test.ts`、`image-crop-frame.test.ts`、`sheet-image-crop.test.ts`、`engine-render-page-edge.test.ts`；浏览器 `doc-editor/find-replace`、`doc-editor/clipboard-entries`、`doc-editor/image-adjust`、`editor/features`、`editor/capabilities-formatting`、`editor/image-crop`。都先看到失败。
+- **移除条件**：同各自的 UR。
+
+### 需求方 2026-12-29 的第二条决定：复验查出的四处（UR-096～UR-099，DEF-121～DEF-125）
+
+打补丁的包仍是 18 个，都在已有的补丁里加。
+
+- **find-replace（UR-097，DEF-123）**：新的一次查找换掉全部模型之后，马上放掉上一次的那个；一处也没有找到时，“当前这一处”也清掉。ES 与 CJS，说明文件 `patches/univer-find-replace-focus.json`。两类编辑器共用。
+- **不打补丁的一处（UR-098，DEF-124）**：`removeRowsAroundFiltered`（`internal-api/filtered-row-removal.ts`，经 `ui.ts`，编辑时装）接管 `RemoveRowByRangeCommand`。筛选着删一段连着的行，由下往上逐段删，每一段都经 `SheetInterceptorService` 问一遍各个插件，合成一步撤销。公式与筛选自己会避开筛掉的行，照旧整段问一次：公式经 `UpdateFormulaController` 的私有方法 `_getUpdateFormula`，它不在时打开编辑器就报错；筛选的按三种变更的 id 认。逐段问它们，看得见的行零散成几百段时会卡几十秒。冻结只认“整行”的范围，而且一被问到就当场重画，所以逐段问时带着整行的标记，为筛选整段问的那一次不带。当中没有筛掉的行时，照旧执行 SDK 自己的。
+- **core（UR-099，DEF-125）**：`sliceMatrixArray` 留着空位，撤销删行、删列时行高、列宽与隐藏回到原来的行列。照 ADR-022 只改 ES。
+- **sheets-drawing、sheets-drawing-ui（UR-096，DEF-121、DEF-122）**：浮动图片只认格子，做法与理由见 ADR-022 的 M6-P6 补充。平台的 `scaleSheetImageCrops`（DEF-119）照旧接在摆放计划上；另改成按裁剪范围记住当时的大小：撤销、重做直接把裁剪范围换回去，不经过它，只记“最近一次有多大”会多乘一次。
+- **测试**：`find-replace-conditions.test.ts`、`filtered-row-removal.test.ts`、`undo-removed-rows.test.ts`、`sheet-image-cells.test.ts`、`sheet-image-crop.test.ts`（都用真实的 SDK 插件、命令与撤销）；浏览器 `doc-editor/find-replace`、`editor/features`、`editor/filter-remove-rows`、`editor/image-cells`。都先看到失败。
+- **移除条件**：同各自的 UR。
+
+### Codex 评审（P3、P4）之后的改动（2026-12-28）
+
+- **剪贴板**（`doc-clipboard.ts`）：
+  - 另读剪贴板服务的 `_nextPasteMode`（`plainDocPasteNext`）。Ctrl/Cmd+Shift+V 只让 SDK 记下“下一次只要文字”，事件里没有写；平台分流之前先看它、把这一次的方式定下来，再明写着交给 SDK。
+  - 排不出来退回时，历史服务的 `_undoStacks`、`_redoStacks` 照写进去之前整个放回（`keepHistory`）。原来只放回最近的一项重做。
+  - 这三个字段不在时，打开编辑器就报错，不悄悄用回 SDK 的做法。
+- **清洗之后什么也不剩的粘贴**按清洗的结果取消，不看命令里的正文：SDK 在 `onBeforePaste` 之后会给没有文字选区的粘贴补一个段落结尾，补的就是交给它的那一份正文，按它认。
+
+### M6-P6 的公式补全（2026-12-31，DEF-173）
+
+用户批准在 `@univerjs/sheets-formula-ui@1.0.1` 的已有补丁里处理 [UR-136](../upstream/UR-136-stale-function-suggestion-rewrites-formula.md)。托管 Mac 的 WebKit 首次保存时公式已经错了。本机 Chromium 受控复现时，单元格和编辑栏都已显示 `=SUM(A1:A2)`，回车却执行了候选命令，把公式改成 `=SUM(ACCRINT()`。第一次上传和读回都是这个结果。
+
+**为什么改这里**　候选列表和替换位置由 `useFormulaSearch` 保管，接手按键的条件由候选组件注册。配置、插件、依赖注入和 Facade 没有提供按这一批候选核对原输入的入口。等到保存时，编辑器里的公式已经变了。直接关闭候选又会丢掉正常补全。
+
+**决定**　生成列表时，从当前编辑器读取纯文本和光标，用这份文本分词。把编辑器、全文、光标、分词结果、节点下标和这一批候选一起保留。回车或 Tab 选择快捷键之前、点击候选时和实际替换之前，都核对当前编辑器、焦点、全文、光标和候选列表。候选过期后，回车和 Tab 交还给单元格，点击也不能写回。上下键和 Esc 仍能在本输入框里浏览或关闭可见列表。有效的候选仍按同一批的分词结果和下标补全。分词必须能逐字拼回对应的公式正文，保留的节点单独复制，避免别处修改共用缓存时连带改掉候选保存的引用。组件卸载或输入框销毁时及时退订，生成候选前要能取到文档，选用时仍须是同一份文档。保留 300 毫秒的等待，不改公式计算和保存流程。
+
+**范围**　表格的单元格、编辑栏和面板公式框共用这套组件。沿用原插件，ES、CJS 两份入口做相同修改。桌面端与移动端共用生成候选的逻辑，各自注册快捷键，移动端没有实测。保留 UR-036 的范围高亮和 UR-037 的光标修复。打补丁的包仍是 18 个，摘要见 [补丁说明](../../patches/univer-range-highlight.json)。
+
+**升级与回归**　升级时按 `useFormulaSearch`、`SearchFunctionFactory` 和 `MobileSearchFunctionFactory` 找到候选生成、快捷键和点击处理。仍有缺陷时在新版的 ES、CJS 两份入口重放对应改动，核对安装文件与补丁摘要。上游解决后，按 UR-136 列出的条件单独移除这一段。定向用例见 [formula-completion.spec.ts](../../tests/e2e/specs/editor/formula-completion.spec.ts)，原 [save.spec.ts](../../tests/e2e/specs/editor/save.spec.ts) 继续核对改依赖后立即保存的结果。
+
+### M6-P6 的规则面板公式框（2026-12-31，DEF-174）
+
+用户批准在 `@univerjs/sheets-formula-ui@1.0.1` 的已有补丁里处理 [UR-137](../upstream/UR-137-rule-formula-editor-focus.md)。两条原用例和本机点击时机对照见[面板焦点调查](../v0.1/M6-文字文档/reviews/P6-托管Mac面板焦点调查.md)。
+
+**为什么改这里**　`FormulaEditor` 自己向 `IEditorService` 登记临时文档，决定是否保留宿主焦点。是否登记本框的快捷键由组件的 `isFocus` 决定，父层从它的 `onFocus` 接收通知。应用的菜单配置和 Facade 都没有接管这两处状态的接口。在页面拦截撤销会绕过当前输入框对撤销栈的选择。
+
+**适用范围**　仅桌面组件注册时没有指定 `editorId`、挂在 `[data-u-comp="sidebar"]` 中，且 `ISidebarService` 可见并指向 `sheet.conditional.formatting.panel` 或 `DataValidationPanel` 的公式框。不能只看自动生成的编号，定义名称的公式框也会自动起编号。单元格和编辑栏有固定编号。范围输入框使用另一组件。
+
+**决定**　上述面板的公式框注册时开启 `preserveHostFocus`，键盘输入仍由框内文档接收。松开时现场核对编辑器服务是否指向本框、本框是否有键盘焦点和活动选区。若已具备这些条件而面板还没激活，仍然设置组件状态并通知父层，保留光标或选区。父层回传聚焦状态时也避免再写一次选区。保留原有的嵌入交互、指针仍在选择时的保护和两帧焦点核对。本框的撤销、重做键设置 `NativeTextEditorShortcutBehavior.ALLOW_NATIVE`，让 docs-ui 的 `useKeyboardEvent` 核对按键目标确为本框。侧栏开着时，在名称框或编辑栏按撤销不再交给面板。本框执行命令后沿用 docs-ui 的 [UR-045](../upstream/UR-045-editor-undo-moves-focus-to-cell.md) 还焦点逻辑。
+
+**升级和回归**　ES、CJS 对称修改，补丁包仍为 18 个，见[补丁说明](../../patches/univer-range-highlight.json)。升级时核对两处侧栏标识、DOM 标记、`FormulaEditor` 的注册和聚焦逻辑。按 [UR-137](../upstream/UR-137-rule-formula-editor-focus.md) 复验后决定撤掉还是在两份入口重放。保留 UR-036、UR-037、UR-136 各自的核对与退出条件。
+
+### M6-P6 的数据验证面板与编辑框历史（2026-12-31，DEF-175）
+
+用户批准在 `@univerjs/sheets-data-validation-ui@1.0.1` 的已有补丁里处理 [UR-138](../upstream/UR-138-validation-panel-history-owner.md)。[复现和保存对照](../v0.1/M6-文字文档/reviews/P6-编辑栏撤销与数据验证调查.md)表明，撤销编辑栏的输入会连带清除面板里尚未写进工作簿的条件。这违背了 [M5-P3 对不同历史的隔离要求](../v0.1/M5-表格能力与资源/specs/P3-S4-数据验证面板连续编辑.md)。
+
+**为什么改这里**　待办队列和清理逻辑都在数据验证详情组件里，外部配置和 Facade 无法改变清理条件。靠公式框拦键会妨碍别的输入框撤销，提前提交也会改变原有的合并和拒绝处理。
+
+**决定**　在 `DataValidationDetailInner` 中通过已有的依赖注入取得 `IContextService`。沿用 `core` 的 `LocalUndoRedoService._getFocusedUnitId` 的分界。聚焦单元为本工作簿且 `FOCUSING_SHEET` 和 `EDITOR_ACTIVATED` 没有同时为真时才处理。两者都为真时，`FOCUSING_FX_BAR_EDITOR` 只决定用编辑栏还是单元格的历史，面板都不干预。保留原有的一秒防抖、真正撤销工作簿前清待办的规则及实例销毁处理。
+
+**前后配对**　1.0.1 的 `core` 在每次同步或异步执行时创建单独的命令信息对象，同一轮的前后通知共用该对象。在前通知中把属于本工作簿的撤销、重做对象记入当前监听使用的 `WeakSet`，后通知只在取到这一项时刷新。中间发生的嵌套命令以及焦点变化不改变此次判断。沿用原有命令失败、取消与监听卸载的处理，只有前通知时不额外持有对象。
+
+**范围与升级**　ES 和 CJS 对称修改，见[补丁说明](../../patches/univer-data-validation-ui.json)。保留既有改动，打补丁的包仍为 18 个。升级时按 UR-138 重新核对选择历史的规则、两次回调是否共用对象和面板是否还需要配对处理，再重放或撤掉本项。

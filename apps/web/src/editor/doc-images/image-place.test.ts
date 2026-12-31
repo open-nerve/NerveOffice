@@ -196,6 +196,33 @@ describe('上传期间跟着正文走', () => {
     expect(three.spot()).toMatchObject({ at: 1, replaced: 0 })
   })
 
+  it('盖住插入位置的一截换掉、删掉之后又撤销（没贴成退回去的也一样）：正文变回来了，位置也回到原来的地方', () => {
+    const doc = documentOf('甲乙丙丁\r\n', [{ start: 2, end: 2 }])
+    const tracker = trackDocImagePlace(CARET, doc.tracking)
+    doc.edit(0, 3, '换')
+    expect(tracker.spot()).toMatchObject({ at: 1 })
+    doc.edit(0, 1, '甲乙丙')
+    expect(doc.tracking.dataStream(), '前提：正文变回来了').toBe('甲乙丙丁\r\n')
+    expect(tracker.spot()).toEqual({ ...CARET, follow: true })
+    // 删掉之后又接着改，再一步步撤销
+    doc.edit(5, 0, '尾')
+    doc.edit(1, 2, '')
+    doc.edit(1, 0, '新')
+    expect(tracker.spot().at, '说不清了：落在删掉的地方').toBeLessThanOrEqual(2)
+    doc.edit(1, 1, '')
+    doc.edit(1, 0, '乙丙')
+    expect(tracker.spot()).toMatchObject({ at: 2 })
+  })
+
+  it('要换掉的文字被删掉、又撤销回来：照样换掉它', () => {
+    const PLACE: DocImagePlace = { at: 1, replaced: 2, ownParagraph: false }
+    const doc = documentOf('甲乙丙丁\r\n', [{ start: 1, end: 3 }])
+    const tracker = trackDocImagePlace(PLACE, doc.tracking)
+    doc.edit(0, 4, '')
+    doc.edit(0, 0, '甲乙丙丁')
+    expect(tracker.spot()).toEqual({ ...PLACE, follow: true })
+  })
+
   it('单独成段：所在的还是一段的开头才单独成段；与前一段合并了就插在合并之后的地方', () => {
     const doc = documentOf('甲\r乙\r\n', [])
     const tracker = trackDocImagePlace({ at: 2, replaced: 0, ownParagraph: true }, doc.tracking)

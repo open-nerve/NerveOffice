@@ -24,21 +24,22 @@ import type { DocEditorProbe } from './doc-probe.ts'
 import type { DocEntryOutcome } from './doc-read-only-entries.ts'
 import type { DocSession } from './doc-selftest-common.ts'
 import type { DocFormatEdit } from './doc-selftest-edits.ts'
-import type { DocSelftestScenario, SelftestCheck, SelftestReport, SelftestTiming } from './selftest-report.ts'
+import type { CompositionSpan } from './selftest-autosave.ts'
+import type { DocSelftestScenario, SelftestCheck, SelftestReport, SelftestStalls, SelftestTiming } from './selftest-report.ts'
 import type { SelftestPageHost } from './selftest-session.ts'
 import type { SwitchTimingRecorder } from './switch-timing.ts'
 import { documentChangeAttemptsIn, documentChangesIn, sameContent } from './content-compare.ts'
 import { DOC_FACADE_ENTRIES, DOC_PROTECTION_WORDING, DOC_READ_ONLY_TEXT, DOC_UI_OUTCOMES, DOC_UI_SPOTS } from './doc-read-only-entries.ts'
 import { bodyOf, checkDocEditing, checkSaveButton, docDifferences, expectRevision, focusDoc, scopeOf, select, streamOf } from './doc-selftest-common.ts'
 import { DOC_COMPOSITION, DOC_ENTER_EXIT_TYPING, DOC_FORMAT_EDITS, docFormatProblem, docFormatProblems, insertedBefore, streamDifference, uniqueOffset } from './doc-selftest-edits.ts'
-import { compositionCommitEvents, compositionStartEvents, compositionStepEvents, dispatchInputSteps, DOC_KEYS, docInputOf, pasteText, ribbonItem, ribbonSplitMain, typeText, watchToasts } from './doc-selftest-input.ts'
+import { caretStandsAt, compositionCommitEvents, compositionStartEvents, compositionStepEvents, dispatchInputSteps, DOC_KEYS, docInputOf, LINE_INSET, pasteText, ribbonItem, ribbonSplitMain, typeText, watchToasts } from './doc-selftest-input.ts'
 import { pasteScenario } from './doc-selftest-paste.ts'
 import { slashScenario } from './doc-selftest-slash.ts'
 import { compositionOrderOf } from './ime-records.ts'
-import { autosaveControl, capturesIn, holdTimedAutosave, triggerText, untilUploaded } from './selftest-autosave.ts'
-import { byExactText, byRole, centerOf, isShown, isVisible, nextFrames, pointerDownAt, pressKeys, rightClickAt, waitFor } from './selftest-dom.ts'
+import { autosaveControl, capturesIn, compositionCaptures, detectedChanges, holdTimedAutosave, measuredWait, triggerText, untilUploaded } from './selftest-autosave.ts'
+import { byExactText, byRole, centerOf, isShown, isVisible, nextFrames, pageClock, pointerDownAt, pressKeys, rightClickAt, waitFor } from './selftest-dom.ts'
 import { isDocSelftestScenario } from './selftest-report.ts'
-import { deliverReport, hiddenFailure, notReadyProblem, selftestReportOf, selftestRunOf, selftestTarget, watchHidden } from './selftest-run.ts'
+import { deliverReport, hiddenFailure, notReadyProblem, selftestReportOf, selftestRunOf, selftestTarget, watchHidden, watchStalls } from './selftest-run.ts'
 import { check, CHECK_TIMEOUT_MS, chromeButton, describe, describeCommand, describeView, fail, fetchServerContent, fetchServerDocument, has, hitTarget, lastSeq, SCENARIO_BUDGET_MS, seenSince, SIGNAL_TIMEOUT_MS, SWITCH_TIMEOUT_MS, switchBy } from './selftest-session.ts'
 import { DOC_SWITCH_TIMING_OPTIONS, installSwitchTiming } from './switch-timing.ts'
 
@@ -46,9 +47,6 @@ export type { SelftestPageHost } from './selftest-session.ts'
 
 /** 正文右键菜单的宿主（ui 的 DesktopContextMenu 登记的 hostId）：只读档案（contextMenu: false）不挂，能编辑时挂上 */
 const DOC_CONTEXT_MENU_HOST = 'desktop-context-menu'
-
-/** 光标左上角往下几像素：落在这一行的文字上（行高总比它大；同 E2E 的 support/doc-format.ts 的 LINE_INSET） */
-const LINE_INSET = 6
 
 /** 一项格式（设、撤销、重做，侧栏那一项另有打开、重建与关上）最多用多久：里面最多等六七个信号 */
 const FORMAT_CHECK_MS = 30_000
@@ -58,9 +56,6 @@ const COMPOSITION_STEP_MS = 80
 
 /** 拼音写进正文之后再组字多久才选定：比捕获的静默（1 秒）长，不认组字的规则这时就会在组字中捕获（变异验证）；整段组字仍在捕获的上限（3 秒）之内 */
 const COMPOSITION_HOLD_EXTRA_MS = 300
-
-/** 调度记下组合结束的时刻与这里记下的差一点（同一个同步段的前后）：比较时留出的余量（同表格） */
-const COMPOSITION_TOLERANCE_MS = 20
 
 /** 选定之后等自动保存上传存上最多多久（静默 1 秒之后捕获，上传的静默 2 秒） */
 const COMPOSITION_UPLOAD_MS = 20_000
@@ -99,32 +94,29 @@ async function switchDocBy(session: DocSession, timing: SwitchTimingRecorder, bu
 
 // ---- 正文上的操作 ----
 
-/** SDK 隐藏输入框的位置（它的容器挪到光标的左上角，docs-ui 的 _updateInputPosition）："x,y"；读不到时 undefined */
-function inputCorner(session: DocSession): string | undefined {
+/** SDK 隐藏输入框的位置（它的容器挪到光标的左上角，docs-ui 的 _updateInputPosition）；读不到时 undefined */
+function inputCorner(session: DocSession): { readonly x: number, readonly y: number } | undefined {
   const box = docInputOf(session.host.surface, session.unitId)?.parentElement?.getBoundingClientRect()
-  return box === undefined ? undefined : `${box.left},${box.top}`
+  return box === undefined ? undefined : { x: box.left, y: box.top }
 }
 
 /**
  * text 的第 offset 个字之前的光标位置（视口坐标，光标的左上角；同 E2E 的 support/doc-format.ts 的 caretPoint）：经 Facade 放光标，
- * 等 SDK 把隐藏的输入框挪过去（隔两帧读两次相同才算挪好）
+ * 等 SDK 把隐藏的输入框挪过去：隔两帧读两次相同，而且左右两边画的就是那里的字（caretStandsAt）
  */
 async function caretPoint(session: DocSession, text: string, offset: number): Promise<{ readonly x: number, readonly y: number }> {
   await select(session, text, offset)
-  const deadline = performance.now() + SIGNAL_TIMEOUT_MS
-  let last: string | undefined
-  let settled: string | undefined
-  while (settled === undefined) {
+  const clock = pageClock()
+  let last: ReturnType<typeof inputCorner>
+  for (;;) {
     await nextFrames()
     const current = inputCorner(session)
-    if (current !== undefined && current === last)
-      settled = current
-    else if (performance.now() > deadline)
-      fail(`SDK 没有把输入框挪到“${text}”的第 ${offset} 个字之前（最后读到 ${current ?? '没有'}）`)
+    if (current !== undefined && current.x === last?.x && current.y === last.y && caretStandsAt(session.probe.textIn, current, text, offset))
+      return current
+    if (clock.runningMs() > SIGNAL_TIMEOUT_MS)
+      fail(`SDK 没有把输入框挪到“${text}”的第 ${offset} 个字之前（最后读到 ${current === undefined ? '没有' : `${current.x},${current.y}`}）`)
     last = current
   }
-  const [x = Number.NaN, y = Number.NaN] = settled.split(',').map(Number)
-  return { x, y }
 }
 
 /** 右键正文里 text 的第 offset 个字（光标所在的那一行的文字上） */
@@ -595,11 +587,10 @@ async function enterExitScenario(session: DocSession): Promise<void> {
 
 // ---- doc-composition ----
 
-interface CompositionOutcome {
+interface CompositionOutcome extends CompositionSpan {
+  /** 组字之前命令日志的序号与本地修改序号 */
   readonly mark: number
-  readonly startAt: number
-  readonly endAt: number
-  readonly quietMs: number
+  readonly baseSeq: number
   /** 组字之前的正文 */
   readonly base: string
   /** 选定之后正文该有的样子 */
@@ -626,19 +617,20 @@ async function compositionScenario(session: DocSession): Promise<void> {
     const baseSeq = probe.changeSeq()
     const quietMs = control.limits().captureQuietMs
     const order = compositionOrderOf(navigator.userAgent)
+    const held = measuredWait(sleep)
     const startAt = performance.now()
     await dispatchInputSteps(input, compositionStartEvents())
     for (const step of steps) {
       await dispatchInputSteps(input, compositionStepEvents(step))
-      await sleep(COMPOSITION_STEP_MS)
+      await held.wait(COMPOSITION_STEP_MS)
     }
     const composing = steps.at(-1) ?? ''
     const written = bodyOf(probe.snapshot()).dataStream === insertedBefore(base, before, composing)
     const writes = probe.commands(mark).filter(command => command.phase === 'executed' && command.id === 'doc.command.ime-input')
     const seqWhileComposing = probe.changeSeq() - baseSeq
-    await sleep(quietMs + COMPOSITION_HOLD_EXTRA_MS)
+    await held.wait(quietMs + COMPOSITION_HOLD_EXTRA_MS)
     const endAt = await dispatchInputSteps(input, compositionCommitEvents(order, commit))
-    outcome = { mark, startAt, endAt, quietMs, base, expected: insertedBefore(base, before, commit), at, order }
+    outcome = { mark, baseSeq, startAt, endAt, overrunMs: held.overrunMs(), base, expected: insertedBefore(base, before, commit), at, order }
     if (writes.length === 0)
       fail(`组字中 SDK 没有把拼音写进正文（没有执行完的 ime-input）；${seenSince(probe, mark)}`)
     if (!written)
@@ -650,24 +642,20 @@ async function compositionScenario(session: DocSession): Promise<void> {
   await check(session, 'composition.capture-after-end', async () => {
     if (outcome === undefined)
       fail('上一项没有做完')
-    const { mark, startAt, endAt, quietMs, expected, at } = outcome
+    const { mark, baseSeq, startAt, endAt, overrunMs, expected, at } = outcome
     if (!await waitFor(() => bodyOf(probe.snapshot()).dataStream === expected, SIGNAL_TIMEOUT_MS))
       fail(`组合结束之后正文不是在“${before}”前面插入选定的“${commit}”的样子；${seenSince(probe, mark)}`)
     const { upload } = await untilUploaded(session, probe.changeSeq(), { timeoutMs: COMPOSITION_UPLOAD_MS })
     const captures = capturesIn(control.log())
-    const during = captures.filter(capture => capture.at >= startAt && capture.at < endAt)
-    if (during.length > 0)
-      fail(`组字中捕获了 ${during.length} 次（第一次 +${Math.round((during[0]?.at ?? startAt) - startAt)} ms，${triggerText(during[0]?.trigger ?? '?')}）：组字中不应捕获`)
-    const first = captures.find(capture => capture.at >= endAt)
-    if (first === undefined)
-      fail('组合结束之后没有捕获')
-    if (first.at < endAt + quietMs - COMPOSITION_TOLERANCE_MS)
-      fail(`组合结束之后 ${Math.round(first.at - endAt)} ms 就捕获了（应当至少 ${quietMs} ms）`)
+    const judged = compositionCaptures(captures, outcome, detectedChanges(session, mark, baseSeq), control.limits(), baseSeq)
+    if (judged.problem !== undefined)
+      fail(judged.problem)
+    const { first, text } = judged
     const stored = bodyOf(await fetchServerContent(session.host.documentId)).dataStream
     if (stored !== expected)
       fail(`服务器上的正文不是在“${before}”前面插入选定的“${commit}”的样子：落笔处是“${stored.slice(at, at + commit.length + before.length)}”`)
-    session.timings.push({ id: 'composition', ms: { compositionEnd: Math.round(endAt - startAt), firstCapture: Math.round(first.at - startAt), uploaded: Math.round(upload.at - startAt) } })
-    return `组字中没有捕获；组合结束之后 +${Math.round(first.at - endAt)} ms 捕获（${triggerText(first.trigger)}）、+${Math.round(upload.at - endAt)} ms 上传存上（${triggerText(upload.trigger)}），服务器上的正文在落笔处是选定的“${commit}”（共 ${captures.length} 次捕获）`
+    session.timings.push({ id: 'composition', ms: { compositionEnd: Math.round(endAt - startAt), overrun: Math.round(overrunMs), firstCapture: Math.round(first.at - startAt), uploaded: Math.round(upload.at - startAt) } })
+    return `${text}；组合结束之后 +${Math.round(first.at - endAt)} ms 捕获（${triggerText(first.trigger)}）、+${Math.round(upload.at - endAt)} ms 上传存上（${triggerText(upload.trigger)}），服务器上的正文在落笔处是选定的“${commit}”（共 ${captures.length} 次捕获）`
   }, COMPOSITION_UPLOAD_MS + CHECK_TIMEOUT_MS)
   // 组字之后的撤销、重做（M6-P3 S7，P3 设计 §3.9）：上一项等过了上传，组字早已单独进了历史（SDK 合并历史的间隔是 300 毫秒）
   await check(session, 'composition.undo-redo', async () => {
@@ -703,6 +691,7 @@ const SCENARIOS: Readonly<Record<DocSelftestScenario, (session: DocSession) => P
 export async function runDocSelftest(host: SelftestPageHost, scenario: string): Promise<SelftestReport> {
   let checks: readonly SelftestCheck[] = []
   let timings: readonly SelftestTiming[] = []
+  let stalls: SelftestStalls | undefined
   const probe = window.__nerveDocProbe
   let failure = !isDocSelftestScenario(scenario)
     ? `不认识的场景 ${scenario}`
@@ -714,6 +703,7 @@ export async function runDocSelftest(host: SelftestPageHost, scenario: string): 
     timings = session.timings
     // 页面中途被隐藏时余下的检查不再做（./selftest-run.ts 的 watchHidden）：文字文档的场景都不要求页面隐藏
     const stopWatchingHidden = watchHidden(session, false)
+    const stopWatchingStalls = watchStalls(session)
     // 定时的自动保存先一律暂停（不依赖打开时的状态）；doc-composition 在准备时放开
     holdTimedAutosave()
     try {
@@ -724,11 +714,12 @@ export async function runDocSelftest(host: SelftestPageHost, scenario: string): 
     }
     finally {
       stopWatchingHidden()
+      stalls = stopWatchingStalls()
       toasts.dispose()
     }
     failure ??= hiddenFailure(session)
   }
-  return selftestReportOf(host, scenario, { checks, timings, failure })
+  return selftestReportOf(host, scenario, { checks, timings, stalls, failure })
 }
 
 /**

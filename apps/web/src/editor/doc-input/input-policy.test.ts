@@ -199,6 +199,26 @@ describe('`/` 的接管与平台菜单的装配（S3 spec §6.1）', () => {
     }
   })
 
+  it('只有 input（听写等不经按键与组字的输入）同样先关菜单、再交给接管：第二个字原样到 SDK，菜单不留着吃掉接下来的回车；`/` 由平台插入、照样开菜单', () => {
+    const { policy, input, log } = setup()
+    const inputOnly = (text: string): void => {
+      input.textContent = text
+      input.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }))
+    }
+    try {
+      policy.connect(fakeDocument(EMPTY_PARAGRAPH, log))
+      inputOnly('/')
+      expect(menuOpen()).toBe(true)
+      expect(log).toEqual([`execute:${INSERT_SLASH}`])
+      inputOnly('a')
+      expect(menuOpen()).toBe(false)
+      expect(log).toEqual([`execute:${INSERT_SLASH}`, 'sdk:input'])
+    }
+    finally {
+      policy.dispose()
+    }
+  })
+
   it.each(['compositionstart', 'paste', 'cut', 'drop'])('%s 关上菜单', (type) => {
     const { policy, input, log } = setup()
     try {

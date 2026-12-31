@@ -677,6 +677,63 @@ describe('文档恢复的发现与条件动作', () => {
     expect(h.recovery.view()).toMatchObject({ decision: { kind: 'remove', reason: 'unreadable' } })
   })
 
+  // 读不到的答复在路上时，权限可能已经恢复，别的标签页又写了新的一份、还没传就关了（Codex 评审 P5P6 的 CX1）
+  it('读不到的答复来晚了，看到的已经是读得到之后新写的一份：再问一次，读得到就不删，照常可以恢复', async () => {
+    const h = await fixture()
+    const late = deferred<RecoveryAccessFacts>()
+    h.facts.mockReturnValueOnce(late.promise)
+    h.observe.mockResolvedValue({ ...h.original, record: { kind: 'absent' } })
+    const checking = h.recovery.discover()
+    await vi.waitFor(() => expect(h.facts).toHaveBeenCalledOnce())
+    h.observe.mockResolvedValue(h.original)
+    late.resolve({ access: 'unreadable', online: true, current: undefined })
+    await checking
+    expect(h.remove).not.toHaveBeenCalled()
+    expect(h.recovery.view()).toMatchObject({ stage: 'ready', decision: { kind: 'restore' } })
+  })
+
+  it('读不到时先看清楚本机是哪一份，再问一次，仍读不到才删；删的是问之前看到的那一份，之后又写了新的就不动它，留着再查', async () => {
+    const h = await fixture()
+    const steps: string[] = []
+    h.facts.mockImplementation(async () => {
+      steps.push('问')
+      return { access: 'unreadable', online: true, current: undefined }
+    })
+    h.observe.mockImplementation(async () => {
+      steps.push('看')
+      return h.original
+    })
+    h.remove.mockImplementation(async () => {
+      steps.push('删')
+      return { kind: 'changed' }
+    })
+    await h.recovery.discover()
+    expect(steps).toEqual(['问', '看', '问', '删'])
+    expect(h.remove).toHaveBeenCalledExactlyOnceWith(h.original.observation)
+    expect(recoveryConcluded(h.recovery.view()), '新写的那一份还没有结论').toBe(false)
+  })
+
+  it.each([
+    ['断了网', { access: 'editable', online: false, current: undefined }, 'offline'],
+    ['会话没有确认', { access: 'unknown', online: true, current: undefined }, 'session'],
+  ] as const)('读不到、再问的时候%s：不删，没有结论', async (_name, second, reason) => {
+    const h = await fixture()
+    h.facts.mockResolvedValueOnce({ access: 'unreadable', online: true, current: undefined }).mockResolvedValue(second)
+    await h.recovery.discover()
+    expect(h.remove).not.toHaveBeenCalled()
+    expect(h.recovery.view()).toMatchObject({ stage: 'ready', decision: { kind: 'preserve', reason } })
+    expect(recoveryConcluded(h.recovery.view())).toBe(false)
+  })
+
+  it('读不到、本机也没有：不用再问', async () => {
+    const h = await fixture()
+    h.facts.mockResolvedValue({ access: 'unreadable', online: true, current: undefined })
+    h.observe.mockResolvedValue({ ...h.original, record: { kind: 'absent' } })
+    await h.recovery.discover()
+    expect(h.facts).toHaveBeenCalledOnce()
+    expect(h.recovery.view().decision).toEqual({ kind: 'none' })
+  })
+
   it('因为读不到了、已经清掉的：之后再查仍读不到、本机也没有，说明照旧；又读得到了再查，说明才换掉（M6-P5 S9）', async () => {
     const h = await fixture()
     h.facts.mockResolvedValue({ ...FACTS, access: 'unreadable' })

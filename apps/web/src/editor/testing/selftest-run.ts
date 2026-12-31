@@ -3,11 +3,13 @@
 // - 地址里要求的场景与 next：next 不是本机的地址时不跑、不跳转，原因写在页面的最上面（M3-P2 复核 B7）；
 // - 一次运行（./selftest-session.ts 的 SelftestRun）从空的检查与计时开始，最晚做到开始的时刻加上总时限；
 // - 页面中途被隐藏（Safari 几秒之后就暂停隐藏的页面）：记下第一次的时刻，之后的检查不再做；开始时已经隐藏同样算；场景本来就要隐藏的不算；
+// - 整页停住过几次、共多久、停住之后又点过几次（M6-P6）：检查照样通过，总数随结果交回，驱动脚本打印出来；
 // - 编辑器页没有就绪、页面被隐藏时结果里的说明；
 // - 结果的拼装与整页交回（替换当前的历史记录；跳之前放行编辑器页的离开提示）。
 // 只在测试构建里（editor/testing/，随自检的分块动态引入）
-import type { SelftestCheck, SelftestFact, SelftestPage, SelftestReport, SelftestTimelineEntry, SelftestTiming } from './selftest-report.ts'
+import type { SelftestCheck, SelftestFact, SelftestPage, SelftestReport, SelftestStalls, SelftestTimelineEntry, SelftestTiming } from './selftest-report.ts'
 import type { SelftestPageHost, SelftestRun } from './selftest-session.ts'
+import { pageClock } from './selftest-dom.ts'
 import { encodeSelftestReport, NEXT_PARAM, nextProblem, reportUrl, SELFTEST_PARAM, SELFTEST_REPORT_FORMAT } from './selftest-report.ts'
 import { truncate } from './selftest-session.ts'
 
@@ -63,6 +65,20 @@ export function watchHidden(run: SelftestRun, expected: boolean): () => void {
   return () => document.removeEventListener('visibilitychange', onVisibility)
 }
 
+/** 隔多久读一次页面的钟（毫秒） */
+const STALL_POLL_MS = 100
+
+/** 从现在起数整页停住了几次、多久（检查里外都算）；交回停止的函数，停止时给出总数，没停过、也没有再点过时 undefined */
+export function watchStalls(run: SelftestRun): () => SelftestStalls | undefined {
+  const clock = pageClock()
+  const timer = setInterval(clock.runningMs, STALL_POLL_MS)
+  return () => {
+    clearInterval(timer)
+    const stalls = { count: clock.stalls(), ms: Math.round(clock.stalledMs()), clickedAgain: run.clickedAgain ?? 0 }
+    return stalls.count === 0 && stalls.clickedAgain === 0 ? undefined : stalls
+  }
+}
+
 /** 页面被隐藏过时结果里的说明；没有被隐藏时 undefined */
 export function hiddenFailure(run: SelftestRun): string | undefined {
   return run.hiddenAt === undefined ? undefined : `页面在 ${run.hiddenAt} 被隐藏，余下的检查没有做`
@@ -84,6 +100,7 @@ export interface SelftestOutcome {
   readonly path?: string | undefined
   readonly timeline?: readonly SelftestTimelineEntry[] | undefined
   readonly facts?: Readonly<Record<string, SelftestFact>> | undefined
+  readonly stalls?: SelftestStalls | undefined
 }
 
 /** 结果：页面的状态、可见性与页面错误照 host 取（错误截短，结果放在地址里），没有计时时不带 timings */
@@ -106,6 +123,7 @@ export function selftestReportOf(host: SelftestPageHost, scenario: string, outco
     path: outcome.path,
     timeline: outcome.timeline,
     facts: outcome.facts,
+    stalls: outcome.stalls,
     failure: outcome.failure,
   }
 }

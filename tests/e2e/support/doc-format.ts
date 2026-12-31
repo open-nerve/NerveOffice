@@ -85,24 +85,26 @@ export interface UiStep {
   readonly act: () => Promise<void>
   readonly command: string
   readonly check: (body: DocBody) => void
+  /** 撤销、重做时比的内容，默认 docContentOf；SDK 撤销之后留下样式相同的断口时用 doc-ime.ts 的 comparableDocContent */
+  readonly content?: (snapshotText: string) => unknown
 }
 
 /**
  * 做一步界面操作并核对：等 command 执行完，内容变了、check 成立；点功能区的“撤销”，内容与之前逐项相同；点“重做”，与改过之后逐项相同。
  * 交回改过之后的快照
  */
-export async function expectUiStep(page: Page, step: UiStep): Promise<string> {
+export async function expectUiStep(page: Page, { content = docContentOf, ...step }: UiStep): Promise<string> {
   const before = await docSnapshot(page)
   const mark = await docCommandMark(page)
   await step.act()
   await waitForDocCommand(page, mark, { phase: 'executed', id: step.command })
   const after = await docSnapshot(page)
-  expect(docContentOf(after), `${step.label}：改了内容`).not.toEqual(docContentOf(before))
+  expect(content(after), `${step.label}：改了内容`).not.toEqual(content(before))
   step.check(bodyOf(after))
   await undoOrRedo(page, 'univer.command.undo')
-  expect(docContentOf(await docSnapshot(page)), `${step.label}：撤销之后与之前相同`).toEqual(docContentOf(before))
+  expect(content(await docSnapshot(page)), `${step.label}：撤销之后与之前相同`).toEqual(content(before))
   await undoOrRedo(page, 'univer.command.redo')
-  expect(docContentOf(await docSnapshot(page)), `${step.label}：重做之后与改过之后相同`).toEqual(docContentOf(after))
+  expect(content(await docSnapshot(page)), `${step.label}：重做之后与改过之后相同`).toEqual(content(after))
   return after
 }
 

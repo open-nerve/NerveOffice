@@ -59,6 +59,19 @@ async function imageAt(page: Page, at: number): Promise<DocImage> {
   return image
 }
 
+/** 插进一张之后：撤销一次回到 before，重做一次图片回来、画得出来 */
+async function expectImageOneStep(page: Page, before: string, at: number): Promise<void> {
+  const after = await stream(page)
+  const { drawingId } = await imageAt(page, at)
+  await wait(page, QUIET_MS)
+  await undoByShortcut(page)
+  await expect.poll(async () => stream(page), { message: '一步撤销' }).toBe(before)
+  await redoByShortcut(page)
+  await expect.poll(async () => stream(page), { message: '重做回来' }).toBe(after)
+  await expectImagePainted(page, drawingId)
+  await wait(page, QUIET_MS)
+}
+
 test.describe('US-M6-05 插入图片（M6-P4 S4）', { tag: '@test-build' }, () => {
   test('US-M6-05 从功能区插入：图片画出来，焦点在正文、接着打的字在它后面；撤销重做各一步；保存重开一致，再进编辑没有多出修改', async ({ page }) => {
     const documentId = await openDoc(page, 'images-ribbon')
@@ -110,7 +123,7 @@ test.describe('US-M6-05 插入图片（M6-P4 S4）', { tag: '@test-build' }, () 
     await expectSavedAndReopened(page, documentId)
   })
 
-  test('US-M6-05 段落把手：“在下方插入”单独成段，空段落的插在本段；之后选“标题2”改的是光标所在的段落，插入位置没有留下来', async ({ page }) => {
+  test('US-M6-05 段落把手：“在下方插入”单独成段，空段落的插在本段，各一步撤销重做；之后选“标题2”改的是光标所在的段落，插入位置没有留下来；保存重开一致', async ({ page }) => {
     const documentId = await openDoc(page, 'images-handle')
     const base = await stream(page)
     const below = paragraphEnd(base, '居中段落') + 1
@@ -119,6 +132,7 @@ test.describe('US-M6-05 插入图片（M6-P4 S4）', { tag: '@test-build' }, () 
     const first = inserted(base, below, '\b\r')
     expect(await stream(page), '单独成一段').toBe(first)
     await expectImagePainted(page, (await imageAt(page, below)).drawingId)
+    await expectImageOneStep(page, base, below)
 
     await clickAt(page, first.indexOf('文档标题') + 1)
     await ribbonTab(page, '开始').click()
@@ -135,11 +149,12 @@ test.describe('US-M6-05 插入图片（M6-P4 S4）', { tag: '@test-build' }, () 
     await chooseImages(page, async () => chooseFromParagraphMenu(page, empty, ['插入图片']), ['static.webp'])
     await expect(imageOperation(page)).toHaveText(done(1))
     expect(await stream(page), '插在空段落里').toBe(inserted(spaced, empty, '\b'))
+    await expectImageOneStep(page, spaced, empty)
     await expectSavedAndReopened(page, documentId)
   })
 
-  test('US-M6-05 表格的把手：“在下方插入 → 插入图片”在表格下面单独成段，不并进后面那一段', async ({ page }) => {
-    await openDoc(page, 'images-table-handle')
+  test('US-M6-05 表格的把手：“在下方插入 → 插入图片”在表格下面单独成段，不并进后面那一段；一步撤销重做；保存重开一致', async ({ page }) => {
+    const documentId = await openDoc(page, 'images-table-handle')
     const after = (await stream(page)).indexOf(DOC_TABLE_TOKENS.tableEnd) + 1
     await clickAt(page, after)
     await page.keyboard.insertText('第二章')
@@ -154,10 +169,14 @@ test.describe('US-M6-05 插入图片（M6-P4 S4）', { tag: '@test-build' }, () 
     await undoByShortcut(page)
     await undoByShortcut(page)
     expect(await stream(page), '图片与它的段落一步撤销').toBe(base)
+    await redoByShortcut(page)
+    expect(await stream(page), '重做回来').toBe(withImage)
+    await expectImagePainted(page, (await imageAt(page, after)).drawingId)
+    await expectSavedAndReopened(page, documentId)
   })
 
-  test('US-M6-05 `/` 菜单与功能搜索：点“插入图片”、搜到“图片”再选，都打开文件框，图片插在光标所在的地方', async ({ page }) => {
-    await openDoc(page, 'images-menus')
+  test('US-M6-05 `/` 菜单与功能搜索：点“插入图片”、搜到“图片”再选，都打开文件框，图片插在光标所在的地方，各一步撤销重做；保存重开一致', async ({ page }) => {
+    const documentId = await openDoc(page, 'images-menus')
     const at = paragraphEnd(await stream(page), '正文段落') + 1
     await clickAt(page, at - 1)
     await page.keyboard.press('Enter')
@@ -166,9 +185,16 @@ test.describe('US-M6-05 插入图片（M6-P4 S4）', { tag: '@test-build' }, () 
     await page.keyboard.type('/')
     const option = page.locator('[data-nerve-slash-menu="menu"]').getByRole('option', { name: '插入图片', exact: true })
     await expect(option).toBeVisible()
+    // `/` 在打开文件框之前就删去了：扣住上传，等过合并历史的间隔，图片自成一步
+    const uploads = await holdUploads(page)
     await chooseImages(page, async () => option.click(), [PNG])
+    await expect.poll(uploads.held).toBe(1)
+    await wait(page, QUIET_MS)
+    uploads.release()
     await expect(imageOperation(page)).toHaveText(done(1))
-    expect(await stream(page), '`/` 去掉，图片在这个空段落里').toBe(inserted(base, at, '\b'))
+    const first = inserted(base, at, '\b')
+    expect(await stream(page), '`/` 去掉，图片在这个空段落里').toBe(first)
+    await expectImageOneStep(page, base, at)
 
     expect(await executeDocCommand(page, 'ui.operation.open-feature-search')).toEqual({ result: true })
     const search = page.getByRole('dialog', { name: '搜索功能' })
@@ -177,6 +203,10 @@ test.describe('US-M6-05 插入图片（M6-P4 S4）', { tag: '@test-build' }, () 
     await expect(result).toBeVisible()
     await chooseImages(page, async () => result.click(), [PNG])
     await expect.poll(async () => stream(page), { message: '第二张接在第一张后面' }).toBe(inserted(base, at, '\b\b'))
+    await expect(imageOperation(page)).toHaveText(done(1))
+    await expect(search).toHaveCount(0)
+    await expectImageOneStep(page, first, at + 1)
+    await expectSavedAndReopened(page, documentId)
   })
 
   test('US-M6-05 一次选几张：一张一张上传，先后不变，都在一段里；中间一张处理不了时停下，前面的留着、说清插进了几张', async ({ page }) => {

@@ -68,7 +68,7 @@ import { createServer } from 'node:http'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { decodeSelftestReport, isProbeScenario, RUNS_MAX, runsOfValue } from '../../../apps/web/src/editor/testing/selftest-report.ts'
+import { decodeSelftestReport, isProbeScenario, RUNS_MAX, runsOfValue, stallText } from '../../../apps/web/src/editor/testing/selftest-report.ts'
 import { revisionOf } from '../support/database.ts'
 import { databaseUrl, e2eDatabaseName, pickFreePort } from '../support/environment.ts'
 import { managedOutputPath } from '../support/managed-output.ts'
@@ -80,7 +80,7 @@ import { runWaiterVariant, waiterVariantReceipt } from '../support/selftest-wait
 import { DEFAULT_IDLE_SECONDS, DEFAULT_IDLE_WAIT_SECONDS, hidIdleSeconds, macosVersion, processAlive, safariVersion, screenLocked, startCover, waitForIdle, watchActivity } from './desktop.ts'
 import { annotationLine, inGithubActions } from './github-annotation.ts'
 import { resultFileName } from './result-file.ts'
-import { chainOf, CLOSE_PATH, DONE_PATH, exitCodeOf, failureAnnotations, HIDE_PATH, nextAfter, outcomeOf, parseReportRequest, passedText, probeReportsOf, runStepsFor, serverJudgedOutcome, SHADE_COMMAND_PATH, SHADE_PAGE, SHADE_PATH, STATUS_TEXT, timingLines, VOIDED_EXIT_CODE } from './run-plan.ts'
+import { chainOf, CLOSE_PATH, DONE_PATH, exitCodeOf, failureAnnotations, HIDE_PATH, nextAfter, outcomeOf, parseReportRequest, passedText, probeReportsOf, runStepsFor, serverJudgedOutcome, SHADE_COMMAND_PATH, SHADE_PAGE, SHADE_PATH, stallAnnotations, STATUS_TEXT, timingLines, VOIDED_EXIT_CODE } from './run-plan.ts'
 
 const SERVE_SCRIPT = fileURLToPath(new URL('../support/serve.ts', import.meta.url))
 const SELFTEST_PAGE = fileURLToPath(new URL('../../../apps/web/dist-e2e/selftest.html', import.meta.url))
@@ -540,6 +540,9 @@ async function checkServer(steps: readonly SelftestStep[], pathOf: (step: Selfte
 function printSummary(outcomes: readonly StepOutcome[], serverProblems: readonly string[]): void {
   for (const outcome of outcomes) {
     say(`${STATUS_TEXT[outcome.status]}：${outcome.id}（${passedText(outcome)}）`)
+    const stalled = stallText(outcome.report?.stalls)
+    if (stalled !== undefined)
+      say(`  ${stalled}`)
     if (outcome.evidence !== undefined)
       say(`  库里的证据：${outcome.evidence}`)
     for (const problem of outcome.problems)
@@ -738,7 +741,7 @@ async function main(): Promise<number> {
       say(`这一次作废：${voided}`)
     say(`结果写在 ${file}；退出码 ${exitCode}`)
     if (inGithubActions(process.env))
-      failureAnnotations(outcomes, stored.problems, voided).forEach(line => process.stdout.write(`${line}\n`))
+      [...failureAnnotations(outcomes, stored.problems, voided), ...stallAnnotations(outcomes)].forEach(line => process.stdout.write(`${line}\n`))
     return exitCode
   }
   finally {

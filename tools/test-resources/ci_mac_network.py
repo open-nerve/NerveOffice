@@ -107,10 +107,10 @@ def outside_reachable():
 
 
 def settle(device, address):
-    """改设置的命令返回时旧状态可能还在：配置方式已是固定的、地址是原来那个、按名字连得上外面，三样都成立才算好。"""
+    """改设置的命令返回时旧状态可能还在：配置方式已是固定的、地址是原来那个、按名字连得上外面，三样都在时限之内成立才算好。"""
     deadline = time.monotonic() + SETTLE_SECONDS
     while time.monotonic() < deadline:
-        if now_of(device) == ("Manual", address) and outside_reachable():
+        if now_of(device) == ("Manual", address) and outside_reachable() and time.monotonic() < deadline:
             return
         time.sleep(0.5)
     raise NetworkError("固定之后 " + str(SETTLE_SECONDS) + " 秒里网络没有恢复")
@@ -152,7 +152,8 @@ def pin(state):
 
 
 def changes_since(device, began):
-    """系统日志里 began 之后网卡失去地址（-）与重新有了地址（+）的时刻。runner 是管理员账户，读日志不用 sudo。"""
+    """系统日志里 began 之后网卡失去地址（-）与重新有了地址（+）的时刻。runner 是管理员账户，读日志不用 sudo。
+    查询的起点只能写到秒，同一秒里 began 之前的也会带回来，这里再滤一次；日志的时刻舍到毫秒，按毫秒比。"""
     done = probe.run([LOG, "show", "--start", time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(began)), "--style", "compact", "--predicate",
                       'subsystem == "com.apple.SystemConfiguration" AND category == "IPMonitor" AND eventMessage BEGINSWITH "network changed"'],
                      LOG_TIMEOUT, keep_stdout=True, stdout_limit=probe.TEXT_BYTES)
@@ -163,7 +164,7 @@ def changes_since(device, began):
         match = re.match(r"(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)(\.\d+) .*\bnetwork changed: .*\bv4\(" + re.escape(device) + r"([-+])", line)
         if match:
             changes.append((time.mktime(time.strptime(match.group(1), "%Y-%m-%d %H:%M:%S")) + float(match.group(2)), match.group(3)))
-    return changes
+    return [(at, sign) for at, sign in changes if round(at * 1000) >= int(began * 1000)]
 
 
 def drops_after(changes, settled):

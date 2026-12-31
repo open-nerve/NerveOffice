@@ -54,6 +54,15 @@ describe('replaceSelectionParams', () => {
     expect(params({ start: 2, end: 4 }, { body }).body.textRuns).toEqual([{ st: 0, ed: 1, ts: { cl: GRAY, it: 1 } }])
   })
 
+  it('当前的那一段折叠着（全选几个空段落）：就在它那里取，不往后挪一个字', () => {
+    const body = {
+      dataStream: '\r\rcd\r\n',
+      textRuns: [{ st: 2, ed: 4, ts: { it: 1 } }],
+      paragraphs: [{ startIndex: 0 }, { startIndex: 1, paragraphStyle: { textStyle: { fs: 20 } } }, { startIndex: 4 }],
+    }
+    expect(params({ start: 1, end: 1 }, { body }).body.textRuns).toEqual([{ st: 0, ed: 1, ts: { cl: GRAY, fs: 20 } }])
+  })
+
   it('下一段是空段落：段落的文字样式、段落标记处的文字段与段落标记的样式依次并上', () => {
     const body = {
       dataStream: 'ab\r\rcd\r\n',

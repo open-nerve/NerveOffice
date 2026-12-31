@@ -1291,11 +1291,11 @@ describe('失去编辑权时核对结果未知的保存（M3-P2 设计 §3.4）'
   })
 
   it.each([
-    ['读不到了（404：重放也要求能访问）', new ApiError(404, 'NOT_FOUND', '不存在')],
-    ['未登录（到不了重放那一步）', new ApiError(401, 'SESSION_EXPIRED', '登录已过期')],
-    ['令牌失效', new ApiError(403, 'CSRF_TOKEN_INVALID', '请求已失效')],
-    ['结果仍然未知', new NetworkError('断网')],
-  ])('说不准（%s）：unknown，仍算没保存，记录留着', async (_case, failure) => {
+    ['读不到了（404：重放也要求能访问）', new ApiError(404, 'NOT_FOUND', '不存在'), 'unreadable'],
+    ['未登录（到不了重放那一步）', new ApiError(401, 'SESSION_EXPIRED', '登录已过期'), 'unknown'],
+    ['令牌失效', new ApiError(403, 'CSRF_TOKEN_INVALID', '请求已失效'), 'unknown'],
+    ['结果仍然未知', new NetworkError('断网'), 'unknown'],
+  ] as const)('说不准（%s）：仍算没保存，记录留着；读不到了单独说', async (_case, failure, outcome) => {
     const { coordinator, control, calls } = setup()
     control.edit('甲')
     const saving = coordinator.save()
@@ -1303,7 +1303,7 @@ describe('失去编辑权时核对结果未知的保存（M3-P2 设计 §3.4）'
     await saving
     const replaying = coordinator.replayUnknownOutcome()
     ;(await sent(calls, 2)).reject(failure)
-    await expect(replaying).resolves.toBe('unknown')
+    await expect(replaying).resolves.toBe(outcome)
     expect(coordinator.view().unsaved).toBe(true)
     expect(coordinator.hasUnknownOutcome()).toBe(true)
   })

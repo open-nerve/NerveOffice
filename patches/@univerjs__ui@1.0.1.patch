@@ -1,5 +1,5 @@
 diff --git a/lib/es/index.js b/lib/es/index.js
-index 995bb43079c1108dc53b36d505ea51049ab85f8d..ca13cbba1aef937bc821a70d0dc579e645da031c 100644
+index 995bb43079c1108dc53b36d505ea51049ab85f8d..ea7267de4be942a209ad69248ab8faef90a076f8 100644
 --- a/lib/es/index.js
 +++ b/lib/es/index.js
 @@ -1,3 +1,4 @@
@@ -83,3 +83,24 @@ index 995bb43079c1108dc53b36d505ea51049ab85f8d..ca13cbba1aef937bc821a70d0dc579e6
  			handleClose();
  		}
  	});
+@@ -26085,6 +26092,7 @@ let BrowserClipboardService = class BrowserClipboardService extends Disposable {
+ 		this._logService = _logService;
+ 		this._notificationService = _notificationService;
+ 	}
++	/** Resolves to false when the browser refuses (the user has been told): a cut must then leave the content alone (UR-093). */
+ 	async write(text, html, customData) {
+ 		if (!this.supportClipboard || typeof ClipboardItem === "undefined" || typeof navigator.clipboard.write !== "function") return this._legacyCopyHtml(text, html);
+ 		try {
+@@ -26102,10 +26110,11 @@ let BrowserClipboardService = class BrowserClipboardService extends Disposable {
+ 			} catch (fallbackError) {
+ 				this._logService.error("[BrowserClipboardService]", fallbackError);
+ 				this._showClipboardAuthenticationNotification();
+-				return;
++				return false;
+ 			}
+ 			this._logService.error("[BrowserClipboardService]", error);
+ 			this._showClipboardAuthenticationNotification();
++			return false;
+ 		}
+ 	}
+ 	async writeText(text) {

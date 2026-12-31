@@ -2,7 +2,7 @@
 // 换掉处理函数就都走这里。SDK 1.0.1 的这几条不认合并的格子：从 WPS、网页粘来的表格加一行、删一列之后，合并的范围对不上，留下点不进去的空洞，
 // 被删的一行里合并的格子连字一起没了；右方插入列时还把格子的底色、边框挪错一列，Tab 在合并的格子前面停住。
 // 光标在合并的格子里时按它占的全部行、列算；选中了几格时按画出来的范围算。要改哪几处在 table-change.ts，一次变更、一步撤销。
-// 只在编辑时装；阅读时这几条由 SDK 的文档权限与只读防火墙拦下。删除表格仍是 SDK 的
+// 只在编辑时装；阅读时这几条由 SDK 的文档权限与只读防火墙拦下。删除表格仍是 SDK 的。
 import type { IDocumentData, Univer } from '@univerjs/core'
 import type { FUniver } from '@univerjs/core/facade'
 import type { DocTable, DocTableChange, InsertSide } from './table-change.ts'

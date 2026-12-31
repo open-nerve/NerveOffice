@@ -27,10 +27,12 @@ export function disposeSessions(): void {
 
 export function deferred<T>() {
   let resolve: (value: T) => void = () => {}
-  const promise = new Promise<T>((done) => {
+  let reject: (reason: Error) => void = () => {}
+  const promise = new Promise<T>((done, failed) => {
     resolve = done
+    reject = failed
   })
-  return { promise, resolve }
+  return { promise, resolve, reject }
 }
 
 export function editorFixture(initial: { seq?: number, settled?: boolean, snapshot?: string } = {}) {

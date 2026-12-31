@@ -33,7 +33,8 @@ export interface FakeDocument extends SlashDocument {
   /** 可以换掉：模拟换掉选区时同步抛出 */
   replaceSelection: SlashDocument['replaceSelection']
   stream: string
-  range: { start: number, end: number } | undefined
+  /** more：另外还选着别的（SlashSelection），不写时没有 */
+  range: { start: number, end: number, more?: boolean } | undefined
   /** 执行过的命令：id，带参数时后跟参数的 JSON；换掉选区记作 replaceSelection 与文字的 JSON；同时记进 log（给了的话） */
   readonly calls: string[]
   /** 按命令的 id（换掉选区是 replaceSelection）换掉执行的结果（不再改正文） */
@@ -48,7 +49,7 @@ export function fakeDocument({ stream, caret }: DocSample, log?: string[]): Fake
     calls: [],
     results: new Map(),
     dataStream: () => document.stream,
-    selection: () => document.range,
+    selection: () => document.range === undefined ? undefined : { more: false, ...document.range },
     execute: async (id, params) => {
       record(params === undefined ? id : `${id} ${JSON.stringify(params)}`)
       const result = document.results.get(id)

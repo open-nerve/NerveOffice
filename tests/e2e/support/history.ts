@@ -1,5 +1,8 @@
 import type { Page } from '@playwright/test'
 import type { Workbook } from './sheet.ts'
+import { Buffer } from 'node:buffer'
+import { createHash } from 'node:crypto'
+import { gzipSync } from 'node:zlib'
 import { documentHistoryListResponseSchema } from '@nerve-office/contracts'
 import sharp from 'sharp'
 import { saveAssetSnapshot, uploadAsset } from './asset-protocol.ts'
@@ -58,8 +61,8 @@ export async function expectHistoryImage(page: Page): Promise<void> {
   }, { message: '历史/副本的实际画布应显示上传样本的红蓝像素' }).toBe(true)
 }
 
-/** 用合法 INSERT 布置未知格式，保留资源关系；不关闭不可变触发器、不 UPDATE 原记录。只用于未打开页面的独立测试数据。 */
-export async function replaceHistoryFormat(historyId: string, formatVersion: number): Promise<void> {
+/** 用合法 INSERT 换掉一条历史的几列，保留资源关系；不关闭不可变触发器、不 UPDATE 原记录。只用于未打开页面的独立测试数据。 */
+async function replaceHistory(historyId: string, columns: Readonly<Record<string, unknown>>): Promise<void> {
   await withDatabase(async (client) => {
     await client.query('BEGIN')
     try {
@@ -68,7 +71,7 @@ export async function replaceHistoryFormat(historyId: string, formatVersion: num
         throw new Error('格式夹具找不到历史')
       const assets = (await client.query<{ asset_id: string }>('SELECT asset_id FROM document_checkpoint_assets WHERE checkpoint_id = $1', [historyId])).rows
       await client.query('DELETE FROM document_checkpoints WHERE id = $1', [historyId])
-      await client.query('INSERT INTO document_checkpoints SELECT * FROM jsonb_populate_record(NULL::document_checkpoints, $1::jsonb)', [JSON.stringify({ ...row.data, format_version: formatVersion })])
+      await client.query('INSERT INTO document_checkpoints SELECT * FROM jsonb_populate_record(NULL::document_checkpoints, $1::jsonb)', [JSON.stringify({ ...row.data, ...columns })])
       for (const asset of assets)
         await client.query('INSERT INTO document_checkpoint_assets (checkpoint_id, asset_id) VALUES ($1, $2)', [historyId, asset.asset_id])
       await client.query('COMMIT')
@@ -78,4 +81,17 @@ export async function replaceHistoryFormat(historyId: string, formatVersion: num
       throw error
     }
   })
+}
+
+/** 布置未知格式 */
+export async function replaceHistoryFormat(historyId: string, formatVersion: number): Promise<void> {
+  await replaceHistory(historyId, { format_version: formatVersion })
+}
+
+/** 换掉这一版的正文：保存接口拒收、只会从别的途径写进库的内容（A19 的外站图片） */
+export async function replaceHistorySnapshot(historyId: string, text: string): Promise<void> {
+  const raw = Buffer.from(text)
+  const stored = gzipSync(raw)
+  const bytea = (bytes: Buffer): string => `\\x${bytes.toString('hex')}`
+  await replaceHistory(historyId, { snapshot: bytea(stored), snapshot_hash: bytea(createHash('sha256').update(stored).digest()), raw_bytes: raw.byteLength, stored_bytes: stored.byteLength })
 }

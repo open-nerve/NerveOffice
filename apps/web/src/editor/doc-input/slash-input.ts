@@ -5,8 +5,9 @@
 //   撤回组字，再交到这里插入；
 // - 插入用 SDK 的 insert-special-character（带上光标处的样式、链接与修饰，同键入），经文档接口按命令的 id 执行（入口守卫与只读防火墙照常看得到）；
 //   先按插入之前的选区与正文判定开不开菜单（doc-structure.ts），记下 `/` 的位置；选了一项时核对 `/` 还在光标前面，删去它再执行这一项；
-// - 选区不折叠只出在组字那一路（SDK 撤回组字时连同多段、表格里的与整篇的选区一起恢复；按键与输入那几路不折叠时不接管）：交给文档接口照键入的
-//   做法换掉整个选区（replaceSelection，replace-selection.ts）——插入特殊字符的命令只换活动的那一段（S3 独立审查 M-1）；不开菜单；
+// - 选中了内容时交给文档接口照键入的做法换掉整个选区（replaceSelection，replace-selection.ts）——插入特殊字符的命令只换活动的那一段（S3 独立审查
+//   M-1）；不开菜单。出在两处：组字那一路（SDK 撤回组字时连同多段、表格里的与整篇的选区一起恢复）；全选几个空段落时——每一段各是一个长度为零的选区，
+//   当前的那一段折叠着，放给 SDK 的话它当成光标、开自己的菜单。当前的那一段不折叠时，按键与输入那几路不接管：SDK 不开菜单，照键入换掉；
 // - 接上文档（connect）之前一律不接管。异常交给 report，只带异常本身，不带正文与输入的文字
 import type { ImeTakeover } from '../ime/ime-normalize.ts'
 import type { SlashItem } from './slash-items.ts'
@@ -21,22 +22,24 @@ const INSERT_COMMAND = 'doc.command.insert-special-character'
 /** 删去光标前一个字（同退格） */
 const DELETE_LEFT_COMMAND = 'doc.command.delete-left'
 
-/** 正文里的选区：开始与结束的偏移（按 UTF-16 计，光标时两端相同） */
+/** 正文里的选区：当前的那一段开始与结束的偏移（按 UTF-16 计，光标时两端相同） */
 export interface SlashSelection {
   readonly start: number
   readonly end: number
+  /** 另外还选着别的：几段文字，或者几个单元格 */
+  readonly more: boolean
 }
 
 /** 接管要用的文档接口：doc-editor.ts 在创建文档之后交给输入策略（S3 spec §2） */
 export interface SlashDocument {
   /** 正文的 dataStream（每次现读）；取不到时为 undefined */
   readonly dataStream: () => string | undefined
-  /** 正文里的主选区（每次现读）；没有时为 undefined */
+  /** 正文里的选区（每次现读）；没有时为 undefined */
   readonly selection: () => SlashSelection | undefined
   /** 按命令的 id 执行：命令的 mutation 在这次调用里同步完成，交回是否执行了 */
   readonly execute: (id: string, params?: object) => Promise<boolean>
   /**
-   * 选区不折叠时把整个选区换成 text：照 SDK 键入的做法（多段、表格里的矩形选区与整篇一起换掉，一步撤销；样式、链接与修饰照键入的取法），
+   * 选中了内容时把整个选区换成 text：照 SDK 键入的做法（多段、表格里的矩形选区与整篇一起换掉，一步撤销；样式、链接与修饰照键入的取法），
    * 同样经命令执行；mutation 在这次调用里同步完成，交回是否执行了
    */
   readonly replaceSelection: (text: string) => Promise<boolean>
@@ -63,8 +66,14 @@ export interface SlashInput {
   readonly compositionend: (event: CompositionEvent) => void
 }
 
+/** 当前的那一段折叠着：SDK 当成光标，见到 `/` 就开它的菜单 */
 function collapsed(selection: SlashSelection | undefined): selection is SlashSelection {
   return selection !== undefined && selection.start === selection.end
+}
+
+/** 真的只是一个光标 */
+function isCaret(selection: SlashSelection | undefined): selection is SlashSelection {
+  return collapsed(selection) && !selection.more
 }
 
 export function createSlashInput({ isDocInput, menu, report }: SlashInputOptions): SlashInput {
@@ -77,7 +86,7 @@ export function createSlashInput({ isDocInput, menu, report }: SlashInputOptions
   const pick = async (document: SlashDocument, item: SlashItem, at: number): Promise<void> => {
     try {
       const selection = document.selection()
-      if (!collapsed(selection) || selection.start !== at + 1 || document.dataStream()?.charAt(at) !== SLASH)
+      if (!isCaret(selection) || selection.start !== at + 1 || document.dataStream()?.charAt(at) !== SLASH)
         return
       if (!await document.execute(DELETE_LEFT_COMMAND))
         return
@@ -89,11 +98,11 @@ export function createSlashInput({ isDocInput, menu, report }: SlashInputOptions
   }
 
   /**
-   * 平台写进一个 `/`（S3 spec §3.5）：选区折叠时先按插入之前的选区与正文判定开不开菜单，再插入；不等插入交回就开菜单（mutation 已同步完成）。
-   * 选区不折叠时照键入换掉整个选区，不开菜单
+   * 平台写进一个 `/`（S3 spec §3.5）：是光标时先按插入之前的选区与正文判定开不开菜单，再插入；不等插入交回就开菜单（mutation 已同步完成）。
+   * 选中了内容时照键入换掉整个选区，不开菜单
    */
   const insert = (input: HTMLElement, document: SlashDocument, selection: SlashSelection | undefined): void => {
-    const caret = collapsed(selection) ? selection : undefined
+    const caret = isCaret(selection) ? selection : undefined
     const stream = caret === undefined ? undefined : document.dataStream()
     const position = caret !== undefined && stream !== undefined ? docPositionAt(stream, caret.start) : undefined
     const at = position?.emptyParagraph === true && !position.inTable ? caret?.start : undefined

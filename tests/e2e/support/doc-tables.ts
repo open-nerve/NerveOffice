@@ -12,6 +12,7 @@ import type { CanvasPoint } from './doc-format.ts'
 import { readFileSync } from 'node:fs'
 import { DOC_TABLE_TOKENS } from '@nerve-office/contracts'
 import { LINE_INSET } from './doc-format.ts'
+import { docViewState } from './doc-probe.ts'
 import { expect } from './fixtures.ts'
 import { nextFrames } from './read-only.ts'
 
@@ -133,22 +134,45 @@ async function settledCaret(page: Page, message: string): Promise<CanvasPoint> {
   return { x, y }
 }
 
+/**
+ * 偏移 at 处的光标位置，量完把光标放回原处（原来没有光标时留在 at）。真实的界面上只是鼠标移过去，光标还在别处：把手的菜单、悬停链接的弹窗要落在
+ * 鼠标指着的那一处，不能因为用例恰好把光标留在那里才对（UR-087 就是这样漏过去的）
+ */
+export async function pointAt(page: Page, at: number): Promise<CanvasPoint> {
+  const before = await docViewState(page)
+  const point = await caretPointAt(page, at)
+  if (before?.selection === undefined)
+    return point
+  const measured = await docViewState(page)
+  await page.evaluate(({ start, end }) => window.__nerveDocProbe?.document.setSelection(start, end), before.selection)
+  await settledCaret(page, '等光标回到原处')
+  const after = await docViewState(page)
+  expect(after?.scroll, '前提：光标回到原处时画面没有滚动，量到的位置还对').toEqual(measured?.scroll)
+  return point
+}
+
 /** 段落把手 */
 export function paragraphHandle(page: Page): Locator {
   return page.locator('[data-u-comp="paragraph-menu"]')
 }
 
-/** 让偏移 at 所在那一段的段落把手出现：光标放到 at，鼠标移到这一行上（分两步移，SDK 按鼠标的移动判定停在哪一段） */
+/** 让偏移 at 所在那一段的段落把手出现：鼠标移到这一行上（分两步移，SDK 按鼠标的移动判定停在哪一段），光标不动 */
 export async function showParagraphHandle(page: Page, at: number): Promise<void> {
-  const point = await caretPointAt(page, at)
+  const point = await pointAt(page, at)
   await page.mouse.move(point.x + 4, point.y + LINE_INSET)
   await page.mouse.move(point.x + 8, point.y + LINE_INSET + 1)
   await expect(paragraphHandle(page), `偏移 ${at} 那一段的段落把手出现`).toBeVisible()
 }
 
 /** 段落把手的菜单里看得见的一项 */
-function paragraphMenuItem(page: Page, label: string): Locator {
+export function paragraphMenuItem(page: Page, label: string): Locator {
   return page.getByText(label, { exact: true }).filter({ visible: true })
+}
+
+/** 点开偏移 at 那一段的段落把手，菜单留着 */
+export async function openParagraphMenu(page: Page, at: number): Promise<void> {
+  await showParagraphHandle(page, at)
+  await openHandleMenu(page, [])
 }
 
 /** 偏移 at 那一段的段落把手：点开菜单，依次选 path（中间各级悬停展开子菜单，最后一级点击） */
@@ -157,9 +181,9 @@ export async function chooseFromParagraphMenu(page: Page, at: number, path: read
   await chooseFromHandle(page, path)
 }
 
-/** 表格的把手（cell 是它第一格的偏移）：鼠标移到表格的上沿，它出现；点开菜单，依次选 path */
+/** 表格的把手（cell 是它第一格的偏移）：鼠标移到表格的上沿，它出现，光标不动；点开菜单，依次选 path */
 export async function chooseFromTableMenu(page: Page, cell: number, path: readonly string[]): Promise<void> {
-  const point = await caretPointAt(page, cell)
+  const point = await pointAt(page, cell)
   await page.mouse.move(point.x + 300, point.y - 60)
   await page.mouse.move(point.x + 300, point.y - 45, { steps: 4 })
   await expect(paragraphHandle(page).locator('.univerjs-icon-grid-icon'), '表格的把手出现').toBeVisible()
@@ -167,15 +191,33 @@ export async function chooseFromTableMenu(page: Page, cell: number, path: readon
 }
 
 async function chooseFromHandle(page: Page, path: readonly string[]): Promise<void> {
+  await openHandleMenu(page, path.slice(0, -1))
+  const item = paragraphMenuItem(page, path.at(-1) ?? '')
+  await expect(item, `段落把手的菜单里有“${path.at(-1)}”`).toBeVisible()
+  await item.click()
+}
+
+/** 点开把手的菜单，依次悬停 path 展开各级子菜单 */
+async function openHandleMenu(page: Page, path: readonly string[]): Promise<void> {
   await paragraphHandle(page).click()
-  for (const [index, label] of path.entries()) {
+  for (const label of path) {
     const item = paragraphMenuItem(page, label)
     await expect(item, `段落把手的菜单里有“${label}”`).toBeVisible()
-    if (index < path.length - 1)
-      await item.hover()
-    else
-      await item.click()
+    await item.hover()
   }
+}
+
+/**
+ * 偏移 at 那一段的段落把手：菜单（path 为空）或子菜单里的一个图标按钮（样式、列表、对齐、颜色），按名字认。
+ * 色块没有名字，SDK 写的是它的菜单项 id
+ */
+export async function pickIconFromParagraphMenu(page: Page, at: number, path: readonly string[], icon: string): Promise<void> {
+  await showParagraphHandle(page, at)
+  await openHandleMenu(page, path)
+  const menu = path.length === 0 ? page.locator('section') : page.locator('[data-u-context-menu-submenu]')
+  const button = menu.getByRole('button', { name: icon, exact: true }).filter({ visible: true })
+  await expect(button, `段落把手的菜单里有“${[...path, icon].join(' → ')}”`).toBeVisible()
+  await button.click()
 }
 
 /** 单元格里右键（at 是格子里的偏移）：点开右键菜单，悬停 path[0] 展开子菜单，点 path[1] */

@@ -26,7 +26,7 @@ pnpm store 固定查询 runner 用户目录下 `setup-pnpm/node_modules/.bin/sto
 
 **协议记录**（`context-close-protocol.ts`，同一开关、同一 attempt、同一归属）：另独占创建 `context-close-protocol.json`（0600，最多 192 KiB），在这条用例所在的工作进程里、只在这条用例期间，把 Playwright 与浏览器之间的协议消息接到内存里的过滤器。
 
-- 接法：从 Node 的模块缓存里取这个进程已经加载的、恰好一份 playwright-core，版本须为 1.63.0（它旁边的 `package.json`），取它从 `lib/coreBundle` 导出的内部日志对象 `utils.debugLogger`，只替换 `isEnabled`/`log` 对 `protocol` 的处理，其余名字原样交还。协议日志已在别处开启、版本或形状不符、接法出错（`tap-failed`）都不安装：写一份 `state: stopped` 的文件写明原因，并登记 `context-close-protocol-incomplete` 注解，不影响用例。不设 `DEBUG`、`DEBUG_FILE` 等环境变量，不经管道或文件，不发任何协议命令。
+- 接法：从 Node 的模块缓存里取这个进程已经加载的、恰好一份 playwright-core，版本须为 1.64.1（它旁边的 `package.json`），取它从 `lib/coreBundle` 导出的内部日志对象 `utils.debugLogger`，只替换 `isEnabled`/`log` 对 `protocol` 的处理，其余名字原样交还。协议日志已在别处开启、版本或形状不符、接法出错（`tap-failed`）都不安装：写一份 `state: stopped` 的文件写明原因，并登记 `context-close-protocol-incomplete` 注解，不影响用例。不设 `DEBUG`、`DEBUG_FILE` 等环境变量，不经管道或文件，不发任何协议命令。
 - 只留与关闭页面、关闭 context 有关的命令、回复与事件（含 `Page.captureScreenshot`、`Page.stopScreencast` 与 `Target.disposeBrowserContext`）：
   - 方法名、编号、时刻、类别（发出、回复、事件）、会话与目标的类型、截短到 8 位的标识（目标、会话、context、打开者）与等待时长；
   - 少量布尔与枚举值：是否已附着、是否等待调试器、关闭是否成功、截图格式与是否超出视口、新建目标是否新窗口与是否后台、对话框的类型与是否由浏览器处理、对话框是否接受与结果、崩溃的状态与错误码、`Inspector.detached` 的原因；
@@ -108,10 +108,11 @@ Playwright 的 webServer 默认继承父进程环境。不要把 `process.env` �
 **macOS 上 Chrome 的程序克隆**（M6-P3，需求方 2026-12-24 同意清理）：Google Chrome 每次启动给自己的程序包做一份克隆，放在系统按用户给的临时目录旁边（`…/X/com.google.Chrome.code_sign_clone/`），不在本轮的 scratch 里；正常退出时自己删掉，被 SIGKILL 结束就一直留着。克隆与程序包共享数据块，Chrome 更新之后旧版本的就真占地方：清理时攒了 634 份、7 个版本，删掉之后多出约 14 GB。现在崩溃工具每次结束 Chrome、确认全部退出之后，删掉这次启动留下的那一份（`tests/e2e/support/chrome-clones.ts`）。
 
 - 只删“启动之前没有、启动之后新出现”的，并且这期间（往前放宽 5 分钟）没有别的 Chrome 起来过，不论它装在哪里；认不准就留着，记进结束的报告。读不出、删不成也只记进报告，不影响用例的结果。
+- 新出现的多于一份时分不清哪一份是自己的，全部留着，空目录也留着（M6-P6）。
 - 用户正开着的 Chrome 靠它自己那一份，在程序更新之后通过签名校验，不能删。删掉别的不影响它。
 - 手工清理遗留时，先确认哪一份属于正在运行的 Chrome（按启动时刻对）。
 
-清理和恢复证据快照在任何精简、移动、复制之前，先核对真实 scratch 与短根两处；活动 UNIX socket 可能被 lsof 显示为短别名，不能只检查真实目录。嵌套运行的别名还须解析回其实际目标核对。一次查询里同一个目录只解析一次（`path_resolver`，M6-P3），结果与逐个从头解析相同，不留到下一次查询：别的项目的容器常年开着几万个文件，逐个从头解析时一次查询约 2 秒，一轮运行核对七八次就会超过夹具的时限。lsof 的返回码、标准错误（最多 4 KiB）、超时或启动错误留下有界诊断；无法完成检查仍拒绝清理，不忽略警告或把未知当空闲。容器 E2E 保留外层短临时目录，不在变量文件目录下再次覆盖 TMPDIR。
+清理和恢复证据快照在任何精简、移动、复制之前，先核对真实 scratch 与短根两处；活动 UNIX socket 可能被 lsof 显示为短别名，不能只检查真实目录。嵌套运行的别名还须解析回其实际目标核对。一次查询里同一个目录只解析一次（`PathResolver`，M6-P3），结果与逐个从头解析相同，不留到下一次查询：别的项目的容器常年开着几万个文件，逐个从头解析时一次查询约 2 秒，一轮运行核对七八次就会超过夹具的时限。看完之后再核对一遍这些目录（M6-P6）：这期间改指别处的，它下面的名字从头解析、再看一遍，通到受管目录的照样算打开着，解析不了的照样拒绝清理；没有改指的不影响。lsof 的返回码、标准错误（最多 4 KiB）、超时或启动错误留下有界诊断；无法完成检查仍拒绝清理，不忽略警告或把未知当空闲。容器 E2E 保留外层短临时目录，不在变量文件目录下再次覆盖 TMPDIR。
 
 查询明确请求 `-nP -F pfnt`，先校验整份 PID/FD/name/type 记录，再匹配受管路径。Linux 权限失败可能位于 stdout 的 `NOFD` 或 `/proc/PID/fd/N (readlink: …)` 等记录，即使退出 0、stderr 为空也不表示完整。`readlink/opendir/stat/lstat` 失败、未能识别的套接字（含仅有 `protocol:` 的记录）、映射的 path dev/inode 身份不一致及格式不完整均保留资源；不按 ENOENT 文本豁免退出竞争。唯一 Linux 匿名映射例外是 `mem`/`REG` 且名称精确为 `anon_inode:[io_uring] (stat: No such file or directory)`：内核创建的是匿名对象，lsof 4.95 把它当路径 stat 才产生该注解。路径前缀、其他描述符/类型、其他错误及其他平台均不适用。只保存不完整记录总数及最多 16 种异常样本，不保存全局 stdout。异常样本包含 PID/FD/type/reason/operation、最多 512 字节的 name 摘要、原名字节数与 SHA-256、脱敏/截断标记及重复次数；绝对路径正文脱敏，只保留区分匿名映射和错误类别所需的标志；尾注仅输出精确的 ENOENT/EACCES/EPERM/ESTALE C locale 文本或纯数字 dev/inode，并锚定行尾。文件名伪注解和未知错误正文不能进入摘要，仍由 operation、原字节数与 hash 留下关联。样本按完整记录身份聚合，截断由总异常数与已保存样本的重复次数之和判断；重复本身不等于截断。类型/名称诊断不改变原拒绝条件，失败后观察到的 PID 身份不能冒认原查询身份。实际 macOS 的 PIPE、NPOLICY、NEXUS 是非文件路径对象，可有显式的空 name 字段；仅在 Darwin 且类型精确相符时接受这种协议记录，整行 name 缺失仍拒绝。REG、DIR、UNIX socket、未知或相似拼写类型缺名仍保留，错误注解优先拒绝。实际 macOS 的 fileport（包成 Mach 端口、在进程之间传递的文件描述符）以描述符 `fp.` 列出，后跟与普通描述符相同的 type 与 name：包着文件、目录时是完整路径，包着管道、套接字时是 `->0x…` 一类非路径的 name（M6-P2 S10 托管 Mac #14 打开真实 Safari 之后观察到，`fileport_makeport` 可复现）：仅在 Darwin 且描述符精确为 `fp.` 时接受，type 与 name 照常校验，绝对路径照常参与受管路径的匹配（指着受管目录时照样保留），非路径的 name 与普通描述符一样不参与匹配；其他平台与相似拼写（`fp..`、`xfp.`、`FP.` 等）仍拒绝。实际 macOS 的 lsof 给描述符编号只留四列，编号到 10000 以上时只写 `*` 加末三位（10005 与 11005 都写成 `*005`），后跟的 type 与 name 照常完整（M6-P3 S9 见于 Docker Desktop 的虚拟机，一个进程开着 27,896 个描述符；把文件复制到这些编号可复现）：仅在 Darwin 且描述符精确为 `*` 加三位 ASCII 数字时接受，规则同 `fp.`。编号本来就不作身份，写法相同的几条记录各按自己的 name 匹配；其他平台与相似拼写（`*05`、`*0005`、`*00a` 等）仍拒绝。lsof 的描述符 `err` 表示取不到这个进程的描述符信息（lsof 手册：FD information error，原因写在 NAME 里；macOS 写成 `FD info error: …`、`FILEPORT info error: …` 等），这个进程等于没有核对：不论平台、type 与 name，一律按 inspection-error 保留（M6-P2 S11）；与 `NOFD` 一样，只在托管 Linux 的既有放行（DEF-080）里跳过。异常样本只显示 lsof 的固定写法加上述 C locale 错误文本，其他 name 只留字节数与 hash。
 
@@ -213,7 +214,7 @@ full10因启动时已使用旧包装器，曾由`guard-archive-review.py`独立�
 
 ## CI 安装前的小型能力预检
 
-现有 verify、四浏览器分片及 container job 在检出代码后、安装 Node/pnpm/依赖/浏览器之前，运行 `python3 -B tools/test-resources/run.py ci-preflight -- /usr/bin/true`。只创建本轮预登记的 KiB 级目录，使用下面明确批准的托管 VM 策略，不再注入服务 ID。预检只能说明当前登记、查询、稳定导出及预算路径可用，不替代真实测试结束时的核验，也不独立证明所有外部引用均可识别。
+现有 verify、E2E 的各片（四个浏览器，M6-P6 起每个再拆三段）及 container job 在检出代码后、安装 Node/pnpm/依赖/浏览器之前，运行 `python3 -B tools/test-resources/run.py ci-preflight -- /usr/bin/true`。只创建本轮预登记的 KiB 级目录，使用下面明确批准的托管 VM 策略，不再注入服务 ID。预检只能说明当前登记、查询、稳定导出及预算路径可用，不替代真实测试结束时的核验，也不独立证明所有外部引用均可识别。
 
 紧接的 `ci_preflight_receipt.py` 步骤使用 `if: always()`，无需 pnpm，向原 job 日志输出最多 64 KiB 的安全 JSON 摘要，最多读取 128 个登记目录、输出 4 个 `ci-preflight` 运行。只读核对 owner/台账与锁，拒绝链接、FIFO、活跃或不可信记录；单台账最多 64 KiB。仅包含运行身份、状态、有限错误与 scratch/短根是否仍存在，不输出 command/env、不读取或上传 scratch 内容。收集成功不等于预检通过或资源已回收；缺失和拒绝必须显式记录。预检失败仍令 job 失败，后续重型步骤不会启动；日志经既有 CI 原件收集路径保存。
 
@@ -263,6 +264,9 @@ E2E 的 `pack_ci_profiles.py` 只对原清单中的便携 profile 建立独立 `
   - 改的那一下网络断开约两秒，所以排在起数据库与测试之前，等到地址回来、按名字连得上外面才算好。读不全设置就什么也不改；改不成、60 秒里恢复不了就改回 DHCP。两种都用 error 注解写明原因、停在这一步：环境与核实过的不同，不带着它跑完两个多小时。
   - 收尾由 `check`（`if: always()`）从系统日志里读出固定之后每次断网的时刻与时长，写成 notice 注解；断过、地址不再是固定的那一个、读不出来时另写 warning 注解。固定那一下自己的断开必然在日志里，拿它作对照：连它都读不到就说读得不全，看得见的断网照样写出来，一次也没看见时不说没有断过。只作观测，出错不挡检查（`continue-on-error`）。以后托管 Mac 上再有用例像是断网失败，先看这一条。
   - 状态文件里有地址，只留在 `RUNNER_TEMP`，不进产物；日志与注解不写任何地址。只在托管 Mac 上执行（条件同下面的探测），不改开发机的网络设置。
+- **真实 Safari 先启动一次**（M6-P6 S7）：刚开的虚拟机第一次启动 Safari 时，整台机器会停几秒，会话保护读进程表的 `ps` 跟着慢。历次探测里最慢的一次是 0.5～5.5 秒，#29 是 15.9 秒，超过它的 10 秒时限，照规则停下了那一轮；启动过一次之后，自检里最慢只有 1.2 秒。所以探测之前由 `ci_mac_safari.py warm` 先启动一次：
+  - 起一个只给一张静态页的本机小服务，用 `open -a Safari` 打开它，再照会话保护的命令与间隔读进程表。Safari 要过这张页之后，连续 20 秒每次都在 2 秒之内读完，才算缓过来；最多等 5 分钟，等不到就失败，不往下跑。
+  - 会话保护的时限与规则不变，探测与自检照旧由它守着。读了几次、慢了几次、最慢多少写成 notice 注解，等不到时写成 error 注解。只在托管 Mac 上执行，在开发机上不会打开 Safari；不改 Safari 的设置。
 - **生产容器 E2E**：没有 Docker，不在托管 Mac 上跑。Linux CI 照旧覆盖。需求方 2026-11-10 裁决：接受 Mac 上不跑这部分，写进 DEF-074 的结论。
 - **观测**：每个 job 开始与结束时由 `ci_mac_probe.py` 记环境事实（写成 notice 注解）：磁盘、内存、工具链版本（Node、pnpm、Homebrew 与它装的 PostgreSQL）、会话保护那条 ps 的耗时，以及按运行器直接模式同一条命令的 lsof 退出码与 stderr 字节数。只作观测，不作验收证据。会话保护自身在台账里记读取次数与最慢一次的耗时。
   - 探测只有 `system`、`final` 两段，只在 `GITHUB_ACTIONS=true`、`RUNNER_ENVIRONMENT=github-hosted`、`RUNNER_OS=macOS` 同时成立时执行，在开发机或其他环境上手动运行时一段也不执行、退出码 3（`system` 段会执行 `sudo -n`；S3 用过的 Docker 等探测段已删，S7 独立审查 M-1）。
@@ -271,14 +275,14 @@ E2E 的 `pack_ci_profiles.py` 只对原清单中的便携 profile 建立独立 `
   - WebKit 拆两片（M6-P2 S11，需求方 2026-12-05 决定）。托管 Mac 上连续起约一千个 WebKit 浏览器之后，各种操作一次停 10～16 秒（#13～#15），一片跑不完。拆法如下：
     - `e2e-webkit` 的两片用 `E2E_PART=browsers:<片>/2`，按 Playwright 的分片各跑一半浏览器项目。
     - `e2e-webkit-crash` 用 `E2E_PART=after-browsers`，只跑崩溃项目，不再依赖浏览器项目，由 `needs` 排在两片都通过之后。WebKit 那片原来就没有重启项目，它只在 Chromium 那片。
-    - 分片的 job 里只定义浏览器项目。原因：Playwright 1.63 先摘下被依赖的项目再分片，之后把它们整个放回；留着崩溃项目，两片会各自把浏览器项目整个跑一遍。
+    - 分片的 job 里只定义浏览器项目。原因：Playwright 1.64 先摘下被依赖的项目再分片，之后把它们整个放回；留着崩溃项目，两片会各自把浏览器项目整个跑一遍。
     - 三者合起来恰好是原来的 WebKit 一片：`playwright-projects.test.ts` 按 Playwright 的实际列举核对两片不重叠、合起来恰好是原来的浏览器项目，`after-browsers` 恰好是原来的崩溃项目；`mac-workflow.test.ts` 核对每个浏览器的用例恰好跑一次。
     - 用例、断言与时限不变。
 - **上传**：每个 job 上传 E2E 的 JSON/HTML 与结果目录（不含持久资料目录）、覆盖率报告和本轮台账 `run.json`，供原件核对；跑 WebKit 的 job 另传系统进程的记录（`tests/e2e/process-samples/`）。
 
 ## P6 Linux 固定校准与自检
 
-`pnpm test:e2e:linux` 使用 `tools/src/deploy/linux-browser-cli.ts`，外层仍是 `run.py container`。只接受固定范围；校准 1 条通过才运行其余 13 条，Chromium、单 worker、原断言/超时/重试/trace/截图不变。Node 24.21.0、Playwright 1.63.0、Ubuntu 24.04 和 Linux arm64 固定，pnpm 用根 `package.json` 写明的版本。独立提交源码副本与数据库，安装 SDK 的全部补丁字节与宿主前后核对，未提交源码拒绝运行。
+`pnpm test:e2e:linux` 使用 `tools/src/deploy/linux-browser-cli.ts`，外层仍是 `run.py container`。只接受固定范围；校准 1 条通过才运行其余 13 条，Chromium、单 worker、原断言/超时/重试/trace/截图不变。Node 24.21.0、Ubuntu 24.04 和 Linux arm64 固定，pnpm 用根 `package.json` 写明的版本，Playwright 用工作区目录（`pnpm-workspace.yaml`）写明的版本，浏览器镜像与它一起升级（`linux-browser.ts` 的 `PLAYWRIGHT_IMAGE`）。独立提交源码副本与数据库，安装 SDK 的全部补丁字节与宿主前后核对，未提交源码拒绝运行。
 
 2026-11-02 用户批准的 `pnpm test:e2e:linux:selftest` 通过同一入口选择固定 `selftest` 配置：`editor/selftest.spec.ts` 与 `editor/selftest-next.spec.ts`，共 29 条、Chromium、单 worker、默认自动保存，仅加 `--max-failures=1` 使首错后停止。原重试、trace、截图、超时、容量和断言保持。受跟踪 `tools/test-resources/linux-browser-profiles.json` 是宿主计划、guest 执行及收集的同一来源；命令行拒绝任意范围与额外参数。guest 原始执行证明中的配置名和完整命令必须与宿主选择相符，29 条均须首过，无重试/flaky/跳过；额外组不能忽略，保留原件并阻止环境释放。不自动重跑，不扩大到其他平台或完整 Gate。
 

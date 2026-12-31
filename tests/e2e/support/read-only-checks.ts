@@ -97,6 +97,11 @@ export async function expectImageAt(page: Page, point: Point): Promise<void> {
   }, { message: '等这里的浮动图片画出来（鼠标移上去是 grab）' }).toBe('grab')
 }
 
+/** 页面上这一点没有图片（光标不是 grab）：已经画好、图片应当只在别处时用 */
+export async function expectNoImageAt(page: Page, point: Point, message: string): Promise<void> {
+  expect(await cursorAt(page, point, 0), message).not.toBe('grab')
+}
+
 /** "功能"表 J2 上的浮动图片（120×80，锚在 J2 的左上角）画出来之后，它的中心在页面上的位置 */
 async function imageCenter(page: Page): Promise<Point> {
   const origin = await canvasOrigin(page)

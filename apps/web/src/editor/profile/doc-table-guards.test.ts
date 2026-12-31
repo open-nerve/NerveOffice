@@ -7,7 +7,7 @@ import { DOC_TABLE_TOKENS } from '@nerve-office/contracts'
 import { CommandType } from '@univerjs/core'
 import { describe, expect, it, vi } from 'vitest'
 import { DOC_IMAGE_IN_TABLE_MESSAGE, DOC_NESTED_TABLE_MESSAGE, DOC_TABLE_BESIDE_IMAGE_MESSAGE } from './doc-locale.ts'
-import { DOC_TABLE_GUARDED_COMMANDS, docTableGuardVerdict, installDocTableGuards } from './doc-table-guards.ts'
+import { DOC_TABLE_GUARDED_COMMANDS, docTableGuardVerdict, installDocTableGuards, keptImageAnchor } from './doc-table-guards.ts'
 
 const { tableStart, rowStart, cellStart, cellEnd, rowEnd, tableEnd } = DOC_TABLE_TOKENS
 const UNIT = 'doc-1'
@@ -143,6 +143,52 @@ describe.each(['doc.command.move-inline-drawing', 'doc.command.transform-non-inl
   })
 })
 
+describe('缩放、旋转左上角压在表格上的浮动图片', () => {
+  const TRANSFORM = 'doc.command.transform-non-inline-drawing'
+  const size = (width: number, height: number, angle = 0): object => ({ size: { width, height }, angle })
+  const change = (offset: number, to: object, overrides: Record<string, unknown> = {}): Record<string, unknown> => ({
+    unitId: UNIT,
+    subUnitId: UNIT,
+    drawing: { drawingId: 'float', docTransform: size(120, 80) },
+    offset,
+    docTransform: to,
+    segmentId: '',
+    segmentPage: 0,
+    ...overrides,
+  })
+
+  it('SDK 按左上角重新认锚点，认进了单元格：交回原来的锚点', () => {
+    expect(keptImageAnchor(TRANSFORM, change(12, size(60, 80)), scene()), '改宽').toBe(21)
+    expect(keptImageAnchor(TRANSFORM, change(12, size(120, 60)), scene()), '改高').toBe(21)
+    expect(keptImageAnchor(TRANSFORM, change(12, size(120, 80, 30)), scene()), '旋转').toBe(21)
+    expect(keptImageAnchor(TRANSFORM, change(5, size(60, 40), { drawing: { drawingId: 'cell', docTransform: size(120, 80) } }), scene({ body: CELL_ANCHOR })), '锚点本来就在单元格里').toBe(3)
+  })
+
+  it('拖动时尺寸与角度都没有变：不管，照样取消', () => {
+    for (const to of [size(120, 80), size(120.01, 79.99, 0.01), { size: { width: 120, height: 80 } }]) {
+      expect(keptImageAnchor(TRANSFORM, change(12, to), scene())).toBeUndefined()
+      expect(docTableGuardVerdict(TRANSFORM, change(12, to), scene())).toEqual(IMAGE_MOVED_IN)
+    }
+  })
+
+  it('只有内联的那一条认得“只要重画”：浮动图片的带着它也照样移动，照样取消', () => {
+    const params = change(12, size(120, 80), { needRefreshDrawings: true })
+    expect(docTableGuardVerdict(TRANSFORM, params, scene())).toEqual(IMAGE_MOVED_IN)
+    expect(docTableGuardVerdict('doc.command.move-inline-drawing', params, scene())).toBeUndefined()
+  })
+
+  it('没有认进单元格的照 SDK 的来；别的命令、别的文档、找不到这张图片、参数不全也不管', () => {
+    expect(keptImageAnchor(TRANSFORM, change(0, size(60, 40)), scene())).toBeUndefined()
+    expect(keptImageAnchor(TRANSFORM, change(21, size(60, 40)), scene())).toBeUndefined()
+    expect(keptImageAnchor('doc.command.move-inline-drawing', change(12, size(60, 40)), scene())).toBeUndefined()
+    expect(keptImageAnchor(TRANSFORM, change(12, size(60, 40), { unitId: 'other' }), scene())).toBeUndefined()
+    expect(keptImageAnchor(TRANSFORM, change(12, size(60, 40), { drawing: { drawingId: 'missing', docTransform: size(120, 80) } }), scene())).toBeUndefined()
+    expect(keptImageAnchor(TRANSFORM, change(12, size(60, 40), { drawing: { drawingId: 'float' } }), scene())).toBeUndefined()
+    expect(keptImageAnchor(TRANSFORM, change(12, {}), scene())).toBeUndefined()
+    expect(keptImageAnchor(TRANSFORM, undefined, scene())).toBeUndefined()
+  })
+})
+
 describe('改环绕方式（doc.command.update-doc-drawing-wrapping-style）', () => {
   const ID = 'doc.command.update-doc-drawing-wrapping-style'
   const wrap = (wrappingStyle: string, drawingIds: readonly string[], unitId = UNIT): Record<string, unknown> => ({ unitId, subUnitId: unitId, drawings: drawingIds.map(drawingId => ({ unitId, subUnitId: unitId, drawingId })), wrappingStyle })
@@ -166,7 +212,7 @@ describe('改环绕方式（doc.command.update-doc-drawing-wrapping-style）', (
 
 describe('段落拖动（doc.command.move-block）', () => {
   const ID = 'doc.command.move-block'
-  const block = (startOffset: number, endOffset: number, targetOffset: number, unitId: string | undefined = UNIT): Record<string, unknown> => ({ unitId, sourceRange: { startOffset, endOffset }, targetOffset })
+  const block = (startOffset: number, endOffset: number, targetOffset: number, unitId = UNIT): Record<string, unknown> => ({ unitId, sourceRange: { startOffset, endOffset }, targetOffset })
 
   it('把表格移进单元格：取消，说表格里不能再插入表格（不碰插入位置）', () => {
     const twoTables: DocTableGuardBody = { dataStream: `${BODY.dataStream.slice(0, 17)}${BODY.dataStream.slice(4, 17)}\r\n` }
@@ -186,8 +232,10 @@ describe('段落拖动（doc.command.move-block）', () => {
     expect(docTableGuardVerdict(ID, block(5, 5, 7), scene())).toBeUndefined()
   })
 
-  it('没有 unitId 的按当前文档判定；别的文档放行；参数不全放行', () => {
-    expect(docTableGuardVerdict(ID, block(18, 21, 7, undefined), scene())).toEqual(IMAGE_IN_TABLE)
+  it('没有 unitId、写成空串的都按当前文档判定（SDK 也这样取文档）；别的文档放行；参数不全放行', () => {
+    const { unitId: _omitted, ...omitted } = block(18, 21, 7)
+    expect(docTableGuardVerdict(ID, omitted, scene())).toEqual(IMAGE_IN_TABLE)
+    expect(docTableGuardVerdict(ID, block(18, 21, 7, ''), scene())).toEqual(IMAGE_IN_TABLE)
     expect(docTableGuardVerdict(ID, block(18, 21, 7, 'other'), scene())).toBeUndefined()
     expect(docTableGuardVerdict(ID, { unitId: UNIT, targetOffset: 7 }, scene())).toBeUndefined()
   })
@@ -214,7 +262,7 @@ function fakeFacade() {
 
 const command = (id: string, params?: object): CommandEvent => ({ id, type: CommandType.COMMAND, params })
 
-function install(options: { selection?: number, insert?: { start: number, segmentId: string } } = {}) {
+function install(options: { selection?: number, insert?: { start: number, segmentId: string }, cropping?: string } = {}) {
   const facade = fakeFacade()
   const notify = vi.fn<(message: string) => void>()
   const clear = vi.fn<() => void>()
@@ -222,7 +270,7 @@ function install(options: { selection?: number, insert?: { start: number, segmen
   const body = vi.fn(() => BODY)
   const selectionStart = vi.fn(() => options.selection)
   const peek = vi.fn(() => options.insert)
-  const guard = installDocTableGuards(facade.api, { unitId: UNIT, body, selectionStart, insertPosition: { peek, clear }, notify, redrawDrawings })
+  const guard = installDocTableGuards(facade.api, { unitId: UNIT, body, selectionStart, insertPosition: { peek, clear }, cropping: drawingId => drawingId === options.cropping, notify, redrawDrawings })
   return { facade, guard, notify, clear, redrawDrawings, body, selectionStart, peek }
 }
 
@@ -243,6 +291,26 @@ describe('装上的表格守卫', () => {
     await Promise.resolve()
     expect(redrawDrawings).toHaveBeenCalledTimes(1)
     expect(clear).not.toHaveBeenCalled()
+  })
+
+  it.each(['doc.command.move-inline-drawing', 'doc.command.transform-non-inline-drawing'])('正在裁剪的图片（%s）：拖它是换框里露出哪一块，不是往表格里放，不取消、不改、不说、不重画；别的图片照旧', async (id) => {
+    const { facade, notify, redrawDrawings } = install({ cropping: 'float' })
+    const move = (drawingId: string): object => ({ unitId: UNIT, drawing: { drawingId }, offset: 7, segmentId: '' })
+    const event = facade.fire(command(id, move('float')))
+    await Promise.resolve()
+    expect([event.cancel, event.params, notify.mock.calls.length, redrawDrawings.mock.calls.length]).toEqual([undefined, move('float'), 0, 0])
+    expect(facade.fire(command(id, move('inline'))).cancel).toBe(true)
+    expect(notify.mock.calls).toEqual([[DOC_IMAGE_IN_TABLE_MESSAGE]])
+  })
+
+  it('缩放左上角压在表格上的浮动图片：带的位置改回原来的锚点，照常执行，不说、不重画', async () => {
+    const { facade, notify, redrawDrawings } = install()
+    const size = (width: number, height: number): object => ({ size: { width, height } })
+    const event = facade.fire(command('doc.command.transform-non-inline-drawing', { unitId: UNIT, drawing: { drawingId: 'float', docTransform: size(120, 80) }, offset: 12, docTransform: size(60, 40), segmentId: '' }))
+    expect(event.cancel).toBeUndefined()
+    expect(event.params).toMatchObject({ offset: 21, docTransform: size(60, 40) })
+    await Promise.resolve()
+    expect([notify, redrawDrawings].map(spy => spy.mock.calls.length)).toEqual([0, 0])
   })
 
   it('放行的不取消、不说；只在守卫的命令上读正文、选区与插入位置', () => {

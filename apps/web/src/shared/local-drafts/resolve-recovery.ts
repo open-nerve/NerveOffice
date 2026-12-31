@@ -70,7 +70,7 @@ export async function decodeRecovery(record: Extract<OpenedRecord, { kind: 'draf
     return { kind: 'corrupted' }
   }
   finally {
+    // 只取消，不放读取器的锁：这条流没有别人再读；WebKit 上放锁那一刻正好开始回收内存时，整个页面从此停住（DEF-167）
     await reader.cancel().catch(() => {})
-    reader.releaseLock()
   }
 }

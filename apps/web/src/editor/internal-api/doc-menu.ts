@@ -1,11 +1,12 @@
-// 换掉文字文档的一个菜单按钮（M6-P4 S3 spec §2.2 的链接，S4 spec §2.1 的插入图片）：SDK 的菜单项工厂自己决定什么时候禁用，配置里只能给
+// 换掉、藏掉文字文档的一个菜单按钮。换掉（M6-P4 S3 spec §2.2 的链接，S4 spec §2.1 的插入图片）：SDK 的菜单项工厂自己决定什么时候禁用，配置里只能给
 // 固定值（ui 的 mergeMenuConfigs）。mergeMenu 按键找遍整棵菜单、逐处换掉工厂，位置、先后与宫格布局留着原来的，功能区、右键、
-// 浮动工具栏与段落菜单里的同一个键一起换（ui 的 MenuManagerService.mergeMenu）
+// 浮动工具栏与段落菜单里的同一个键一起换（ui 的 MenuManagerService.mergeMenu）。
+// 藏掉点了没有反应的（M6-P6）：配置按键藏，别处能用的同一个键也跟着没了；照菜单的层级写到它所在的那一组，只换那一处
 import type { Univer } from '@univerjs/core'
 import type { IMenuButtonItem } from '@univerjs/ui'
 import { UniverInstanceType } from '@univerjs/core'
-import { getMenuHiddenObservable, IMenuManagerService, MenuItemType } from '@univerjs/ui'
-import { Observable } from 'rxjs'
+import { ContextMenuGroup, ContextMenuPosition, getMenuHiddenObservable, IMenuManagerService, MenuItemType } from '@univerjs/ui'
+import { Observable, of } from 'rxjs'
 import { injectorOf } from './injector.ts'
 
 /** 什么时候禁用：现在的，与什么时候要再算一次 */
@@ -57,4 +58,22 @@ export function replaceDocMenuButton(univer: Univer, { id, command, icon, title,
       }),
     },
   })
+}
+
+/** 看得见、点下去却什么也不做的菜单项：从哪个菜单、哪一组到哪一项（docs-ui 1.0.1 的键） */
+const DEAD_MENU_ITEMS: readonly (readonly [...groups: string[], id: string])[] = [
+  // 右键菜单最上面一组的“粘贴选项”（UR-084）：下拉被画成一个普通的图标，点下去不带选的是哪一种。换粘贴的方式用功能区的那一个，或者粘贴之后浮出来的
+  [ContextMenuPosition.MAIN_AREA, ContextMenuGroup.QUICK, 'doc.command.paste-special'],
+  // 分割线把手的“颜色”（UR-086）：改的是这一段的文字，而分割线那一段没有字
+  [ContextMenuPosition.PARAGRAPH, 'doc.menu.paragraph-t.divider', 'layout', 'doc.menu.paragraph-t.colors'],
+]
+
+/** 藏掉点了没有反应的菜单项；别处的同一个键留着。渲染完成之后才能调用：docs-ui 那时才登记自己的菜单，早了会被它盖回去 */
+export function hideDeadDocMenuItems(univer: Univer): void {
+  const menus = injectorOf(univer).get(IMenuManagerService)
+  for (const path of DEAD_MENU_ITEMS) {
+    const id = path.at(-1) ?? ''
+    const hidden = { menuItemFactory: (): IMenuButtonItem => ({ id, type: MenuItemType.BUTTON, hidden$: of(true) }) }
+    menus.mergeMenu(path.reduceRight<object>((inner, key) => ({ [key]: inner }), hidden))
+  }
 }

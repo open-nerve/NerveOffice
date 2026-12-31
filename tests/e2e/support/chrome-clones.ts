@@ -1,8 +1,9 @@
 // macOS 上 Google Chrome 每次启动给自己的程序包做一份克隆，放在用户的临时目录旁边（…/X/com.google.Chrome.code_sign_clone/code_sign_clone.XXXXXX），
 // 程序在磁盘上更新之后仍能校验正在运行的签名；正常退出时自己删掉。崩溃工具（browser-crash.ts）以 SIGKILL 结束它，来不及删，就一直留着。
 // 克隆与程序包共享数据块，Chrome 更新之后旧版本的那些就真占地方：2026-12-24 开发机上攒了 634 份、7 个版本，删掉之后多出约 14 GB。
-// 所以每次结束之后删掉这一次启动留下的。只删认得准的：启动之前没有、启动之后新出现，并且这期间没有别的 Chrome 起来过——用户自己恰好这时打开
-// Chrome，它的那一份不能删：程序更新之后，正在运行的那个靠自己这一份通过签名校验。认不准就留着，记进结束的报告。
+// 所以每次结束之后删掉这一次启动留下的。只删认得准的：启动之前没有、启动之后新出现，只有一份，并且这期间没有别的 Chrome 起来过——用户自己恰好
+// 这时打开 Chrome，它的那一份不能删：程序更新之后，正在运行的那个靠自己这一份通过签名校验。一次启动只做一份：多出来的是别的启动留下的，它也崩溃了、
+// 进程表里已经看不到，分不清哪一份是这次的（M6-P6，Codex 评审）。认不准就留着，记进结束的报告。
 // Playwright 自带的 Chromium 不做这份克隆；Edge 在 macOS 上没有跑。
 import type { ProcessRow } from './browser-processes.ts'
 import { execFileSync } from 'node:child_process'
@@ -46,6 +47,8 @@ export function clonesOfLaunch(launch: CloningLaunch, after: readonly string[], 
   const others = table.filter(row => isOtherChrome(row, launch.rootPid) && row.startedAt >= launch.launchedAt - CLONE_DELAY_MS)
   if (others.length > 0)
     return { remove: [], note: `Chrome 的程序克隆留下 ${created.length} 份没有删：这期间另有 Chrome 起来过（进程 ${others.map(row => row.pid).join('、')}），分不清是谁的` }
+  if (created.length > 1)
+    return { remove: [], note: `Chrome 的程序克隆留下 ${created.length} 份没有删：一次启动只做一份，这期间另有 Chrome 起来又退出了，分不清是谁的` }
   return { remove: created }
 }
 
@@ -66,7 +69,7 @@ export function chromeClones(dir: string): ChromeClones {
         const stats = lstatSync(path, { throwIfNoEntry: false })
         if (stats === undefined)
           continue
-        if (!stats.isDirectory() || readdirSync(path).some(item => item !== CLONE_CONTENT)) {
+        if (!stats.isDirectory() || readdirSync(path).join('/') !== CLONE_CONTENT) {
           notes.push(`Chrome 的程序克隆 ${name} 的样子与预期不符，没有删`)
           continue
         }

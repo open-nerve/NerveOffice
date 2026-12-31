@@ -56,7 +56,8 @@ export function overTime(startedAt: number | undefined, now: number, runMs: numb
   return startedAt !== undefined && runMs !== null && now - startedAt > runMs
 }
 
-export const PLAYWRIGHT_IMAGE = 'mcr.microsoft.com/playwright@sha256:a0f4498920a5dbac63196d9140ed738ef00470f27e2e74029abd8850b7bd5717'
+/** v1.64.1-noble 的 linux/arm64 一份。与工作区目录里的 @playwright/test 一起升级：版本不同时，里面的浏览器它找不到（ADR-002） */
+export const PLAYWRIGHT_IMAGE = 'mcr.microsoft.com/playwright@sha256:f609973e8fd93f38a5ddfd706a65805294247dae8d81b2541c0afe2787746197'
 export const NODE_IMAGE = 'node:24.21.0-bookworm-slim@sha256:0e0ff40c39bc087845bfb27465a0df4ea419520094bc35842ff83dd8cbe6f9b6'
 export const DATABASE_IMAGE = 'postgres:18.7-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71'
 

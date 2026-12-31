@@ -7,6 +7,7 @@ import commonUiSource from './common-ui.ts?raw'
 import * as commonApi from './common.ts'
 import commonSource from './common.ts?raw'
 import contextMenuSource from './context-menu.ts?raw'
+import cropRangeSource from './crop-range.ts?raw'
 import csvArrayCellsSource from './csv-array-cells.ts?raw'
 import csvSheetCommandSource from './csv-sheet-command.ts?raw'
 import docBodyEditSource from './doc-body-edit.ts?raw'
@@ -15,6 +16,8 @@ import docClipboardSource from './doc-clipboard.ts?raw'
 import docDialogSource from './doc-dialog.ts?raw'
 import docDrawingRectSource from './doc-drawing-rect.ts?raw'
 import docFindSource from './doc-find.ts?raw'
+import docHandleSource from './doc-handle.ts?raw'
+import docImageCropSource from './doc-image-crop.ts?raw'
 import docImageEditSource from './doc-image-edit.ts?raw'
 import docImageKeysSource from './doc-image-keys.ts?raw'
 import docImageLayoutSource from './doc-image-layout.ts?raw'
@@ -29,10 +32,12 @@ import docTableEditSource from './doc-table-edit.ts?raw'
 import docViewSource from './doc-view.ts?raw'
 import domMarkersSource from './dom-markers.ts?raw'
 import drawingPanelSource from './drawing-panel.ts?raw'
+import filteredRowRemovalSource from './filtered-row-removal.ts?raw'
 import formulaProtocolSource from './formula-protocol.ts?raw'
 import imageCellsSource from './image-cells.ts?raw'
 import imageCleanupSource from './image-cleanup.ts?raw'
 import imageCommandsSource from './image-commands.ts?raw'
+import imageCropFrameSource from './image-crop-frame.ts?raw'
 import imageFormulaSource from './image-formula-source.ts?raw'
 import imageInputInsertSource from './image-input-insert.ts?raw'
 import imageInputSource from './image-input.ts?raw'
@@ -52,6 +57,7 @@ import pasteValuesSource from './paste-values.ts?raw'
 import { INTERNAL_API_REGISTRY } from './registry.ts'
 import registrySource from './registry.ts?raw'
 import resourceLoadGuardSource from './resource-load-guard.ts?raw'
+import sheetImageCropSource from './sheet-image-crop.ts?raw'
 import * as uiApi from './ui.ts'
 import uiSource from './ui.ts?raw'
 import undoFocusSource from './undo-focus.ts?raw'
@@ -110,6 +116,7 @@ const SOURCES: Readonly<Record<string, string>> = {
   'cell-links.ts': cellLinksSource,
   'commands.ts': commandsSource,
   'context-menu.ts': contextMenuSource,
+  'crop-range.ts': cropRangeSource,
   'csv-array-cells.ts': csvArrayCellsSource,
   'csv-sheet-command.ts': csvSheetCommandSource,
   'doc-body.ts': docBodySource,
@@ -118,7 +125,9 @@ const SOURCES: Readonly<Record<string, string>> = {
   'doc-dialog.ts': docDialogSource,
   'doc-drawing-rect.ts': docDrawingRectSource,
   'doc-find.ts': docFindSource,
+  'doc-handle.ts': docHandleSource,
   'doc-image-edit.ts': docImageEditSource,
+  'doc-image-crop.ts': docImageCropSource,
   'doc-image-keys.ts': docImageKeysSource,
   'doc-image-layout.ts': docImageLayoutSource,
   'doc-image-selection.ts': docImageSelectionSource,
@@ -132,10 +141,12 @@ const SOURCES: Readonly<Record<string, string>> = {
   'doc-view.ts': docViewSource,
   'dom-markers.ts': domMarkersSource,
   'drawing-panel.ts': drawingPanelSource,
+  'filtered-row-removal.ts': filteredRowRemovalSource,
   'formula-protocol.ts': formulaProtocolSource,
   'image-cells.ts': imageCellsSource,
   'image-cleanup.ts': imageCleanupSource,
   'image-commands.ts': imageCommandsSource,
+  'image-crop-frame.ts': imageCropFrameSource,
   'image-formula-source.ts': imageFormulaSource,
   'image-input.ts': imageInputSource,
   'image-input-insert.ts': imageInputInsertSource,
@@ -152,6 +163,7 @@ const SOURCES: Readonly<Record<string, string>> = {
   'paste-values.ts': pasteValuesSource,
   'registry.ts': registrySource,
   'resource-load-guard.ts': resourceLoadGuardSource,
+  'sheet-image-crop.ts': sheetImageCropSource,
   'undo-focus.ts': undoFocusSource,
 }
 /** 四个出口：表格（含公式 Worker）的 index.ts 与 ui.ts，不连带表格的 common.ts 与 common-ui.ts（M6-P2 S3） */
@@ -480,14 +492,14 @@ describe('内部 API 登记表：扫描 internal-api 里每个文件对 @univerj
 
   it('自测本身：封装的文件引用了没列出的符号、经同目录的文件间接引用、列了不再引用的、清单漏了的与走不到的文件，都报出来', () => {
     // 复验者的变异：formula-protocol.ts 引用没登记的内部符号
-    const withUnregistered: ScannedFiles = { ...SCANNED, 'formula-protocol.ts': scan(`${formulaProtocolSource}\nimport { SheetInterceptorService } from '@univerjs/sheets'\n`) }
-    expect(unregisteredReferences(withUnregistered)).toEqual(['formula-protocol.ts：@univerjs/sheets 的 SheetInterceptorService（实现的登记项：FORMULA_PROTOCOL）'])
+    const withUnregistered: ScannedFiles = { ...SCANNED, 'formula-protocol.ts': scan(`${formulaProtocolSource}\nimport { WorksheetPermissionService } from '@univerjs/sheets'\n`) }
+    expect(unregisteredReferences(withUnregistered)).toEqual(['formula-protocol.ts：@univerjs/sheets 的 WorksheetPermissionService（实现的登记项：FORMULA_PROTOCOL）'])
     // 经同目录的文件间接引用：injector.ts 引用一个新文件，新文件引用 SDK（算在 injectorOf 上）；新文件不在清单里时报出来
     const withHelper = { ...SCANNED, 'injector.ts': scan(`${injectorSource}\nimport { helper } from './helper.ts'\n`) }
     expect(reachableFrom(withHelper, EXITS).missing).toEqual(['injector.ts → helper.ts'])
-    const withListedHelper: ScannedFiles = { ...withHelper, 'helper.ts': scan('import { SheetInterceptorService } from \'@univerjs/sheets\'\n\nexport const helper = SheetInterceptorService\n') }
+    const withListedHelper: ScannedFiles = { ...withHelper, 'helper.ts': scan('import { WorksheetPermissionService } from \'@univerjs/sheets\'\n\nexport const helper = WorksheetPermissionService\n') }
     const helperEntries = [...entriesOf(withListedHelper, 'helper.ts')].join('、')
-    expect(unregisteredReferences(withListedHelper)).toEqual([`helper.ts：@univerjs/sheets 的 SheetInterceptorService（实现的登记项：${helperEntries}）`])
+    expect(unregisteredReferences(withListedHelper)).toEqual([`helper.ts：@univerjs/sheets 的 WorksheetPermissionService（实现的登记项：${helperEntries}）`])
     // 清单里有、出口走不到的文件
     expect(unreachableFiles({ ...SCANNED, 'orphan.ts': scan('import { ICommandService } from \'@univerjs/core\'\n\nexport const orphan = ICommandService\n') })).toEqual(['orphan.ts'])
     // injector.ts 不再引用 Univer 的类型：injectorOf 的 sdk 里那一项过时了

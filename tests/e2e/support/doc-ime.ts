@@ -11,6 +11,7 @@ import type { DocTextRun } from './doc-format.ts'
 import { readFileSync } from 'node:fs'
 import { isDeepStrictEqual } from 'node:util'
 import { DEF013_RECORDS, imeReplayOf } from '../../../apps/web/src/editor/testing/ime-records.ts'
+import { startComposition } from './composition.ts'
 import { docCommandMark, docContentOf, waitForDocCommand } from './doc-probe.ts'
 import { pressUniverShortcut } from './keyboard.ts'
 
@@ -217,6 +218,97 @@ export async function composeInDoc(page: Page, order: CompositionOrder, composit
   await dispatchImeGroups(page, [...composingGroups(composition.updates), commitGroup(order, composition.commit)])
 }
 
+/** 有键盘焦点的隐藏输入框的 id */
+async function focusedInputId(page: Page): Promise<string> {
+  return page.evaluate(() => document.activeElement?.id ?? '')
+}
+
+/**
+ * 拼音没选词就切到别的应用，再切回来（DEF-168），之后由用例接着打字。在有键盘焦点的隐藏输入框里：组字；窗口失去焦点，输入框仍是页面的当前元素；
+ * 组字随后结束；窗口得到焦点。两个内核的失焦、得焦都是用例派发的。Chrome 的先后取自 2026-12-30 关掉焦点模拟、切到另一个标签页的记录，
+ * blur、focusout 后约 1 毫秒结束组字（P6 实施记录）。WebKit 按 FocusController 的源码模拟失焦时只发 blur，真实 Safari 的先后待人工核对。
+ * 浏览器结束组字时，组字的文字还在输入框里才派发 compositionend：Chromium 的组字经 CDP，由浏览器自己判断；WebKit 没有驱动输入法的接口，
+ * 照这条规则合成。SDK 收到 blur 就清空输入框，组字就是这样断的
+ */
+export async function composeAcrossWindowSwitch(page: Page, browserName: string, composition: ImeComposition): Promise<void> {
+  const { updates, commit } = composition
+  const windowFocus = async (...types: readonly ('blur' | 'focusout' | 'focus' | 'focusin')[]): Promise<void> => page.evaluate((types) => {
+    for (const type of types)
+      document.activeElement?.dispatchEvent(new FocusEvent(type, { bubbles: type === 'focusout' || type === 'focusin', composed: true }))
+  }, types)
+  if (browserName === 'chromium') {
+    const native = await startComposition(page, browserName)
+    for (const text of updates)
+      await native.update(text)
+    await windowFocus('blur', 'focusout')
+    await native.commit(commit)
+    await windowFocus('focus', 'focusin')
+  }
+  else {
+    const inputId = await focusedInputId(page)
+    await dispatchImeGroups(page, composingGroups(updates), { inputId })
+    const composing = await page.evaluateHandle((text) => {
+      const node = document.createTextNode(text)
+      document.activeElement?.append(node)
+      return node
+    }, updates.at(-1) ?? '')
+    await windowFocus('blur')
+    if (await composing.evaluate(node => node.isConnected))
+      await dispatchImeGroups(page, [commitGroup('webkit', commit)], { inputId })
+    await windowFocus('focus')
+  }
+}
+
+/**
+ * 在有键盘焦点的隐藏输入框里打拼音，没选词，键盘焦点就移到页面别处（DEF-168），之后由用例点回来接着打字。用合成的组字模拟旧版 WebKit
+ * 的一种情况。焦点先移走，组字后收尾，那时没有当前元素，compositionend 没有派发（WebKit bug 304068）
+ */
+export async function composeThenLeaveInput(page: Page, updates: readonly string[]): Promise<void> {
+  const inputId = await focusedInputId(page)
+  await dispatchImeGroups(page, composingGroups(updates), { inputId })
+  await page.locator(`[id="${inputId}"]`).evaluate(input => input.blur())
+}
+
+/**
+ * 让网页收到自动化点击时仍在组字。Chromium 内核经 CDP 组字和点击，绕过系统鼠标按下时浏览器先请求提交组字的步骤。
+ * WebKit 用合成事件。两者都不能证明真实输入法在点击前没有提交字母。
+ */
+export async function composeHalfway(page: Page, browserName: string, updates: readonly string[]): Promise<void> {
+  if (browserName === 'chromium') {
+    const native = await startComposition(page, browserName)
+    for (const text of updates)
+      await native.update(text)
+  }
+  else {
+    await dispatchImeGroups(page, composingGroups(updates), { inputId: await focusedInputId(page) })
+  }
+}
+
+/**
+ * DEF-170：系统 WebKit 在撤回高亮组字时，移除选区时没收到结束，恢复光标时才同步收到空的结束。
+ * 只给这次组字的输入框补这一个事件，交回查询函数供用例确认它确实发生了。
+ */
+export async function endOnCaretRestore(page: Page): Promise<() => Promise<boolean>> {
+  const ended = await page.evaluateHandle(() => {
+    const selection = window.getSelection()
+    const input = document.activeElement
+    if (selection === null || input === null || !input.id.startsWith('__editor_'))
+      throw new Error('没有正在组字的隐藏输入框')
+    const collapse = selection.collapse.bind(selection)
+    let sent = false
+    selection.collapse = (node, offset) => {
+      collapse(node, offset)
+      if (!sent && node === input) {
+        sent = true
+        Reflect.deleteProperty(selection, 'collapse')
+        input.dispatchEvent(new CompositionEvent('compositionend', { data: '', bubbles: true, composed: true }))
+      }
+    }
+    return () => sent
+  })
+  return async () => ended.evaluate(read => read())
+}
+
 // ---- 撤销、重做 ----
 
 /** 按 Univer 的快捷键撤销一次（主修饰键按页面的平台取），等它执行完 */
@@ -269,4 +361,9 @@ export function comparableDocContent(snapshotText: string): unknown {
   if (textRuns === undefined)
     return content
   return { ...content, body: { ...content.body, textRuns: mergedTextRuns(textRuns) } }
+}
+
+/** 同上，另外去掉段落的 id：新起的一段、撤销时合回去的一段，SDK 都给一个随机的 id，与内容无关 */
+export function contentWithoutParagraphIds(snapshotText: string): unknown {
+  return JSON.parse(JSON.stringify(comparableDocContent(snapshotText)), (key: string, value: unknown) => (key === 'paragraphId' ? undefined : value)) as unknown
 }

@@ -73,6 +73,8 @@ const SAVED: SaveContentResponse = { revision: 4, savedAt: '2026-11-21T03:00:00.
 const HANDED_OVER: HandedOverEditLease = { reservedFor: { id: '0199a2c4-1f2e-7a3b-8c4d-00000000000b', username: 'bob', displayName: '鲍勃' }, reservedUntil: '2026-11-21T03:03:00.000Z' }
 const REQUEST_PENDING: EditRequestOutcome = { kind: 'pending', id: '0199a2c4-1f2e-7a3b-8c4d-0000000000f1', requestedAt: '2026-11-21T03:01:00.000Z', expiresAt: '2026-11-21T03:11:00.000Z', holder: { holder: HANDED_OVER.reservedFor, lastActiveAt: '2026-11-21T03:00:00.000Z', sameUser: false, sameSession: false } }
 
+const UNREADABLE = new ApiError(404, 'NOT_FOUND', '内容不存在，或者你没有访问权限')
+
 function status(revision: number): FetchedEditStatus {
   return { status: { revision, editor: null, canEdit: true, canTakeOver: true, formulasPending: false, request: null, reservation: null, interruption: null }, serverTime: undefined }
 }
@@ -550,20 +552,34 @@ describe('装配的档案注入（S8 spec §2.6、§2.7）', () => {
   it.each([
     ['装配表里有这一类', 'restore', ['sheet']],
     ['装配表里没有这一类', 'preserve', []],
-  ] as const)('404 之后：第一次判定与档案无关（读不到就删），清理失败之后重试问编辑状态，可读判定用装配表里全部的档案（%s → %s）', async (_case, decision, others) => {
+  ] as const)('404 之后：再问一次仍读不到就删，与档案无关；清理失败之后重试，又读得到了，可读判定用装配表里全部的档案（%s → %s）', async (_case, decision, others) => {
     const r = await draftReader(SHEET_FORMAT)
     r.remove.mockResolvedValueOnce({ kind: 'quota' })
     const h = setup({ others, reader: () => r.reader, api: { document: async () => {
-      throw new ApiError(404, 'NOT_FOUND', '暂时读不到')
+      throw UNREADABLE
     } } })
+    h.api.editStatus.mockRejectedValueOnce(UNREADABLE)
     await h.page.load()
     expect(h.page.view().load.kind).toBe('not-found')
     expect(r.remove).toHaveBeenCalledOnce()
+    expect(h.api.editStatus).toHaveBeenCalledOnce()
     expect(h.events).toEqual([])
     await h.page.retryRecovery()
-    expect(h.api.editStatus).toHaveBeenCalledOnce()
+    expect(h.api.editStatus).toHaveBeenCalledTimes(2)
     expect(h.page.view().recovery?.decision?.kind).toBe(decision)
     expect(r.remove).toHaveBeenCalledOnce()
+  })
+
+  it('载入得到 404，看过本机的那一份之后再问，已经又读得到了：不删，可以恢复', async () => {
+    const r = await draftReader(DOC_FORMAT)
+    const h = setup({ reader: () => r.reader, api: { document: async () => {
+      throw UNREADABLE
+    } } })
+    await h.page.load()
+    expect(h.page.view().load.kind).toBe('not-found')
+    expect(h.api.editStatus).toHaveBeenCalledOnce()
+    expect(r.remove).not.toHaveBeenCalled()
+    expect(h.page.view().recovery?.decision?.kind).toBe('restore')
   })
 })
 

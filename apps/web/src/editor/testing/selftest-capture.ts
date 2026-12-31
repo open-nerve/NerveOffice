@@ -20,13 +20,14 @@
 // 每项等确定的信号（命令执行完、公式收齐、捕获、上传、保存状态变化）、有时限；时间线随结果交回（timings，相对第一次修改的毫秒数）。
 // 共用的部分（Facade 的声明、编辑时才跑的前提）在 ./selftest-capture-common.ts，观察自动保存的在 ./selftest-autosave.ts，公式时序在 ./selftest-formulas.ts。
 import type { ProbeCommand } from './e2e-probe.ts'
+import type { CompositionSpan } from './selftest-autosave.ts'
 import type { CaptureImage } from './selftest-capture-common.ts'
 import type { CaptureScenario } from './selftest-report.ts'
 import type { Session } from './selftest-session.ts'
 import { FORMULA_PROTOCOL, NOTE_TEXTAREA_SELECTOR } from '../internal-api/index.ts'
 import { BIG_SHEET, cellCount } from './capture-samples.ts'
 import { sameContent } from './content-compare.ts'
-import { autosaveControl, autosaveTimeline, capturesIn, captureTimingProblems, confirmed, describeAutosave, detectedChanges, hiddenSavePreludeProblem, requestOf, triggerText, untilCaughtUp, untilUploaded, uploadsIn, watchCaptures } from './selftest-autosave.ts'
+import { autosaveControl, autosaveTimeline, capturesIn, captureTimingProblems, compositionCaptures, confirmed, describeAutosave, detectedChanges, hiddenSavePreludeProblem, measuredWait, requestOf, triggerText, untilCaughtUp, untilUploaded, uploadsIn, watchCaptures } from './selftest-autosave.ts'
 import { changesAfter, checkEditing, facade, round, sheetNamed, sleep } from './selftest-capture-common.ts'
 import { isVisible, nextFrames, waitFor } from './selftest-dom.ts'
 import { formulaTimingScenario } from './selftest-formulas.ts'
@@ -490,9 +491,6 @@ const NOTE_DEBOUNCE_WAIT_MS = 400
  */
 const COMPOSITION_HOLD_EXTRA_MS = 300
 
-/** 命令日志记下修改的时刻、这里记下组合结束的时刻，与调度记下的差一点（同一个同步段的前后）：比较时留出的余量 */
-const COMPOSITION_TOLERANCE_MS = 20
-
 /**
  * 改受控的 textarea 的值并派发 input：经原型上的 setter 改（Reflect.set 以 textarea 为接收者调用原型的 setter，绕过 React 装在元素上的
  * 值跟踪，React 才认得出值变了、调用 onChange），isComposing 按组字与否
@@ -515,11 +513,10 @@ function noteTextarea(): HTMLTextAreaElement | undefined {
   return [...document.querySelectorAll<HTMLTextAreaElement>(NOTE_TEXTAREA_SELECTOR)].find(isVisible)
 }
 
-interface CompositionOutcome {
+interface CompositionOutcome extends CompositionSpan {
+  /** 组字之前命令日志的序号与本地修改序号 */
   readonly mark: number
-  readonly startAt: number
-  readonly endAt: number
-  readonly quietMs: number
+  readonly baseSeq: number
 }
 
 async function compositionScenario(session: Session): Promise<void> {
@@ -559,22 +556,23 @@ async function compositionScenario(session: Session): Promise<void> {
     const mark = lastSeq(probe)
     const baseSeq = probe.changeSeq()
     const quietMs = control.limits().captureQuietMs
+    const held = measuredWait(sleep)
     const startAt = performance.now()
     input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true, composed: true, data: '' }))
     for (const step of COMPOSITION_STEPS) {
       input.dispatchEvent(new CompositionEvent('compositionupdate', { bubbles: true, composed: true, data: step }))
       typeInto(input, step, true)
-      await sleep(COMPOSITION_STEP_MS)
+      await held.wait(COMPOSITION_STEP_MS)
     }
-    await sleep(NOTE_DEBOUNCE_WAIT_MS)
+    await held.wait(NOTE_DEBOUNCE_WAIT_MS)
     const writesWhileComposing = probe.commands(mark).filter(command => command.phase === 'executed' && command.id === 'sheet.mutation.update-note')
     const seqWhileComposing = probe.changeSeq() - baseSeq
-    await sleep(quietMs + COMPOSITION_HOLD_EXTRA_MS)
+    await held.wait(quietMs + COMPOSITION_HOLD_EXTRA_MS)
     input.dispatchEvent(new CompositionEvent('compositionupdate', { bubbles: true, composed: true, data: target.text }))
     typeInto(input, target.text, true)
     input.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, composed: true, data: target.text }))
     const endAt = performance.now()
-    outcome = { mark, startAt, endAt, quietMs }
+    outcome = { mark, baseSeq, startAt, endAt, overrunMs: held.overrunMs() }
     if (writesWhileComposing.length === 0)
       fail(`组字中停了 ${NOTE_DEBOUNCE_WAIT_MS} ms，SDK 没有把拼音写进批注（预期按 300 ms 防抖写进去）：组字中批注不写模型，设计 §3.6 的前提要重新看`)
     if (seqWhileComposing === 0)
@@ -584,7 +582,7 @@ async function compositionScenario(session: Session): Promise<void> {
   await check(session, 'composition.capture-after-end', async () => {
     if (outcome === undefined)
       fail('上一项没有做完')
-    const { mark, startAt, endAt, quietMs } = outcome
+    const { mark, baseSeq, startAt, endAt, overrunMs } = outcome
     // 组合结束之后 SDK 按 300 ms 防抖把选定的文字写进批注：等这一处修改，再等自动保存把它上传
     const written = (): boolean => probe.commands(mark).some(command => command.phase === 'executed' && command.id === 'sheet.mutation.update-note' && command.at > endAt)
     if (!await waitFor(written, SIGNAL_TIMEOUT_MS))
@@ -592,20 +590,16 @@ async function compositionScenario(session: Session): Promise<void> {
     const { upload } = await untilUploaded(session, probe.changeSeq(), { timeoutMs: 20_000 })
     const log = control.log()
     const captures = capturesIn(log)
-    const during = captures.filter(capture => capture.at >= startAt && capture.at < endAt)
-    if (during.length > 0)
-      fail(`组字中捕获了 ${during.length} 次（第一次 +${round((during[0]?.at ?? startAt) - startAt)} ms，${triggerText(during[0]?.trigger ?? '?')}）：组字中不应捕获`)
-    const first = captures.find(capture => capture.at >= endAt)
-    if (first === undefined)
-      fail('组合结束之后没有捕获')
-    if (first.at < endAt + quietMs - COMPOSITION_TOLERANCE_MS)
-      fail(`组合结束之后 ${round(first.at - endAt)} ms 就捕获了（应当至少 ${quietMs} ms）`)
+    const judged = compositionCaptures(captures, outcome, detectedChanges(session, mark, baseSeq), control.limits(), baseSeq)
+    if (judged.problem !== undefined)
+      fail(judged.problem)
+    const { first, text } = judged
     const stored = await fetchServerContent(session.host.documentId)
     const note = noteText(stored, target.sheetId, target.row, target.column)
     if (note !== target.text)
       fail(`服务器上的批注是 ${JSON.stringify(note)}（应当是选定的"${target.text}"）`)
-    session.timings.push({ id: 'composition', ms: { compositionEnd: round(endAt - startAt), firstCapture: round(first.at - startAt), uploaded: round(upload.at - startAt) } })
-    return `组字中没有捕获；组合结束之后 +${round(first.at - endAt)} ms 捕获（${triggerText(first.trigger)}）、+${round(upload.at - endAt)} ms 上传存上（${triggerText(upload.trigger)}），服务器上的批注是选定的"${target.text}"（共 ${captures.length} 次捕获）`
+    session.timings.push({ id: 'composition', ms: { compositionEnd: round(endAt - startAt), overrun: round(overrunMs), firstCapture: round(first.at - startAt), uploaded: round(upload.at - startAt) } })
+    return `${text}；组合结束之后 +${round(first.at - endAt)} ms 捕获（${triggerText(first.trigger)}）、+${round(upload.at - endAt)} ms 上传存上（${triggerText(upload.trigger)}），服务器上的批注是选定的"${target.text}"（共 ${captures.length} 次捕获）`
   })
 }
 

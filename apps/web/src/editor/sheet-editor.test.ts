@@ -25,9 +25,10 @@ import { FormulaWorkerError } from './formula-worker-failure.ts'
 import { installRestrictedImageFunction } from './image-function/install-image-policy.ts'
 import { imagePolicyReport } from './image-function/worker-report.ts'
 import { installSystemImageInput } from './images/system-image-input.ts'
+import { keepCropFrame } from './internal-api/common-ui.ts'
 import { createResourceLoadGuard, disposalSafeLocaleOverride, IAuthzIoService, injectorOf } from './internal-api/common.ts'
 import { FORMULA_PROTOCOL, WorkbookViewPermission } from './internal-api/index.ts'
-import { createImageInputBridge } from './internal-api/ui.ts'
+import { createImageInputBridge, removeRowsAroundFiltered } from './internal-api/ui.ts'
 import { dataPluginEntries, snapshotWithResources } from './profile/data-plugins.test-support.ts'
 import { HYPERLINK_GUARDED_COMMANDS, installEntryGuards } from './profile/entry-guards.ts'
 import { installImagePolicy } from './profile/image-policy.ts'
@@ -89,11 +90,17 @@ vi.mock('./images/system-image-input.ts', () => ({
     insertFiles: vi.fn(),
   })),
 }))
+// 筛选着删行怎么删由 internal-api/filtered-row-removal.test.ts 测；这里只核对何时装、何时撤
 vi.mock('./internal-api/ui.ts', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./internal-api/ui.ts')>()
-  return { ...actual, createImageInputBridge: vi.fn(() => ({ dispose: imageRuntime.bridgeDispose })), installRichLinkShortcut: vi.fn(() => ({ dispose: vi.fn() })) }
+  return { ...actual, createImageInputBridge: vi.fn(() => ({ dispose: imageRuntime.bridgeDispose })), installRichLinkShortcut: vi.fn(() => ({ dispose: vi.fn() })), removeRowsAroundFiltered: vi.fn(() => ({ dispose: vi.fn() })) }
 })
 
+// 裁剪框怎么跟着图片走由 internal-api/image-crop-frame.test.ts 测；这里只核对何时装、何时撤
+vi.mock('./internal-api/common-ui.ts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./internal-api/common-ui.ts')>()
+  return { ...actual, keepCropFrame: vi.fn(() => ({ dispose: vi.fn() })) }
+})
 // 视图状态的取出与恢复本身由 view-state.test.ts 测；这里只核对编排（何时恢复、交给谁）
 vi.mock('./view-state.ts', () => ({ readViewState: vi.fn(() => undefined), restoreViewState: vi.fn(() => 'restored') }))
 // 表格编辑器页的输入策略（M6-P3 S2 spec §9，DEF-097）：换成记录调用的替身，核对何时装、何时撤；归一本身由 sheet-input-policy.test.ts 测
@@ -142,6 +149,8 @@ beforeEach(() => {
   imageRuntime.inputDispose.mockClear()
   imageRuntime.inputCancel.mockClear()
   imageRuntime.bridgeDispose.mockClear()
+  vi.mocked(keepCropFrame).mockClear()
+  vi.mocked(removeRowsAroundFiltered).mockClear()
   vi.mocked(installSheetInputPolicy).mockClear()
   inputPolicy.dispose.mockClear()
   inputPolicy.settle.mockClear()
@@ -609,12 +618,67 @@ describe('表格编辑器页的输入策略（M6-P3 S2 spec §9，DEF-097：单�
     expect(imageRuntime.inputCancel).toHaveBeenCalledOnce()
   })
 
+  it('收尾输入时关上还开着的裁剪框，照按回车那样写进去（DEF-113）：没有开着时 SDK 什么也不做；销毁之后不再执行', async () => {
+    const facade = steppingFacade([], 'unit-p3')
+    vi.mocked(sheetPluginEntries).mockReturnValue([])
+    const creating = createSheetEditor({ container: document.createElement('div'), snapshot: sheetSnapshotFor('unit-p3'), access: 'edit' })
+    await reachReady(facade)
+    const editor = await creating
+    const closed = (): unknown[] => facade.syncExecuteCommand.mock.calls.filter(([id]) => id === 'sheet.operation.close-image-crop')
+    try {
+      expect(closed()).toEqual([])
+      editor.settleInput()
+      expect(closed(), '没有写取消').toEqual([['sheet.operation.close-image-crop']])
+    }
+    finally {
+      await editor.dispose()
+    }
+    editor.settleInput()
+    expect(closed()).toHaveLength(1)
+  })
+
+  it('编辑时让裁剪框跟着图片走（DEF-115）：渲染完成之后才装，图片的数据改了、位置重新算过都管；随编辑器撤掉', async () => {
+    const log: string[] = []
+    vi.mocked(keepCropFrame).mockImplementationOnce(() => {
+      log.push('keepCropFrame')
+      return { dispose: () => log.push('dispose') }
+    })
+    const facade = steppingFacade(log, 'unit-p3')
+    vi.mocked(sheetPluginEntries).mockReturnValue([])
+    const creating = createSheetEditor({ container: document.createElement('div'), snapshot: sheetSnapshotFor('unit-p3'), access: 'edit' })
+    await reachReady(facade)
+    const editor = await creating
+    expect(log).toEqual(['createWorkbook', 'rendered', 'keepCropFrame'])
+    expect(keepCropFrame).toHaveBeenCalledExactlyOnceWith(facade.univer(), 'unit-p3', ['refreshTransform$', 'update$'])
+    await editor.dispose()
+    expect(log.at(-1)).toBe('dispose')
+  })
+
+  it('编辑时接管筛选着删行的命令（UR-098）：工作簿建好之后才装，随编辑器撤掉', async () => {
+    const log: string[] = []
+    vi.mocked(removeRowsAroundFiltered).mockImplementationOnce(() => {
+      log.push('removeRowsAroundFiltered')
+      return { dispose: () => log.push('dispose') }
+    })
+    const facade = steppingFacade(log, 'unit-p3')
+    vi.mocked(sheetPluginEntries).mockReturnValue([])
+    const creating = createSheetEditor({ container: document.createElement('div'), snapshot: sheetSnapshotFor('unit-p3'), access: 'edit' })
+    await reachReady(facade)
+    const editor = await creating
+    expect(log).toEqual(['createWorkbook', 'rendered', 'removeRowsAroundFiltered'])
+    expect(removeRowsAroundFiltered).toHaveBeenCalledExactlyOnceWith(facade.univer())
+    await editor.dispose()
+    expect(log.at(-1)).toBe('dispose')
+  })
+
   it('阅读时收尾输入什么也不做（没有输入策略）', async () => {
     vi.mocked(installReadOnlyGuard).mockImplementationOnce(() => recordingGuard([]))
     const editor = await open('read')
     try {
       expect(() => editor.settleInput()).not.toThrow()
       expect(inputPolicy.settle).not.toHaveBeenCalled()
+      expect(keepCropFrame, '也没有裁剪框').not.toHaveBeenCalled()
+      expect(removeRowsAroundFiltered, '也不接管命令').not.toHaveBeenCalled()
     }
     finally {
       await editor.dispose()

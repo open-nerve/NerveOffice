@@ -1,7 +1,42 @@
 // 点需要联网的控件（connection-click.ts，DEF-096，M6-P3 设计 §3.1）的判定：只有"没开始、而且页面上有'需要联网'的说明"才认作离线时被忽略；
 // 认出来之后再点一次，第二次仍被忽略就失败；别的情形照原样往下等，由原来的断言报出，不盲目重试
-import { describe, expect, it } from 'vitest'
+import type { Page, Route } from '@playwright/test'
+import { describe, expect, it, vi } from 'vitest'
 import { clickOutcome, CONNECTION_REQUIRED, controlChangedFrom, destroyedByNavigation, ignoredClickNote, nextAfterClick } from './connection-click.ts'
+import { blockExitSave } from './sheet.ts'
+
+it('DEF-171 退出的保存已经被拦，恢复编辑后再看见离线说明也不能点第二次', async () => {
+  const route = vi.fn<(match: (url: URL) => boolean, handle: (r: Route) => Promise<void>) => Promise<void>>()
+  const unroute = vi.fn()
+  const page = {
+    route,
+    unroute,
+    evaluate: async () => ({ state: 'steady', access: 'edit', status: '网络没有回应，正在重试' }),
+  } as unknown as Page
+  const blocked = await blockExitSave(page, 'doc')
+  const [matches, handle] = route.mock.calls[0]!
+  expect(matches(new URL('https://example.test/api/documents/doc/content?v=1'))).toBe(true)
+  expect(matches(new URL('https://example.test/api/documents/other/content'))).toBe(false)
+  const send = async (method: string, abort: (code: string) => Promise<void>) => handle({
+    request: () => ({ method: () => method }),
+    continue: async () => {},
+    abort,
+  } as unknown as Route)
+  const outcome = async () => clickOutcome({ started: await blocked.started(), connectionRequiredSeen: true })
+  const abort = vi.fn<(code: string) => Promise<void>>()
+  await send('GET', abort)
+  expect(abort).not.toHaveBeenCalled()
+  expect(await outcome()).toBe('ignored-offline')
+  // 请求一旦中断，页面就可能回到编辑。判据必须在 abort 之前生效。
+  abort.mockImplementation(async () => {
+    expect(await outcome()).toBe('started')
+  })
+  await send('PUT', abort)
+  expect(abort).toHaveBeenCalledExactlyOnceWith('internetdisconnected')
+  expect(await outcome()).toBe('started')
+  await blocked.unblock()
+  expect(unroute).toHaveBeenCalledWith(matches, handle)
+})
 
 describe('点需要联网的控件：这一下的结果', () => {
   it('看到开始了：不论有没有那句说明，都是开始了', () => {

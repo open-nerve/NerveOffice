@@ -101,8 +101,11 @@ export function cleanParagraphStyle(value: unknown): IParagraphStyle | undefined
   return style === undefined || Object.keys(style).length === 0 ? undefined : style
 }
 
+/** SDK 的起始编号比显示的小一：从 0 开始编的是 −1 */
+const FROM_ZERO = -1
+
 export function cleanBullet(value: unknown, lists: IDocumentData['lists']): IBullet | undefined {
-  const bullet = pick(value, { listId: identifier, nestingLevel: integer(0, 8), startNumber: integer(0, 99_999), textStyle: object(TEXT) })
+  const bullet = pick(value, { listId: identifier, nestingLevel: integer(0, 8), startNumber: integer(FROM_ZERO, 99_999), textStyle: object(TEXT) })
   if (bullet?.listId === undefined)
     return undefined
   return { nestingLevel: 0, ...bullet, listType: pasteListType(record(value).listType, lists) } as unknown as IBullet

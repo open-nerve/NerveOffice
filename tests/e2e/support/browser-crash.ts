@@ -46,9 +46,10 @@ import {
   webkitNetworkingCandidates,
 } from './browser-processes.ts'
 import { installedChromeClones, removeClonesOf } from './chrome-clones.ts'
+import { prepareFirstPages } from './first-navigation.ts'
 import { chooseAutosave, cspViolationCollector, defaultAutosaveMode, pageErrorCollector } from './fixtures.ts'
 import { indexedDbDirName, indexedDbLogStates, tearIndexedDbLog } from './leveldb-log.ts'
-import { profileDirFor } from './persistent-profile.ts'
+import { firstPage, profileDirFor } from './persistent-profile.ts'
 
 /** 一次持久化的启动 */
 export interface PersistentLaunch {
@@ -193,7 +194,8 @@ async function launchPersistent(environment: LaunchEnvironment, generation: numb
     const spec: InstanceSpec = { platform: environment.platform, family: environment.family, workerPid: process.pid, rootPid: root.pid, profileDir: environment.profileDir, launchedAt, webkitInstallDir: environment.webkitInstallDir }
     assertWebkitAlone(environment, spec)
     await environment.prepareContext(context)
-    const page = context.pages()[0] ?? await context.newPage()
+    prepareFirstPages(context, environment.testInfo)
+    const page = await firstPage(context)
     return { context, page, spec, generation, clonesBefore }
   }
   catch (error) {
@@ -479,7 +481,7 @@ export const test = base.extend<{ autosave: AutosaveMode, crashTool: CrashTool }
     await provide(tool)
     await tool.dispose()
     errors.check()
-    csp.check()
+    await csp.check()
   },
 })
 

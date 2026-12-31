@@ -218,6 +218,21 @@ class MacNetworkTests(unittest.TestCase):
         self.assertLess(self.mac.now - started, network.SETTLE_SECONDS + 5)
         self.assertFalse(self.state.exists())
 
+    def test_pin_does_not_accept_a_network_that_comes_back_after_the_deadline(self):
+        # 最后一次尝试在时限之内开始、连接到时限之后才成：照样算没有恢复
+        started = self.mac.now
+
+        def late():
+            if self.mac.now - started < network.SETTLE_SECONDS - 0.5:
+                return False
+            self.mac.sleep(1)
+            return True
+        self.mac.reachable = late
+        code, text = self.execute("pin")
+        self.assertEqual(code, 1, text)
+        self.assertIn(str(network.SETTLE_SECONDS) + " 秒里网络没有恢复；已改回 DHCP", text)
+        self.assertFalse(self.state.exists())
+
     def test_check_reports_a_quiet_job_with_one_notice_and_no_warning(self):
         self.pinned()
         self.mac.sleep(7200)
@@ -239,6 +254,27 @@ class MacNetworkTests(unittest.TestCase):
                 self.assertEqual(self.annotations(text, "warning"), [network.INCOMPLETE_LOG])
                 self.assertNotIn("drops", json.loads(self.annotations(text, "notice")[0]))
                 self.mac = self.fresh_mac()
+
+    def test_check_does_not_take_an_earlier_drop_in_the_same_second_for_its_own_one(self):
+        # 查询的起点只精确到秒，动手之前那一秒里的断开也会带回来：不能拿它当“日志读得全”的对照
+        self.mac.sleep(0.75)
+        saved = self.pinned()
+        self.mac.log_lines = LOG_HEADER + self.mac.drop(saved["beganAt"] - 0.5, 0.1)
+        self.mac.sleep(7200)
+        code, text = self.execute("check")
+        self.assertEqual(code, 1, text)
+        self.assertEqual(self.annotations(text, "warning"), [network.INCOMPLETE_LOG])
+        self.assertNotIn("drops", json.loads(self.annotations(text, "notice")[0]))
+
+    def test_check_still_recognises_its_own_drop_within_the_first_millisecond(self):
+        # 日志的时刻舍到毫秒，会比记下的动手时刻早不到一毫秒
+        self.mac.sleep(0.7506)
+        saved = self.pinned()
+        self.mac.log_lines = LOG_HEADER + self.mac.drop(saved["beganAt"], self.mac.settles)
+        self.mac.sleep(7200)
+        code, text = self.execute("check")
+        self.assertEqual(code, 0, text)
+        self.assertEqual(json.loads(self.annotations(text, "notice")[0])["drops"], [])
 
     def test_check_still_reports_the_drops_it_can_see_when_the_log_is_incomplete(self):
         # 开头那一段已被轮替掉、后来那次断网还在：分析失败时最需要的就是它的时刻

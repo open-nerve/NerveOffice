@@ -10,7 +10,7 @@ async function main(): Promise<void> {
   const receipt = args.length === 2 && args[0] === '--verify' && args[1] !== undefined
     ? await verifyNativeImageBundle(resolve(args[1]))
     : args.length === 4 && args[0] === '--out' && args[1] !== undefined && args[2] === '--cache' && args[3] !== undefined
-      ? await bundleNativeImages(loadNativeMaterials(REPO_ROOT), { output: resolve(args[1]), cache: resolve(args[3]) })
+      ? await bundleNativeImages(loadNativeMaterials(REPO_ROOT), { output: resolve(args[1]), cache: resolve(args[3]), note: text => console.error(text) })
       : undefined
   if (receipt === undefined)
     throw new Error('用法：node tools/src/deploy/native-image-cli.ts --out <全新目录> --cache <缓存目录>；离线复核：--verify <成品目录>')

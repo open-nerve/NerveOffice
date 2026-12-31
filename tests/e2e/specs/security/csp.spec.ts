@@ -5,9 +5,11 @@
 import type { Page } from '@playwright/test'
 import type { TargetServer } from '../../support/servers.ts'
 import { randomUUID } from 'node:crypto'
+import { inertHandlerReports } from '../../support/csp-violations.ts'
 import { createUser } from '../../support/database.ts'
 import { e2eOrigin } from '../../support/environment.ts'
 import { watchExternalRequests } from '../../support/external-requests.ts'
+import { FIRST_PAGE_PATH } from '../../support/first-navigation.ts'
 import { expect, test } from '../../support/fixtures.ts'
 import { startControlServer, startTargetServer } from '../../support/servers.ts'
 import { loginThroughApi } from '../../support/session.ts'
@@ -86,13 +88,31 @@ test.describe('US-M1-09 CSP 与安全头', () => {
     expect(cspViolations.list(), '页面还在时加载 blob 图片不违规').toEqual([])
     await page.reload()
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
-    // 误报在新文档刚建好时送到，早于它的任何脚本：标题显示出来之后，送到了的都已经记下。送得比夹具的监听装上还早时收不到
-    // （2026-12-28 本机 Linux 的 WebKit：控制台里有这一条，监听没有收到），所以 WebKit 至多一条；收到了就要认得出来，不能算进违规
+    // 误报送得比夹具的监听装上还早时收不到（2026-12-28 本机 Linux 的 WebKit：控制台里有这一条，监听没有收到），所以 WebKit 至多一条；
+    // 收到了就要认得出来，不能算进违规
+    await expect.poll(cspViolations.list).toEqual([])
     expect(cspViolations.ignored().length, '离开途中的图片：WebKit 至多报一条，别的浏览器不报').toBeLessThanOrEqual(browserName === 'webkit' ? 1 : 0)
-    expect(cspViolations.list()).toEqual([])
+    const ignored = cspViolations.ignored().length
 
     await page.evaluate(async () => fetch(URL.createObjectURL(new Blob(['x']))).catch(() => {}))
-    await expect.poll(() => cspViolations.list().map(({ directive, blockedUri, beforeScripts }) => ({ directive, blockedUri, beforeScripts }))).toEqual([{ directive: 'connect-src', blockedUri: 'blob', beforeScripts: false }])
+    await expect.poll(() => cspViolations.list().map(({ directive, blockedUri }) => ({ directive, blockedUri }))).toEqual([{ directive: 'connect-src', blockedUri: 'blob' }])
+    expect(cspViolations.ignored(), '页面自己取的不当成误报').toHaveLength(ignored)
+  })
+
+  test('夹具的对照：解析出来的副本里的事件属性，只有 Chromium 156～158 误报、一个一条；真的放进页面的，每个浏览器都拦下、照样报', async ({ page, browser, browserName, cspViolations }) => {
+    cspViolations.expectViolations()
+    const reported = () => cspViolations.list().map(({ directive, blockedUri }) => ({ directive, blockedUri }))
+    const html = '<p onclick="window.__ran = true">点这一段</p>'
+    const inert = inertHandlerReports(html, browserName, browser.version())
+    await page.goto('/login')
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+    expect(await page.evaluate(source => new DOMParser().parseFromString(source, 'text/html').body.children.length, html)).toBe(1)
+    await expect.poll(reported).toEqual(inert)
+
+    await page.evaluate(source => document.body.insertAdjacentHTML('afterbegin', source), html)
+    await page.getByText('点这一段').click()
+    await expect.poll(reported).toEqual([...inert, { directive: 'script-src-attr', blockedUri: 'inline' }])
+    expect(await page.evaluate(() => '__ran' in window), '脚本没有执行').toBe(false)
   })
 
   test.describe('探针', { tag: '@test-build' }, () => {
@@ -173,7 +193,9 @@ test.describe('US-M1-09 CSP 与安全头', () => {
       })
     })
 
-    test('US-M5-14 对照：无 CSP 探针有效且请求观察覆盖页面、Worker 与新页', async ({ page, context }, testInfo) => {
+    test('US-M5-14 对照：无 CSP 探针有效且请求观察覆盖页面、Worker 与新页', async ({ page, context, baseURL }, testInfo) => {
+      // Linux 的 WebKit 上，夹具让新页面先打开被测站点的这个小页面（DEF-073）：不在控制服务上，观察器一样记得到，只去掉这一个地址
+      const firstPage = new URL(FIRST_PAGE_PATH, baseURL).href
       const control = await startControlServer()
       const watcher = watchExternalRequests(context, control.origin)
       try {
@@ -184,7 +206,7 @@ test.describe('US-M1-09 CSP 与安全头', () => {
         const another = await context.newPage()
         try {
           await another.goto(`${target.origin}/new-page`)
-          expect(watcher.list()).toEqual([`${target.origin}/probe`, `${target.origin}/probe`, `${target.origin}/new-page`])
+          expect(watcher.list().filter(url => url !== firstPage)).toEqual([`${target.origin}/probe`, `${target.origin}/probe`, `${target.origin}/new-page`])
           expect(target.hits()).toBe(3)
         }
         finally {

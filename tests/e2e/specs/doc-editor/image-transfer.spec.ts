@@ -265,7 +265,7 @@ test.describe('US-M6-05 粘贴图片（M6-P4 S5）', { tag: '@test-build' }, () 
 })
 
 test.describe('US-M6-05 拖图片进来（M6-P4 S5）', { tag: '@test-build' }, () => {
-  test('US-M6-05 插在松手的地方，不在原来的光标处；几张一起先后不变；接着打的字在最后一张后面；保存重开一致', async ({ page }) => {
+  test('US-M6-05 插在松手的地方，不在原来的光标处；几张一起先后不变；接着打的字在最后一张后面；撤销重做；保存重开一致', async ({ page }) => {
     const documentId = await openDoc(page, 'drop-image')
     const base = await stream(page)
     const at = base.indexOf('居中段落') + 2
@@ -273,10 +273,27 @@ test.describe('US-M6-05 拖图片进来（M6-P4 S5）', { tag: '@test-build' }, 
     await clickAt(page, base.indexOf('文档标题') + 1)
     expect(await dropFiles(page, [PNG, 'static.webp'], point), '浏览器打开文件的默认动作取消了').toBe(true)
     await expect(imageOperation(page)).toHaveText(dropped(2))
-    expect(await stream(page)).toBe(inserted(base, at, '\b\b'))
-    for (const image of await imagesFrom(page, at, 2))
+    const withImages = inserted(base, at, '\b\b')
+    expect(await stream(page)).toBe(withImages)
+    const placed = await imagesFrom(page, at, 2)
+    for (const image of placed)
       await expectImagePainted(page, image.drawingId)
     await expectTypingAt(page, at + 2, '后')
+    const typed = await stream(page)
+    await wait(page, QUIET_MS)
+    await undoByShortcut(page)
+    expect(await stream(page), '撤销一次：打的字').toBe(withImages)
+    await undoByShortcut(page)
+    expect(await stream(page), '再撤销一次：后一张').toBe(inserted(base, at, '\b'))
+    await undoByShortcut(page)
+    expect(await stream(page), '再撤销一次：前一张').toBe(base)
+    await redoByShortcut(page)
+    await redoByShortcut(page)
+    expect(await stream(page), '重做两次：两张都回来').toBe(withImages)
+    for (const image of placed)
+      await expectImagePainted(page, image.drawingId)
+    await redoByShortcut(page)
+    expect(await stream(page)).toBe(typed)
     await expectSavedAndReopened(page, documentId)
   })
 
@@ -324,6 +341,8 @@ test.describe('US-M6-05 拖图片进来（M6-P4 S5）', { tag: '@test-build' }, 
     const base = await stream(page)
     const link = 'https://example.com/elsewhere'
     const topLeft = async (target: Locator): Promise<{ readonly x: number, readonly y: number }> => {
+      // SDK 的弹出层先挂在屏幕外（-9999, -9999），下一个动画帧才挪过来（托管 Mac #26 上读到的就是屏幕外的位置）
+      await expect(target).toBeInViewport()
       const box = await target.boundingBox()
       return { x: (box?.x ?? Number.NaN) + 6, y: (box?.y ?? Number.NaN) + 6 }
     }

@@ -10,13 +10,62 @@ export function univerIsMac(): boolean {
   return /Mac/.test(navigator.appVersion)
 }
 
-/** 等到 predicate 为真，最多等 timeoutMs；返回最后一次的结果 */
+// ---- 等待：时限只数页面在跑的时间 ----
+
+/**
+ * 前后两次读钟隔了这么久（毫秒）就是整页停住，不是页面自己忙：自检里最慢的一步也只占住页面几秒，
+ * 托管 Mac 的虚拟机里真实 Safari 一停就是 15 秒以上
+ */
+const STALL_MS = 10_000
+
+/** 页面的钟，从 pageClock() 起算。隔几十到一百毫秒读一次，才认得出整页停住 */
+export interface PageClock {
+  /** 页面跑了多久（毫秒），整页停住的不算 */
+  readonly runningMs: () => number
+  /** 整页一共停住了多久（毫秒） */
+  readonly stalledMs: () => number
+  /** 整页停住了几次 */
+  readonly stalls: () => number
+}
+
+/**
+ * 自检的时限为什么不照墙上的时间算（M6-P6，托管 Mac #26）：虚拟机里的真实 Safari 整页偶尔停住 15 秒以上（多半是 WebKit 在等图形进程，
+ * M6-P3 实施记录），醒来的那一刻时限已经到点，手上的事还没有轮到，就被判成没做完。
+ * 隐藏的页面浏览器本来就少给计时器（Safari 十几秒一次，再久就暂停），两次读钟之间页面隐藏着的照原来算
+ */
+export function pageClock(): PageClock {
+  let last = performance.now()
+  let hidden = document.visibilityState === 'hidden'
+  let running = 0
+  let stalled = 0
+  let stalls = 0
+  const read = (): void => {
+    const now = performance.now()
+    const wasHidden = hidden
+    hidden = document.visibilityState === 'hidden'
+    if (now - last >= STALL_MS && !wasHidden && !hidden) {
+      stalled += now - last
+      stalls += 1
+    }
+    else {
+      running += now - last
+    }
+    last = now
+  }
+  const reading = (value: () => number) => (): number => {
+    read()
+    return value()
+  }
+  return { runningMs: reading(() => running), stalledMs: reading(() => stalled), stalls: reading(() => stalls) }
+}
+
+/** 等到 predicate 为真，页面最多再跑 timeoutMs；返回最后一次的结果 */
 export async function waitFor(predicate: () => boolean, timeoutMs: number, intervalMs = 25): Promise<boolean> {
-  const deadline = performance.now() + timeoutMs
+  const clock = pageClock()
   for (;;) {
     if (predicate())
       return true
-    if (performance.now() >= deadline)
+    if (clock.runningMs() >= timeoutMs)
       return false
     await new Promise(resolve => setTimeout(resolve, intervalMs))
   }
@@ -28,13 +77,11 @@ export async function waitFor(predicate: () => boolean, timeoutMs: number, inter
  * 页面隐藏时浏览器不给动画帧：timeoutMs 之后返回 false
  */
 export async function nextFrames(timeoutMs = 2_000): Promise<boolean> {
-  return new Promise((resolve) => {
-    const timer = setTimeout(resolve, timeoutMs, false)
-    requestAnimationFrame(() => requestAnimationFrame(() => {
-      clearTimeout(timer)
-      resolve(true)
-    }))
-  })
+  let painted = false
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    painted = true
+  }))
+  return waitFor(() => painted, timeoutMs)
 }
 
 // ---- 按键 ----

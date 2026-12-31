@@ -7,7 +7,7 @@ import type { Received } from './run-plan.ts'
 import { describe, expect, it } from 'vitest'
 import { SELFTEST_REPORT_FORMAT } from '../../../apps/web/src/editor/testing/selftest-report.ts'
 import { DOC_SELFTEST_STEPS, S3_WAITER_STEPS, SELFTEST_STEPS, stepsOf } from '../support/selftest-plan.ts'
-import { chainOf, CLOSE_PATH, DONE_PATH, exitCodeOf, failureAnnotations, nextAfter, outcomeOf, parseReportRequest, probeReportsOf, REPORT_PATH, reportUrlOf, runStepsFor, selectSteps, serverJudgedOutcome, SHADE_COMMAND_PATH, SHADE_PAGE, SHADE_PATH, STEP_CHOICES, timingLines } from './run-plan.ts'
+import { chainOf, CLOSE_PATH, DONE_PATH, exitCodeOf, failureAnnotations, nextAfter, outcomeOf, parseReportRequest, probeReportsOf, REPORT_PATH, reportUrlOf, runStepsFor, selectSteps, serverJudgedOutcome, SHADE_COMMAND_PATH, SHADE_PAGE, SHADE_PATH, stallAnnotations, STEP_CHOICES, timingLines } from './run-plan.ts'
 
 const ORIGIN = 'http://127.0.0.1:4100'
 const COLLECTOR = 'http://127.0.0.1:4200'
@@ -262,6 +262,14 @@ describe('不通过时的注解（failureAnnotations）', () => {
       '::error title=真实 Safari 自检（服务器上的核对）::doc-format：修订号是 1%0Adoc-slash：正文不同',
     ])
     expect(failureAnnotations([passed], [], '用户回来了')).toEqual(['::error title=真实 Safari 自检::这一次作废：用户回来了'])
+  })
+})
+
+describe('整页停住过的提示（stallAnnotations，M6-P6）', () => {
+  it('停过、又点过的步骤各一条，通过的也写；没停过的不写', () => {
+    const step = firstStep()
+    const outcomes = [outcomeOf(step, report()), outcomeOf(step, report({ stalls: { count: 2, ms: 31_300, clickedAgain: 1 } })), outcomeOf(step, undefined)]
+    expect(stallAnnotations(outcomes)).toEqual(['::notice title=真实 Safari 自检（read-only）::整页停住过 2 次，共 31.3 秒；停住时没做成、等能按了又点了 1 次'])
   })
 })
 

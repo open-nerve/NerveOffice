@@ -108,16 +108,19 @@ const PLAYWRIGHT_CLI = fileURLToPath(new URL('../node_modules/@playwright/test/c
 
 const listedSuiteSchema: z.ZodType<ListedSuite> = z.lazy(() => z.object({
   title: z.string(),
-  specs: z.array(z.object({ title: z.string(), file: z.string(), line: z.number(), column: z.number(), tests: z.array(z.object({ projectName: z.string() }).loose()) }).loose()).default([]),
+  specs: z.array(z.object({ title: z.string(), file: z.string(), tests: z.array(z.object({ projectName: z.string() }).loose()) }).loose()).default([]),
   suites: z.array(listedSuiteSchema).default([]),
 }).loose())
 interface ListedSuite {
   readonly title: string
-  readonly specs: readonly { readonly title: string, readonly file: string, readonly line: number, readonly column: number, readonly tests: readonly { readonly projectName: string }[] }[]
+  readonly specs: readonly { readonly title: string, readonly file: string, readonly tests: readonly { readonly projectName: string }[] }[]
   readonly suites: readonly ListedSuite[]
 }
 
-/** Playwright 实际会跑的用例（只读列举 --list，不起浏览器与服务）：每条写成“项目 文件:行:列 标题路径” */
+/**
+ * Playwright 实际会跑的用例（只读列举 --list，不起浏览器与服务）：每条写成“项目 文件 标题路径”，一个文件里标题不许重复。不比行号：用例文件在另一个
+ * 线程里转译，行号对照表单向发给主线程，机器忙时晚到，那个文件报的就是转译之后的行号（M6-P6，本机门禁里两次列举有两个文件对不上）
+ */
 function listed(browsers: string, part?: string): string[] {
   const output = execFileSync(process.execPath, [PLAYWRIGHT_CLI, 'test', '--list', '--reporter=json'], {
     cwd: E2E_DIRECTORY,
@@ -131,7 +134,7 @@ function listed(browsers: string, part?: string): string[] {
   const walk = (suite: ListedSuite, path: readonly string[]): void => {
     for (const spec of suite.specs) {
       for (const test of spec.tests)
-        tests.push(`${test.projectName} ${spec.file}:${spec.line}:${spec.column} ${[...path, spec.title].join(' › ')}`)
+        tests.push(`${test.projectName} ${spec.file} ${[...path, spec.title].join(' › ')}`)
     }
     for (const child of suite.suites)
       walk(child, [...path, child.title])
@@ -146,8 +149,8 @@ function shardOf(browsers: string, part?: string): unknown {
   return configured('process.stdout.write(JSON.stringify(config.shard ?? null));', false, browsers, part)
 }
 
-describe('只跑其中一段（E2E_PART，托管 Mac 的 WebKit 拆片，需求方 2026-12-05）', () => {
-  it('不设时一次跑全部、不分片（本机与 CI 的原六项照旧）', () => {
+describe('只跑其中一段（E2E_PART：托管 Mac 的 WebKit 拆片，需求方 2026-12-05；M6-P6 起线上每个浏览器都拆）', () => {
+  it('不设时一次跑全部、不分片（本机与容器 E2E 照旧）', () => {
     expect(shardOf('webkit')).toBeNull()
     expect(projects(false, 'webkit').map(project => project.name)).toEqual(['webkit', 'crash-webkit'])
   })
@@ -178,7 +181,17 @@ describe('只跑其中一段（E2E_PART，托管 Mac 的 WebKit 拆片，需求�
 })
 
 describe('拆开的几段按 Playwright 实际列举：合起来恰好是原来那一片（用例不变）', () => {
-  // 两片是托管 Mac 的拆法，三片是本机 Docker 的 Linux 全套的（tools/test-resources/linux-browser-profiles.json）
+  // 线上的四片都照两片加一段拆（ci.yml）。Chrome、Edge 与 Chromium 收到同样的文件，重启项目只随 Chromium：核对它与 WebKit 就够
+  it('Chromium：两片与 after-browsers 互不重叠，合起来恰好是原来的一片，重启与崩溃项目都在 after-browsers', () => {
+    const whole = listed('chromium')
+    const parts = ['browsers:1/2', 'browsers:2/2', 'after-browsers'].map(part => listed('chromium', part))
+    expect(parts.map(part => part.length > 0), '每段都有').toEqual([true, true, true])
+    expect(parts.flat().sort()).toEqual([...whole].sort())
+    expect(new Set(parts.flat()).size, '互不重叠').toBe(whole.length)
+    expect([...new Set(parts[2]?.map(test => test.split(' ')[0]))].sort()).toEqual(['crash-chromium', 'restart'])
+  }, 300_000)
+
+  // 两片是托管 Mac 与线上的拆法，三片是本机 Docker 的 Linux 全套的（tools/test-resources/linux-browser-profiles.json）
   it('WebKit：两片、三片都互不重叠、合起来恰好是原来的浏览器项目，after-browsers 恰好是原来的崩溃项目', () => {
     const whole = listed('webkit')
     const browserTests = whole.filter(test => test.startsWith('webkit '))

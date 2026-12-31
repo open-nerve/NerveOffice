@@ -340,9 +340,19 @@ const DYNAMIC_TEST_MODULES = {
   selector: String.raw`ImportExpression[source.value=/\.test(?:-support)?(?:\.[cm]?[jt]sx?)?(?:[?#].*)?$/i]`,
   message: '不要动态导入测试与测试辅助（*.test.*、*.test-support.*）：它们只被测试静态引用，不进入生产代码（审查 B17）',
 }
+/**
+ * web 的代码里，流的读取器用完不调用 releaseLock()（DEF-167）：WebKit（已知 Safari 26.6.2、27.0）放锁时拿着读取器自己的锁去建错误对象，这时正好开始
+ * 回收内存，回收要拿同一把锁，整个页面从此停住（bug 326046、330031）。读完或者 cancel() 之后没有别人再读这条流，不放锁也没有影响。
+ * 只按变量名认（名字以 reader 结尾）：编辑会话的 editing.releaseLock() 放的是浏览器的编辑锁，照常；换了名字的由审查保证。
+ * 浏览器自己的管道（pipeThrough、pipeTo）与 Response 的 arrayBuffer() 等不经过脚本拿到的读取器，不受影响。支持的 Safari 都带上修复之后可以去掉
+ */
+const NO_READER_RELEASE_LOCK = {
+  selector: String.raw`CallExpression[callee.property.name='releaseLock'][callee.object.name=/reader$/i]`,
+  message: '流的读取器用完不要调用 releaseLock()：WebKit 上它偶尔会让整个页面停住（DEF-167）。读完或者 cancel() 就够了',
+}
 const BASE_RESTRICTED_SYNTAX = [...antfuRestrictedSyntax, DYNAMIC_IMPORT_LITERAL_ONLY, DYNAMIC_UNIVER, TYPE_IMPORT_UNIVER, DYNAMIC_UNIVER_PRO, DYNAMIC_NODE_MODULES_PATH, ...DYNAMIC_UPPERCASE_PACKAGE, NO_IMPORT_META_GLOB, DYNAMIC_TEST_MODULES, ...NO_GET_INJECTOR]
 /** 编辑器适配层：可以静态导入 Univer 的包，但不能引用 Pro */
-const EDITOR_RESTRICTED_SYNTAX = [...antfuRestrictedSyntax, DYNAMIC_IMPORT_LITERAL_ONLY, DYNAMIC_UNIVER_PRO, DYNAMIC_NODE_MODULES_PATH, ...DYNAMIC_UPPERCASE_PACKAGE, NO_IMPORT_META_GLOB, DYNAMIC_TEST_MODULES, EDITOR_DYNAMIC_UNIVER, EDITOR_TYPE_IMPORT_UNIVER]
+const EDITOR_RESTRICTED_SYNTAX = [...antfuRestrictedSyntax, DYNAMIC_IMPORT_LITERAL_ONLY, DYNAMIC_UNIVER_PRO, DYNAMIC_NODE_MODULES_PATH, ...DYNAMIC_UPPERCASE_PACKAGE, NO_IMPORT_META_GLOB, DYNAMIC_TEST_MODULES, EDITOR_DYNAMIC_UNIVER, EDITOR_TYPE_IMPORT_UNIVER, NO_READER_RELEASE_LOCK]
 
 // 前端应用的入口（entries/*/main.{ts,tsx}，ADR-008）：按顺序执行的几步，第一步关掉 zod 的 JIT。
 // zod 在创建结构时就读取 jitless，contracts 的结构在模块求值时创建，所以设置它的模块必须最先执行（审查 B1）。
@@ -482,7 +492,7 @@ const LIVE_STATUS_HIDDEN = [
  * （nerve/editor-sdk-dom-markers）。同名规则后者整体覆盖前者：在它们之上再加一条的块（页面自检的入口页、页面自检与 E2E 共用的文件，
  * 复验 C3）从这里展开，不各抄一份，免得以后改一处漏一处
  */
-const WEB_RESTRICTED_SYNTAX = [...BASE_RESTRICTED_SYNTAX, ...RADIX_DIALOG_OUTSIDE_DIALOG_FILE, ...SDK_DOM_MARKERS, ...PERSON_NAME_CONCATENATION, ...LIVE_STATUS_HIDDEN]
+const WEB_RESTRICTED_SYNTAX = [...BASE_RESTRICTED_SYNTAX, NO_READER_RELEASE_LOCK, ...RADIX_DIALOG_OUTSIDE_DIALOG_FILE, ...SDK_DOM_MARKERS, ...PERSON_NAME_CONCATENATION, ...LIVE_STATUS_HIDDEN]
 const EDITOR_OUTSIDE_INTERNAL_API_SYNTAX = [...EDITOR_RESTRICTED_SYNTAX, ...NO_GET_INJECTOR, ...RADIX_DIALOG_OUTSIDE_DIALOG_FILE, ...SDK_DOM_MARKERS, ...PERSON_NAME_CONCATENATION, ...LIVE_STATUS_HIDDEN]
 
 // 契约的请求结构里直接用 z.uuid()：大写的 id 原样交给服务端（M2-P2 审查 A1、复验 N3）
@@ -1119,7 +1129,7 @@ export default antfu(
     name: 'nerve/web-dialog-file',
     files: ['apps/web/src/shared/ui/dialog.tsx'],
     rules: {
-      'no-restricted-syntax': ['error', ...BASE_RESTRICTED_SYNTAX, ...SDK_DOM_MARKERS, ...PERSON_NAME_CONCATENATION, ...LIVE_STATUS_HIDDEN],
+      'no-restricted-syntax': ['error', ...BASE_RESTRICTED_SYNTAX, NO_READER_RELEASE_LOCK, ...SDK_DOM_MARKERS, ...PERSON_NAME_CONCATENATION, ...LIVE_STATUS_HIDDEN],
     },
   },
   {
@@ -1129,7 +1139,7 @@ export default antfu(
     // 而且不能引用 zod-jitless 这类与平台页面、编辑器页共用的模块（M3-P2 复核 B4，见 nerve/selftest-entry-self-contained）
     ignores: ['apps/web/src/entries/csp-probe/**', 'apps/web/src/entries/selftest/**'],
     rules: {
-      'no-restricted-syntax': ['error', ...BASE_RESTRICTED_SYNTAX, ...APP_ENTRY_SYNTAX, ...RADIX_DIALOG_OUTSIDE_DIALOG_FILE, ...SDK_DOM_MARKERS, ...PERSON_NAME_CONCATENATION, ...LIVE_STATUS_HIDDEN],
+      'no-restricted-syntax': ['error', ...BASE_RESTRICTED_SYNTAX, NO_READER_RELEASE_LOCK, ...APP_ENTRY_SYNTAX, ...RADIX_DIALOG_OUTSIDE_DIALOG_FILE, ...SDK_DOM_MARKERS, ...PERSON_NAME_CONCATENATION, ...LIVE_STATUS_HIDDEN],
     },
   },
   {

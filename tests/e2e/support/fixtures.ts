@@ -18,12 +18,14 @@
 // 自动保存照常运行：那里会跑的用例（没有 @test-build 的）要在自动保存照常运行时也成立（M3-P4 S6 逐条改过），本机用 E2E_AUTOSAVE=running 核对
 import type { BrowserContext, Page } from '@playwright/test'
 import type { AutosaveMode } from './autosave.ts'
-import type { CspViolation } from './csp-violations.ts'
+import type { CspViolation, ViolationLog } from './csp-violations.ts'
 import process from 'node:process'
 import { test as base, expect } from '@playwright/test'
 import { applyAutosaveMode, autosaveModeScript } from './autosave.ts'
 import { watchContextCloseDiagnostic } from './context-close-diagnostic.ts'
-import { isLeavingImageNotice } from './csp-violations.ts'
+import { createViolationLog, isLeavingImageRequest } from './csp-violations.ts'
+import { prepareFirstPages } from './first-navigation.ts'
+import { noteFrozenPages } from './frozen-page.ts'
 import { isLoginPopupTarget, watchLoginPopupDiagnostic } from './login-popup-diagnostic.ts'
 import { watchPageErrors } from './page-errors.ts'
 import { profileDirFor } from './persistent-profile.ts'
@@ -53,15 +55,18 @@ function listenForViolations(binding: string): void {
       sourceFile: event.sourceFile,
       line: event.lineNumber,
       sample: event.sample,
-      beforeScripts: !performance.getEntriesByType('resource').some(({ name }) => new URL(name).pathname.endsWith('.js')),
     })
   })
 }
 
-/** 这个浏览器上下文里每个文档加载之前挂上监听，违规交给 report */
-async function watchCspViolations(context: BrowserContext, report: (violation: CspViolation) => void): Promise<void> {
-  await context.exposeBinding(REPORT_BINDING, (_source, violation: CspViolation) => {
-    report(violation)
+/** 这个浏览器上下文里每个文档加载之前挂上监听，违规与浏览器记下的离开途中的图片（csp-violations.ts）都记到各自的页面名下 */
+async function watchCspViolations(context: BrowserContext, log: ViolationLog): Promise<void> {
+  context.on('requestfailed', (request) => {
+    if (isLeavingImageRequest(request.url(), request.resourceType()))
+      log.leavingImage(request.frame().page())
+  })
+  await context.exposeBinding(REPORT_BINDING, ({ page }, violation: CspViolation) => {
+    log.report(page, violation)
   })
   await context.addInitScript(listenForViolations, REPORT_BINDING)
 }
@@ -70,28 +75,22 @@ async function watchCspViolations(context: BrowserContext, report: (violation: C
  * 一个用例的 CSP 违规的收集：cspViolations 交给用例（watch 挂上各个浏览器上下文），check 在用例结束时断言一条也没有（声明了预期的除外）。
  * cspViolations 夹具与崩溃用例的夹具（support/browser-crash.ts：持久上下文不经这里的 context）共用
  */
-export function cspViolationCollector(): { readonly cspViolations: CspViolations, readonly check: () => void } {
-  const violations: CspViolation[] = []
-  const notices: CspViolation[] = []
+export function cspViolationCollector(): { readonly cspViolations: CspViolations, readonly check: () => Promise<void> } {
+  const log = createViolationLog()
   let expected = false
-  const report = (violation: CspViolation) => {
-    if (isLeavingImageNotice(violation))
-      notices.push(violation)
-    else
-      violations.push(violation)
-  }
   return {
     cspViolations: {
-      list: () => [...violations],
-      ignored: () => [...notices],
+      list: log.violations,
+      ignored: log.notices,
       expectViolations: () => {
         expected = true
       },
-      watch: async other => watchCspViolations(other, report),
+      watch: async other => watchCspViolations(other, log),
     },
-    check: () => {
+    // 离开途中的图片，违规与没有完成的请求分两路送来，谁先到不一定（相差一两毫秒）：没有违规时当场通过，有时才等另一半
+    check: async () => {
       if (!expected)
-        expect(violations, '页面里出现了 CSP 违规').toEqual([])
+        await expect.poll(log.violations, '页面里出现了 CSP 违规').toEqual([])
     },
   }
 }
@@ -164,6 +163,7 @@ export const test = base.extend<{ cspViolations: CspViolations, pageErrors: Page
     if (browserName !== 'webkit' || webkitStorage === 'temporary') {
       // 默认 context 在 provide 返回之后才由底层夹具关闭；观察器自行随关闭完成释放，不能在这里提前 stop。
       watchContextCloseDiagnostic(context, testInfo)
+      prepareFirstPages(context, testInfo)
       await provide(context)
       return
     }
@@ -171,6 +171,7 @@ export const test = base.extend<{ cspViolations: CspViolations, pageErrors: Page
     const profile = profileDirFor(testInfo, 'standard-webkit')
     const persistent = await playwright.webkit.launchPersistentContext(profile, { baseURL, ignoreHTTPSErrors, locale, timezoneId })
     await isolateWebkitStorage(persistent, profile, testInfo)
+    prepareFirstPages(persistent, testInfo)
     const diagnostic = isLoginPopupTarget({ file: testInfo.file, title: testInfo.title, project: testInfo.project.name }, process.env.E2E_LOGIN_POPUP_DIAGNOSTIC)
       ? watchLoginPopupDiagnostic(persistent, testInfo)
       : undefined
@@ -179,6 +180,7 @@ export const test = base.extend<{ cspViolations: CspViolations, pageErrors: Page
     }
     finally {
       diagnostic?.stop()
+      await noteFrozenPages(persistent, profile, testInfo)
       try {
         await persistent.close()
       }
@@ -205,23 +207,27 @@ export const test = base.extend<{ cspViolations: CspViolations, pageErrors: Page
   /** 再开一台设备（见 NewDevice）：每次调用一个新的浏览器上下文，用例结束时一起关闭 */
   newDevice: async ({ browser, browserName, playwright, webkitStorage, cspViolations, pageErrors, autosave }, provide, testInfo) => {
     const { baseURL, ignoreHTTPSErrors, locale, timezoneId } = testInfo.project.use
-    const contexts: BrowserContext[] = []
+    const devices: { readonly context: BrowserContext, readonly profile: string | undefined }[] = []
     await provide(async () => {
       const options = { baseURL, ignoreHTTPSErrors, locale, timezoneId }
-      const profile = browserName === 'webkit' && webkitStorage === 'persistent' ? profileDirFor(testInfo, `device-${contexts.length}`) : undefined
+      const profile = browserName === 'webkit' && webkitStorage === 'persistent' ? profileDirFor(testInfo, `device-${devices.length}`) : undefined
       const context = profile !== undefined
         ? await playwright.webkit.launchPersistentContext(profile, options)
         : await browser.newContext(options)
       if (profile !== undefined)
         await isolateWebkitStorage(context, profile, testInfo)
-      contexts.push(context)
+      prepareFirstPages(context, testInfo)
+      devices.push({ context, profile })
       await cspViolations.watch(context)
       pageErrors.watch(context)
       await chooseAutosave(context, autosave)
       return context.newPage()
     })
-    for (const context of contexts)
+    for (const { context, profile } of devices) {
+      if (profile !== undefined)
+        await noteFrozenPages(context, profile, testInfo)
       await context.close()
+    }
   },
   pageErrors: [async ({ context }, use) => {
     const collector = pageErrorCollector()
@@ -233,7 +239,7 @@ export const test = base.extend<{ cspViolations: CspViolations, pageErrors: Page
     const collector = cspViolationCollector()
     await collector.cspViolations.watch(context)
     await use(collector.cspViolations)
-    collector.check()
+    await collector.check()
   }, { auto: true }],
 })
 

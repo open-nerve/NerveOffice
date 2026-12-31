@@ -1,5 +1,5 @@
 diff --git a/lib/es/index.js b/lib/es/index.js
-index 2d772243f87f5652111f7eafa584774552a3d8c5..135c3be88c59a31120e4d8b942ffc27979c3353c 100644
+index 2d772243f87f5652111f7eafa584774552a3d8c5..bae4698eee45a4416b3b3cfe9ed6317d7d5b7c34 100644
 --- a/lib/es/index.js
 +++ b/lib/es/index.js
 @@ -1,3 +1,4 @@
@@ -85,7 +85,26 @@ index 2d772243f87f5652111f7eafa584774552a3d8c5..135c3be88c59a31120e4d8b942ffc279
  			scene.addObject(image, getDrawingRenderLayerIndex(imageParam));
  			if (this._drawingManagerService.getDrawingEditable()) scene.attachTransformerTo(image);
  			groupId && insertGroupObject({
-@@ -3029,7 +3043,7 @@ let MobileImageUpdateController = class MobileImageUpdateController extends Disp
+@@ -2269,6 +2283,9 @@ function getImageCropRect(image, crop) {
+ 		srcRectAngle.right = image.width - srcRectAngle.left - crop.width;
+ 		srcRectAngle.bottom = image.height - srcRectAngle.top - crop.height;
+ 	}
++	// The insets are kept in the picture's own orientation: a flipped picture shows its left on the right, its top at the bottom (UR-094).
++	if (image.flipX) [srcRectAngle.left, srcRectAngle.right] = [srcRectAngle.right, srcRectAngle.left];
++	if (image.flipY) [srcRectAngle.top, srcRectAngle.bottom] = [srcRectAngle.bottom, srcRectAngle.top];
+ 	return {
+ 		srcRect,
+ 		srcRectAngle
+@@ -2579,7 +2596,7 @@ let MobileImageCropperController = class MobileImageCropperController extends Di
+ 			const transformer = scene.getTransformer();
+ 			transformer === null || transformer === void 0 || transformer.clearControls();
+ 			const imageCropperObject = new ImageCropperObject(`${imageShapeKey}-crop`, {
+-				srcRect: imageShape.srcRect,
++				srcRect: imageShape.shownSrcRect,
+ 				prstGeom: imageShape.prstGeom,
+ 				applyTransform: imageShape.calculateTransformWithSrcRect()
+ 			});
+@@ -3029,7 +3046,7 @@ let MobileImageUpdateController = class MobileImageUpdateController extends Disp
  				ensureDrawingRenderLayer(scene, imageShape, drawingParam);
  				imageShape.setSrcRect(srcRect);
  				imageShape.setPrstGeom(prstGeom);
@@ -94,7 +113,7 @@ index 2d772243f87f5652111f7eafa584774552a3d8c5..135c3be88c59a31120e4d8b942ffc279
  			});
  		}));
  	}
-@@ -3289,10 +3303,28 @@ function ToolbarButton(props) {
+@@ -3289,10 +3306,28 @@ function ToolbarButton(props) {
  }
  function ToolbarDropdownButton(props) {
  	const [open, setOpen] = useState(false);
@@ -123,7 +142,7 @@ index 2d772243f87f5652111f7eafa584774552a3d8c5..135c3be88c59a31120e4d8b942ffc279
  		overlay: /* @__PURE__ */ jsx("div", {
  			className: "univer-min-w-32 univer-rounded-lg univer-border univer-border-solid univer-border-gray-200 univer-bg-gray-0 univer-p-1 univer-shadow-lg dark:!univer-border-gray-700 dark:!univer-bg-gray-900",
  			children: props.options.map((option) => /* @__PURE__ */ jsxs("button", {
-@@ -3315,6 +3347,8 @@ function ToolbarDropdownButton(props) {
+@@ -3315,6 +3350,8 @@ function ToolbarDropdownButton(props) {
  			className: "univer-fill-mode-backwards univer-delay-100",
  			title: props.title,
  			placement: "bottom",
@@ -132,7 +151,7 @@ index 2d772243f87f5652111f7eafa584774552a3d8c5..135c3be88c59a31120e4d8b942ffc279
  			children: /* @__PURE__ */ jsxs("button", {
  				type: "button",
  				className: clsx("univer-flex univer-h-6 univer-min-w-9 univer-items-center univer-justify-center univer-gap-1 univer-rounded-md univer-border-none univer-bg-transparent univer-px-1.5 univer-text-sm univer-text-gray-700 univer-transition-colors hover:univer-bg-gray-100 dark:!univer-text-gray-100 dark:hover:!univer-bg-gray-700", { "univer-bg-gray-100 univer-text-primary-600 dark:!univer-bg-gray-700 dark:!univer-text-primary-300": open }),
-@@ -3365,7 +3399,8 @@ function DocImageFloatingToolbar(props) {
+@@ -3365,7 +3402,8 @@ function DocImageFloatingToolbar(props) {
  		commandService.executeCommand(item.commandId, item.commandParams);
  	};
  	const updateWrappingStyle = (value) => {
@@ -142,7 +161,7 @@ index 2d772243f87f5652111f7eafa584774552a3d8c5..135c3be88c59a31120e4d8b942ffc279
  		commandService.executeCommand(UPDATE_DOC_DRAWING_WRAPPING_STYLE_COMMAND_ID, {
  			unitId: props.unitId,
  			subUnitId: props.subUnitId,
-@@ -3375,6 +3410,8 @@ function DocImageFloatingToolbar(props) {
+@@ -3375,6 +3413,8 @@ function DocImageFloatingToolbar(props) {
  				drawingId: props.drawingId
  			}],
  			wrappingStyle: value
@@ -151,7 +170,16 @@ index 2d772243f87f5652111f7eafa584774552a3d8c5..135c3be88c59a31120e4d8b942ffc279
  		});
  	};
  	if (hidden) return null;
-@@ -4467,7 +4504,7 @@ let ImageUpdateController = class ImageUpdateController extends Disposable {
+@@ -4143,7 +4183,7 @@ let ImageCropperController = class ImageCropperController extends Disposable {
+ 			const transformer = scene.getTransformer();
+ 			transformer === null || transformer === void 0 || transformer.clearControls();
+ 			const imageCropperObject = new ImageCropperObject(`${imageShapeKey}-crop`, {
+-				srcRect: imageShape.srcRect,
++				srcRect: imageShape.shownSrcRect,
+ 				prstGeom: imageShape.prstGeom,
+ 				applyTransform: imageShape.calculateTransformWithSrcRect()
+ 			});
+@@ -4467,7 +4507,7 @@ let ImageUpdateController = class ImageUpdateController extends Disposable {
  				ensureDrawingRenderLayer(scene, imageShape, drawingParam);
  				imageShape.setSrcRect(srcRect);
  				imageShape.setPrstGeom(prstGeom);

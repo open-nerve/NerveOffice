@@ -1,8 +1,8 @@
 diff --git a/lib/cjs/index.js b/lib/cjs/index.js
-index 3027139bb00a27bd3430ba1679f46697a81db8ae..853ae37fbae0cc1911df1db8984c03ab9ed6672f 100644
+index 3027139bb00a27bd3430ba1679f46697a81db8ae..de4385428e9e5da0d72fd490e436f12dd050abf4 100644
 --- a/lib/cjs/index.js
 +++ b/lib/cjs/index.js
-@@ -2986,6 +2986,10 @@ function useDraggable(options = {}) {
+@@ -2986,6 +2986,19 @@ function useDraggable(options = {}) {
  function Dialog(props) {
  	const { className, overlayClassName, children, style, open = false, title, width, draggable = false, defaultPosition, footer: propFooter, mask = true, keyboard = true, closable = true, maskClosable = true, showOk, showCancel, onOpenChange, onClose, onOk, onCancel } = props;
  	const { locale, mountContainer, direction } = (0, react.useContext)(ConfigContext);
@@ -10,17 +10,26 @@ index 3027139bb00a27bd3430ba1679f46697a81db8ae..853ae37fbae0cc1911df1db8984c03ab
 +	// before the dialog opened was left on the body, and keys typed next went nowhere. Remember the element focused when the dialog
 +	// opens and give focus back to it on close, unless the caller has already moved focus somewhere else (UR-048).
 +	const focusBeforeOpenRef = (0, react.useRef)(null);
++	// Remember it while rendering the change from closed to open. An input inside the dialog that takes focus by itself (React's
++	// autoFocus, as in the feature search) does so while the dialog is being mounted; Radix then finds focus already inside and never
++	// calls onOpenAutoFocus.
++	const wasOpenRef = (0, react.useRef)(false);
++	if (open && !wasOpenRef.current) {
++		const active = document.activeElement;
++		focusBeforeOpenRef.current = active != null && active !== document.body && typeof active.focus === "function" ? active : null;
++	}
++	wasOpenRef.current = open;
  	const { position, isDragging, setElementRef, handleMouseDown } = useDraggable({
  		defaultPosition,
  		enabled: draggable
-@@ -3047,6 +3051,20 @@ function Dialog(props) {
+@@ -3047,6 +3060,20 @@ function Dialog(props) {
  				if (maskClosable) handleClickClose();
  				e.preventDefault();
  			},
 +			onOpenAutoFocus: (e) => {
 +				const ownerDocument = e.target != null && e.target.ownerDocument != null ? e.target.ownerDocument : document;
 +				const active = ownerDocument.activeElement;
-+				focusBeforeOpenRef.current = active != null && active !== ownerDocument.body && typeof active.focus === "function" ? active : null;
++				if (active != null && active !== ownerDocument.body && typeof active.focus === "function") focusBeforeOpenRef.current = active;
 +			},
 +			onCloseAutoFocus: (e) => {
 +				const target = focusBeforeOpenRef.current;
@@ -35,10 +44,10 @@ index 3027139bb00a27bd3430ba1679f46697a81db8ae..853ae37fbae0cc1911df1db8984c03ab
  				/* @__PURE__ */ (0, react_jsx_runtime.jsxs)(DialogHeader, {
  					className: clsx({ "!univer-hidden": !title }),
 diff --git a/lib/es/index.js b/lib/es/index.js
-index bac1a0df1ac297c42c9b4c84ac1b746913374b38..bb35f742373fd57cca21fb3f44b9574a29c0ec7a 100644
+index bac1a0df1ac297c42c9b4c84ac1b746913374b38..da013ade711fc7f909b75634db44a1865c4c4717 100644
 --- a/lib/es/index.js
 +++ b/lib/es/index.js
-@@ -2985,6 +2985,10 @@ function useDraggable(options = {}) {
+@@ -2985,6 +2985,19 @@ function useDraggable(options = {}) {
  function Dialog(props) {
  	const { className, overlayClassName, children, style, open = false, title, width, draggable = false, defaultPosition, footer: propFooter, mask = true, keyboard = true, closable = true, maskClosable = true, showOk, showCancel, onOpenChange, onClose, onOk, onCancel } = props;
  	const { locale, mountContainer, direction } = useContext(ConfigContext);
@@ -46,17 +55,26 @@ index bac1a0df1ac297c42c9b4c84ac1b746913374b38..bb35f742373fd57cca21fb3f44b9574a
 +	// before the dialog opened was left on the body, and keys typed next went nowhere. Remember the element focused when the dialog
 +	// opens and give focus back to it on close, unless the caller has already moved focus somewhere else (UR-048).
 +	const focusBeforeOpenRef = useRef(null);
++	// Remember it while rendering the change from closed to open. An input inside the dialog that takes focus by itself (React's
++	// autoFocus, as in the feature search) does so while the dialog is being mounted; Radix then finds focus already inside and never
++	// calls onOpenAutoFocus.
++	const wasOpenRef = useRef(false);
++	if (open && !wasOpenRef.current) {
++		const active = document.activeElement;
++		focusBeforeOpenRef.current = active != null && active !== document.body && typeof active.focus === "function" ? active : null;
++	}
++	wasOpenRef.current = open;
  	const { position, isDragging, setElementRef, handleMouseDown } = useDraggable({
  		defaultPosition,
  		enabled: draggable
-@@ -3046,6 +3050,20 @@ function Dialog(props) {
+@@ -3046,6 +3059,20 @@ function Dialog(props) {
  				if (maskClosable) handleClickClose();
  				e.preventDefault();
  			},
 +			onOpenAutoFocus: (e) => {
 +				const ownerDocument = e.target != null && e.target.ownerDocument != null ? e.target.ownerDocument : document;
 +				const active = ownerDocument.activeElement;
-+				focusBeforeOpenRef.current = active != null && active !== ownerDocument.body && typeof active.focus === "function" ? active : null;
++				if (active != null && active !== ownerDocument.body && typeof active.focus === "function") focusBeforeOpenRef.current = active;
 +			},
 +			onCloseAutoFocus: (e) => {
 +				const target = focusBeforeOpenRef.current;

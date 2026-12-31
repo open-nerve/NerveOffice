@@ -3,7 +3,8 @@
 // - 都在创建文档之后装：要接管的命令、菜单与剪贴板服务由 SDK 的插件在那时登记；
 // - 链接、图片的插件没有注册时不接管（registered）：命令不在，接管会抛错、文档打不开。由打开自检报出，页面以只读打开并说明（A17）；
 //   插件在、命令却不在（SDK 升级改了名）仍然抛错；
-// - 阅读时只接管链接的点击与复制出去的内容，并拦下拖进来的文件：不拦的话浏览器会打开它、离开这个页面。
+// - 阅读时只接管链接的点击与复制出去的内容，并拦下拖进来的文件：不拦的话浏览器会打开它、离开这个页面；
+// - SDK 的界面渲染完成时才登记自己的菜单、订阅图片的通知，要排在它后面的留到 rendered 再装（M6-P6）。
 // 怎么读这份文档、怎么放光标、怎么说明由 doc-editor.ts 交来
 import type { ProfileResourceName } from '@nerve-office/contracts'
 import type { ITextStyle, Univer } from '@univerjs/core'
@@ -17,6 +18,7 @@ import { installDocImages } from './doc-images/image-policy.ts'
 import { watchDocImageTransfer } from './doc-images/image-transfer.ts'
 import { installDocLinks } from './doc-links/link-policy.ts'
 import { installDocPaste } from './doc-paste/paste-policy.ts'
+import { hideDeadDocMenuItems, keepDocImageCrops, plainDocPasteNext } from './internal-api/common-ui.ts'
 import { DOC_READ_ONLY_MESSAGE, DOC_UNSUPPORTED_MESSAGE } from './profile/doc-locale.ts'
 
 export interface DocContentOptions extends DocImagesOptions {
@@ -31,8 +33,10 @@ export interface DocContentOptions extends DocImagesOptions {
 }
 
 export interface DocContent {
-  /** 取消还没做完的插入（开始切换编辑模式时）；已经插进去的保留 */
-  readonly cancel: () => void
+  /** 渲染完成之后调用一次 */
+  readonly rendered: () => void
+  /** 开始切换编辑模式时收尾：还开着的裁剪框写进文档，还没做完的插入取消、已经插进去的保留 */
+  readonly settle: () => void
   readonly dispose: () => void
 }
 
@@ -50,6 +54,7 @@ export function installDocContent(univer: Univer, univerAPI: FUniver, options: D
     unitId,
     container,
     paste: images === undefined ? undefined : files => images.insertFiles('paste', files),
+    plainText: () => plainDocPasteNext(univer),
     drop: (files, point) => {
       if (images === undefined)
         notify(access === 'read' ? DOC_READ_ONLY_MESSAGE : DOC_UNSUPPORTED_MESSAGE)
@@ -57,5 +62,15 @@ export function installDocContent(univer: Univer, univerAPI: FUniver, options: D
         images.insertFiles('insert', files, point)
     },
   }))
-  return { cancel: () => images?.cancel(), dispose: cleanup.run }
+  return {
+    rendered: () => {
+      // 裁剪过的图片（UR-083）：画布上的裁剪范围照数据放回去；阅读时重新排版也会走到
+      const crops = keepDocImageCrops(univer, unitId)
+      cleanup.defer(() => crops.dispose())
+      if (access === 'edit')
+        hideDeadDocMenuItems(univer)
+    },
+    settle: () => images?.settle(),
+    dispose: cleanup.run,
+  }
 }

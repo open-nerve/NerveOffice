@@ -67,6 +67,24 @@ function paragraphAt(dataStream: string, at: number): Paragraph {
   return { start, end: dataStream.indexOf('\r', at) }
 }
 
+/**
+ * 拖动、缩放之后占位该在哪一段。at 是 SDK 给的，在离图片左上角最近的一行所在的那一段里。图片单独占一段时，这一段压得看不见，SDK 认到的是下面第一个
+ * 看得见的段落。搬过去的话，原来的一段空出一行，下面的连同图片都往下；前面紧挨着表格时，还要多下去一张表格的高度（UR-090）。这时留在自己的一段里
+ */
+export function landingParagraph({ body }: Target, at: number, drawingId: string, typeOf: TypeOf): Paragraph {
+  const { dataStream = '', customBlocks = [] } = body ?? {}
+  const landing = paragraphAt(dataStream, at)
+  const anchor = customBlocks.find(({ blockId }) => blockId === drawingId)
+  if (anchor === undefined || anchor.startIndex >= landing.start)
+    return landing
+  const own = paragraphAt(dataStream, anchor.startIndex)
+  // 从自己的一段到它，每一段里都只有浮动图片的占位，中间也没有别的（自己的一段在单元格里时，还有表格的结尾）
+  const texts = dataStream.slice(own.start, landing.start).split('\r')
+  const hidden = texts.pop() === '' && texts.every(text => text !== '' && text.replaceAll('\b', '') === '')
+  const inline = customBlocks.some(({ startIndex, blockId }) => startIndex >= own.start && startIndex < landing.start && typeOf(blockId) === INLINE)
+  return hidden && !inline ? own : landing
+}
+
 /** 这几张图片的占位所在的段落，一段只算一次 */
 function paragraphsOf({ body }: Target, ids: readonly string[]): readonly Paragraph[] {
   const { dataStream = '', customBlocks = [] } = body ?? {}
@@ -192,7 +210,7 @@ export function installFloatingImages(univer: Univer, univerAPI: FUniver, { unit
     const { drawingId } = drop.drawing
     const layout = docImageLayout(univer, unitId)
     const box = layout?.drawn(drawingId)
-    const paragraph = paragraphAt(target.body.dataStream, drop.offset)
+    const paragraph = landingParagraph(target, drop.offset, drawingId, typesIn(target))
     const top = layout?.paragraphTop(paragraph.end)
     if (layout === undefined || box === undefined || top === undefined)
       return

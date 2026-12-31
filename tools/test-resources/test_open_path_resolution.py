@@ -89,7 +89,7 @@ class OpenPathResolutionTests(unittest.TestCase):
                 return type(error).__name__, getattr(error, "errno", None)
         alone = {name: outcome(lambda value: str(Path(value).resolve()), name) for name in names}
         for order in (names, names[::-1]):
-            remembered = lifecycle.path_resolver()
+            remembered = lifecycle.PathResolver().resolve
             for name in order * 2:
                 self.assertEqual(outcome(remembered, name), alone[name], ascii(name))
 
@@ -135,6 +135,76 @@ class OpenPathResolutionTests(unittest.TestCase):
         alias.unlink()
         alias.symlink_to(self.owned, target_is_directory=True)
         self.assertEqual(self.listed([name]), [name])
+
+    def listed_while(self, names, trigger, change):
+        """列举 names；看过 trigger 这一条之后、看下一条之前执行 change。"""
+        real_readlink = os.readlink
+        pending = [change]
+
+        def readlink(path, *args, **kwargs):
+            try:
+                return real_readlink(path, *args, **kwargs)
+            finally:
+                if os.fspath(path) == str(trigger) and pending:
+                    pending.pop()()
+        with patch("os.readlink", readlink):
+            found = self.listed([str(name) for name in names])
+        self.assertEqual(pending, [], "没有走到要改指的那一刻")
+        return found
+
+    def replace_with_link(self, path, target):
+        replacement = self.outside / "replacement"
+        replacement.symlink_to(target, target_is_directory=True)
+        replacement.replace(path)
+
+    def test_alias_pointed_at_the_owned_root_during_one_listing_counts(self):
+        # 目录只解析一次：中途改指的，后面的名字不能还按旧的指向算（M6-P6，Codex 评审）。旧目录还在、已经删掉的都一样
+        for kept in (True, False):
+            with self.subTest(kept=kept):
+                old, alias = self.outside / f"old-{kept}", self.outside / f"alias-{kept}"
+                if kept:
+                    old.mkdir()
+                    for name in ("first", "second"):
+                        (old / name).write_bytes(b"")
+                alias.symlink_to(old, target_is_directory=True)
+                names = [alias / "first", alias / "second"]
+                found = self.listed_while(names, old / "first", lambda alias=alias: self.replace_with_link(alias, self.owned))
+                self.assertEqual(found, [str(name) for name in names])
+
+    def test_directory_replaced_by_a_link_into_the_owned_root_during_one_listing_counts(self):
+        for missing in (True, False):
+            with self.subTest(missing=missing):
+                plain = self.outside / f"plain-{missing}"
+                if not missing:
+                    plain.mkdir()
+
+                def replace(plain=plain, missing=missing):
+                    if not missing:
+                        plain.rename(self.outside / "moved-away")
+                    self.replace_with_link(plain, self.owned)
+                names = [plain / "deeper" / "first", plain / "first", plain / "second"]
+                self.assertEqual(self.listed_while(names, plain / "first", replace), sorted(str(name) for name in names))
+
+    def test_directory_that_became_unresolvable_during_one_listing_fails_the_check(self):
+        alias, old = self.outside / "alias", self.outside / "old"
+        old.mkdir()
+        for name in ("first", "second"):
+            (old / name).write_bytes(b"")
+        alias.symlink_to(old, target_is_directory=True)
+        with self.assertRaisesRegex(RuntimeError, "alias-resolution-error"):
+            self.listed_while([alias / "first", alias / "second"], old / "first", lambda: self.replace_with_link(alias, "alias"))
+
+    def test_directories_that_only_came_or_went_during_one_listing_change_nothing(self):
+        # 别的程序随时在建目录、删目录、把自己的链接换到别处：不指向本轮目录就不影响，也不能让核对失败
+        (self.outside / "plain").mkdir()
+        (self.outside / "current").symlink_to(self.outside / "plain", target_is_directory=True)
+
+        def bustle():
+            (self.outside / "created").mkdir()
+            (self.outside / "plain").rename(self.outside / "renamed")
+            self.replace_with_link(self.outside / "current", self.outside / "created")
+        names = [self.outside / directory / leaf for directory in ("plain", "current", "created") for leaf in ("first", "second")]
+        self.assertEqual(self.listed_while(names, self.outside / "plain" / "first", bustle), [])
 
 
 if __name__ == "__main__":

@@ -7,9 +7,9 @@
       "entry": "lib/es/index.js",
       "originalEsSha256": "581dc1255b096691e9f493ddc0d288e21f10039cdb82fa40a3d0ffb88e930351",
       "originalCjsSha256": "90cbd2e7bd0c4e928302c2949ee7755e011b4835b102b1ddd7c00afe5a93b048",
-      "patchedEsSha256": "3d01c872ffadb5a6c5c7fa9bcaaa69aab6c8cbb6e3ecdbfc9798ef56579111f6",
+      "patchedEsSha256": "e92eb7f4204ede3dd0f75b9d143292f4c79f8f2d8d9388ecff6e0923fbeec4c4",
       "patch": "patches/@univerjs__core@1.0.1.patch",
-      "patchSha256": "c5e465928adec6c4aa5d50b84d189cef70aa6491e80d8467a83f288c22d95cd1"
+      "patchSha256": "985470585be8e44ac55fc10b8ba8fda6697f770be36c378cb252a4dc6f2e898e"
     },
     {
       "package": "@univerjs/drawing",
@@ -27,9 +27,9 @@
       "entry": "lib/es/index.js",
       "originalEsSha256": "aae5d4cce8efd1af748463cf8cb51ca5f786a3d94780153f13c78ee35db7463c",
       "originalCjsSha256": "af5abe75660e28e5447f93fd486438c6b6c390b650c2d14c914d4a74d94af1d1",
-      "patchedEsSha256": "b77dd77f856c4a0a07b51b9299cbd8dc5f787339b1fe462a581f4ee892c91c9f",
+      "patchedEsSha256": "53c91dd3fc20c920cbcfb0916d9dc71b369e011fe37678bbd7d5b140ac400700",
       "patch": "patches/@univerjs__drawing-ui@1.0.1.patch",
-      "patchSha256": "8e17039a2d63a576c57c14d210208d49f50aa5f13e5383ae7d88ed414bc42b4f"
+      "patchSha256": "2160ae52a14f09b014bb3cd5d3f79d42078820d96427fef393cf0411d8e0fbb9"
     },
     {
       "package": "@univerjs/engine-render",
@@ -37,9 +37,9 @@
       "entry": "lib/es/index.js",
       "originalEsSha256": "dc320e03d3a2d20453cf47e9f46cdd1317a426a0b62adb283a9e5671d2615da3",
       "originalCjsSha256": "b207f660b32ada04d8aeff67848035bdc6a898eafb2429469f9d17c4f4cd097b",
-      "patchedEsSha256": "c0f4eb700a993ffa628cb0c654de37e2db5905179c084babbb7d920c4d93e42b",
+      "patchedEsSha256": "dde89e2c8d41d09f5192ef49ed3f499fd7779d5e91bf0afa1b882d39a00b33b8",
       "patch": "patches/@univerjs__engine-render@1.0.1.patch",
-      "patchSha256": "b6c784dd99426d003969e191cc20d581f964b33758e332ffbed1ca7f5c2659a1"
+      "patchSha256": "8e29e7fe9b83b3c1c982990b3d275f751dce0050c03b8121b593416bb05d92e6"
     },
     {
       "package": "@univerjs/sheets-drawing",
@@ -47,9 +47,9 @@
       "entry": "lib/es/index.js",
       "originalEsSha256": "97a32a05cf2df41bc07031983b94aaa80a2d2dc194487c2396ae396919ab2283",
       "originalCjsSha256": "d2ed42425cfc47653c5898e466842d6910a586e6a21ffdff8e91a2d7ce661715",
-      "patchedEsSha256": "f795618ee005a679afc2b0c3d0fbeba7017aeb08bdc3ebaad6e9bfa043726ef9",
+      "patchedEsSha256": "f3a6f543f27e12b242eb2f495040b11fe743ee745432a483bd5e25d5d133b5fa",
       "patch": "patches/@univerjs__sheets-drawing@1.0.1.patch",
-      "patchSha256": "0c922020b3889b49303a1721666b474133c198c65d8c2c3278c9900054488155"
+      "patchSha256": "60b4183c7572f76e2a228172fdd056faf632b9225baa8bbcd73a8c4c22f3cbad"
     },
     {
       "package": "@univerjs/sheets-drawing-ui",
@@ -57,9 +57,9 @@
       "entry": "lib/es/index.js",
       "originalEsSha256": "3e2617d336aeed5f61d6cceab17eb45dd4f6349527b4fc2c3986dc678e3a01cc",
       "originalCjsSha256": "418a59d5c78b4ee56022723bebd83c691834a23c36a3db07b4b2985d69d36400",
-      "patchedEsSha256": "a2ff279c8a134656e65977ddf306cddae230f00d7f4c291b508cf22686e090ed",
+      "patchedEsSha256": "b3821d797c9943385814fea1d8c4d8dc9127ea81f124738bdc9b923e48c1e4ce",
       "patch": "patches/@univerjs__sheets-drawing-ui@1.0.1.patch",
-      "patchSha256": "439f805cf2aa79e4346e41aab698516c3b39482c0d3a0ffe816e025f6418722f"
+      "patchSha256": "c8fcc0c7c98521e106bf51e0233884260c3ff4c5757c4321a87ebafe092b4b9b"
     },
     {
       "package": "@univerjs/sheets-formula",
@@ -87,9 +87,9 @@
       "entry": "lib/es/index.js",
       "originalEsSha256": "c7cd8d9902480c0569f25a729ec29ad2d8313c9aaf13ca0045c0e3b6c3e4934e",
       "originalCjsSha256": "04061b654f09c128c21d76e2e93dfdd74a8d4517d0974566dd82d0457d94ccd8",
-      "patchedEsSha256": "8d0f8d4ea0f8d20d48dc76250e1c0c8ed1739f5f00110689bdb53d5709c14568",
+      "patchedEsSha256": "98295936503afc2a74bfdb9d00bd49b93c66c245200d2be2bcc4cce264311c93",
       "patch": "patches/@univerjs__ui@1.0.1.patch",
-      "patchSha256": "30a9dde00bbba594525d18dfcf36e060d3adb7c03c9cf7cba3cffbea187c75a2"
+      "patchSha256": "91f86b1a3e9ad7b0f60372390c0dbfcf1e111122e99c5e114e850924a7c84885"
     }
   ]
 }

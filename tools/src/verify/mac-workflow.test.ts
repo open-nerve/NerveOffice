@@ -12,6 +12,7 @@
 // 除它们之外只有下面核对网络的一步可以带，独立审查 B 的 M-3）。用例、断言与时限不变。
 // M6-P3 S9 起每个 job 开头把虚拟机的网络地址固定住、收尾核对没有断过（需求方 2026-12-25，networkProblems）：托管 Mac 的地址租约只有一小时，
 // 到期时网络真的断开两三秒，正好在联网的用例就失败（M5-P8 第 5 轮、#11、#13、#22）。
+// M6-P6 S7 起 safari job 在探测之前先把 Safari 启动一次（safariWarmProblems）：第一次启动时整台机器会停几秒，会话保护读进程表超过时限就停下探测（#29）。
 import type { Job, Step, Workflow } from './workflow.test-support.ts'
 import { describe, expect, it } from 'vitest'
 import { parse } from 'yaml'
@@ -23,7 +24,7 @@ import { parseWorkflow, PLAYWRIGHT_CONFIG, playwrightBrowsers, runsChecks, stepL
 const WORKFLOW = '.github/workflows/mac.yml'
 const RUNNER = 'macos-26'
 /** 推送触发的分支：当期 Phase 的唯一分支（ADR-026 的 M6 附录：M6 各 Phase 要跑托管 Mac 时改为当期分支） */
-const PHASE_BRANCH = 'm6-p3-input-editing'
+const PHASE_BRANCH = 'm6-p6-closeout'
 /** 开发库的编排：开发机的 pnpm db:up 用它起数据库，托管 Mac 照它的版本与设置提供同一个库 */
 const DEV_COMPOSE = 'deploy/dev/compose.yaml'
 // eslint-disable-next-line no-template-curly-in-string -- GitHub Actions 的表达式原文，不是模板字符串
@@ -72,6 +73,8 @@ const NETWORK_PIN = 'python3 -B tools/test-resources/ci_mac_network.py pin "$RUN
 const NETWORK_CHECK = 'python3 -B tools/test-resources/ci_mac_network.py check "$RUNNER_TEMP/mac-network.json"'
 /** 真实 Safari 的 job（M6-P2 S10 spec §6）：先探测，能跑就跑文字文档的全部几步（M6-P4 S8 起六步） */
 const SAFARI_JOB = 'safari'
+/** 探测之前先把 Safari 启动一次，等这台机器缓过来（ci_mac_safari.py，M6-P6 S7） */
+const SAFARI_WARM = 'python3 -B tools/test-resources/ci_mac_safari.py warm'
 /** E2E 的包：safari:probe、safari:selftest 两个脚本在它的 package.json 里 */
 const E2E_PACKAGE = 'tests/e2e/package.json'
 /** 自检的计划：文字文档的几步是它的 DOC_SELFTEST_STEPS（S10 spec §5） */
@@ -508,6 +511,28 @@ function safariJobProblems(text: string, scripts: Readonly<Record<string, string
   return problems
 }
 
+/**
+ * 先启动一次 Safari（M6-P6 S7）：恰好一步，排在固定网络地址之后、探测之前。不带 if、不带 continue-on-error——机器没有缓过来就停在这里，
+ * 不带着它进受会话保护的探测。别的 job 不启动 Safari。交回不对之处的说明，对时为空
+ */
+function safariWarmProblems(parsed: Workflow): string[] {
+  const problems: string[] = []
+  for (const [id, job] of Object.entries(parsed.jobs)) {
+    if (id !== SAFARI_JOB && job.steps.some(step => (step.run ?? '').includes('ci_mac_safari.py')))
+      problems.push(`${id}：只在 ${SAFARI_JOB} 里启动 Safari`)
+  }
+  const steps = parsed.jobs[SAFARI_JOB]?.steps ?? []
+  const warms = steps.flatMap((step, index) => step.run?.trim() === SAFARI_WARM ? [index] : [])
+  const warm = warms[0]
+  if (warms.length !== 1 || warm === undefined)
+    return [...problems, `要恰好一步先启动一次 Safari（${SAFARI_WARM}），实际 ${warms.length} 步`]
+  if (warm < steps.findIndex(step => step.run?.trim() === NETWORK_PIN) || warm > steps.findIndex(step => e2eScriptOf(step)?.script === 'safari:probe'))
+    problems.push('先启动一次 Safari 要在固定网络地址之后、探测之前')
+  if (steps[warm]?.if !== undefined || steps[warm]?.['continue-on-error'] !== undefined)
+    problems.push('先启动一次 Safari 总是执行、机器没有缓过来就停在这里（不带 if、不带 continue-on-error）')
+  return problems
+}
+
 describe('M5-P8 托管 Mac 的接线：照开发机的方式跑本机完整门禁（DEF-074）', () => {
   it('只由推送本 Phase 的唯一分支与手动触发运行：不随 main 推送、不定时，不改 ci.yml 的原六项', () => {
     expect(workflow.on.push?.branches).toEqual([PHASE_BRANCH])
@@ -800,6 +825,39 @@ describe('M6-P2 S11 托管 Mac 的 WebKit 拆片：跑 WebKit 的 job 记录系�
     }, 'e2e：只在跑 WebKit 的 job 里记录系统进程'],
   ])('改变记录的接线（在内存里改）：%s，核对失败', (_name, change, problem) => {
     expect(processSamplingProblems(changed(change)).join('\n')).toContain(problem)
+  })
+})
+
+describe('M6-P6 S7 托管 Mac 的真实 Safari：探测之前先启动一次', () => {
+  it('safari job 在固定网络地址之后、探测之前先启动一次 Safari；机器没有缓过来就停在这里，别的 job 不启动', () => {
+    expect(safariWarmProblems(workflow)).toEqual([])
+  })
+
+  it.each([
+    ['没有这一步', (parsed: Workflow) => {
+      parsed.jobs.safari!.steps.splice(stepIndex(parsed, 'safari', SAFARI_WARM), 1)
+    }, '要恰好一步先启动一次 Safari'],
+    ['挪到探测之后', (parsed: Workflow) => {
+      const steps = parsed.jobs.safari!.steps
+      const [warm] = steps.splice(stepIndex(parsed, 'safari', SAFARI_WARM), 1)
+      steps.splice(steps.findIndex(step => step.id === 'probe') + 1, 0, warm!)
+    }, '先启动一次 Safari 要在固定网络地址之后、探测之前'],
+    ['挪到最前面，还没有换 python3', (parsed: Workflow) => {
+      const steps = parsed.jobs.safari!.steps
+      const [warm] = steps.splice(stepIndex(parsed, 'safari', SAFARI_WARM), 1)
+      steps.unshift(warm!)
+    }, '先启动一次 Safari 要在固定网络地址之后、探测之前'],
+    ['机器没有缓过来也往下跑', (parsed: Workflow) => {
+      parsed.jobs.safari!.steps[stepIndex(parsed, 'safari', SAFARI_WARM)]!['continue-on-error'] = true
+    }, '先启动一次 Safari 总是执行、机器没有缓过来就停在这里'],
+    ['按条件跳过', (parsed: Workflow) => {
+      parsed.jobs.safari!.steps[stepIndex(parsed, 'safari', SAFARI_WARM)]!.if = 'github.event_name == \'push\''
+    }, '先启动一次 Safari 总是执行、机器没有缓过来就停在这里'],
+    ['别的 job 也启动', (parsed: Workflow) => {
+      parsed.jobs.verify!.steps.push({ name: '先启动一次 Safari', run: SAFARI_WARM })
+    }, 'verify：只在 safari 里启动 Safari'],
+  ])('改变这一步的接线（在内存里改）：%s，核对失败', (_name, change, problem) => {
+    expect(safariWarmProblems(changed(change)).join('\n')).toContain(problem)
   })
 })
 

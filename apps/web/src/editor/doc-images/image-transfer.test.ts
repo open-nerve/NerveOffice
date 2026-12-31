@@ -83,6 +83,12 @@ describe('粘贴', () => {
     expect(paste).not.toHaveBeenCalled()
   })
 
+  it('这一次是“仅保留文本”（按了快捷键）：不当图片收，放给剪贴板服务去说明', () => {
+    const { paste } = watch({ plainText: () => true })
+    expect(send('paste', input, { files: [PNG] })).toEqual({ prevented: false, reached: true })
+    expect(paste).not.toHaveBeenCalled()
+  })
+
   it('阅读时不管粘贴', () => {
     watch({ paste: undefined })
     expect(send('paste', input, { files: [PNG] })).toEqual({ prevented: false, reached: true })

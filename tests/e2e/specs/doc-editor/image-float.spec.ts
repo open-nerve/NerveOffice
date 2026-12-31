@@ -140,7 +140,7 @@ test.describe('US-M6-05 浮动图片的位置与绕排（M6-P4 S10）', { tag: '
     }
   })
 
-  test('US-M6-05 四周型的图片：在一段里拖两次、拖大、按方向键，都落在该在的地方，下面没有字；保存之后重新打开还在原处', async ({ page }) => {
+  test('US-M6-05 四周型的图片：在一段里拖两次、拖大（一步撤销重做）、按方向键，都落在该在的地方，下面没有字；保存之后重新打开还在原处', async ({ page }) => {
     const { documentId, drawingId } = await openWithImage(page, 'float-square', 0)
     await wrapAs(page, drawingId, '四周型')
     expect(await textUnder(page, drawingId), '改成四周型').toBe('')
@@ -162,6 +162,12 @@ test.describe('US-M6-05 浮动图片的位置与绕排（M6-P4 S10）', { tag: '
     await wait(page, QUIET_MS)
     await expectDrawingAt(page, drawingId, small, '左上角不动')
     expect(await textUnder(page, drawingId), '拖大之后').toBe('')
+    const large = await drawingRect(page, drawingId)
+    await undoByShortcut(page)
+    await expect.poll(async () => (await drawingRect(page, drawingId)).width, { message: '撤销一次：回到原来的大小' }).toBeCloseTo(small.width, 0)
+    await redoByShortcut(page)
+    await expect.poll(async () => (await drawingRect(page, drawingId)).width, { message: '重做一次：又拖大了' }).toBeCloseTo(large.width, 0)
+    await wait(page, QUIET_MS)
     await nudge(page, drawingId, 5)
     expect(await textUnder(page, drawingId), '方向键之后').toBe('')
 
@@ -272,6 +278,46 @@ test.describe('US-M6-05 浮动图片的位置与绕排（M6-P4 S10）', { tag: '
       expect(await imagePath(page, drawingId, async () => redoByShortcut(page)), `${label}：重做`).toEqual(moved)
       await wait(page, QUIET_MS)
     }
+  })
+
+  test('US-M6-05 四周型的图片单独占一段、紧挨在表格下面：横着拖、拖大、再拖，都停在松手的地方，下面的字不动；撤销、重做跟着走；保存之后重新打开还在原处', async ({ page }) => {
+    const documentId = await openDoc(page, 'float-alone')
+    const text = await stream(page)
+    const drawingId = docImages(await docSnapshot(page)).find(image => image.layoutType === 0)?.drawingId ?? ''
+    await wrapAs(page, drawingId, '四周型')
+    const image = await drawingRect(page, drawingId)
+    await dragBy(page, drawingId, 60, (await caretPointAt(page, cellAt(text, 8))).y + 45 - image.y, '拖到表格后面')
+    // 它单独在表格后面第一段里，再下面一段写几个字
+    const below = (await stream(page)).length - 2
+    await clickAt(page, below)
+    await page.keyboard.insertText('下面一段')
+    await wait(page, QUIET_MS)
+    const before = await stream(page)
+    expect(before.slice(-9), '前提：图片单独占一段，紧挨在表格下面').toBe('\u000F\b\r下面一段\r\n')
+    const line = (await caretPointAt(page, below)).y
+
+    await dragBy(page, drawingId, 80, 0, '横着拖')
+    await dragBy(page, drawingId, -30, 12, '往左下拖一点')
+    const from = await drawingRect(page, drawingId)
+    await selectImage(page, drawingId)
+    await page.mouse.move(from.x + from.width + 1, from.y + from.height + 1)
+    await page.mouse.down()
+    await page.mouse.move(from.x + from.width + 31, from.y + from.height + 21, { steps: 5 })
+    await page.mouse.up()
+    await expect.poll(async () => Math.round((await drawingRect(page, drawingId)).width), { message: '拖大' }).toBeGreaterThan(Math.round(from.width) + 20)
+    await expectDrawingAt(page, drawingId, from, '拖大：左上角不动')
+    await wait(page, QUIET_MS)
+    expect(await stream(page), '占位留在自己的一段里').toBe(before)
+    expect((await caretPointAt(page, below)).y, '下面的字不动').toBeCloseTo(line, 0)
+    const place = await placeOf(page, drawingId)
+
+    await undoByShortcut(page)
+    await expect.poll(async () => Math.round((await drawingRect(page, drawingId)).width), { message: '撤销拖大' }).toBe(Math.round(from.width))
+    await expectDrawingAt(page, drawingId, from, '撤销拖大')
+    await redoByShortcut(page)
+    await expectPlace(page, drawingId, place, '重做')
+    await expectSavedAndReopened(page, documentId)
+    await expectPlace(page, drawingId, place, '重新打开')
   })
 
   test('US-M6-05 紧挨着表格的图片拖到表格后面、再拖回来：都仍选中，浮动工具栏还在，选区盖着它；接着按方向键挪的是它', async ({ page }) => {

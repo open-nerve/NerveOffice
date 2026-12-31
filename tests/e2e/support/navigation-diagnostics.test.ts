@@ -6,7 +6,7 @@ import { EventEmitter } from 'node:events'
 import { createServer } from 'node:http'
 import { performance } from 'node:perf_hooks'
 import { describe, expect, it, vi } from 'vitest'
-import { gotoWithDiagnostics, NAVIGATION_TIMEOUT_MS, PROBE_REQUEST_ID, probeStatus, SERVER_PROBE_TIMEOUT_MS, ServerProbeTimeout } from './navigation-diagnostics.ts'
+import { gotoWithDiagnostics, NAVIGATION_TIMEOUT_MS, NavigationError, PROBE_REQUEST_ID, probeStatus, SERVER_PROBE_TIMEOUT_MS, ServerProbeTimeout } from './navigation-diagnostics.ts'
 
 const ORIGIN = 'http://127.0.0.1:49297'
 const PROBE_PATH = '/editor.html?crashProbe&outboxProbe'
@@ -188,6 +188,39 @@ describe('gotoWithDiagnostics：限时打开一页，没完成时附上诊断再
     const failed = await failureOf(gotoWithDiagnostics(down.navigable, TARGET, { probe: async () => Promise.reject(refused) }))
     expect(failed.message).toContain('测试进程请求同一地址失败（connect ECONNREFUSED 127.0.0.1:49297，错误码 ECONNREFUSED）')
     expect(failed.message).not.toContain('同一地址 5 秒内也没有回应')
+  })
+})
+
+describe('没有完成的是哪一种（DEF-073 的夹具按它决定要不要再打开一次）', () => {
+  const timedOut = () => Object.assign(new Error(TIMEOUT_MESSAGE), { name: 'TimeoutError' })
+  const kindOf = async (goto: (emit: Emit) => Promise<unknown>, status: number, mainFrameUrl?: string) => {
+    const error = await failureOf(gotoWithDiagnostics(fakePage(goto, { mainFrameUrl }).navigable, TARGET, { probe: async () => status, timeoutMs: 1_000 }))
+    expect(error).toBeInstanceOf(NavigationError)
+    return (error as NavigationError).kind
+  }
+  const requested = async (emit: Emit, ...events: ReadonlyArray<readonly [(typeof LISTENED)[number], unknown]>): Promise<never> => {
+    for (const [event, value] of events)
+      emit(event, value)
+    throw timedOut()
+  }
+
+  it('请求发出去了，没有回应也没有失败，停在 about:blank，服务端此刻回 200：卡住', async () => {
+    expect(await kindOf(async emit => requested(emit, ['request', fakeRequest(PROBE_URL)]), 200)).toBe('stuck')
+  })
+
+  it('浏览器报出失败、或者不是到时限：明确的失败', async () => {
+    const failed = fakeRequest(PROBE_URL, { failure: 'net::ERR_ABORTED' })
+    expect(await kindOf(async emit => requested(emit, ['request', failed], ['requestfailed', failed]), 200)).toBe('failed')
+    expect(await kindOf(async () => Promise.reject(new Error('page.goto: Could not connect to server')), 200)).toBe('failed')
+  })
+
+  it('服务端没有回 200、已经有了回应、没有收到请求、页面不在 about:blank：都不算卡住', async () => {
+    const request = fakeRequest(PROBE_URL)
+    const sent = ['request', request] as const
+    expect(await kindOf(async emit => requested(emit, sent), 503)).toBe('other')
+    expect(await kindOf(async emit => requested(emit, sent, ['response', fakeResponse(request, 200)]), 200)).toBe('other')
+    expect(await kindOf(async emit => requested(emit), 200)).toBe('other')
+    expect(await kindOf(async emit => requested(emit, sent), 200, `${ORIGIN}/login`)).toBe('other')
   })
 })
 

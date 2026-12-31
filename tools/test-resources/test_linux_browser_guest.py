@@ -44,7 +44,8 @@ class GuestTests(unittest.TestCase):
         calls = []; parts = PARTS[browser]
         def execute(args):
             status, cleanup, flaky = outcomes[len(calls)] if len(calls) < len(outcomes) else (0, 'complete', 0)
-            value = full_report(browser, projects=parts[len(calls)][2]); value['stats']['flaky'] = flaky
+            unused, part, projects = parts[len(calls)]
+            value = full_report(browser, projects=projects, part=part); value['stats']['flaky'] = flaky
             calls.append(args)
             results = repo / 'tests/e2e/test-results'; results.mkdir(parents=True)
             (results / 'results.json').write_text(json.dumps(value))

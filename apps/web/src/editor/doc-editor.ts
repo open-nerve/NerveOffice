@@ -54,6 +54,7 @@ import { withDeadline } from './async-tools.ts'
 import { createChangeCounter } from './change-tracking/change-counter.ts'
 import { createCleanupStack } from './cleanup-stack.ts'
 import { watchComposition } from './composition-watch.ts'
+import { installDocBlockHandle } from './doc-block-handle.ts'
 import { installDocContent } from './doc-content.ts'
 import { DocEditorLoadError } from './doc-editor-error.ts'
 import { installDocInputPolicy } from './doc-input/input-policy.ts'
@@ -65,8 +66,8 @@ import { parseDocumentSnapshot } from './document-snapshot.ts'
 import { createEditorUniver, EDITOR_ACCESS_ATTRIBUTE, READY_TIMEOUT_MS } from './editor-instance.ts'
 import { liveAssetPaths } from './images/live-asset-paths.ts'
 import { createPlatformImageIo } from './images/platform-image-io.ts'
-import { closeImagePreview, docLayoutFailed, docMainSelection, docMainViewport, invalidateImageRendering, isDocHiddenInput, keepCaretOnLateFind } from './internal-api/common-ui.ts'
-import { clearDocInsertPosition, createResourceLoadGuard, peekDocInsertPosition } from './internal-api/common.ts'
+import { closeImagePreview, docImageCropOpen, docLayoutFailed, docMainSelection, docMainViewport, docTextSelections, invalidateImageRendering, isDocHiddenInput, keepCaretOnLateFind } from './internal-api/common-ui.ts'
+import { clearDocInsertPosition, createResourceLoadGuard, docCellsSelected, peekDocInsertPosition } from './internal-api/common.ts'
 import { watchLifecycle } from './lifecycle-watch.ts'
 import { watchPanelDebounces } from './panel-debounce-watch.ts'
 import { installDocAnchorDelete } from './profile/doc-anchor-delete.ts'
@@ -165,7 +166,7 @@ interface MountedDocEditor {
   readonly openCheck: OpenCheck
   /** 输入策略（只在编辑时装）与内容进来的几条路：收尾输入用 */
   readonly inputPolicy: Pick<DocInputPolicy, 'settle'> | undefined
-  readonly content: Pick<DocContent, 'cancel'>
+  readonly content: Pick<DocContent, 'settle'>
 }
 
 function createDocument(univerAPI: FUniver, snapshot: DocumentSnapshot): FDocument {
@@ -290,14 +291,15 @@ async function mount(options: CreateDocEditorOptions, snapshot: DocumentSnapshot
   const guards = installDocEntryGuards(univerAPI, { access, notify: message => univerAPI.showMessage({ content: message }) })
   cleanup.defer(() => guards.dispose())
   // 表格守卫（profile/doc-table-guards.ts，M6-P3 S4 spec §4.3）：只在编辑时装，紧接着入口守卫订阅（入口守卫已取消的不再判）。判定时现读正文
-  // （文档建好之前为 undefined，放行）、正文里的主选区与段落菜单设下的插入位置（只看不取）；取消之后同样经 Facade 的提示说明；拖动图片被取消时
-  // 请 SDK 重画图片，图片回到原处
+  // （文档建好之前为 undefined，放行）、正文里的主选区、段落菜单设下的插入位置（只看不取）与图片的裁剪框开着没有；取消之后同样经 Facade 的提示说明；
+  // 拖动图片被取消时请 SDK 重画图片，图片回到原处
   if (access === 'edit') {
     const tableGuards = installDocTableGuards(univerAPI, {
       unitId: snapshot.unitId,
       body,
       selectionStart: () => docMainSelection(univer, snapshot.unitId)?.start,
       insertPosition: { peek: () => peekDocInsertPosition(univer, snapshot.unitId), clear: () => clearDocInsertPosition(univer) },
+      cropping: drawingId => docImageCropOpen(univer, snapshot.unitId, [drawingId]),
       notify: message => univerAPI.showMessage({ content: message }),
       redrawDrawings,
     })
@@ -379,13 +381,18 @@ async function mount(options: CreateDocEditorOptions, snapshot: DocumentSnapshot
         fDocument.setSelection(start, end)
       },
     }))
+    // 段落与表格左侧的把手（M6-P6）：菜单里选的命令落在把手对着的那一块上，不看光标在哪里
+    cleanup.defer(installDocBlockHandle(univer, univerAPI, { unitId: snapshot.unitId, body }))
   }
   // 输入策略接上文档（S3 spec §6.2）：`/` 的接管现读正文与正文里的主选区，经 Facade 按命令的 id 执行
-  // （入口守卫与只读防火墙照常看得到）。选区不折叠时照键入换掉整个选区（S3 独立审查 M-1）：参数按现读的正文、主选区、文档样式与主题算
+  // （入口守卫与只读防火墙照常看得到）。选中了内容时照键入换掉整个选区（S3 独立审查 M-1）：参数按现读的正文、主选区、文档样式与主题算
   // （replace-selection.ts），同样经 Facade 执行
   inputPolicy?.connect({
     dataStream: () => body()?.dataStream,
-    selection: () => docMainSelection(univer, snapshot.unitId),
+    selection: () => {
+      const selection = docMainSelection(univer, snapshot.unitId)
+      return selection === undefined ? undefined : { ...selection, more: docTextSelections(univer, snapshot.unitId).length > 1 || docCellsSelected(univer, snapshot.unitId) }
+    },
     execute: async (id, params) => univerAPI.executeCommand(id, params),
     replaceSelection: async (text) => {
       const selection = docMainSelection(univer, snapshot.unitId)
@@ -407,6 +414,7 @@ async function mount(options: CreateDocEditorOptions, snapshot: DocumentSnapshot
   // 排不出来时画面是一片空白，页头却写着已保存、还能进入编辑：当作加载失败，页面给出从历史恢复的入口
   if (docLayoutFailed(univer, snapshot.unitId))
     throw new DocEditorLoadError('layout-failed', '文档排不出来')
+  content.rendered()
   // 就绪时清空本文档的撤销栈（以只读创建时本来就空，照样清一次）
   readOnly?.clearUndoStack()
   // 就绪之后再核对一次 hook 集合与这之前记下的加载问题：防 SDK 把注册挪到更晚
@@ -505,7 +513,7 @@ export async function createDocEditor(options: CreateDocEditorOptions): Promise<
       if (disposed)
         return
       inputPolicy?.settle()
-      content.cancel()
+      content.settle()
     },
     capture() {
       if (disposed)

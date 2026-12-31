@@ -1,5 +1,5 @@
 diff --git a/lib/cjs/index.js b/lib/cjs/index.js
-index b83e29f9daeb5c89bdaf4bc4c750270ccc38b218..38c3c4ebb0025ab096407a275986f44c1cbf5918 100644
+index b83e29f9daeb5c89bdaf4bc4c750270ccc38b218..26ee550293454443ad9392b4259837c32a078327 100644
 --- a/lib/cjs/index.js
 +++ b/lib/cjs/index.js
 @@ -188,7 +188,16 @@ let DataValidationRejectInputController = class DataValidationRejectInputControl
@@ -134,7 +134,7 @@ index b83e29f9daeb5c89bdaf4bc4c750270ccc38b218..38c3c4ebb0025ab096407a275986f44c
  function getSheetIdByName(univerInstanceService, unitId, name) {
  	var _univerInstanceServic2;
  	if (unitId) {
-@@ -2954,6 +3055,7 @@ function DataValidationDetail() {
+@@ -2954,12 +3055,14 @@ function DataValidationDetail() {
  function DataValidationDetailInner(props) {
  	var _validators$sort;
  	const [key, setKey] = (0, react.useState)(0);
@@ -142,7 +142,14 @@ index b83e29f9daeb5c89bdaf4bc4c750270ccc38b218..38c3c4ebb0025ab096407a275986f44c
  	const dataValidationPanelService = (0, _univerjs_ui.useDependency)(DataValidationPanelService);
  	const { unitId, subUnitId, rule } = props.activeRuleInfo;
  	const ruleId = rule.uid;
-@@ -2968,13 +3070,89 @@ function DataValidationDetailInner(props) {
+ 	const validatorService = (0, _univerjs_ui.useDependency)(_univerjs_data_validation.DataValidatorRegistryService);
+ 	const univerInstanceService = (0, _univerjs_ui.useDependency)(_univerjs_core.IUniverInstanceService);
+ 	const componentManager = (0, _univerjs_ui.useDependency)(_univerjs_ui.ComponentManager);
++	const contextService = (0, _univerjs_ui.useDependency)(_univerjs_core.IContextService);
+ 	const commandService = (0, _univerjs_ui.useDependency)(_univerjs_core.ICommandService);
+ 	const dataValidationModel = (0, _univerjs_ui.useDependency)(_univerjs_data_validation.DataValidationModel);
+ 	const localeService = (0, _univerjs_ui.useDependency)(_univerjs_core.LocaleService);
+@@ -2968,13 +3071,98 @@ function DataValidationDetailInner(props) {
  	const [localRule, setLocalRule] = (0, react.useState)(rule);
  	const validator = validatorService.getValidatorItem(localRule.type);
  	const [showError, setShowError] = (0, react.useState)(false);
@@ -201,11 +208,19 @@ index b83e29f9daeb5c89bdaf4bc4c750270ccc38b218..38c3c4ebb0025ab096407a275986f44c
 +		const closed = dataValidationPanelService.open$.subscribe((isOpen) => {
 +			if (!isOpen) debounceExecute.flush();
 +		});
++		// UR-138。按 core 选择历史的规则，在命令开始时区分本工作簿与编辑框。
++		// 同一次执行的前后通知共用一个对象。结束时焦点可能已变，不再按当时的焦点重判。
++		const workbookHistory = new WeakSet();
 +		const before = commandService.beforeCommandExecuted((info) => {
-+			if ((info.id === _univerjs_core.UndoCommand.id || info.id === _univerjs_core.RedoCommand.id) && univerInstanceService.getFocusedUnit()?.getUnitId() === unitId) {
-+				debounceExecute.cancel();
-+				reportUncommitted(false);
-+			}
++			if (info.id !== _univerjs_core.UndoCommand.id && info.id !== _univerjs_core.RedoCommand.id) return;
++			if (univerInstanceService.getFocusedUnit()?.getUnitId() !== unitId) return;
++			if (contextService.getContextValue(_univerjs_core.FOCUSING_SHEET) && contextService.getContextValue(_univerjs_core.EDITOR_ACTIVATED)) return;
++			workbookHistory.add(info);
++			debounceExecute.cancel();
++			reportUncommitted(false);
++		});
++		const after = commandService.onCommandExecuted((info) => {
++			if (workbookHistory.delete(info)) syncRule(true);
 +		});
 +		const removed = dataValidationModel.ruleChange$.subscribe((change) => {
 +			if (change.type === "remove" && change.unitId === unitId && change.subUnitId === subUnitId && change.rule.uid === ruleId) {
@@ -216,6 +231,7 @@ index b83e29f9daeb5c89bdaf4bc4c750270ccc38b218..38c3c4ebb0025ab096407a275986f44c
 +		return () => {
 +			closed.unsubscribe();
 +			before.dispose();
++			after.dispose();
 +			removed.unsubscribe();
 +			try {
 +				debounceExecute.flush(true);
@@ -223,7 +239,7 @@ index b83e29f9daeb5c89bdaf4bc4c750270ccc38b218..38c3c4ebb0025ab096407a275986f44c
 +				debounceExecute.cancel();
 +			}
 +		};
-+	}, [commandService, univerInstanceService, dataValidationModel, dataValidationPanelService, debounceExecute, unitId, subUnitId, ruleId]);
++	}, [commandService, contextService, univerInstanceService, dataValidationModel, dataValidationPanelService, debounceExecute, unitId, subUnitId, ruleId, syncRule, reportUncommitted]);
 +	// M5-P7（M5R-I-05）：卸载时撤下仍报告着的未提交（上面的最后一次提交已经同步报告过的，这里不重复）
 +	(0, react.useEffect)(() => () => {
 +		if (!reportedUncommitted.current) return;
@@ -233,12 +249,13 @@ index b83e29f9daeb5c89bdaf4bc4c750270ccc38b218..38c3c4ebb0025ab096407a275986f44c
  	const [isRangeError, setIsRangeError] = (0, react.useState)(false);
  	const [isFocusRangeSelector, setIsFocusRangeSelector] = (0, react.useState)(false);
  	const rangeSelectorInstance = (0, react.useRef)(null);
-@@ -2986,35 +3164,11 @@ function DataValidationDetailInner(props) {
+@@ -2985,36 +3173,6 @@ function DataValidationDetailInner(props) {
+ 			if (currentSelection) sheetSelectionService.setSelections([currentSelection]);
  		};
  	}, [sheetSelectionService]);
- 	(0, react.useEffect)(() => {
+-	(0, react.useEffect)(() => {
 -		let timer;
- 		const disposable = commandService.onCommandExecuted((commandInfo) => {
+-		const disposable = commandService.onCommandExecuted((commandInfo) => {
 -			if (commandInfo.id === _univerjs_core.UndoCommand.id || commandInfo.id === _univerjs_core.RedoCommand.id) {
 -				if (timer !== void 0) clearTimeout(timer);
 -				timer = setTimeout(() => {
@@ -254,8 +271,7 @@ index b83e29f9daeb5c89bdaf4bc4c750270ccc38b218..38c3c4ebb0025ab096407a275986f44c
 -					}
 -				}, 20);
 -			}
-+			if ((commandInfo.id === _univerjs_core.UndoCommand.id || commandInfo.id === _univerjs_core.RedoCommand.id) && univerInstanceService.getFocusedUnit()?.getUnitId() === unitId) syncRule(true);
- 		});
+-		});
 -		return () => {
 -			disposable.dispose();
 -			if (timer !== void 0) clearTimeout(timer);
@@ -267,12 +283,10 @@ index b83e29f9daeb5c89bdaf4bc4c750270ccc38b218..38c3c4ebb0025ab096407a275986f44c
 -		subUnitId,
 -		unitId
 -	]);
-+		return () => disposable.dispose();
-+	}, [commandService, univerInstanceService, unitId, syncRule]);
  	const handleUpdateRuleRanges = (0, _univerjs_ui.useEvent)((rangeText) => {
  		const unitRanges = rangeText.split(",").filter(Boolean).map(_univerjs_engine_formula.deserializeRangeWithSheet).map((unitRange) => {
  			const sheetName = unitRange.sheetName;
-@@ -3030,14 +3184,14 @@ function DataValidationDetailInner(props) {
+@@ -3030,14 +3188,14 @@ function DataValidationDetailInner(props) {
  				sheetId: ""
  			};
  		});
@@ -294,7 +308,7 @@ index b83e29f9daeb5c89bdaf4bc4c750270ccc38b218..38c3c4ebb0025ab096407a275986f44c
  		const params = {
  			unitId,
  			subUnitId,
-@@ -3045,8 +3199,9 @@ function DataValidationDetailInner(props) {
+@@ -3045,8 +3203,9 @@ function DataValidationDetailInner(props) {
  			ranges
  		};
  		debounceExecute(_univerjs_sheets_data_validation.UpdateSheetDataValidationRangeCommand.id, params);
@@ -305,7 +319,7 @@ index b83e29f9daeb5c89bdaf4bc4c750270ccc38b218..38c3c4ebb0025ab096407a275986f44c
  	if (!validator) return null;
  	const operators = validator.operators;
  	const operatorNames = validator.operatorNames;
-@@ -3058,31 +3213,30 @@ function DataValidationDetailInner(props) {
+@@ -3058,31 +3217,30 @@ function DataValidationDetailInner(props) {
  		});
  	};
  	const handleOk = () => {
@@ -349,7 +363,7 @@ index b83e29f9daeb5c89bdaf4bc4c750270ccc38b218..38c3c4ebb0025ab096407a275986f44c
  		await commandService.executeCommand(_univerjs_sheets_data_validation.RemoveSheetDataValidationCommand.id, {
  			ruleId,
  			unitId,
-@@ -3091,16 +3245,13 @@ function DataValidationDetailInner(props) {
+@@ -3091,16 +3249,13 @@ function DataValidationDetailInner(props) {
  		dataValidationPanelService.setActiveRule(null);
  		goBackActiveRuleSheet();
  	};
@@ -370,7 +384,7 @@ index b83e29f9daeb5c89bdaf4bc4c750270ccc38b218..38c3c4ebb0025ab096407a275986f44c
  		const operators = validator.operators;
  		const rule = dataValidationModel.getRuleById(unitId, subUnitId, ruleId);
  		const newRule = newType === (rule === null || rule === void 0 ? void 0 : rule.type) || newType.includes("list") && (rule === null || rule === void 0 ? void 0 : rule.type.includes("list")) ? {
-@@ -3125,10 +3276,7 @@ function DataValidationDetailInner(props) {
+@@ -3125,10 +3280,7 @@ function DataValidationDetailInner(props) {
  	const options = (0, _univerjs_data_validation.getRuleOptions)(localRule);
  	const handleUpdateRuleOptions = (newOptions) => {
  		if ((0, _univerjs_core.shallowEqual)(newOptions, (0, _univerjs_data_validation.getRuleOptions)(localRule))) return;
@@ -382,7 +396,7 @@ index b83e29f9daeb5c89bdaf4bc4c750270ccc38b218..38c3c4ebb0025ab096407a275986f44c
  		debounceExecute(_univerjs_sheets_data_validation.UpdateSheetDataValidationOptionsCommand.id, {
  			unitId,
  			subUnitId,
-@@ -3139,6 +3287,7 @@ function DataValidationDetailInner(props) {
+@@ -3139,6 +3291,7 @@ function DataValidationDetailInner(props) {
  	const shouldHideFormula = operators.length && !localRule.operator;
  	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
  		"data-u-comp": "data-validation-detail",
@@ -390,7 +404,7 @@ index b83e29f9daeb5c89bdaf4bc4c750270ccc38b218..38c3c4ebb0025ab096407a275986f44c
  		className: "univer-py-2",
  		children: [
  			/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_univerjs_design.FormLayout, {
-@@ -3159,7 +3308,7 @@ function DataValidationDetailInner(props) {
+@@ -3159,7 +3312,7 @@ function DataValidationDetailInner(props) {
  						if (!focusing && str && ((_rangeSelectorInstanc4 = rangeSelectorInstance.current) === null || _rangeSelectorInstanc4 === void 0 ? void 0 : _rangeSelectorInstanc4.verify())) handleUpdateRuleRanges(str);
  					},
  					onVerify: (isValid) => setIsRangeError(!isValid)
@@ -399,7 +413,7 @@ index b83e29f9daeb5c89bdaf4bc4c750270ccc38b218..38c3c4ebb0025ab096407a275986f44c
  			}),
  			/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_univerjs_design.FormLayout, {
  				label: localeService.t("sheets-data-validation-ui.panel.type"),
-@@ -3186,10 +3335,7 @@ function DataValidationDetailInner(props) {
+@@ -3186,10 +3339,7 @@ function DataValidationDetailInner(props) {
  						label: operatorNames[i]
  					}))],
  					onChange: (operator) => {
@@ -411,7 +425,7 @@ index b83e29f9daeb5c89bdaf4bc4c750270ccc38b218..38c3c4ebb0025ab096407a275986f44c
  					}
  				})
  			}) : null,
-@@ -3199,12 +3345,7 @@ function DataValidationDetailInner(props) {
+@@ -3199,12 +3349,7 @@ function DataValidationDetailInner(props) {
  					formula1: localRule.formula1,
  					formula2: localRule.formula2
  				},
@@ -425,7 +439,7 @@ index b83e29f9daeb5c89bdaf4bc4c750270ccc38b218..38c3c4ebb0025ab096407a275986f44c
  				showError,
  				validResult: validator.validatorFormula(localRule, unitId, subUnitId),
  				unitId,
-@@ -3214,7 +3355,6 @@ function DataValidationDetailInner(props) {
+@@ -3214,7 +3359,6 @@ function DataValidationDetailInner(props) {
  			/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_univerjs_design.FormLayout, { children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_univerjs_design.Checkbox, {
  				checked: localRule.allowBlank ?? true,
  				onChange: () => handleUpdateRuleSetting({
@@ -434,13 +448,13 @@ index b83e29f9daeb5c89bdaf4bc4c750270ccc38b218..38c3c4ebb0025ab096407a275986f44c
  				}),
  				children: localeService.t("sheets-data-validation-ui.panel.allowBlank")
 diff --git a/lib/es/index.js b/lib/es/index.js
-index 7a8c141a85f0d6852236acba1090f332a9a1b5b5..22babc429e9fa4baa8e1f5a7c3d8bf20d3726753 100644
+index 7a8c141a85f0d6852236acba1090f332a9a1b5b5..1da4179fff5428cdf59af2bbafabb853e5ea3909 100644
 --- a/lib/es/index.js
 +++ b/lib/es/index.js
 @@ -1,5 +1,5 @@
  import { ComponentManager, IDialogService, IMenuManagerService, ISidebarService, IconManager, KeyCode, MenuItemType, RibbonDataGroup, RibbonInsertGroup, UniverMobileUIPlugin, getMenuHiddenObservable, useDependency, useEvent, useObservable, useSidebarClick } from "@univerjs/ui";
 -import { CellValueType, ColorKit, CommandType, DEFAULT_STYLES, DataValidationErrorStyle, DataValidationRenderMode, DataValidationStatus, DataValidationType, DateSystem, DependentOn, Disposable, DisposableCollection, HorizontalAlign, ICommandService, IConfigService, IUniverInstanceService, Inject, Injector, InterceptorEffectEnum, LocaleService, Optional, Plugin, Rectangle, RedoCommand, RxDisposable, ThemeService, UndoCommand, UniverInstanceType, VerticalAlign, WrapStrategy, bufferDebounceTime, dateKit, debounce, excelDateTimePartsToSerial, excelSerialToDateTimeParts, generateRandomId, getIntersectRange, isFormulaString, isUnitRangesEqual, merge, numfmt, sequenceExecute, shallowEqual, toDisposable } from "@univerjs/core";
-+import { CellValueType, ColorKit, CommandType, DEFAULT_STYLES, DataValidationErrorStyle, DataValidationRenderMode, DataValidationStatus, DataValidationType, DateSystem, DependentOn, Disposable, DisposableCollection, HorizontalAlign, ICommandService, IConfigService, IUniverInstanceService, Inject, Injector, InterceptorEffectEnum, LocaleService, Optional, Plugin, Rectangle, RedoCommand, RxDisposable, ThemeService, UndoCommand, UniverInstanceType, VerticalAlign, WrapStrategy, bufferDebounceTime, dateKit, debounce, excelDateTimePartsToSerial, excelSerialToDateTimeParts, generateRandomId, getIntersectRange, isFormulaString, isUnitRangesEqual, isValidRange, merge, numfmt, sequenceExecute, shallowEqual, toDisposable } from "@univerjs/core";
++import { CellValueType, ColorKit, CommandType, DEFAULT_STYLES, DataValidationErrorStyle, DataValidationRenderMode, DataValidationStatus, DataValidationType, DateSystem, DependentOn, Disposable, DisposableCollection, HorizontalAlign, ICommandService, IConfigService, IContextService, EDITOR_ACTIVATED, FOCUSING_SHEET, IUniverInstanceService, Inject, Injector, InterceptorEffectEnum, LocaleService, Optional, Plugin, Rectangle, RedoCommand, RxDisposable, ThemeService, UndoCommand, UniverInstanceType, VerticalAlign, WrapStrategy, bufferDebounceTime, dateKit, debounce, excelDateTimePartsToSerial, excelSerialToDateTimeParts, generateRandomId, getIntersectRange, isFormulaString, isUnitRangesEqual, isValidRange, merge, numfmt, sequenceExecute, shallowEqual, toDisposable } from "@univerjs/core";
  import { AUTO_FILL_APPLY_TYPE, AutoFillTools, IAutoFillService, INTERCEPTOR_POINT, InterceptCellContentPriority, RangeProtectionPermissionEditPoint, SetRangeValuesCommand, SetWorksheetActiveOperation, SheetInterceptorService, SheetPermissionCheckController, SheetsSelectionsService, UniverSheetsPlugin, VALIDATE_CELL, WorkbookEditablePermission, WorksheetEditPermission, WorksheetSetCellStylePermission, checkRangesEditablePermission, deserializeListOptions, getSheetCommandTarget, rangeToDiscreteRange, serializeListOptions } from "@univerjs/sheets";
  import { AddSheetDataValidationCommand, BASE_FORMULA_INPUT_NAME, CHECKBOX_FORMULA_1, CHECKBOX_FORMULA_2, CHECKBOX_FORMULA_INPUT_NAME, CUSTOM_FORMULA_INPUT_NAME, ClearRangeDataValidationCommand, DATA_VALIDATION_PLUGIN_NAME, DataValidationCacheService, DataValidationFormulaController, DataValidationFormulaService, LIST_FORMULA_INPUT_NAME, RemoveSheetAllDataValidationCommand, RemoveSheetDataValidationCommand, SheetDataValidationModel, SheetsDataValidationValidatorService, UniverSheetsDataValidationPlugin, UpdateSheetDataValidationOptionsCommand, UpdateSheetDataValidationRangeCommand, UpdateSheetDataValidationSettingCommand, createDefaultNewRule, getCellValueOrigin, getDataValidationCellValue, getDataValidationDiffMutations, getFormulaResult, isLegalFormulaResult, transformCheckboxValue } from "@univerjs/sheets-data-validation";
  import { DataValidationModel, DataValidatorDropdownType, DataValidatorRegistryScope, DataValidatorRegistryService, TWO_FORMULA_OPERATOR_COUNT, UniverDataValidationPlugin, getRuleOptions, getRuleSetting } from "@univerjs/data-validation";
@@ -576,7 +590,7 @@ index 7a8c141a85f0d6852236acba1090f332a9a1b5b5..22babc429e9fa4baa8e1f5a7c3d8bf20
  function getSheetIdByName(univerInstanceService, unitId, name) {
  	var _univerInstanceServic2;
  	if (unitId) {
-@@ -2953,6 +3054,7 @@ function DataValidationDetail() {
+@@ -2953,12 +3054,14 @@ function DataValidationDetail() {
  function DataValidationDetailInner(props) {
  	var _validators$sort;
  	const [key, setKey] = useState(0);
@@ -584,7 +598,14 @@ index 7a8c141a85f0d6852236acba1090f332a9a1b5b5..22babc429e9fa4baa8e1f5a7c3d8bf20
  	const dataValidationPanelService = useDependency(DataValidationPanelService);
  	const { unitId, subUnitId, rule } = props.activeRuleInfo;
  	const ruleId = rule.uid;
-@@ -2967,13 +3069,89 @@ function DataValidationDetailInner(props) {
+ 	const validatorService = useDependency(DataValidatorRegistryService);
+ 	const univerInstanceService = useDependency(IUniverInstanceService);
+ 	const componentManager = useDependency(ComponentManager);
++	const contextService = useDependency(IContextService);
+ 	const commandService = useDependency(ICommandService);
+ 	const dataValidationModel = useDependency(DataValidationModel);
+ 	const localeService = useDependency(LocaleService);
+@@ -2967,13 +3070,98 @@ function DataValidationDetailInner(props) {
  	const [localRule, setLocalRule] = useState(rule);
  	const validator = validatorService.getValidatorItem(localRule.type);
  	const [showError, setShowError] = useState(false);
@@ -643,11 +664,19 @@ index 7a8c141a85f0d6852236acba1090f332a9a1b5b5..22babc429e9fa4baa8e1f5a7c3d8bf20
 +		const closed = dataValidationPanelService.open$.subscribe((isOpen) => {
 +			if (!isOpen) debounceExecute.flush();
 +		});
++		// UR-138。按 core 选择历史的规则，在命令开始时区分本工作簿与编辑框。
++		// 同一次执行的前后通知共用一个对象。结束时焦点可能已变，不再按当时的焦点重判。
++		const workbookHistory = new WeakSet();
 +		const before = commandService.beforeCommandExecuted((info) => {
-+			if ((info.id === UndoCommand.id || info.id === RedoCommand.id) && univerInstanceService.getFocusedUnit()?.getUnitId() === unitId) {
-+				debounceExecute.cancel();
-+				reportUncommitted(false);
-+			}
++			if (info.id !== UndoCommand.id && info.id !== RedoCommand.id) return;
++			if (univerInstanceService.getFocusedUnit()?.getUnitId() !== unitId) return;
++			if (contextService.getContextValue(FOCUSING_SHEET) && contextService.getContextValue(EDITOR_ACTIVATED)) return;
++			workbookHistory.add(info);
++			debounceExecute.cancel();
++			reportUncommitted(false);
++		});
++		const after = commandService.onCommandExecuted((info) => {
++			if (workbookHistory.delete(info)) syncRule(true);
 +		});
 +		const removed = dataValidationModel.ruleChange$.subscribe((change) => {
 +			if (change.type === "remove" && change.unitId === unitId && change.subUnitId === subUnitId && change.rule.uid === ruleId) {
@@ -658,6 +687,7 @@ index 7a8c141a85f0d6852236acba1090f332a9a1b5b5..22babc429e9fa4baa8e1f5a7c3d8bf20
 +		return () => {
 +			closed.unsubscribe();
 +			before.dispose();
++			after.dispose();
 +			removed.unsubscribe();
 +			try {
 +				debounceExecute.flush(true);
@@ -665,7 +695,7 @@ index 7a8c141a85f0d6852236acba1090f332a9a1b5b5..22babc429e9fa4baa8e1f5a7c3d8bf20
 +				debounceExecute.cancel();
 +			}
 +		};
-+	}, [commandService, univerInstanceService, dataValidationModel, dataValidationPanelService, debounceExecute, unitId, subUnitId, ruleId]);
++	}, [commandService, contextService, univerInstanceService, dataValidationModel, dataValidationPanelService, debounceExecute, unitId, subUnitId, ruleId, syncRule, reportUncommitted]);
 +	// M5-P7（M5R-I-05）：卸载时撤下仍报告着的未提交（上面的最后一次提交已经同步报告过的，这里不重复）
 +	useEffect(() => () => {
 +		if (!reportedUncommitted.current) return;
@@ -675,12 +705,13 @@ index 7a8c141a85f0d6852236acba1090f332a9a1b5b5..22babc429e9fa4baa8e1f5a7c3d8bf20
  	const [isRangeError, setIsRangeError] = useState(false);
  	const [isFocusRangeSelector, setIsFocusRangeSelector] = useState(false);
  	const rangeSelectorInstance = useRef(null);
-@@ -2985,35 +3163,11 @@ function DataValidationDetailInner(props) {
+@@ -2984,36 +3172,6 @@ function DataValidationDetailInner(props) {
+ 			if (currentSelection) sheetSelectionService.setSelections([currentSelection]);
  		};
  	}, [sheetSelectionService]);
- 	useEffect(() => {
+-	useEffect(() => {
 -		let timer;
- 		const disposable = commandService.onCommandExecuted((commandInfo) => {
+-		const disposable = commandService.onCommandExecuted((commandInfo) => {
 -			if (commandInfo.id === UndoCommand.id || commandInfo.id === RedoCommand.id) {
 -				if (timer !== void 0) clearTimeout(timer);
 -				timer = setTimeout(() => {
@@ -696,8 +727,7 @@ index 7a8c141a85f0d6852236acba1090f332a9a1b5b5..22babc429e9fa4baa8e1f5a7c3d8bf20
 -					}
 -				}, 20);
 -			}
-+			if ((commandInfo.id === UndoCommand.id || commandInfo.id === RedoCommand.id) && univerInstanceService.getFocusedUnit()?.getUnitId() === unitId) syncRule(true);
- 		});
+-		});
 -		return () => {
 -			disposable.dispose();
 -			if (timer !== void 0) clearTimeout(timer);
@@ -709,12 +739,10 @@ index 7a8c141a85f0d6852236acba1090f332a9a1b5b5..22babc429e9fa4baa8e1f5a7c3d8bf20
 -		subUnitId,
 -		unitId
 -	]);
-+		return () => disposable.dispose();
-+	}, [commandService, univerInstanceService, unitId, syncRule]);
  	const handleUpdateRuleRanges = useEvent((rangeText) => {
  		const unitRanges = rangeText.split(",").filter(Boolean).map(deserializeRangeWithSheet).map((unitRange) => {
  			const sheetName = unitRange.sheetName;
-@@ -3029,14 +3183,14 @@ function DataValidationDetailInner(props) {
+@@ -3029,14 +3187,14 @@ function DataValidationDetailInner(props) {
  				sheetId: ""
  			};
  		});
@@ -736,7 +764,7 @@ index 7a8c141a85f0d6852236acba1090f332a9a1b5b5..22babc429e9fa4baa8e1f5a7c3d8bf20
  		const params = {
  			unitId,
  			subUnitId,
-@@ -3044,8 +3198,9 @@ function DataValidationDetailInner(props) {
+@@ -3044,8 +3202,9 @@ function DataValidationDetailInner(props) {
  			ranges
  		};
  		debounceExecute(UpdateSheetDataValidationRangeCommand.id, params);
@@ -747,7 +775,7 @@ index 7a8c141a85f0d6852236acba1090f332a9a1b5b5..22babc429e9fa4baa8e1f5a7c3d8bf20
  	if (!validator) return null;
  	const operators = validator.operators;
  	const operatorNames = validator.operatorNames;
-@@ -3057,31 +3212,30 @@ function DataValidationDetailInner(props) {
+@@ -3057,31 +3216,30 @@ function DataValidationDetailInner(props) {
  		});
  	};
  	const handleOk = () => {
@@ -791,7 +819,7 @@ index 7a8c141a85f0d6852236acba1090f332a9a1b5b5..22babc429e9fa4baa8e1f5a7c3d8bf20
  		await commandService.executeCommand(RemoveSheetDataValidationCommand.id, {
  			ruleId,
  			unitId,
-@@ -3090,16 +3244,13 @@ function DataValidationDetailInner(props) {
+@@ -3090,16 +3248,13 @@ function DataValidationDetailInner(props) {
  		dataValidationPanelService.setActiveRule(null);
  		goBackActiveRuleSheet();
  	};
@@ -812,7 +840,7 @@ index 7a8c141a85f0d6852236acba1090f332a9a1b5b5..22babc429e9fa4baa8e1f5a7c3d8bf20
  		const operators = validator.operators;
  		const rule = dataValidationModel.getRuleById(unitId, subUnitId, ruleId);
  		const newRule = newType === (rule === null || rule === void 0 ? void 0 : rule.type) || newType.includes("list") && (rule === null || rule === void 0 ? void 0 : rule.type.includes("list")) ? {
-@@ -3124,10 +3275,7 @@ function DataValidationDetailInner(props) {
+@@ -3124,10 +3279,7 @@ function DataValidationDetailInner(props) {
  	const options = getRuleOptions(localRule);
  	const handleUpdateRuleOptions = (newOptions) => {
  		if (shallowEqual(newOptions, getRuleOptions(localRule))) return;
@@ -824,7 +852,7 @@ index 7a8c141a85f0d6852236acba1090f332a9a1b5b5..22babc429e9fa4baa8e1f5a7c3d8bf20
  		debounceExecute(UpdateSheetDataValidationOptionsCommand.id, {
  			unitId,
  			subUnitId,
-@@ -3138,6 +3286,7 @@ function DataValidationDetailInner(props) {
+@@ -3138,6 +3290,7 @@ function DataValidationDetailInner(props) {
  	const shouldHideFormula = operators.length && !localRule.operator;
  	return /* @__PURE__ */ jsxs("div", {
  		"data-u-comp": "data-validation-detail",
@@ -832,7 +860,7 @@ index 7a8c141a85f0d6852236acba1090f332a9a1b5b5..22babc429e9fa4baa8e1f5a7c3d8bf20
  		className: "univer-py-2",
  		children: [
  			/* @__PURE__ */ jsx(FormLayout, {
-@@ -3158,7 +3307,7 @@ function DataValidationDetailInner(props) {
+@@ -3158,7 +3311,7 @@ function DataValidationDetailInner(props) {
  						if (!focusing && str && ((_rangeSelectorInstanc4 = rangeSelectorInstance.current) === null || _rangeSelectorInstanc4 === void 0 ? void 0 : _rangeSelectorInstanc4.verify())) handleUpdateRuleRanges(str);
  					},
  					onVerify: (isValid) => setIsRangeError(!isValid)
@@ -841,7 +869,7 @@ index 7a8c141a85f0d6852236acba1090f332a9a1b5b5..22babc429e9fa4baa8e1f5a7c3d8bf20
  			}),
  			/* @__PURE__ */ jsx(FormLayout, {
  				label: localeService.t("sheets-data-validation-ui.panel.type"),
-@@ -3185,10 +3334,7 @@ function DataValidationDetailInner(props) {
+@@ -3185,10 +3338,7 @@ function DataValidationDetailInner(props) {
  						label: operatorNames[i]
  					}))],
  					onChange: (operator) => {
@@ -853,7 +881,7 @@ index 7a8c141a85f0d6852236acba1090f332a9a1b5b5..22babc429e9fa4baa8e1f5a7c3d8bf20
  					}
  				})
  			}) : null,
-@@ -3198,12 +3344,7 @@ function DataValidationDetailInner(props) {
+@@ -3198,12 +3348,7 @@ function DataValidationDetailInner(props) {
  					formula1: localRule.formula1,
  					formula2: localRule.formula2
  				},
@@ -867,7 +895,7 @@ index 7a8c141a85f0d6852236acba1090f332a9a1b5b5..22babc429e9fa4baa8e1f5a7c3d8bf20
  				showError,
  				validResult: validator.validatorFormula(localRule, unitId, subUnitId),
  				unitId,
-@@ -3213,7 +3354,6 @@ function DataValidationDetailInner(props) {
+@@ -3213,7 +3358,6 @@ function DataValidationDetailInner(props) {
  			/* @__PURE__ */ jsx(FormLayout, { children: /* @__PURE__ */ jsx(Checkbox, {
  				checked: localRule.allowBlank ?? true,
  				onChange: () => handleUpdateRuleSetting({

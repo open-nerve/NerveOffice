@@ -22,7 +22,8 @@ const recordSchema = z.object({
   version: z.literal(1),
   runId: z.string(),
   daemon: z.string().min(1),
-  ref: z.literal(PLAYWRIGHT_IMAGE),
+  // 升级 Playwright 之后，以前各轮的台账写的还是原来的摘要：读得出来，了结没有照样核对；删除只按本轮的 PLAYWRIGHT_IMAGE
+  ref: z.string().regex(/^mcr\.microsoft\.com\/playwright@sha256:[0-9a-f]{64}$/),
   createdAt: z.number(),
   expiresAt: z.number(),
   maxBytes: z.literal(5 * GIB),
