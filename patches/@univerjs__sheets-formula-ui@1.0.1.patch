@@ -1,5 +1,5 @@
 diff --git a/lib/cjs/index.js b/lib/cjs/index.js
-index 69aa9bcce1837e0f5eed7c1cd7ef8990b02d29ff..8c916a87f0321dbc7b830a5f201bb124224b9b20 100644
+index 69aa9bcce1837e0f5eed7c1cd7ef8990b02d29ff..fee1045ad9a9e763fc1f39fc409ffe7cd2a2f037 100644
 --- a/lib/cjs/index.js
 +++ b/lib/cjs/index.js
 @@ -1860,10 +1860,11 @@ function resolveFormulaEmbedInteractionOwnerId(target) {
@@ -15,7 +15,192 @@ index 69aa9bcce1837e0f5eed7c1cd7ef8990b02d29ff..8c916a87f0321dbc7b830a5f201bb124
  	if (_univerjs_core.Tools.isDefine(offset)) editor.setSelectionRanges([{
  		startOffset: offset,
  		endOffset: offset
-@@ -4979,7 +4980,10 @@ function useRangesHighlight(editor, focusing, unitId, subUnitId) {
+@@ -3916,59 +3917,64 @@ function useEditorPosition(editorId, ready, deps) {
+ function getFormulaReplaceResult(nodes, index, formulaName, functionType) {
+ 	return (0, _univerjs_engine_formula.getFormulaReplaceResult)(nodes, index, formulaName, functionType);
+ }
+-const useFormulaSearch = (isNeed, nodes = [], editor) => {
++const useFormulaSearch = (isNeed, editor) => {
+ 	const descriptionService = (0, _univerjs_ui.useDependency)(_univerjs_engine_formula.IDescriptionService);
+-	const [searchList, setSearchList] = (0, react.useState)([]);
+-	const [searchText, setSearchText] = (0, react.useState)("");
+-	const indexRef = (0, react.useRef)(-1);
+-	const stateRef = useStateRef({ nodes });
++	const getFormulaToken = useFormulaToken();
++	const [search, setSearch] = (0, react.useState)(null);
++	const searchRef = (0, react.useRef)(null);
++	const generation = (0, react.useRef)(0);
+ 	const reset = () => {
+-		setSearchList([]);
+-		setSearchText("");
+-		indexRef.current = -1;
++		searchRef.current = null;
++		setSearch(null);
++	};
++	const liveModel = () => editor.render.isDisposed() ? null : editor.getDocumentDataModel();
++	const caret = () => {
++		const ranges = editor.getSelectionRanges();
++		const range = ranges[0];
++		return ranges.length === 1 && range.collapsed && range.startOffset === range.endOffset ? range.startOffset : -1;
+ 	};
+ 	(0, react.useEffect)(() => {
+-		if (editor && isNeed) {
+-			const d = editor.input$.pipe((0, rxjs.debounceTime)(300)).subscribe(() => {
+-				const selections = editor.getSelectionRanges();
+-				if (selections.length === 1) {
+-					const nodes = stateRef.current.nodes;
+-					const range = selections[0];
+-					if (range.collapsed) {
+-						const currentNodeIndex = findIndexFromSequenceNodes(nodes, range.startOffset - 1, false);
+-						indexRef.current = currentNodeIndex;
+-						const currentNode = nodes[currentNodeIndex];
+-						if (currentNode && typeof currentNode !== "string" && currentNode.nodeType === _univerjs_engine_formula.sequenceNodeType.FUNCTION) {
+-							indexRef.current = currentNodeIndex;
+-							const token = currentNode.token;
+-							const list = (0, _univerjs_engine_formula.searchFormulaFunctions)(descriptionService, token);
+-							setSearchList(list);
+-							setSearchText(token);
+-							return;
+-						}
+-					}
+-				}
+-				indexRef.current = -1;
+-				setSearchText("");
+-				setSearchList((pre) => {
+-					if (!(pre === null || pre === void 0 ? void 0 : pre.length)) return pre;
+-					return [];
+-				});
+-			});
+-			return () => {
+-				d.unsubscribe();
+-			};
+-		}
+-	}, [editor, isNeed]);
+-	(0, react.useEffect)(() => {
+-		if (!isNeed) reset();
+-	}, [isNeed]);
++		reset();
++		if (!editor || !isNeed) return;
++		const d = editor.input$.pipe((0, rxjs.debounceTime)(300)).subscribe(() => {
++			const model = liveModel();
++			if (!model) return reset();
++			const offset = caret();
++			if (offset < 0) return reset();
++			const text = model.getPlainText();
++			const formula = getFormulaText(text);
++			const nodes = getFormulaToken(formula);
++			const index = findIndexFromSequenceNodes(nodes, offset - 1, false);
++			const node = nodes[index];
++			if (!node || typeof node === "string" || node.nodeType !== _univerjs_engine_formula.sequenceNodeType.FUNCTION) return reset();
++			const list = (0, _univerjs_engine_formula.searchFormulaFunctions)(descriptionService, node.token);
++			// Reference tokens can be edited in place in the lexer cache.
++			if (sequenceNodeToText(nodes) !== formula) return reset();
++			const snapshot = nodes.map((part) => typeof part === "string" ? part : { ...part });
++			const next = { editor, model, text, offset, nodes: snapshot, index, list, token: node.token, generation: ++generation.current };
++			searchRef.current = next;
++			setSearch(next);
++		});
++		// Unsubscribe before Editor.dispose completes input$ and flushes debounceTime.
++		const cleanup = editor.disposeWithMe(() => {
++			searchRef.current = null;
++			d.unsubscribe();
++		});
++		return () => cleanup.dispose();
++	}, [editor, isNeed, getFormulaToken]);
++	// UR-136: the shortcut dispatcher consumes the key as soon as a candidate matches.
++	const ownsList = () => Boolean(isNeed && search && search === searchRef.current && search.editor === editor && liveModel() === search.model && editor.docSelectionRenderService.isFocusing);
++	const isCurrent = () => ownsList() && caret() === search.offset && search.model.getPlainText() === search.text;
+ 	const handlerFormulaReplace = (formulaName, functionType) => {
+-		return getFormulaReplaceResult(stateRef.current.nodes, indexRef.current, formulaName, functionType);
++		if (!isCurrent()) return;
++		return getFormulaReplaceResult(search.nodes, search.index, formulaName, functionType);
+ 	};
+ 	return {
+-		searchList,
+-		searchText,
++		searchList: search ? search.list : [],
++		searchText: search ? search.token : "",
++		generation: search ? search.generation : 0,
++		ownsList,
++		isCurrent,
+ 		handlerFormulaReplace,
+ 		reset
+ 	};
+@@ -3978,11 +3984,11 @@ const useFormulaSearch = (isNeed, nodes = [], editor) => {
+ //#region src/views/mobile/formula-editor/search-function/MobileSearchFunction.tsx
+ const MobileSearchFunction = (0, react.forwardRef)(MobileSearchFunctionFactory);
+ function MobileSearchFunctionFactory(props, ref) {
+-	const { isFocus, sequenceNodes, onSelect, editor, onClose = _univerjs_core.noop } = props;
++	const { isFocus, onSelect, editor, onClose = _univerjs_core.noop } = props;
+ 	const editorId = editor.getEditorId();
+ 	const shortcutService = (0, _univerjs_ui.useDependency)(_univerjs_ui.IShortcutService);
+ 	const commandService = (0, _univerjs_ui.useDependency)(_univerjs_core.ICommandService);
+-	const { searchList, searchText, handlerFormulaReplace, reset: resetFormulaSearch } = useFormulaSearch(isFocus, sequenceNodes, editor);
++	const { searchList, searchText, generation, ownsList, isCurrent, handlerFormulaReplace, reset: resetFormulaSearch } = useFormulaSearch(isFocus, editor);
+ 	const visible = searchList.length > 0;
+ 	const ulRef = (0, react.useRef)(void 0);
+ 	const [active, setActive] = (0, react.useState)(0);
+@@ -3997,6 +4003,7 @@ function MobileSearchFunctionFactory(props, ref) {
+ 		if (res) {
+ 			resetFormulaSearch();
+ 			onSelect(res);
++			return true;
+ 		}
+ 	};
+ 	function handleLiMouseEnter(index) {
+@@ -4009,10 +4016,18 @@ function MobileSearchFunctionFactory(props, ref) {
+ 	}
+ 	(0, react.useEffect)(() => {
+ 		if (!searchList.length) return;
++		setActive(0);
++		const canHandle = (keycode) => {
++			if (searchList !== stateRef.current.searchList) return false;
++			// Escape closes the visible list, even after a selection change.
++			if (keycode !== _univerjs_ui.KeyCode.ENTER && keycode !== _univerjs_ui.KeyCode.TAB) return ownsList();
++			return isCurrent() && Boolean(searchList[stateRef.current.active]);
++		};
+ 		const operationId = `sheet.formula-embedding-editor.search_function.${editorId}`;
+ 		const d = new _univerjs_core.DisposableCollection();
+ 		const handleKeycode = (keycode) => {
+-			const { searchList, active } = stateRef.current;
++			if (!canHandle(keycode)) return;
++			const { active } = stateRef.current;
+ 			switch (keycode) {
+ 				case _univerjs_ui.KeyCode.ARROW_UP:
+ 					setActive((pre) => {
+@@ -4057,7 +4072,7 @@ function MobileSearchFunctionFactory(props, ref) {
+ 			return {
+ 				id: operationId,
+ 				binding: keyCode,
+-				preconditions: () => true,
++				preconditions: () => canHandle(keyCode),
+ 				priority: 1e3,
+ 				staticParameters: {
+ 					eventType: _univerjs_engine_render.DeviceInputEventType.Keyboard,
+@@ -4115,9 +4130,11 @@ function MobileSearchFunctionFactory(props, ref) {
+ 				onMouseEnter: () => handleLiMouseEnter(index),
+ 				onMouseLeave: handleLiMouseLeave,
+ 				onMouseMove: debounceResetMouseState,
++				onMouseDown: (event) => {
++					if (event.button === 0) event.preventDefault();
++				},
+ 				onClick: () => {
+-					handleFunctionSelect(item.name, item.functionType);
+-					if (editor) editor.focus();
++					if (handleFunctionSelect(item.name, item.functionType)) editor.focus();
+ 				},
+ 				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+ 					className: "univer-block univer-truncate univer-text-xs",
+@@ -4129,7 +4146,7 @@ function MobileSearchFunctionFactory(props, ref) {
+ 					className: "univer-block univer-text-xs univer-text-gray-400",
+ 					children: item.desc
+ 				})]
+-			}, item.name))
++			}, generation + ":" + item.name))
+ 		})
+ 	});
+ }
+@@ -4979,7 +4996,10 @@ function useRangesHighlight(editor, focusing, unitId, subUnitId) {
  			});
  			return;
  		}
@@ -27,7 +212,7 @@ index 69aa9bcce1837e0f5eed7c1cd7ef8990b02d29ff..8c916a87f0321dbc7b830a5f201bb124
  		const disposable = new _univerjs_core.DisposableCollection();
  		selections.forEach((selection) => {
  			const range = (0, _univerjs_engine_formula.deserializeRangeWithSheet)(selection.token);
-@@ -5005,6 +5009,7 @@ function useRangesHighlight(editor, focusing, unitId, subUnitId) {
+@@ -5005,6 +5025,7 @@ function useRangesHighlight(editor, focusing, unitId, subUnitId) {
  		editor,
  		focusing,
  		highlightDoc,
@@ -35,8 +220,82 @@ index 69aa9bcce1837e0f5eed7c1cd7ef8990b02d29ff..8c916a87f0321dbc7b830a5f201bb124
  		markSelectionService,
  		sequenceNodes
  	]);
+@@ -6398,11 +6419,11 @@ function HelpFunction(props) {
+ //#region src/views/formula-editor/search-function/SearchFunction.tsx
+ const SearchFunction = (0, react.forwardRef)(SearchFunctionFactory);
+ function SearchFunctionFactory(props, ref) {
+-	const { isFocus, sequenceNodes, onSelect, editor, onClose = _univerjs_core.noop } = props;
++	const { isFocus, onSelect, editor, onClose = _univerjs_core.noop } = props;
+ 	const editorId = editor.getEditorId();
+ 	const shortcutService = (0, _univerjs_ui.useDependency)(_univerjs_ui.IShortcutService);
+ 	const commandService = (0, _univerjs_ui.useDependency)(_univerjs_core.ICommandService);
+-	const { searchList, searchText, handlerFormulaReplace, reset: resetFormulaSearch } = useFormulaSearch(isFocus, sequenceNodes, editor);
++	const { searchList, searchText, generation, ownsList, isCurrent, handlerFormulaReplace, reset: resetFormulaSearch } = useFormulaSearch(isFocus, editor);
+ 	const visible = searchList.length > 0;
+ 	const ulRef = (0, react.useRef)(void 0);
+ 	const [active, setActive] = (0, react.useState)(0);
+@@ -6417,6 +6438,7 @@ function SearchFunctionFactory(props, ref) {
+ 		if (res) {
+ 			resetFormulaSearch();
+ 			onSelect(res);
++			return true;
+ 		}
+ 	};
+ 	function handleLiMouseEnter(index) {
+@@ -6429,10 +6451,18 @@ function SearchFunctionFactory(props, ref) {
+ 	}
+ 	(0, react.useEffect)(() => {
+ 		if (!searchList.length) return;
++		setActive(0);
++		const canHandle = (keycode) => {
++			if (searchList !== stateRef.current.searchList) return false;
++			// Escape closes the visible list, even after a selection change.
++			if (keycode !== _univerjs_ui.KeyCode.ENTER && keycode !== _univerjs_ui.KeyCode.TAB) return ownsList();
++			return isCurrent() && Boolean(searchList[stateRef.current.active]);
++		};
+ 		const operationId = `sheet.formula-embedding-editor.search_function.${editorId}`;
+ 		const d = new _univerjs_core.DisposableCollection();
+ 		const handleKeycode = (keycode) => {
+-			const { searchList, active } = stateRef.current;
++			if (!canHandle(keycode)) return;
++			const { active } = stateRef.current;
+ 			switch (keycode) {
+ 				case _univerjs_ui.KeyCode.ARROW_UP:
+ 					setActive((pre) => {
+@@ -6477,7 +6507,7 @@ function SearchFunctionFactory(props, ref) {
+ 			return {
+ 				id: operationId,
+ 				binding: keyCode,
+-				preconditions: () => true,
++				preconditions: () => canHandle(keyCode),
+ 				priority: 1e3,
+ 				staticParameters: {
+ 					eventType: _univerjs_engine_render.DeviceInputEventType.Keyboard,
+@@ -6535,9 +6565,11 @@ function SearchFunctionFactory(props, ref) {
+ 				onMouseEnter: () => handleLiMouseEnter(index),
+ 				onMouseLeave: handleLiMouseLeave,
+ 				onMouseMove: debounceResetMouseState,
++				onMouseDown: (event) => {
++					if (event.button === 0) event.preventDefault();
++				},
+ 				onClick: () => {
+-					handleFunctionSelect(item.name, item.functionType);
+-					if (editor) editor.focus();
++					if (handleFunctionSelect(item.name, item.functionType)) editor.focus();
+ 				},
+ 				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+ 					className: "univer-block univer-truncate univer-text-xs",
+@@ -6549,7 +6581,7 @@ function SearchFunctionFactory(props, ref) {
+ 					className: "univer-block univer-text-xs univer-text-gray-400",
+ 					children: item.desc
+ 				})]
+-			}, item.name))
++			}, generation + ":" + item.name))
+ 		})
+ 	});
+ }
 diff --git a/lib/es/index.js b/lib/es/index.js
-index 641009a41467a9269fb4805228a31f9697269770..939abcef1a4af44386ce393848dbfa3de8ae1b9c 100644
+index 641009a41467a9269fb4805228a31f9697269770..5c99d854e3c9b674305659a0eec5f5343af59193 100644
 --- a/lib/es/index.js
 +++ b/lib/es/index.js
 @@ -1859,10 +1859,11 @@ function resolveFormulaEmbedInteractionOwnerId(target) {
@@ -52,7 +311,192 @@ index 641009a41467a9269fb4805228a31f9697269770..939abcef1a4af44386ce393848dbfa3d
  	if (Tools.isDefine(offset)) editor.setSelectionRanges([{
  		startOffset: offset,
  		endOffset: offset
-@@ -4978,7 +4979,10 @@ function useRangesHighlight(editor, focusing, unitId, subUnitId) {
+@@ -3915,59 +3916,64 @@ function useEditorPosition(editorId, ready, deps) {
+ function getFormulaReplaceResult$1(nodes, index, formulaName, functionType) {
+ 	return getFormulaReplaceResult(nodes, index, formulaName, functionType);
+ }
+-const useFormulaSearch = (isNeed, nodes = [], editor) => {
++const useFormulaSearch = (isNeed, editor) => {
+ 	const descriptionService = useDependency(IDescriptionService);
+-	const [searchList, setSearchList] = useState([]);
+-	const [searchText, setSearchText] = useState("");
+-	const indexRef = useRef(-1);
+-	const stateRef = useStateRef({ nodes });
++	const getFormulaToken = useFormulaToken();
++	const [search, setSearch] = useState(null);
++	const searchRef = useRef(null);
++	const generation = useRef(0);
+ 	const reset = () => {
+-		setSearchList([]);
+-		setSearchText("");
+-		indexRef.current = -1;
++		searchRef.current = null;
++		setSearch(null);
++	};
++	const liveModel = () => editor.render.isDisposed() ? null : editor.getDocumentDataModel();
++	const caret = () => {
++		const ranges = editor.getSelectionRanges();
++		const range = ranges[0];
++		return ranges.length === 1 && range.collapsed && range.startOffset === range.endOffset ? range.startOffset : -1;
+ 	};
+ 	useEffect(() => {
+-		if (editor && isNeed) {
+-			const d = editor.input$.pipe(debounceTime(300)).subscribe(() => {
+-				const selections = editor.getSelectionRanges();
+-				if (selections.length === 1) {
+-					const nodes = stateRef.current.nodes;
+-					const range = selections[0];
+-					if (range.collapsed) {
+-						const currentNodeIndex = findIndexFromSequenceNodes(nodes, range.startOffset - 1, false);
+-						indexRef.current = currentNodeIndex;
+-						const currentNode = nodes[currentNodeIndex];
+-						if (currentNode && typeof currentNode !== "string" && currentNode.nodeType === sequenceNodeType.FUNCTION) {
+-							indexRef.current = currentNodeIndex;
+-							const token = currentNode.token;
+-							const list = searchFormulaFunctions(descriptionService, token);
+-							setSearchList(list);
+-							setSearchText(token);
+-							return;
+-						}
+-					}
+-				}
+-				indexRef.current = -1;
+-				setSearchText("");
+-				setSearchList((pre) => {
+-					if (!(pre === null || pre === void 0 ? void 0 : pre.length)) return pre;
+-					return [];
+-				});
+-			});
+-			return () => {
+-				d.unsubscribe();
+-			};
+-		}
+-	}, [editor, isNeed]);
+-	useEffect(() => {
+-		if (!isNeed) reset();
+-	}, [isNeed]);
++		reset();
++		if (!editor || !isNeed) return;
++		const d = editor.input$.pipe(debounceTime(300)).subscribe(() => {
++			const model = liveModel();
++			if (!model) return reset();
++			const offset = caret();
++			if (offset < 0) return reset();
++			const text = model.getPlainText();
++			const formula = getFormulaText(text);
++			const nodes = getFormulaToken(formula);
++			const index = findIndexFromSequenceNodes(nodes, offset - 1, false);
++			const node = nodes[index];
++			if (!node || typeof node === "string" || node.nodeType !== sequenceNodeType.FUNCTION) return reset();
++			const list = searchFormulaFunctions(descriptionService, node.token);
++			// Reference tokens can be edited in place in the lexer cache.
++			if (sequenceNodeToText(nodes) !== formula) return reset();
++			const snapshot = nodes.map((part) => typeof part === "string" ? part : { ...part });
++			const next = { editor, model, text, offset, nodes: snapshot, index, list, token: node.token, generation: ++generation.current };
++			searchRef.current = next;
++			setSearch(next);
++		});
++		// Unsubscribe before Editor.dispose completes input$ and flushes debounceTime.
++		const cleanup = editor.disposeWithMe(() => {
++			searchRef.current = null;
++			d.unsubscribe();
++		});
++		return () => cleanup.dispose();
++	}, [editor, isNeed, getFormulaToken]);
++	// UR-136: the shortcut dispatcher consumes the key as soon as a candidate matches.
++	const ownsList = () => Boolean(isNeed && search && search === searchRef.current && search.editor === editor && liveModel() === search.model && editor.docSelectionRenderService.isFocusing);
++	const isCurrent = () => ownsList() && caret() === search.offset && search.model.getPlainText() === search.text;
+ 	const handlerFormulaReplace = (formulaName, functionType) => {
+-		return getFormulaReplaceResult$1(stateRef.current.nodes, indexRef.current, formulaName, functionType);
++		if (!isCurrent()) return;
++		return getFormulaReplaceResult$1(search.nodes, search.index, formulaName, functionType);
+ 	};
+ 	return {
+-		searchList,
+-		searchText,
++		searchList: search ? search.list : [],
++		searchText: search ? search.token : "",
++		generation: search ? search.generation : 0,
++		ownsList,
++		isCurrent,
+ 		handlerFormulaReplace,
+ 		reset
+ 	};
+@@ -3977,11 +3983,11 @@ const useFormulaSearch = (isNeed, nodes = [], editor) => {
+ //#region src/views/mobile/formula-editor/search-function/MobileSearchFunction.tsx
+ const MobileSearchFunction = forwardRef(MobileSearchFunctionFactory);
+ function MobileSearchFunctionFactory(props, ref) {
+-	const { isFocus, sequenceNodes, onSelect, editor, onClose = noop } = props;
++	const { isFocus, onSelect, editor, onClose = noop } = props;
+ 	const editorId = editor.getEditorId();
+ 	const shortcutService = useDependency(IShortcutService);
+ 	const commandService = useDependency(ICommandService);
+-	const { searchList, searchText, handlerFormulaReplace, reset: resetFormulaSearch } = useFormulaSearch(isFocus, sequenceNodes, editor);
++	const { searchList, searchText, generation, ownsList, isCurrent, handlerFormulaReplace, reset: resetFormulaSearch } = useFormulaSearch(isFocus, editor);
+ 	const visible = searchList.length > 0;
+ 	const ulRef = useRef(void 0);
+ 	const [active, setActive] = useState(0);
+@@ -3996,6 +4002,7 @@ function MobileSearchFunctionFactory(props, ref) {
+ 		if (res) {
+ 			resetFormulaSearch();
+ 			onSelect(res);
++			return true;
+ 		}
+ 	};
+ 	function handleLiMouseEnter(index) {
+@@ -4008,10 +4015,18 @@ function MobileSearchFunctionFactory(props, ref) {
+ 	}
+ 	useEffect(() => {
+ 		if (!searchList.length) return;
++		setActive(0);
++		const canHandle = (keycode) => {
++			if (searchList !== stateRef.current.searchList) return false;
++			// Escape closes the visible list, even after a selection change.
++			if (keycode !== KeyCode.ENTER && keycode !== KeyCode.TAB) return ownsList();
++			return isCurrent() && Boolean(searchList[stateRef.current.active]);
++		};
+ 		const operationId = `sheet.formula-embedding-editor.search_function.${editorId}`;
+ 		const d = new DisposableCollection();
+ 		const handleKeycode = (keycode) => {
+-			const { searchList, active } = stateRef.current;
++			if (!canHandle(keycode)) return;
++			const { active } = stateRef.current;
+ 			switch (keycode) {
+ 				case KeyCode.ARROW_UP:
+ 					setActive((pre) => {
+@@ -4056,7 +4071,7 @@ function MobileSearchFunctionFactory(props, ref) {
+ 			return {
+ 				id: operationId,
+ 				binding: keyCode,
+-				preconditions: () => true,
++				preconditions: () => canHandle(keyCode),
+ 				priority: 1e3,
+ 				staticParameters: {
+ 					eventType: DeviceInputEventType.Keyboard,
+@@ -4114,9 +4129,11 @@ function MobileSearchFunctionFactory(props, ref) {
+ 				onMouseEnter: () => handleLiMouseEnter(index),
+ 				onMouseLeave: handleLiMouseLeave,
+ 				onMouseMove: debounceResetMouseState,
++				onMouseDown: (event) => {
++					if (event.button === 0) event.preventDefault();
++				},
+ 				onClick: () => {
+-					handleFunctionSelect(item.name, item.functionType);
+-					if (editor) editor.focus();
++					if (handleFunctionSelect(item.name, item.functionType)) editor.focus();
+ 				},
+ 				children: [/* @__PURE__ */ jsxs("span", {
+ 					className: "univer-block univer-truncate univer-text-xs",
+@@ -4128,7 +4145,7 @@ function MobileSearchFunctionFactory(props, ref) {
+ 					className: "univer-block univer-text-xs univer-text-gray-400",
+ 					children: item.desc
+ 				})]
+-			}, item.name))
++			}, generation + ":" + item.name))
+ 		})
+ 	});
+ }
+@@ -4978,7 +4995,10 @@ function useRangesHighlight(editor, focusing, unitId, subUnitId) {
  			});
  			return;
  		}
@@ -64,7 +508,7 @@ index 641009a41467a9269fb4805228a31f9697269770..939abcef1a4af44386ce393848dbfa3d
  		const disposable = new DisposableCollection();
  		selections.forEach((selection) => {
  			const range = deserializeRangeWithSheet(selection.token);
-@@ -5004,6 +5008,7 @@ function useRangesHighlight(editor, focusing, unitId, subUnitId) {
+@@ -5004,6 +5024,7 @@ function useRangesHighlight(editor, focusing, unitId, subUnitId) {
  		editor,
  		focusing,
  		highlightDoc,
@@ -72,3 +516,77 @@ index 641009a41467a9269fb4805228a31f9697269770..939abcef1a4af44386ce393848dbfa3d
  		markSelectionService,
  		sequenceNodes
  	]);
+@@ -6397,11 +6418,11 @@ function HelpFunction(props) {
+ //#region src/views/formula-editor/search-function/SearchFunction.tsx
+ const SearchFunction = forwardRef(SearchFunctionFactory);
+ function SearchFunctionFactory(props, ref) {
+-	const { isFocus, sequenceNodes, onSelect, editor, onClose = noop } = props;
++	const { isFocus, onSelect, editor, onClose = noop } = props;
+ 	const editorId = editor.getEditorId();
+ 	const shortcutService = useDependency(IShortcutService);
+ 	const commandService = useDependency(ICommandService);
+-	const { searchList, searchText, handlerFormulaReplace, reset: resetFormulaSearch } = useFormulaSearch(isFocus, sequenceNodes, editor);
++	const { searchList, searchText, generation, ownsList, isCurrent, handlerFormulaReplace, reset: resetFormulaSearch } = useFormulaSearch(isFocus, editor);
+ 	const visible = searchList.length > 0;
+ 	const ulRef = useRef(void 0);
+ 	const [active, setActive] = useState(0);
+@@ -6416,6 +6437,7 @@ function SearchFunctionFactory(props, ref) {
+ 		if (res) {
+ 			resetFormulaSearch();
+ 			onSelect(res);
++			return true;
+ 		}
+ 	};
+ 	function handleLiMouseEnter(index) {
+@@ -6428,10 +6450,18 @@ function SearchFunctionFactory(props, ref) {
+ 	}
+ 	useEffect(() => {
+ 		if (!searchList.length) return;
++		setActive(0);
++		const canHandle = (keycode) => {
++			if (searchList !== stateRef.current.searchList) return false;
++			// Escape closes the visible list, even after a selection change.
++			if (keycode !== KeyCode.ENTER && keycode !== KeyCode.TAB) return ownsList();
++			return isCurrent() && Boolean(searchList[stateRef.current.active]);
++		};
+ 		const operationId = `sheet.formula-embedding-editor.search_function.${editorId}`;
+ 		const d = new DisposableCollection();
+ 		const handleKeycode = (keycode) => {
+-			const { searchList, active } = stateRef.current;
++			if (!canHandle(keycode)) return;
++			const { active } = stateRef.current;
+ 			switch (keycode) {
+ 				case KeyCode.ARROW_UP:
+ 					setActive((pre) => {
+@@ -6476,7 +6506,7 @@ function SearchFunctionFactory(props, ref) {
+ 			return {
+ 				id: operationId,
+ 				binding: keyCode,
+-				preconditions: () => true,
++				preconditions: () => canHandle(keyCode),
+ 				priority: 1e3,
+ 				staticParameters: {
+ 					eventType: DeviceInputEventType.Keyboard,
+@@ -6534,9 +6564,11 @@ function SearchFunctionFactory(props, ref) {
+ 				onMouseEnter: () => handleLiMouseEnter(index),
+ 				onMouseLeave: handleLiMouseLeave,
+ 				onMouseMove: debounceResetMouseState,
++				onMouseDown: (event) => {
++					if (event.button === 0) event.preventDefault();
++				},
+ 				onClick: () => {
+-					handleFunctionSelect(item.name, item.functionType);
+-					if (editor) editor.focus();
++					if (handleFunctionSelect(item.name, item.functionType)) editor.focus();
+ 				},
+ 				children: [/* @__PURE__ */ jsxs("span", {
+ 					className: "univer-block univer-truncate univer-text-xs",
+@@ -6548,7 +6580,7 @@ function SearchFunctionFactory(props, ref) {
+ 					className: "univer-block univer-text-xs univer-text-gray-400",
+ 					children: item.desc
+ 				})]
+-			}, item.name))
++			}, generation + ":" + item.name))
+ 		})
+ 	});
+ }
