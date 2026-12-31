@@ -469,7 +469,7 @@ patchedDependencies:
   '@univerjs/engine-render@1.0.1': 8e29e7fe9b83b3c1c982990b3d275f751dce0050c03b8121b593416bb05d92e6
   '@univerjs/find-replace@1.0.1': 60311c3c5ff175a19917f91396f2eb1e4dc211758bf7e8bc6976f7d0c4e846b5
   '@univerjs/sheets-conditional-formatting-ui@1.0.1': f261dad6b60a9e0e6ca72757a9051cb2f71326bd8c8f1dc64eed7df3a84036bf
-  '@univerjs/sheets-data-validation-ui@1.0.1': fec5e8a47f8b3f2bc2e5523c027bb0a527930f4452b6a08ef55f946a90ae1205
+  '@univerjs/sheets-data-validation-ui@1.0.1': cfb4be4206f7379bb6731ea258af938b1c49e355a48c4d2200e60057f2a670fe
   '@univerjs/sheets-data-validation@1.0.1': bfa53fadebef2d31543ca8357c6d24e8aeea61c4e8eeab2511431140f806f057
   '@univerjs/sheets-drawing-ui@1.0.1': c8fcc0c7c98521e106bf51e0233884260c3ff4c5757c4321a87ebafe092b4b9b
   '@univerjs/sheets-drawing@1.0.1': 60b4183c7572f76e2a228172fdd056faf632b9225baa8bbcd73a8c4c22f3cbad
@@ -681,7 +681,7 @@ importers:
         version: 1.0.1(patch_hash=bfa53fadebef2d31543ca8357c6d24e8aeea61c4e8eeab2511431140f806f057)(react@19.3.0)(rxjs@7.8.2)
       '@univerjs/sheets-data-validation-ui':
         specifier: 'catalog:'
-        version: 1.0.1(patch_hash=fec5e8a47f8b3f2bc2e5523c027bb0a527930f4452b6a08ef55f946a90ae1205)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)
+        version: 1.0.1(patch_hash=cfb4be4206f7379bb6731ea258af938b1c49e355a48c4d2200e60057f2a670fe)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)
       '@univerjs/sheets-drawing':
         specifier: 'catalog:'
         version: 1.0.1(patch_hash=60b4183c7572f76e2a228172fdd056faf632b9225baa8bbcd73a8c4c22f3cbad)(react@19.3.0)(rxjs@7.8.2)
@@ -9497,7 +9497,7 @@ snapshots:
     transitivePeerDependencies:
       - react
 
-  '@univerjs/sheets-data-validation-ui@1.0.1(patch_hash=fec5e8a47f8b3f2bc2e5523c027bb0a527930f4452b6a08ef55f946a90ae1205)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)':
+  '@univerjs/sheets-data-validation-ui@1.0.1(patch_hash=cfb4be4206f7379bb6731ea258af938b1c49e355a48c4d2200e60057f2a670fe)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(rxjs@7.8.2)':
     dependencies:
       '@univerjs/core': 1.0.1(patch_hash=985470585be8e44ac55fc10b8ba8fda6697f770be36c378cb252a4dc6f2e898e)(react@19.3.0)(rxjs@7.8.2)
       '@univerjs/data-validation': 1.0.1(react@19.3.0)(rxjs@7.8.2)

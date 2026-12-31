@@ -1,17 +1,19 @@
 // DEF-174。面板刚出现时，画布已经有大小，里面的文档可能还是 0 × 0。
 // 现有用例打开后就点。这里单独模拟看了一会儿再点，覆盖按下时直接点到文档的路径。
 import type { Locator, Page } from '@playwright/test'
+import type { Workbook } from '../../support/sheet.ts'
+import { pauseTime } from '../../support/autosave.ts'
 import { dataValidationDetail } from '../../support/data-validation.ts'
 import { createUser } from '../../support/database.ts'
 import { commitGroup, composingGroups, dispatchImeGroups } from '../../support/doc-ime.ts'
-import { commandMark, formulaBarText, insertTextRecorded, nameBox, probeCommands, undoOrRedo } from '../../support/editor-probe.ts'
+import { commandMark, formulaBarText, insertTextRecorded, nameBox, probeCommands, probeSnapshot, undoOrRedo } from '../../support/editor-probe.ts'
 import { expect, test } from '../../support/fixtures.ts'
 import { pressUniverShortcut } from '../../support/keyboard.ts'
 import { CONDITIONAL_FORMULA_BOX, conditionalFormulaCanvas, DATA_VALIDATION_FORMULA_BOX, focusedPanelBox, openDataValidationRule, panelText, validationFormulaCanvas } from '../../support/panel-editors.ts'
 import { formulaBarEditor, formulaBarInput } from '../../support/read-only-checks.ts'
 import { loginThroughApi } from '../../support/session.ts'
 import { committedWorkbook, selectAddress } from '../../support/sheet-capabilities.ts'
-import { appendSheet, cellOf, createSheetThroughApi, EDITOR_TEST_TIMEOUT, openAndEnterEditing, resourceOf, selectCell, sheetTab } from '../../support/sheet.ts'
+import { appendSheet, cellOf, createSheetThroughApi, EDITOR_TEST_TIMEOUT, openAndEnterEditing, openCellEditor, resourceOf, ribbon, selectCell, sheetTab } from '../../support/sheet.ts'
 
 test.describe.configure({ timeout: EDITOR_TEST_TIMEOUT })
 
@@ -171,6 +173,74 @@ test.describe('DEF-174 面板里的文档铺满公式框后再点击', { tag: '@
       expect(await read()).toBe('=C3>2')
       const panelCommands = (await probeCommands(page, mark)).filter(c => c.id.startsWith(`sheet.operation.editor-${unitId}-keyboard-`))
       expect(panelCommands).toEqual([])
+    })
+  }
+})
+
+// DEF-175。工作簿聚焦时，编辑栏和单元格各有自己的撤销栈。让待提交的规则横跨两次按键。
+function expectRule(book: Workbook, formula1: string): void {
+  expect(resourceOf(book, 'SHEET_DATA_VALIDATION_PLUGIN')).toMatchObject({
+    'sheet-1': [{ type: 'custom', formula1 }],
+  })
+}
+
+async function reopenRule(page: Page, id: string): Promise<Locator> {
+  await clickAfterResize(await validationFormulaCanvas(page))
+  const { unitId } = await focusedPanelBox(page, DATA_VALIDATION_FORMULA_BOX)
+  await pressUniverShortcut(page, 'A')
+  await page.keyboard.type('=C3>2')
+  await expect.poll(async () => panelText(page, unitId)).toBe('=C3>2')
+  const detail = dataValidationDetail(page)
+  await detail.getByRole('button', { name: '确认', exact: true }).click()
+  await expect(detail).toBeHidden()
+  await page.getByRole('button', { name: '关闭侧边栏' }).click()
+  expectRule(await committedWorkbook(page, id), '=C3>2')
+  await selectAddress(page, 'C3')
+  await (await ribbon(page, '数据')).getByRole('button', { name: '数据验证', exact: true }).click()
+  await page.getByRole('menuitem', { name: '管理数据验证', exact: true }).click()
+  await page.getByRole('complementary', { name: '侧边栏' }).getByText('C3', { exact: true }).click()
+  await expect(detail).toBeVisible()
+  return detail.locator('canvas').filter({ visible: true }).nth(1)
+}
+
+test.describe('DEF-175 侧栏刚改的条件不随其他输入框一起撤销', { tag: '@test-build' }, () => {
+  for (const [label, focus, input] of [
+    ['编辑栏', async (page: Page) => formulaBarEditor(page).click(), formulaBarInput],
+    ['单元格', async (page: Page) => openCellEditor(page, 'A1'), (page: Page) => page.locator('[id="__editor___INTERNAL_EDITOR__DOCS_NORMAL"]')],
+  ] as const) {
+    test(`${label}撤销再重做，未到一秒的面板输入仍在，保存后读回新条件`, async ({ page }) => {
+      await page.clock.install()
+      const id = await openSheet(page)
+      await clickAfterResize(await reopenRule(page, id))
+      const { unitId } = await focusedPanelBox(page, DATA_VALIDATION_FORMULA_BOX)
+      const read = async (): Promise<string> => panelText(page, unitId)
+      expect(await read()).toBe('=C3>2')
+      const start = await pauseTime(page)
+      await pressUniverShortcut(page, 'A')
+      await page.keyboard.type('=C3>5')
+      await page.clock.runFor(64)
+      expect(await read()).toBe('=C3>5')
+      await focus(page)
+      await page.clock.runFor(64)
+      await expect(input(page)).toBeFocused()
+      await page.keyboard.type('77')
+      await page.clock.runFor(64)
+      expect(await formulaBarText(page)).toBe('77')
+      expectRule(JSON.parse(await probeSnapshot(page)) as Workbook, '=C3>2')
+      for (const [key, text] of [['Z', ''], ['Y', '77']] as const) {
+        await undoOrRedo(page, key)
+        await page.clock.runFor(64)
+        expect(await formulaBarText(page)).toBe(text)
+        await expect(input(page)).toBeFocused()
+        expect(await read()).toBe('=C3>5')
+      }
+      expect(await page.evaluate(() => performance.now()) - start).toBeLessThan(1000)
+      expectRule(JSON.parse(await probeSnapshot(page)) as Workbook, '=C3>2')
+      await page.clock.runFor(1001)
+      expectRule(JSON.parse(await probeSnapshot(page)) as Workbook, '=C3>5')
+      await page.clock.resume()
+      await page.keyboard.press('Escape')
+      expectRule(await committedWorkbook(page, id), '=C3>5')
     })
   }
 })

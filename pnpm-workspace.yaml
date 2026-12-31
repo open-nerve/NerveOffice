@@ -67,7 +67,7 @@ patchedDependencies:
   '@univerjs/find-replace@1.0.1': patches/@univerjs__find-replace@1.0.1.patch
   # ADR-010、UR-038：公式条件确认依据当前文本，修正后不被旧错误状态拦截。
   '@univerjs/sheets-conditional-formatting-ui@1.0.1': patches/@univerjs__sheets-conditional-formatting-ui@1.0.1.patch
-  # ADR-010、UR-033：数据验证面板按输入顺序积累字段增量，同步历史正文与公式平移，保留提交和退役边界。
+  # ADR-010、UR-033、UR-138。数据验证面板按输入顺序积累字段增量，同步历史正文与公式平移，保留提交和退役边界，只跟随工作簿自己的历史。
   '@univerjs/sheets-data-validation-ui@1.0.1': patches/@univerjs__sheets-data-validation-ui@1.0.1.patch
   # ADR-010、DEF-056：真实输入/退役取消旧任务；公式结果更新代次，共享等待最终结论及真实错误。
   '@univerjs/sheets-data-validation@1.0.1': patches/@univerjs__sheets-data-validation@1.0.1.patch

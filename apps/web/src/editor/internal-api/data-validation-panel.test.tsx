@@ -2,7 +2,7 @@ import type { IDataValidationRule, IDisposable, IWorkbookData, Workbook } from '
 import type * as FormulaUI from '@univerjs/sheets-formula-ui'
 import type { ComponentType, Ref } from 'react'
 import { act, fireEvent, render, screen } from '@testing-library/react'
-import { DataValidationOperator, DataValidationType, FOCUSING_SHEET, ICommandService, IContextService, ILogService, IUndoRedoService, IUniverInstanceService, LocaleService, RedoCommand, UndoCommand, Univer, UniverInstanceType } from '@univerjs/core'
+import { CommandType, DataValidationOperator, DataValidationType, DOCS_FORMULA_BAR_EDITOR_UNIT_ID_KEY, DOCS_NORMAL_EDITOR_UNIT_ID_KEY, EDITOR_ACTIVATED, FOCUSING_FX_BAR_EDITOR, FOCUSING_SHEET, ICommandService, IContextService, ILogService, IUndoRedoService, IUniverInstanceService, LocaleService, RedoCommand, UndoCommand, Univer, UniverInstanceType } from '@univerjs/core'
 import { AddDataValidationMutation, DataValidationModel, DataValidatorRegistryService, RemoveDataValidationMutation, UpdateDataValidationMutation } from '@univerjs/data-validation'
 import { LexerTreeBuilder } from '@univerjs/engine-formula'
 import { SheetsSelectionsService } from '@univerjs/sheets'
@@ -101,7 +101,8 @@ function setup(kind: 'number' | 'custom' | 'bound' = 'number', requireFormula: b
   injector.add([SheetsSelectionsService, { useValue: { getCurrentLastSelection: () => null } as never }])
   // 范围命令使用发布包的真实公式解析与位移，不能用手写替身证明引用保持。
   injector.add([LexerTreeBuilder])
-  injector.get(IUndoRedoService)
+  const history = injector.get(IUndoRedoService)
+  const context = injector.get(IContextService)
   for (const command of [AddDataValidationMutation, RemoveDataValidationMutation, UpdateDataValidationMutation, UpdateSheetDataValidationSettingCommand, UpdateSheetDataValidationOptionsCommand, UpdateSheetDataValidationRangeCommand, RemoveSheetDataValidationCommand]) {
     if (!commands.hasCommand(command.id))
       commands.registerCommand(command)
@@ -174,7 +175,7 @@ function setup(kind: 'number' | 'custom' | 'bound' = 'number', requireFormula: b
     fireEvent.click(screen.getByText('拒绝输入'))
   }
   const tick = async (ms = 1001) => act(async () => vi.advanceTimersByTimeAsync(ms))
-  return { current, setting, option, tick, commands, data, workbook, instances, createWorkbook, view, close, panelOpen$ }
+  return { current, setting, option, tick, commands, context, history, data, workbook, instances, createWorkbook, view, close, panelOpen$ }
 }
 
 describe('UR-033：实际数据验证详情组件的连续编辑', () => {
@@ -733,5 +734,118 @@ describe('M5R-I-05：非法的中间设置被后续合法输入覆盖后，待�
     expect(h.current()).toMatchObject({ formula1: '100', ranges: C3_C4 })
     expect(marked()).toBe(false)
     expect(changes.mock.calls.map(([event]) => (event as CustomEvent<{ uncommitted: boolean }>).detail.uncommitted)).toEqual([true, false])
+  })
+})
+
+// DEF-175。工作簿仍是聚焦单元，但 SDK 按上下文把撤销和重做派给两个独立的文本编辑器。
+describe('数据验证面板不跟随其他编辑框的历史', () => {
+  function editing(fx: boolean, requireFormula = false) {
+    const h = setup('number', requireFormula)
+    h.context.setContextValue(EDITOR_ACTIVATED, true)
+    h.context.setContextValue(FOCUSING_FX_BAR_EDITOR, fx)
+    const unitID = fx ? DOCS_FORMULA_BAR_EDITOR_UNIT_ID_KEY : DOCS_NORMAL_EDITOR_UNIT_ID_KEY
+    const mutation = { id: 'test.mutation.editor-history', params: {} }
+    h.commands.registerCommand({ id: mutation.id, type: CommandType.MUTATION, handler: () => true })
+    h.history.pushUndoRedo({ unitID, undoMutations: [mutation], redoMutations: [mutation] })
+    expect(h.history.pitchTopUndoElement()?.unitID).toBe(unitID)
+    return h
+  }
+
+  for (const [label, fx] of [['单元格', false], ['编辑栏', true]] as const) {
+    it(`${label}撤销和重做期间保留原输入框和待提交的值，计时到点照常写入`, async () => {
+      const h = editing(fx)
+      const input = screen.getByPlaceholderText('规则公式')
+      for (const [id, value] of [[UndoCommand.id, '123'], [RedoCommand.id, '456']] as const) {
+        fireEvent.change(input, { target: { value } })
+        await act(async () => {
+          expect(await h.commands.executeCommand(id)).toBe(true)
+        })
+        expect(screen.getByPlaceholderText('规则公式')).toBe(input)
+        expect(input).toHaveValue(value)
+        await h.tick()
+        expect(h.current().formula1).toBe(value)
+      }
+    })
+
+    it(`${label}的历史不清除提交被拒的输入、字段错误与未提交标记`, async () => {
+      const h = editing(fx, true)
+      const changes = vi.fn()
+      document.addEventListener(PANEL_UNCOMMITTED_EVENT, changes)
+      cleanups.push(() => document.removeEventListener(PANEL_UNCOMMITTED_EVENT, changes))
+      fireEvent.change(screen.getByPlaceholderText('规则公式'), { target: { value: '' } })
+      await h.tick()
+      const panel = document.querySelector('[data-u-comp="data-validation-detail"]')
+      expect(panel).toHaveAttribute(PANEL_UNCOMMITTED_ATTRIBUTE)
+      for (const id of [UndoCommand.id, RedoCommand.id]) {
+        await act(async () => {
+          expect(await h.commands.executeCommand(id)).toBe(true)
+        })
+        expect(screen.getByPlaceholderText('规则公式')).toHaveValue('')
+        expect(screen.getByText('请填写条件值')).toBeInTheDocument()
+        expect(panel).toHaveAttribute(PANEL_UNCOMMITTED_ATTRIBUTE)
+        expect(changes).toHaveBeenCalledTimes(1)
+      }
+    })
+  }
+
+  it('同步撤销夹在另一次撤销的前后通知之间，只有工作簿的命令更新面板', async () => {
+    const h = setup()
+    fireEvent.change(screen.getByPlaceholderText('规则公式'), { target: { value: '150' } })
+    await h.tick()
+    const input = screen.getByPlaceholderText('规则公式')
+    await act(async () => {
+      const workbookUndo = h.commands.executeCommand(UndoCommand.id)
+      h.context.setContextValue(EDITOR_ACTIVATED, true)
+      // 单元格没有历史。这次同步命令的结束通知不能取走工作簿那次尚未完成的登记。
+      expect(h.commands.syncExecuteCommand(UndoCommand.id)).toBe(false)
+      expect(await workbookUndo).toBe(true)
+    })
+    expect(screen.getByPlaceholderText('规则公式')).not.toBe(input)
+    expect(screen.getByPlaceholderText('规则公式')).toHaveValue('100')
+  })
+
+  it.each([[false, true], [true, false]])('单独一个上下文键为真仍使用工作簿历史（表格聚焦 %s、编辑器激活 %s）', async (sheet, active) => {
+    const h = setup()
+    h.setting()
+    await h.tick()
+    h.option()
+    h.context.setContextValue(FOCUSING_SHEET, sheet)
+    h.context.setContextValue(EDITOR_ACTIVATED, active)
+    h.context.setContextValue(FOCUSING_FX_BAR_EDITOR, true)
+    act(() => {
+      expect(h.commands.syncExecuteCommand(UndoCommand.id)).toBe(true)
+    })
+    await h.tick()
+    expect(h.current()).toMatchObject({ allowBlank: true, errorStyle: 2 })
+  })
+
+  it('编辑栏撤销后、命令结束通知前回到工作表，不重建面板', async () => {
+    const h = editing(true)
+    const input = screen.getByPlaceholderText('规则公式')
+    fireEvent.change(input, { target: { value: '789' } })
+    await act(async () => {
+      const pending = h.commands.executeCommand(UndoCommand.id)
+      h.context.setContextValue(EDITOR_ACTIVATED, false)
+      expect(await pending).toBe(true)
+    })
+    expect(screen.getByPlaceholderText('规则公式')).toBe(input)
+    await h.tick()
+    expect(h.current().formula1).toBe('789')
+  })
+
+  it('工作簿撤销后、命令结束通知前进入单元格，仍按历史刷新面板', async () => {
+    const h = setup()
+    fireEvent.change(screen.getByPlaceholderText('规则公式'), { target: { value: '150' } })
+    await h.tick()
+    expect(h.current().formula1).toBe('150')
+    fireEvent.change(screen.getByPlaceholderText('规则公式'), { target: { value: '200' } })
+    await act(async () => {
+      const pending = h.commands.executeCommand(UndoCommand.id)
+      h.context.setContextValue(EDITOR_ACTIVATED, true)
+      expect(await pending).toBe(true)
+    })
+    expect(screen.getByPlaceholderText('规则公式')).toHaveValue('100')
+    await h.tick()
+    expect(h.current().formula1).toBe('100')
   })
 })

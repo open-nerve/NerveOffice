@@ -799,3 +799,15 @@ Codex 合并前评审 CX2：文字文档改了“段落设置”的行距之后�
 **决定**　上述面板的公式框注册时开启 `preserveHostFocus`，键盘输入仍由框内文档接收。松开时现场核对编辑器服务是否指向本框、本框是否有键盘焦点和活动选区。若已具备这些条件而面板还没激活，仍然设置组件状态并通知父层，保留光标或选区。父层回传聚焦状态时也避免再写一次选区。保留原有的嵌入交互、指针仍在选择时的保护和两帧焦点核对。本框的撤销、重做键设置 `NativeTextEditorShortcutBehavior.ALLOW_NATIVE`，让 docs-ui 的 `useKeyboardEvent` 核对按键目标确为本框。侧栏开着时，在名称框或编辑栏按撤销不再交给面板。本框执行命令后沿用 docs-ui 的 [UR-045](../upstream/UR-045-editor-undo-moves-focus-to-cell.md) 还焦点逻辑。
 
 **升级和回归**　ES、CJS 对称修改，补丁包仍为 18 个，见[补丁说明](../../patches/univer-range-highlight.json)。升级时核对两处侧栏标识、DOM 标记、`FormulaEditor` 的注册和聚焦逻辑。按 [UR-137](../upstream/UR-137-rule-formula-editor-focus.md) 复验后决定撤掉还是在两份入口重放。保留 UR-036、UR-037、UR-136 各自的核对与退出条件。
+
+### M6-P6 的数据验证面板与编辑框历史（2026-12-31，DEF-175）
+
+用户批准在 `@univerjs/sheets-data-validation-ui@1.0.1` 的已有补丁里处理 [UR-138](../upstream/UR-138-validation-panel-history-owner.md)。[复现和保存对照](../v0.1/M6-文字文档/reviews/P6-编辑栏撤销与数据验证调查.md)表明，撤销编辑栏的输入会连带清除面板里尚未写进工作簿的条件。这违背了 [M5-P3 对不同历史的隔离要求](../v0.1/M5-表格能力与资源/specs/P3-S4-数据验证面板连续编辑.md)。
+
+**为什么改这里**　待办队列和清理逻辑都在数据验证详情组件里，外部配置和 Facade 无法改变清理条件。靠公式框拦键会妨碍别的输入框撤销，提前提交也会改变原有的合并和拒绝处理。
+
+**决定**　在 `DataValidationDetailInner` 中通过已有的依赖注入取得 `IContextService`。沿用 `core` 的 `LocalUndoRedoService._getFocusedUnitId` 的分界。聚焦单元为本工作簿且 `FOCUSING_SHEET` 和 `EDITOR_ACTIVATED` 没有同时为真时才处理。两者都为真时，`FOCUSING_FX_BAR_EDITOR` 只决定用编辑栏还是单元格的历史，面板都不干预。保留原有的一秒防抖、真正撤销工作簿前清待办的规则及实例销毁处理。
+
+**前后配对**　1.0.1 的 `core` 在每次同步或异步执行时创建单独的命令信息对象，同一轮的前后通知共用该对象。在前通知中把属于本工作簿的撤销、重做对象记入当前监听使用的 `WeakSet`，后通知只在取到这一项时刷新。中间发生的嵌套命令以及焦点变化不改变此次判断。沿用原有命令失败、取消与监听卸载的处理，只有前通知时不额外持有对象。
+
+**范围与升级**　ES 和 CJS 对称修改，见[补丁说明](../../patches/univer-data-validation-ui.json)。保留既有改动，打补丁的包仍为 18 个。升级时按 UR-138 重新核对选择历史的规则、两次回调是否共用对象和面板是否还需要配对处理，再重放或撤掉本项。
