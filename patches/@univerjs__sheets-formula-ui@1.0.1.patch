@@ -1,5 +1,5 @@
 diff --git a/lib/cjs/index.js b/lib/cjs/index.js
-index 69aa9bcce1837e0f5eed7c1cd7ef8990b02d29ff..fee1045ad9a9e763fc1f39fc409ffe7cd2a2f037 100644
+index 69aa9bcce1837e0f5eed7c1cd7ef8990b02d29ff..e2f3774ed5c6a37faabff2fc5beb41deaeab8a36 100644
 --- a/lib/cjs/index.js
 +++ b/lib/cjs/index.js
 @@ -1860,10 +1860,11 @@ function resolveFormulaEmbedInteractionOwnerId(target) {
@@ -294,10 +294,96 @@ index 69aa9bcce1837e0f5eed7c1cd7ef8990b02d29ff..fee1045ad9a9e763fc1f39fc409ffe7c
  		})
  	});
  }
+@@ -6572,6 +6604,7 @@ const FormulaEditor = (0, react.forwardRef)((props, ref) => {
+ 	const editorService = (0, _univerjs_ui.useDependency)(_univerjs_docs_ui.IEditorService);
+ 	const commandService = (0, _univerjs_ui.useDependency)(_univerjs_core.ICommandService);
+ 	const injector = (0, _univerjs_ui.useDependency)(_univerjs_core.Injector);
++	const ruleFormula = (0, react.useRef)(false);
+ 	const sheetEmbeddingRef = (0, react.useRef)(null);
+ 	const onChange = (0, _univerjs_ui.useEvent)(propOnChange);
+ 	(0, react.useImperativeHandle)(ref, () => ({ isClickOutSide: (e) => {
+@@ -6675,6 +6708,7 @@ const FormulaEditor = (0, react.forwardRef)((props, ref) => {
+ 	}, [formulaText]);
+ 	useVerify(isFocus, onVerify, formulaText);
+ 	const focus = useFocus(editor);
++	const ownsRuleSelection = () => ruleFormula.current && editor && editorService.getFocusId() === editorId && editor.isFocus();
+ 	const resetSelection = useResetSelection(isFocus, unitId, subUnitId);
+ 	(0, react.useEffect)(() => {
+ 		onFormulaSelectingChange(isSelecting, (docSelectionRenderService === null || docSelectionRenderService === void 0 ? void 0 : docSelectionRenderService.isFocusing) ?? true);
+@@ -6691,14 +6725,30 @@ const FormulaEditor = (0, react.forwardRef)((props, ref) => {
+ 		keyboardEventConfig,
+ 		univerInstanceService
+ 	]);
+-	(0, _univerjs_docs_ui.useKeyboardEvent)(isFocus, resolvedKeyboardEventConfig, editor);
++	// 侧栏仍开着时，按键可能来自名称框或编辑栏。让 docs-ui 只在按键目标为本框时接手撤销和重做。
++	const keyboardForTarget = (0, react.useMemo)(() => {
++		if (!editor || !ruleFormula.current) return resolvedKeyboardEventConfig;
++		return {
++			...resolvedKeyboardEventConfig,
++			keyCodes: resolvedKeyboardEventConfig.keyCodes.map((key) => key.keyCode === _univerjs_ui.KeyCode.Z || key.keyCode === _univerjs_ui.KeyCode.Y ? {
++				nativeTextEditorBehavior: _univerjs_ui.NativeTextEditorShortcutBehavior.ALLOW_NATIVE,
++				...key
++			} : key)
++		};
++	}, [editor, resolvedKeyboardEventConfig]);
++	(0, _univerjs_docs_ui.useKeyboardEvent)(isFocus, keyboardForTarget, editor);
+ 	(0, react.useLayoutEffect)(() => {
+ 		let dispose;
+ 		if (formulaEditorContainerRef.current) {
++			// UR-137。只让两类规则面板里的临时公式框保留工作簿焦点。定义名称也会自动起编号。
++			if (propEditorId == null && formulaEditorContainerRef.current.closest('[data-u-comp="sidebar"]')) {
++				const sidebar = injector.get(_univerjs_ui.ISidebarService);
++				ruleFormula.current = sidebar.visible && (sidebar.options.id === "sheet.conditional.formatting.panel" || sidebar.options.id === "DataValidationPanel");
++			}
+ 			dispose = editorService.register({
+ 				autofocus,
+ 				editorUnitId: editorId,
+-				preserveHostFocus: editorId === _univerjs_core.DOCS_FORMULA_BAR_EDITOR_UNIT_ID_KEY,
++				preserveHostFocus: ruleFormula.current || editorId === _univerjs_core.DOCS_FORMULA_BAR_EDITOR_UNIT_ID_KEY,
+ 				initialSnapshot: {
+ 					id: editorId,
+ 					body: {
+@@ -6782,7 +6832,7 @@ const FormulaEditor = (0, react.forwardRef)((props, ref) => {
+ 		};
+ 		if (_isFocus) {
+ 			setIsFocus(_isFocus);
+-			focus();
++			if (!ownsRuleSelection()) focus();
+ 			focusRetryFrame = requestAnimationFrame(() => {
+ 				retryFocus();
+ 				finalFocusRetryFrame = requestAnimationFrame(retryFocus);
+@@ -6864,14 +6914,16 @@ const FormulaEditor = (0, react.forwardRef)((props, ref) => {
+ 	};
+ 	const handleMouseUp = (event) => {
+ 		if (hasActiveFormulaEmbedInteraction(formulaEditorContainerRef.current)) return;
++		// 点到文档时，输入框可能先有了光标或拖选的选区。仍需通知面板启用快捷键，保留已有选区。
++		const keepSelection = ownsRuleSelection();
+ 		if (!shouldRefocusFormulaEditorOnMouseUp({
+ 			target: event.target,
+-			isFocusing,
++			isFocusing: ruleFormula.current ? keepSelection && isFocus : isFocusing,
+ 			isPointerSelecting: docSelectionRenderService === null || docSelectionRenderService === void 0 ? void 0 : docSelectionRenderService.isOnPointerEvent
+ 		})) return;
+ 		setIsFocus(true);
+ 		onFocus();
+-		focus();
++		if (!keepSelection) focus();
+ 	};
+ 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+ 		className,
 diff --git a/lib/es/index.js b/lib/es/index.js
-index 641009a41467a9269fb4805228a31f9697269770..5c99d854e3c9b674305659a0eec5f5343af59193 100644
+index 641009a41467a9269fb4805228a31f9697269770..1c0663a995e9e96d8625cc4bd781d4032f234b94 100644
 --- a/lib/es/index.js
 +++ b/lib/es/index.js
+@@ -6,7 +6,7 @@ import { DocBackScrollRenderController, DocSelectionRenderService, IEditorServic
+ import { DeviceInputEventType, IRenderManagerService, SHEET_VIEWPORT_KEY, ScrollTimer, ScrollTimerType, UniverRenderEnginePlugin, Vector2 } from "@univerjs/engine-render";
+ import { BEFORE_CELL_EDIT, INTERCEPTOR_POINT, IRefSelectionsService, REF_SELECTIONS_ENABLED, RangeProtectionPermissionEditPoint, RangeProtectionPermissionViewPoint, ReorderRangeCommand, SelectionMoveType, SetRangeValuesMutation, SetRangeValuesUndoMutationFactory, SetSelectionsOperation, SetWorksheetActiveOperation, SetWorksheetRowAutoHeightMutation, SheetInterceptorService, SheetSkeletonService, SheetsSelectionsService, UniverSheetsPlugin, WorkbookCopyPermission, WorkbookEditablePermission, WorksheetCopyPermission, WorksheetEditPermission, WorksheetSetCellValuePermission, attachSelectionWithCoord, convertSelectionDataToRange, getCellAtRowCol, getSheetCommandTarget, setEndForRange } from "@univerjs/sheets";
+ import { ImageFormulaCellInterceptorController, InsertFunctionCommand, PLUGIN_CONFIG_KEY_BASE, TriggerCalculationController, UniverSheetsFormulaPlugin } from "@univerjs/sheets-formula";
+-import { BuiltInUIPart, ComponentManager, IContextMenuService, IMenuManagerService, IShortcutService, ISidebarService, IUIPartsService, IconManager, KeyCode, MenuItemType, MetaKeys, MobileDrawer, ProgressBar, RectPopup, RibbonFormulasGroup, UniverMobileUIPlugin, connectInjector, getMenuHiddenObservable, useDependency, useEvent, useObservable, useUpdateEffect } from "@univerjs/ui";
++import { BuiltInUIPart, ComponentManager, IContextMenuService, IMenuManagerService, IShortcutService, ISidebarService, IUIPartsService, IconManager, KeyCode, MenuItemType, MetaKeys, MobileDrawer, NativeTextEditorShortcutBehavior, ProgressBar, RectPopup, RibbonFormulasGroup, UniverMobileUIPlugin, connectInjector, getMenuHiddenObservable, useDependency, useEvent, useObservable, useUpdateEffect } from "@univerjs/ui";
+ import { DocSelectionManagerService } from "@univerjs/docs";
+ import { CheckMarkIcon, CloseIcon, DatabaseFunctionIcon, DateFunctionIcon, DeleteIcon, EngineeringFunctionIcon, FinancialFunctionIcon, FunctionIcon, IncreaseIcon, InformationFunctionIcon, LogicalFunctionIcon, LookupFunctionIcon, MathFunctionIcon, MoreRightIcon, SelectRangeIcon, StatisticalFunctionIcon, TextFunctionIcon } from "@univerjs/icons";
+ import { Button, ConfigContext, Dialog, Input, MobileActionRowGroup, MobileSelect, Select, Tooltip, borderClassName, borderLeftClassName, borderTopClassName, clsx, divideYClassName, scrollbarClassName } from "@univerjs/design";
 @@ -1859,10 +1859,11 @@ function resolveFormulaEmbedInteractionOwnerId(target) {
  //#region src/views/formula-editor/hooks/use-focus.ts
  function focusFormulaEditor(editorService, editor, offset) {
@@ -590,3 +676,80 @@ index 641009a41467a9269fb4805228a31f9697269770..5c99d854e3c9b674305659a0eec5f534
  		})
  	});
  }
+@@ -6571,6 +6603,7 @@ const FormulaEditor = forwardRef((props, ref) => {
+ 	const editorService = useDependency(IEditorService);
+ 	const commandService = useDependency(ICommandService);
+ 	const injector = useDependency(Injector);
++	const ruleFormula = useRef(false);
+ 	const sheetEmbeddingRef = useRef(null);
+ 	const onChange = useEvent(propOnChange);
+ 	useImperativeHandle(ref, () => ({ isClickOutSide: (e) => {
+@@ -6674,6 +6707,7 @@ const FormulaEditor = forwardRef((props, ref) => {
+ 	}, [formulaText]);
+ 	useVerify(isFocus, onVerify, formulaText);
+ 	const focus = useFocus(editor);
++	const ownsRuleSelection = () => ruleFormula.current && editor && editorService.getFocusId() === editorId && editor.isFocus();
+ 	const resetSelection = useResetSelection(isFocus, unitId, subUnitId);
+ 	useEffect(() => {
+ 		onFormulaSelectingChange(isSelecting, (docSelectionRenderService === null || docSelectionRenderService === void 0 ? void 0 : docSelectionRenderService.isFocusing) ?? true);
+@@ -6690,14 +6724,30 @@ const FormulaEditor = forwardRef((props, ref) => {
+ 		keyboardEventConfig,
+ 		univerInstanceService
+ 	]);
+-	useKeyboardEvent(isFocus, resolvedKeyboardEventConfig, editor);
++	// 侧栏仍开着时，按键可能来自名称框或编辑栏。让 docs-ui 只在按键目标为本框时接手撤销和重做。
++	const keyboardForTarget = useMemo(() => {
++		if (!editor || !ruleFormula.current) return resolvedKeyboardEventConfig;
++		return {
++			...resolvedKeyboardEventConfig,
++			keyCodes: resolvedKeyboardEventConfig.keyCodes.map((key) => key.keyCode === KeyCode.Z || key.keyCode === KeyCode.Y ? {
++				nativeTextEditorBehavior: NativeTextEditorShortcutBehavior.ALLOW_NATIVE,
++				...key
++			} : key)
++		};
++	}, [editor, resolvedKeyboardEventConfig]);
++	useKeyboardEvent(isFocus, keyboardForTarget, editor);
+ 	useLayoutEffect(() => {
+ 		let dispose;
+ 		if (formulaEditorContainerRef.current) {
++			// UR-137。只让两类规则面板里的临时公式框保留工作簿焦点。定义名称也会自动起编号。
++			if (propEditorId == null && formulaEditorContainerRef.current.closest('[data-u-comp="sidebar"]')) {
++				const sidebar = injector.get(ISidebarService);
++				ruleFormula.current = sidebar.visible && (sidebar.options.id === "sheet.conditional.formatting.panel" || sidebar.options.id === "DataValidationPanel");
++			}
+ 			dispose = editorService.register({
+ 				autofocus,
+ 				editorUnitId: editorId,
+-				preserveHostFocus: editorId === DOCS_FORMULA_BAR_EDITOR_UNIT_ID_KEY,
++				preserveHostFocus: ruleFormula.current || editorId === DOCS_FORMULA_BAR_EDITOR_UNIT_ID_KEY,
+ 				initialSnapshot: {
+ 					id: editorId,
+ 					body: {
+@@ -6781,7 +6831,7 @@ const FormulaEditor = forwardRef((props, ref) => {
+ 		};
+ 		if (_isFocus) {
+ 			setIsFocus(_isFocus);
+-			focus();
++			if (!ownsRuleSelection()) focus();
+ 			focusRetryFrame = requestAnimationFrame(() => {
+ 				retryFocus();
+ 				finalFocusRetryFrame = requestAnimationFrame(retryFocus);
+@@ -6863,14 +6913,16 @@ const FormulaEditor = forwardRef((props, ref) => {
+ 	};
+ 	const handleMouseUp = (event) => {
+ 		if (hasActiveFormulaEmbedInteraction(formulaEditorContainerRef.current)) return;
++		// 点到文档时，输入框可能先有了光标或拖选的选区。仍需通知面板启用快捷键，保留已有选区。
++		const keepSelection = ownsRuleSelection();
+ 		if (!shouldRefocusFormulaEditorOnMouseUp({
+ 			target: event.target,
+-			isFocusing,
++			isFocusing: ruleFormula.current ? keepSelection && isFocus : isFocusing,
+ 			isPointerSelecting: docSelectionRenderService === null || docSelectionRenderService === void 0 ? void 0 : docSelectionRenderService.isOnPointerEvent
+ 		})) return;
+ 		setIsFocus(true);
+ 		onFocus();
+-		focus();
++		if (!keepSelection) focus();
+ 	};
+ 	return /* @__PURE__ */ jsxs("div", {
+ 		className,

@@ -1,7 +1,7 @@
 // 表格面板里的编辑框（M6-P3 S12 的 DEF-098、S13 的 DEF-099）：公式框（sheets-formula-ui 的 FormulaEditor：条件格式的公式规则、数据验证的
 // 自定义公式）与数据验证的应用范围框（RangeSelector 画的 docs-ui RichTextEditor）。它们都是 docs-ui 的内部文档编辑器，单元 id 随机：
 // 打开面板、点进编辑框，从键盘焦点所在的隐藏输入框取单元 id，经公开的 Docs Facade 按单元 id 读框里的文字。读文字用到探针：调用方的用例打上 @test-build
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import { DATA_VALIDATION_RANGE_INPUT, dataValidationDetail, selectDataValidationRangeText } from './data-validation.ts'
 import { expect } from './fixtures.ts'
 import { selectAddress } from './sheet-capabilities.ts'
@@ -29,33 +29,41 @@ export async function openDataValidationRule(page: Page): Promise<void> {
 }
 
 /**
- * 条件格式的公式规则的公式框：选中 A2:A5，新建“突出显示单元格”的规则，类型选“自定义公式”，点进公式框
+ * 条件格式的公式规则的公式框：选中 A2:A5，新建“突出显示单元格”的规则，类型选“自定义公式”，返回公式框的画布
  * （范围与公式都画在画布上，第二个可见的画布是公式框）
  */
+export async function conditionalFormulaCanvas(page: Page): Promise<Locator> {
+  const sidebar = page.getByRole('complementary', { name: '侧边栏' })
+  await selectAddress(page, 'A2:A5')
+  await (await ribbon(page, '数据')).getByRole('button', { name: '条件格式', exact: true }).click()
+  await page.getByRole('menuitem', { name: '突出显示单元格', exact: true }).click()
+  await expect(sidebar.getByRole('button', { name: '确认', exact: true })).toBeVisible()
+  await sidebar.locator('[data-u-comp="select"]').first().click()
+  await page.getByRole('menuitemradio', { name: '自定义公式', exact: true }).click()
+  return sidebar.locator('canvas').filter({ visible: true }).nth(1)
+}
+
 export const CONDITIONAL_FORMULA_BOX: PanelBox = {
   name: '条件格式的公式规则的公式框',
   input: PANEL_FORMULA_INPUT,
   open: async (page) => {
-    const sidebar = page.getByRole('complementary', { name: '侧边栏' })
-    await selectAddress(page, 'A2:A5')
-    await (await ribbon(page, '数据')).getByRole('button', { name: '条件格式', exact: true }).click()
-    await page.getByRole('menuitem', { name: '突出显示单元格', exact: true }).click()
-    await expect(sidebar.getByRole('button', { name: '确认', exact: true })).toBeVisible()
-    await sidebar.locator('[data-u-comp="select"]').first().click()
-    await page.getByRole('menuitemradio', { name: '自定义公式', exact: true }).click()
-    await sidebar.locator('canvas').filter({ visible: true }).nth(1).click({ position: { x: 12, y: 8 } })
+    await (await conditionalFormulaCanvas(page)).click({ position: { x: 12, y: 8 } })
   },
 }
 
-/** 数据验证的自定义公式的公式框：新建规则（C3），类型选“自定义公式”，点进公式框（第二个可见的画布） */
+/** 数据验证的自定义公式的公式框：新建规则（C3），类型选“自定义公式”，返回公式框的画布（第二个可见的画布） */
+export async function validationFormulaCanvas(page: Page): Promise<Locator> {
+  await openDataValidationRule(page)
+  await dataValidationDetail(page).locator('[data-u-comp="select"]').first().click()
+  await page.getByRole('menuitemradio', { name: '自定义公式', exact: true }).click()
+  return dataValidationDetail(page).locator('canvas').filter({ visible: true }).nth(1)
+}
+
 export const DATA_VALIDATION_FORMULA_BOX: PanelBox = {
   name: '数据验证的自定义公式的公式框',
   input: PANEL_FORMULA_INPUT,
   open: async (page) => {
-    await openDataValidationRule(page)
-    await dataValidationDetail(page).locator('[data-u-comp="select"]').first().click()
-    await page.getByRole('menuitemradio', { name: '自定义公式', exact: true }).click()
-    await dataValidationDetail(page).locator('canvas').filter({ visible: true }).nth(1).click({ position: { x: 12, y: 8 } })
+    await (await validationFormulaCanvas(page)).click({ position: { x: 12, y: 8 } })
   },
 }
 

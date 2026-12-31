@@ -787,3 +787,15 @@ Codex 合并前评审 CX2：文字文档改了“段落设置”的行距之后�
 **范围**　表格的单元格、编辑栏和面板公式框共用这套组件。沿用原插件，ES、CJS 两份入口做相同修改。桌面端与移动端共用生成候选的逻辑，各自注册快捷键，移动端没有实测。保留 UR-036 的范围高亮和 UR-037 的光标修复。打补丁的包仍是 18 个，摘要见 [补丁说明](../../patches/univer-range-highlight.json)。
 
 **升级与回归**　升级时按 `useFormulaSearch`、`SearchFunctionFactory` 和 `MobileSearchFunctionFactory` 找到候选生成、快捷键和点击处理。仍有缺陷时在新版的 ES、CJS 两份入口重放对应改动，核对安装文件与补丁摘要。上游解决后，按 UR-136 列出的条件单独移除这一段。定向用例见 [formula-completion.spec.ts](../../tests/e2e/specs/editor/formula-completion.spec.ts)，原 [save.spec.ts](../../tests/e2e/specs/editor/save.spec.ts) 继续核对改依赖后立即保存的结果。
+
+### M6-P6 的规则面板公式框（2026-12-31，DEF-174）
+
+用户批准在 `@univerjs/sheets-formula-ui@1.0.1` 的已有补丁里处理 [UR-137](../upstream/UR-137-rule-formula-editor-focus.md)。两条原用例和本机点击时机对照见[面板焦点调查](../v0.1/M6-文字文档/reviews/P6-托管Mac面板焦点调查.md)。
+
+**为什么改这里**　`FormulaEditor` 自己向 `IEditorService` 登记临时文档，决定是否保留宿主焦点。是否登记本框的快捷键由组件的 `isFocus` 决定，父层从它的 `onFocus` 接收通知。应用的菜单配置和 Facade 都没有接管这两处状态的接口。在页面拦截撤销会绕过当前输入框对撤销栈的选择。
+
+**适用范围**　仅桌面组件注册时没有指定 `editorId`、挂在 `[data-u-comp="sidebar"]` 中，且 `ISidebarService` 可见并指向 `sheet.conditional.formatting.panel` 或 `DataValidationPanel` 的公式框。不能只看自动生成的编号，定义名称的公式框也会自动起编号。单元格和编辑栏有固定编号。范围输入框使用另一组件。
+
+**决定**　上述面板的公式框注册时开启 `preserveHostFocus`，键盘输入仍由框内文档接收。松开时现场核对编辑器服务是否指向本框、本框是否有键盘焦点和活动选区。若已具备这些条件而面板还没激活，仍然设置组件状态并通知父层，保留光标或选区。父层回传聚焦状态时也避免再写一次选区。保留原有的嵌入交互、指针仍在选择时的保护和两帧焦点核对。本框的撤销、重做键设置 `NativeTextEditorShortcutBehavior.ALLOW_NATIVE`，让 docs-ui 的 `useKeyboardEvent` 核对按键目标确为本框。侧栏开着时，在名称框或编辑栏按撤销不再交给面板。本框执行命令后沿用 docs-ui 的 [UR-045](../upstream/UR-045-editor-undo-moves-focus-to-cell.md) 还焦点逻辑。
+
+**升级和回归**　ES、CJS 对称修改，补丁包仍为 18 个，见[补丁说明](../../patches/univer-range-highlight.json)。升级时核对两处侧栏标识、DOM 标记、`FormulaEditor` 的注册和聚焦逻辑。按 [UR-137](../upstream/UR-137-rule-formula-editor-focus.md) 复验后决定撤掉还是在两份入口重放。保留 UR-036、UR-037、UR-136 各自的核对与退出条件。
