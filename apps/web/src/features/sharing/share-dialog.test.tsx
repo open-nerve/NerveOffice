@@ -4,9 +4,9 @@
 import type { DocumentGrant, SharedListResponse } from '@nerve-office/contracts'
 import type { ShareDialogProps } from './share-dialog.tsx'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { useRef, useState } from 'react'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SHARED_LIST_QUERY_KEY } from '../../shared/api/shared-list-key.ts'
 import { OUTCOME_REFRESH_TIME_LIMIT_MS } from '../../shared/api/write-outcome.ts'
 import { connectionState } from '../../shared/lib/connection-state.ts'
@@ -100,6 +100,32 @@ function noticeIn(dialog: HTMLElement): HTMLElement {
     throw new Error('对话框里没有做完一件事的说明的状态区')
   return notice
 }
+
+// DEF-176。Radix 的 FocusScope 在卸载时排一个零延时任务，届时才创建并派发焦点事件。
+// 这里先卸载再排到同一队列的后面，避免 jsdom 拆掉后才向旧节点派发。公共清理再执行时已没有组件。
+async function cleanupDialogs(): Promise<void> {
+  cleanup()
+  await act(async () => new Promise<void>(resolve => setTimeout(resolve, 0)))
+}
+
+afterEach(cleanupDialogs)
+
+it('测试收尾返回时，分享框和确认框的卸载焦点事件都已派发一次', async () => {
+  renderDialog({ [GRANTS_KEY]: () => grants(grantOf(BEN)) })
+  const dialog = await openDialog()
+  fireEvent.click(await within(dialog).findByRole('button', { name: `取消分享 ${plainName('本', 'ben')}` }))
+  const confirm = await screen.findByRole('dialog', { name: `取消分享给 ${plainName('本', 'ben')}？` })
+  const outer = vi.fn()
+  const inner = vi.fn()
+  dialog.addEventListener('focusScope.autoFocusOnUnmount', outer)
+  confirm.addEventListener('focusScope.autoFocusOnUnmount', inner)
+
+  await cleanupDialogs()
+  const atReturn = [outer.mock.calls.length, inner.mock.calls.length]
+  await new Promise<void>(resolve => setTimeout(resolve, 0))
+  expect([outer.mock.calls.length, inner.mock.calls.length]).toEqual([1, 1])
+  expect(atReturn).toEqual([1, 1])
+})
 
 describe('US-M2-10 分享对话框：列表与人名', () => {
   it('打开时焦点进对话框；授权列表的被授权人与设置人都用人名组件（登录名在前），停用的标出来；关闭之后焦点回到入口', async () => {
